@@ -291,11 +291,14 @@ def _scalar_ok(type_name: str, value: object, decl: Mapping[str, Any]) -> str | 
 
 
 def _is_iso_duration(text: str) -> bool:
-    """An ISO-8601 duration: ``P[nY][nM][nW][nD][T[nH][nM][n[.n]S]]``, one component at least.
+    """An ISO-8601 duration: ``P[nY][nM][nW][nD][T[nH][nM][nS]]``, one component at least.
 
-    The CEG row contract's grammar (engine/sync/row_contract.py `_ISO_DURATION`)
-    refuses a negative duration and a ``T`` with no time component, so this
-    does too (EIE-PR-U04): a value admitted here must not be refused at sync.
+    A decimal fraction is allowed on the last component present only (ISO 8601:
+    the lowest-order component), per the operator decision of 2026-11-29: so
+    ``P1.5D`` and ``PT1.5H`` are durations and ``P1.5Y2.5M`` is not. No sign,
+    and a ``T`` carries at least one time component (EIE-PR-U04). The CEG row
+    contract is asked to adopt the same grammar; the shared case table is
+    tests/unit/test_audit_duration_grammar.py.
     """
     if not text.startswith("P"):
         return False
@@ -304,19 +307,25 @@ def _is_iso_duration(text: str) -> bool:
         return False
     if designator and not time_part:  # "P3DT": a time designator with no time
         return False
-    return _duration_units(date_part, "YMWD") and _duration_units(time_part, "HMS")
+    dated = _duration_units(date_part, "YMWD")
+    timed = _duration_units(time_part, "HMS")
+    if dated is None or timed is None:
+        return False
+    amounts = dated + timed
+    return all("." not in amount for amount in amounts[:-1])
 
 
-def _duration_units(text: str, order: str) -> bool:
-    """Components of one duration part, each unit at most once and in ``order``."""
+def _duration_units(text: str, order: str) -> list[str] | None:
+    """The amounts of one duration part, each unit at most once and in ``order``; None if malformed."""
     position, last = 0, -1
+    amounts: list[str] = []
     for match in _DURATION_UNIT.finditer(text):
         index = order.find(match.group(2))
-        fractional = "." in match.group(1)
-        if match.start() != position or index <= last or (fractional and match.group(2) != "S"):
-            return False
+        if match.start() != position or index <= last:
+            return None
+        amounts.append(match.group(1))
         position, last = match.end(), index
-    return position == len(text)
+    return amounts if position == len(text) else None
 
 
 def _iso(text: str, kind: type[date]) -> bool:
