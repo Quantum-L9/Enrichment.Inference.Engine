@@ -100,7 +100,8 @@ def _ceg_root() -> Path | None:
     would fail this suite for drift that does not exist.
     """
     named = os.environ.get("CEG_REPO")
-    root = Path(named) if named else None
+    # Absolute: the subprocess runs inside the checkout, so a relative interpreter path would not resolve.
+    root = Path(named).resolve() if named else None
     return root if root is not None and (root / "engine/sync/row_contract.py").is_file() else None
 
 
