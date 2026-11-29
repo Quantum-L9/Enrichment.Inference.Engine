@@ -17,14 +17,16 @@ lowest-order component only).
 History: EIE-PR-U04 (#426) removed two forms EIE admitted and CEG refused
 (``P3DT``, ``-P1D``). EIE then refused every fraction outside seconds; the
 operator chose ISO 8601 instead, so ``P1.5D`` and ``PT1.5H`` are durations
-and ``P1.5Y2.5M`` is not. CEG at 21dc906 still accepts a fraction on any
-component; its matching tightening is requested from the CEG lane, and this
-table is the case list both repositories pin.
+and ``P1.5Y2.5M`` is not. CEG adopted the same grammar in #586 (cf550bb,
+``iso8601_duration_strict_enabled``) and pins this table verbatim; the last
+test here runs CEG's own check against it.
 """
 
 from __future__ import annotations
 
-import re
+import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -91,25 +93,54 @@ def test_a_non_string_is_not_a_duration() -> None:
     assert not _accepted(30)  # type: ignore[arg-type]
 
 
-CEG_ROW_CONTRACT = Path(__file__).resolve().parents[3] / (
-    "Cognitive.Engine.Graphs/engine/sync/row_contract.py"
-)
+def _ceg_root() -> Path | None:
+    """The supplied Cognitive.Engine.Graphs checkout (CEG_REPO), as the cross-engine tests take it.
+
+    Never a sibling found on disk: its revision is unknown, so a stale checkout
+    would fail this suite for drift that does not exist.
+    """
+    named = os.environ.get("CEG_REPO")
+    root = Path(named) if named else None
+    return root if root is not None and (root / "engine/sync/row_contract.py").is_file() else None
+
+
+def _ceg_python(root: Path) -> str | None:
+    """CEG's own interpreter (CEG_PYTHON, else its .venv): the check imports CEG's settings."""
+    named = os.environ.get("CEG_PYTHON")
+    venv = root / ".venv/bin/python"
+    return named or (str(venv) if venv.is_file() else None)
+
+
+_CEG_ROOT = _ceg_root()
+_CEG_PYTHON = _ceg_python(_CEG_ROOT) if _CEG_ROOT is not None else None
 
 
 @pytest.mark.skipif(
-    not CEG_ROW_CONTRACT.is_file(),
-    reason="no sibling Cognitive.Engine.Graphs checkout; the table above is the contract",
+    _CEG_ROOT is None or _CEG_PYTHON is None,
+    reason="no CEG checkout supplied (CEG_REPO, with CEG_PYTHON or its .venv); VERDICTS "
+    "above is the contract, which CEG pins verbatim in tests/unit/test_iso8601_duration_grammar.py",
 )
-def test_ceg_disagrees_only_where_its_tightening_is_pending() -> None:
-    """Names the CEG cases still outstanding, so the gap stays visible until CEG lands.
+def test_ceg_reaches_the_same_verdict_on_every_case() -> None:
+    """CEG's own declared-duration check agrees with every verdict in the shared table.
 
-    Once CEG adopts the shared grammar this set is empty and the assertion is
-    changed to require agreement on every case.
+    Calls CEG's ``engine.sync.row_contract._is_iso_duration`` in CEG's interpreter,
+    with its default ``iso8601_duration_strict_enabled`` (CEG #586, cf550bb). No
+    grammar is re-implemented here, so a drift on either side fails this test.
     """
-    src = CEG_ROW_CONTRACT.read_text(encoding="utf-8")
-    match = re.search(r"_ISO_DURATION = re\.compile\((.*?)\n\)", src, re.S)
-    assert match, "CEG row contract declares _ISO_DURATION"
-    pattern = re.compile("".join(re.findall(r'r"([^"]*)"', match.group(1))))
-    disagree = {v for v, ok in VERDICTS.items() if (pattern.fullmatch(v) is not None) is not ok}
-    pending = {"P1.5Y2.5M", "P1.5Y2M", "P1.5DT1H", "PT1.5H30M", "PT1.5H0.5M"}
-    assert disagree <= pending, f"CEG disagrees beyond the pending tightening: {disagree - pending}"
+    assert _CEG_ROOT is not None and _CEG_PYTHON is not None
+    script = (
+        "import json, sys\n"
+        "from engine.sync.row_contract import _is_iso_duration\n"
+        "sys.stdout.write(json.dumps({v: _is_iso_duration(v) for v in json.loads(sys.argv[1])}))\n"
+    )
+    out = subprocess.run(  # fixed argv, no shell: CEG's own interpreter
+        [_CEG_PYTHON, "-c", script, json.dumps(sorted(VERDICTS))],
+        cwd=_CEG_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    ceg = json.loads(out.stdout.strip().splitlines()[-1])
+    disagree = {v: (ok, ceg[v]) for v, ok in VERDICTS.items() if ceg[v] is not ok}
+    assert not disagree, f"(EIE verdict, CEG verdict) per disagreeing case: {disagree}"
