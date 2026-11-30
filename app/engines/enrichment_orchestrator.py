@@ -318,6 +318,7 @@ async def enrich_entity(
             return EnrichResponse(
                 state="failed",
                 failure_reason=f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})",
+                enrichment_payload={"raw": raw_payloads},
                 variation_count=calls_made,
                 consensus_threshold=request.consensus_threshold,
                 uncertainty_score=0.0,  # Single-pass mode has no uncertainty tracking

@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
 from app.engines.enrichment_orchestrator import (
     _is_non_json_reply,
     _process_variation_results,
     _reply_is_sufficient,
+    enrich_entity,
 )
+from app.models.schemas import EnrichRequest
 from app.services.perplexity_client import SonarResponse
 
 
@@ -48,3 +54,32 @@ def test_parsed_object_that_carries_a_raw_key_is_not_the_fallback() -> None:
     assert _is_non_json_reply({"_raw": "x", "industry": "plastics"}) is False
     assert _is_non_json_reply(None) is False
     assert _is_non_json_reply(3) is False
+
+
+@pytest.mark.asyncio
+async def test_all_non_json_replies_fail_and_keep_their_raw_payloads() -> None:
+    """When every reply is the fallback, the failed response still carries them."""
+    request = EnrichRequest(
+        entity={"Name": "Acme Recycling"}, object_type="Account", objective="Enrich"
+    )
+    settings = MagicMock()
+    settings.perplexity_api_key = "test-key"
+    settings.perplexity_model = "sonar"
+    settings.max_concurrent_variations = 1
+    settings.default_timeout_seconds = 30
+    resolver = MagicMock()
+    resolver.resolve = MagicMock(
+        return_value={"context_text": "", "content_hash": "h", "fragment_ids": [], "kb_files": []}
+    )
+    raw = SonarResponse(data={"_raw": "not json"}, tokens_used=5, model="sonar")
+    with patch(
+        "app.engines.enrichment_orchestrator.query_perplexity",
+        new_callable=AsyncMock,
+        return_value=raw,
+    ):
+        response = await enrich_entity(request, settings, resolver)
+
+    assert response.state == "failed"
+    assert "non_json_reply" in (response.failure_reason or "")
+    assert response.enrichment_payload is not None
+    assert {"_raw": "not json"} in response.enrichment_payload["raw"]
