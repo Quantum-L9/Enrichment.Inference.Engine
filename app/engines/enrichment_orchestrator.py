@@ -479,6 +479,8 @@ def _reply_is_sufficient(
     """
     if not isinstance(result, SonarResponse):
         return False
+    if _is_non_json_reply(result.data):
+        return False
     try:
         validated = validate_response(result.data, target_schema)
     except ValidationError:
@@ -506,6 +508,12 @@ def _reply_is_sufficient(
 
 # Key perplexity_client.SonarResponse.data uses for a reply that was not JSON.
 NON_JSON_REPLY_KEY = "_raw"
+
+
+def _is_non_json_reply(data: Any) -> bool:
+    """True for perplexity_client's non-JSON fallback. Any other payload, a JSON
+    null, number or boolean included, is left to validate_response."""
+    return isinstance(data, dict) and NON_JSON_REPLY_KEY in data
 
 
 async def _collect_variations(
@@ -570,7 +578,7 @@ def _process_variation_results(
             continue
         total_tokens += result.tokens_used
         raw_payloads.append(result.data)
-        if NON_JSON_REPLY_KEY in result.data:
+        if _is_non_json_reply(result.data):
             # perplexity_client keeps a non-JSON reply as {"_raw": ...}; it is a
             # failed variation, never a field set that votes in consensus.
             errors.append("validation: non_json_reply")
