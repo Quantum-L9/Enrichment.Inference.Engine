@@ -176,6 +176,21 @@ def test_line_id_is_the_profile_record_id(profile_id: object, line_id: str) -> N
     assert shaped["processed_polymers"] == [{"code": "HDPE", "line_id": line_id}]
 
 
+def test_digit_string_past_the_int_conversion_limit_is_kept_as_a_string() -> None:
+    profile_id = "0" + "7" * 5000
+    shaped = shape_graph_fields(
+        "plasticos", {"processed_polymers": [{"id": profile_id, "polymer": "HDPE"}]}
+    )
+    assert shaped["processed_polymers"] == [{"code": "HDPE", "line_id": "7" * 5000}]
+
+
+def test_all_zero_id_string_is_zero() -> None:
+    shaped = shape_graph_fields(
+        "plasticos", {"processed_polymers": [{"id": "000", "polymer": "HDPE"}]}
+    )
+    assert shaped["processed_polymers"] == [{"code": "HDPE", "line_id": "0"}]
+
+
 def test_capability_id_is_ignored_as_a_line_key() -> None:
     profile = {"id": 7, "polymer": "HDPE", "capability_id": [17, "Shredder"]}
     shaped = shape_graph_fields("plasticos", {"processed_polymers": [profile]})

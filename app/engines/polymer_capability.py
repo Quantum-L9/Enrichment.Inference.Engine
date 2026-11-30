@@ -123,5 +123,7 @@ def _line_id(value: object) -> str | None:
     if isinstance(value, str):
         text = value.strip()
         if text and text.isascii() and text.isdigit():
-            return str(int(text))
+            # Normalise as a string: int() refuses digit strings past the
+            # interpreter's conversion limit, which would abort the converge.
+            return text.lstrip("0") or "0"
     return None
