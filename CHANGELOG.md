@@ -89,6 +89,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subset of the request `schema`.
 
 ### Fixed
+- **CEG `l9.ceg.sync-ack/v1` sync result classified; a stale or refused row is never
+  recorded as stored (2026-11-30, L5 D1).**
+  With `ack_schema` present, a row CEG lists `refused` is terminal
+  (`refused:<reason>`, fix and resend, never a blind retry); a row listed
+  `stale` is terminal and never a confirmation (`stale:stale_sync_version`); an
+  unlisted row is acknowledged only when `rows_truncated` is false, else it is
+  retryable (unknown); `writer_node_unmapped` refuses every row and logs the CEG
+  deployment-config fix; a malformed block never confirms. The echo guard's
+  settled history excludes refused and stale rows. When a childsync entry
+  declares `edgeidentity`, unkeyed line items are dropped (and the field omitted
+  rather than sent as `[]`). Answers without `ack_schema` classify as before.
+  `docs/contracts/data/graph_sync_intents.md` *Versioned sync result*.
 - **`/score/compare` reads the records it is asked to compare (2026-11-11).**
   It read both sides with `score_store.get_score(entity_id, entity_id)` (the
   second argument is the domain slot) and ignored `before_score_id` /
