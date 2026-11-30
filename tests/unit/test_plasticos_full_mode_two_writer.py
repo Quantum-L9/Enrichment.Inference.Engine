@@ -10,6 +10,12 @@ every ``processed_polymers`` item to carry ``provenance`` equal to it and
 an Odoo profile list EIE only observed in the request entity is Odoo's to write,
 never EIE's.
 
+Master decision (2026-11-30, CTO ANSWER eie-l5-C) reverses the 2026-11-24 F11
+observed fallback for PlasticOS only: Odoo is the only writer of the facts it
+holds, so EIE writes to CEG only the fields EIE itself produced and an
+``enrichment-engine`` row never carries an ``observed`` value. Every PlasticOS
+full-mode field opts out. Cartridges that do not opt out (synthneutral) keep F11.
+
 Each case runs the published revision (``domains/plasticos/current.json``)
 through the converge field set (``handlers.converge_graph_fields``) and then
 the router's sync (``PacketRouter.notify_graph_sync``) to the packet it hands
@@ -33,9 +39,10 @@ import pytest
 import yaml
 from constellation_node_sdk.transport import create_transport_packet
 
+from app.engines import sync_field_set
 from app.engines.domain_yaml_reader import DomainYamlReader
 from app.engines.handlers import converge_graph_fields
-from app.engines.packet_router import PacketRouter
+from app.engines.packet_router import PacketRouter, resolve_graph_sync_contract
 from app.engines.polymer_capability import shape_graph_fields
 from app.services.gate_client import EIE_NODE_NAME
 
@@ -243,3 +250,39 @@ async def test_flag_off_computes_and_syncs_no_plasticos_field_set() -> None:
     assert result["state"] == "completed"
     assert sink["defer_graph_sync"] is False
     assert sink["graph_fields"] is None
+
+
+def test_every_plasticos_full_mode_field_opts_out_of_the_observed_fallback() -> None:
+    """F11 is reversed for PlasticOS: no governed field may fall back to an observation."""
+    contract = resolve_graph_sync_contract(PLASTICOS, node_label="Facility")
+    assert contract is not None and contract.row_schema is not None
+    schema = contract.row_schema
+    full = [name for name in schema if sync_field_set.full_mode(name, schema)]
+    assert full  # processed_polymers at least
+    assert all(not sync_field_set.syncs_observed(schema[name]) for name in full), full
+
+
+@pytest.mark.asyncio
+async def test_request_entity_values_never_reach_the_row_as_observed(tmp_path: Path) -> None:
+    """A PlasticOS row carrying request-entity values emits no observed companion or item."""
+    entity = {
+        "id": "F-5",
+        "name": "Odoo Facility",
+        "capacity_tons_month": 9.0,
+        "tier": "gold",
+        "processed_polymers": PROFILES,
+    }
+    fields = await _field_set(
+        "plasticos", PLASTICOS, "Facility", {"fields": {"min_mfi": 1.5}}, entity
+    )
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-5", fields)
+    (row,) = packet.payload["batch"]
+    observed_companions = [
+        name for name, value in row.items() if name.endswith("_provenance") and value == "observed"
+    ]
+    assert observed_companions == []
+    assert all(item.get("provenance") != "observed" for item in row.get("processed_polymers") or [])
+    # Entity-only values are Odoo's to write: none of them is on EIE's row.
+    assert {"name", "capacity_tons_month", "tier", "processed_polymers"}.isdisjoint(row)
+    assert row["min_mfi"] == 1.5
+    assert row["line_provenance"] == ENRICHED
