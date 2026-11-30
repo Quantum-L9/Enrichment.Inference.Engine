@@ -318,6 +318,7 @@ async def enrich_entity(
             return EnrichResponse(
                 state="failed",
                 failure_reason=f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})",
+                enrichment_payload={"raw": raw_payloads},
                 variation_count=calls_made,
                 consensus_threshold=request.consensus_threshold,
                 uncertainty_score=0.0,  # Single-pass mode has no uncertainty tracking
@@ -479,6 +480,8 @@ def _reply_is_sufficient(
     """
     if not isinstance(result, SonarResponse):
         return False
+    if _is_non_json_reply(result.data):
+        return False
     try:
         validated = validate_response(result.data, target_schema)
     except ValidationError:
@@ -502,6 +505,19 @@ def _reply_is_sufficient(
         elif confidence < threshold:
             return False
     return True
+
+
+# Key perplexity_client.SonarResponse.data uses for a reply that was not JSON.
+NON_JSON_REPLY_KEY = "_raw"
+
+
+def _is_non_json_reply(data: Any) -> bool:
+    """True only for perplexity_client's exact non-JSON fallback, {"_raw": text}.
+
+    A parsed object that happens to carry a "_raw" key among real fields, and any
+    other payload (a JSON null, number or boolean), is left to validate_response.
+    """
+    return isinstance(data, dict) and data.keys() == {NON_JSON_REPLY_KEY}
 
 
 async def _collect_variations(
@@ -566,6 +582,12 @@ def _process_variation_results(
             continue
         total_tokens += result.tokens_used
         raw_payloads.append(result.data)
+        if _is_non_json_reply(result.data):
+            # perplexity_client keeps a non-JSON reply as {"_raw": ...}; it is a
+            # failed variation, never a field set that votes in consensus.
+            errors.append("validation: non_json_reply")
+            logger.warning("variation_non_json_reply")
+            continue
         try:
             validated = validate_response(result.data, target_schema)
             valid.append(validated)

@@ -2,8 +2,8 @@
 # Contract: Perplexity Sonar API Dependency
 # Source:   app/services/perplexity_client.py,
 #           app/services/enrichment/sources/perplexity_adapter.py
-# Version:  1.0.0
-# Updated:  2026-04-05
+# Version:  1.1.0
+# Updated:  2026-11-30
 # ═══════════════════════════════════════════════════════════════
 
 service_name: PerplexitySONAR
@@ -24,6 +24,19 @@ endpoints_used:
     purpose: Entity enrichment — structured field extraction via LLM prompt
     model: sonar-reasoning (configurable via PERPLEXITY_MODEL)
     # TODO: Confirm exact request/response schema from app/services/perplexity_client.py
+    request_response_format:
+      value: '{"type": "text"}'
+      source: app/engines/search_optimizer.py (SonarConfig.response_format)
+      client_constraint: |
+        The pinned perplexityai client (0.46.1) validates response_format before
+        any request is sent and accepts only "text", "json_schema" (a schema is
+        required) or "regex". "json_object" is rejected client-side. JSON output
+        is requested by the prompt. perplexity_client._json_text removes a leading
+        <think>...</think> section and a Markdown code fence before json.loads;
+        content that is still not JSON is kept as {"_raw": ...} by
+        perplexity_client._parse_completion, and
+        enrichment_orchestrator._process_variation_results counts that reply
+        as a failed variation, never as fields that vote in consensus.
 
 circuit_breaker:
   enabled: true
@@ -34,4 +47,3 @@ circuit_breaker:
 timeout_seconds: 120  # DEFAULT_TIMEOUT_SECONDS
 health_check: null  # no dedicated health endpoint — circuit breaker handles it
 fallback: null  # waterfall falls through to other sources on circuit open
-

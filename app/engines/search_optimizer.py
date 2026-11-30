@@ -87,7 +87,9 @@ class SonarConfig:
     domain_filter: list[str] = field(default_factory=list)
     temperature: float = 0.3
     max_tokens: int = 2048
-    response_format: str = "json_object"
+    # perplexityai (>=0.46) accepts only "text", "json_schema" (with a schema)
+    # and "regex"; it refuses "json_object" client-side before any request.
+    response_format: str = "text"
     message_strategy: MessageStrategy = MessageStrategy.SYSTEM_USER
     variations: int = 3
     reasoning_effort: str | None = None
@@ -540,7 +542,7 @@ def resolve(
         domain_filter=domain_filter,
         temperature=temperature,
         max_tokens=max_tokens,
-        response_format="json_object",
+        response_format="text",
         message_strategy=msg_strategy,
         variations=variations,
         reasoning_effort=reasoning_effort,

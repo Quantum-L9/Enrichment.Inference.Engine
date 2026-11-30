@@ -279,3 +279,31 @@ def test_inferrable_fields_still_disable_search_whatever_is_authorized() -> None
     )
     assert config.disable_search is True
     assert config.variations == 0
+
+
+# ── Provider request shape: the installed perplexityai client must accept it ──
+
+
+def _assert_perplexity_accepts(params: dict) -> None:
+    from perplexity.generated.api import ApiChatCompletionsRequestInput
+
+    ApiChatCompletionsRequestInput(
+        messages=[{"role": "user", "content": "x"}],
+        **params,
+    )
+
+
+def test_default_sonar_config_response_format_is_accepted_by_perplexity_client() -> None:
+    # "json_object" is refused by perplexityai before any request is sent, so
+    # every Sonar call failed and opened the provider circuit breaker.
+    _assert_perplexity_accepts(SonarConfig().to_api_params())
+
+
+def test_resolved_sonar_config_response_format_is_accepted_by_perplexity_client() -> None:
+    config = resolve(
+        search_plan_mode="discovery",
+        target_fields=["certifications", "annual_capacity_tons"],
+        signals=EntitySignals(known_count=1, pass_number=1),
+        field_map=SAMPLE_FIELD_MAP,
+    )
+    _assert_perplexity_accepts(config.to_api_params())
