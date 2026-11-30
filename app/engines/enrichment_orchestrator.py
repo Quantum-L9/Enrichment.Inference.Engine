@@ -511,9 +511,12 @@ NON_JSON_REPLY_KEY = "_raw"
 
 
 def _is_non_json_reply(data: Any) -> bool:
-    """True for perplexity_client's non-JSON fallback. Any other payload, a JSON
-    null, number or boolean included, is left to validate_response."""
-    return isinstance(data, dict) and NON_JSON_REPLY_KEY in data
+    """True only for perplexity_client's exact non-JSON fallback, {"_raw": text}.
+
+    A parsed object that happens to carry a "_raw" key among real fields, and any
+    other payload (a JSON null, number or boolean), is left to validate_response.
+    """
+    return isinstance(data, dict) and data.keys() == {NON_JSON_REPLY_KEY}
 
 
 async def _collect_variations(
