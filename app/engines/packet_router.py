@@ -525,8 +525,8 @@ def _parse_ack_row(entry: Any) -> SyncAckRow | None:
     if not isinstance(entry, dict) or not entry.keys() >= _SYNC_ACK_ROW_KEYS:
         return None
     row_id, outcome, reason = entry["id"], entry["outcome"], entry["reason"]
-    if not isinstance(row_id, str) or not row_id:
-        return None
+    if not isinstance(row_id, str) or not row_id or not isinstance(reason, str):
+        return None  # a non-string reason (e.g. [] or {}) is malformed, never a TypeError
     if outcome == "refused":
         if reason not in SYNC_ACK_REFUSED_REASONS:
             return None

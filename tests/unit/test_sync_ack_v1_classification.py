@@ -299,6 +299,9 @@ MALFORMED: list[tuple[str, dict[str, Any]]] = [
     ("unknown_reason", _mutated(rows=[_row("refused", "made_up", "other")])),
     ("stale_wrong_reason", _mutated(rows=[_row("stale", "line_id_absent", "other")])),
     ("empty_id", _mutated(rows=[_row("refused", "line_id_absent", "")])),
+    ("unhashable_reason_list", _mutated(rows=[_row("refused", [], "other")])),  # type: ignore[arg-type]
+    ("unhashable_reason_map", _mutated(rows=[_row("refused", {}, "other")])),  # type: ignore[arg-type]
+    ("unhashable_outcome", _mutated(rows=[_row([], "line_id_absent", "other")])),  # type: ignore[arg-type]
     (
         "bool_version",
         _mutated(rows=[_row("stale", "stale_sync_version", "o", stored_version=True)]),
@@ -398,6 +401,7 @@ async def test_without_ack_schema_the_classification_is_unchanged(
         (_v1(truncated=True), False),
         (_v1(_row("refused", "writer_node_unmapped", row_id="other"), synced=0), False),
         (_mutated(rows="bad"), False),
+        (_mutated(rows=[_row("refused", [], ROW_ID)]), False),  # type: ignore[arg-type]
     ],
 )
 def test_sync_ack_settles_row(ack: Any, settles: bool) -> None:
