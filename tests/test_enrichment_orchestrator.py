@@ -518,3 +518,19 @@ class TestVariationAuthority:
             )
         assert provider.await_count == 3
         assert response.variation_count == 3
+
+
+def test_non_json_reply_is_a_failed_variation_not_a_field() -> None:
+    """A {"_raw": ...} fallback never reaches consensus as an enriched field."""
+    from app.engines.enrichment_orchestrator import _process_variation_results
+
+    raw = SonarResponse(data={"_raw": '```json\n{"x": 1}\n```'}, tokens_used=5)
+    good = SonarResponse(data={"industry": "plastics", "confidence": 0.9}, tokens_used=7)
+
+    valid, raw_payloads, errors, tokens = _process_variation_results([raw, good], None)
+
+    assert len(valid) == 1
+    assert all("_raw" not in v for v in valid)
+    assert "validation: non_json_reply" in errors
+    assert tokens == 12
+    assert len(raw_payloads) == 2

@@ -32,7 +32,9 @@ endpoints_used:
         any request is sent and accepts only "text", "json_schema" (a schema is
         required) or "regex". "json_object" is rejected client-side. JSON output
         is requested by the prompt; non-JSON content is kept as {"_raw": ...} by
-        perplexity_client._parse_completion.
+        perplexity_client._parse_completion, and
+        enrichment_orchestrator._process_variation_results counts that reply
+        as a failed variation, never as fields that vote in consensus.
 
 circuit_breaker:
   enabled: true

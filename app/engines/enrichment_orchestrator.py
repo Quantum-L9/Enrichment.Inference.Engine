@@ -504,6 +504,10 @@ def _reply_is_sufficient(
     return True
 
 
+# Key perplexity_client.SonarResponse.data uses for a reply that was not JSON.
+NON_JSON_REPLY_KEY = "_raw"
+
+
 async def _collect_variations(
     *,
     call: Any,
@@ -566,6 +570,12 @@ def _process_variation_results(
             continue
         total_tokens += result.tokens_used
         raw_payloads.append(result.data)
+        if NON_JSON_REPLY_KEY in result.data:
+            # perplexity_client keeps a non-JSON reply as {"_raw": ...}; it is a
+            # failed variation, never a field set that votes in consensus.
+            errors.append("validation: non_json_reply")
+            logger.warning("variation_non_json_reply")
+            continue
         try:
             validated = validate_response(result.data, target_schema)
             valid.append(validated)
