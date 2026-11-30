@@ -1,5 +1,5 @@
 name: plasticos
-version: "0.6.2"
+version: "0.6.3"
 description: >
   PlasticOS evidence and inference domain for EIE.
   Candidate ranking, matching gates, and scoring dimensions are owned by CEG
@@ -32,6 +32,13 @@ ontology:
     # that does not match one.
     properties:
     - {name: facility_id, type: string, required: true}
+    # Two-writer contract v1 (0.6.3, operator decision D1): Odoo and EIE both
+    # write buyer lines to CEG. sync_version is transport metadata (the durable
+    # intent version, set at send time); line_provenance names this writer on
+    # every row -- EIE always sends `enriched`. Both are declared exactly as
+    # CEG declares them.
+    - {name: sync_version, type: int}
+    - {name: line_provenance, type: enum, values: [observed, enriched]}
     - {name: name, type: string, required: true}
     - {name: min_density, type: float, unit: g/cm3}
     - {name: max_density, type: float, unit: g/cm3}
@@ -42,12 +49,17 @@ ontology:
     - {name: capacity_tons_month, type: float, unit: t/month}
     - {name: tier, type: string}
     # Wire-only shape: one element is one Odoo capability line
-    # (plasticos.capability) and the polymer code that line names. direction
+    # (plasticos.capability) and the polymer code that line names. line_id is
+    # the bare decimal Odoo material profile id (CEG's edgeidentity). direction
     # is the profile's stored direction (in enters a buyer). form is copied
     # only when Odoo stored one. Capacity, contamination, grade, and color
     # stay off this element; CEG owns those decisions.
+    # Full mode (0.6.3): the item `provenance` makes every line EIE sends carry
+    # `enriched`. syncobserved: false -- Odoo writes its own (observed) lines
+    # to CEG, so EIE never re-emits an Odoo profile list it only observed.
     - name: processed_polymers
       type: list
+      syncobserved: false
       items:
         type: map
         properties:
@@ -55,6 +67,7 @@ ontology:
         - {name: line_id, type: string}
         - {name: direction, type: string}
         - {name: form, type: string}
+        - {name: provenance, type: enum, values: [observed, enriched]}
     # EIE-only evidence: enrichment, inference and resolution inputs. CEG does
     # not declare them, so they are never projected onto a sync row.
     - {name: city, type: string, evidenceonly: true}
@@ -177,6 +190,14 @@ sync:
       targetid: code
       edgetype: PROCESSES
       edgedirection: parenttochild
+      # Two-writer contract v1: one PROCESSES relationship per line_id, with
+      # exactly the relationship properties CEG declares.
+      edgeidentity: line_id
+      edgeproperties:
+      - line_id
+      - direction
+      - form
+      - provenance
 
 # Subject vocabulary for converge request v2 (docs/contracts/converge/request.v2.md
 # `subject.type` / `subject.role`). The names are this cartridge's own; shared
