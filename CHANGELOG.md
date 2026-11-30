@@ -10,13 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **A non-boolean `syncobserved` is refused at spec publication
-  (2026-11-30).** `domain_spec_schema.validate_spec` now rejects a property
-  declaration whose `syncobserved` is not a JSON boolean (`"false"`, `0`, `null`,
-  a list), with an error naming the property path, beside the existing
-  `evidenceonly` check. An absent key stays valid. The runtime read in
-  `sync_field_set` keeps failing closed as defence in depth. Every published
-  PlasticOS revision and every test cartridge still validates.
 - **Converge results reach CEG, detached from the answer (2026-11-15).** A
   `completed` canonical converge now syncs its admitted `fields` (v2: exactly
   the `field_evidence` entries with `admitted: true`; v1: `fields` after the
@@ -29,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key is in flight at a time, so a retry never double-syncs. Failed, degraded
   and non-durable converges sync nothing. Flag `converge_graph_sync_enabled`
   (env `CONVERGE_GRAPH_SYNC_ENABLED`), default on.
+- **A non-boolean `syncobserved` is refused at spec publication
+  (2026-11-30).** `domain_spec_schema.validate_spec` now rejects a property
+  declaration whose `syncobserved` is not a JSON boolean (`"false"`, `0`, `null`,
+  a list), with an error naming the property path, beside the existing
+  `evidenceonly` check. An absent key stays valid. The runtime read in
+  `sync_field_set` keeps failing closed as defence in depth. Every published
+  PlasticOS revision and every test cartridge still validates.
 - **D-9 verified label for observed relationships (2026-11-11).** CEG's
   cross-check has merged (Cognitive.Engine.Graphs #422, closing #386): CEG
   refuses an observed row whose `observed_association` its own `observedfrom`
