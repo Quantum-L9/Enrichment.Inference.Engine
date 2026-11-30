@@ -404,10 +404,17 @@ def test_g03_directions_are_retained_without_inversion(case: Case) -> None:
 def test_g04_child_without_a_line_id_gets_no_invented_identity(case: Case) -> None:
     row = _project(case, {case.child_field: [case.child("HDPE")]}).row
     assert row is not None
+    if (case.child_field, case.child_line) in case.contract().child_identities:
+        # PlasticOS 0.6.3 declares `edgeidentity: line_id` (CEG two-writer
+        # contract v1): a child without its edge identity is not a line and is
+        # dropped, and a field left with no line is omitted -- never sent as []
+        # and never given an invented identity.
+        assert case.child_field not in row
+        return
     (child,) = row[case.child_field]
     assert case.child_line not in child
-    # Characterization (finding F19/G04): the declared line key is optional, so the
-    # child still rides the row without edge identity; refusal is not implemented.
+    # Characterization (finding F19/G04): where no edge identity is declared the
+    # line key is optional, so the child still rides the row without one.
     assert child == {case.child_id: "HDPE"}
 
 

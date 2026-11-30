@@ -218,7 +218,11 @@ async def test_list_of_maps_is_sent_as_a_list_of_maps() -> None:
     result, execute = await _sync(
         {
             "name": "Acme Recycling",
-            "processed_polymers": [{"code": "HDPE"}, {"code": "PET", "note": "undeclared"}],
+            # PlasticOS 0.6.3 keys every line on `line_id` (edgeidentity).
+            "processed_polymers": [
+                {"code": "HDPE", "line_id": "411"},
+                {"code": "PET", "line_id": "412", "note": "undeclared"},
+            ],
             "min_density": 0.94,
             "capacity_tons_month": 500,
         }
@@ -228,7 +232,10 @@ async def test_list_of_maps_is_sent_as_a_list_of_maps() -> None:
     assert row == {
         "facility_id": "fac-1",
         "name": "Acme Recycling",
-        "processed_polymers": [{"code": "HDPE"}, {"code": "PET"}],
+        "processed_polymers": [
+            {"code": "HDPE", "line_id": "411"},
+            {"code": "PET", "line_id": "412"},
+        ],
         "min_density": 0.94,
         "capacity_tons_month": 500.0,
     }
