@@ -15,6 +15,11 @@ Per declared value field ``F`` the endpoint selects a mode:
   excluded, an admitted value is sent as ``enriched`` and wins, else the
   consumer's observed value is sent as ``observed`` (G1, G2, G5).
 
+A full-mode declaration may carry ``syncobserved: false`` (default true when
+absent): the consumer writes that field to the graph itself (two-writer
+operator decision D1), so EIE never re-emits the consumer's observed value for
+it -- only an admitted, non-graph-origin value is sent, as ``enriched``.
+
 The caller selects (:func:`select`), shapes the selected values with its
 existing single writer, then labels (:func:`label`) and applies the echo guard
 (:func:`apply_echo_guard`, G4). An observed value never reaches a legacy field.
@@ -35,6 +40,9 @@ ITEM_PROVENANCE = "provenance"
 # Transport metadata (graph_sync_intents.md rule 6): set at send time from the
 # intent's version, never a value field of the converge.
 SYNC_VERSION = "sync_version"
+# Declaration key: ``syncobserved: false`` opts a full-mode field out of the
+# observed fallback. EIE-only; not part of the compared typed shape.
+SYNC_OBSERVED = "syncobserved"
 
 
 def provenance_property(name: str) -> str:
@@ -69,6 +77,11 @@ def provenance_properties(row_schema: Mapping[str, Any]) -> frozenset[str]:
         if name.endswith(ROW_PROVENANCE_SUFFIX)
         and name[: -len(ROW_PROVENANCE_SUFFIX)] in row_schema
     )
+
+
+def syncs_observed(declaration: Mapping[str, Any]) -> bool:
+    """False only when the declaration carries ``syncobserved: false``."""
+    return declaration.get(SYNC_OBSERVED) is not False
 
 
 def full_mode(name: str, row_schema: Mapping[str, Any]) -> bool:
@@ -145,6 +158,8 @@ def _choose(
     """One full-mode field: (provenance, value), ``_REJECTED``, or None (G2, G5)."""
     if name in admitted and name not in from_graph and admitted[name] is not None:
         return ENRICHED, admitted[name]
+    if not syncs_observed(declaration):
+        return None  # the consumer writes this field itself (D1): never echo it
     if name in conflicts or observed.get(name) is None:
         return None
     # A consumer observation is untyped input: one that does not match its

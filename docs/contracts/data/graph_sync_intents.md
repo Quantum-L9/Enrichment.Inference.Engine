@@ -201,6 +201,22 @@ in this order:
 | **G5 No clears** | A `null` or missing observed value is never sent, so it never deletes a graph property; the same holds for admitted values. |
 | **G6 Domain-agnostic** | The field set is keyed only on the endpoint's declared row properties and its `childsync` entries. No field name, node label or cartridge is known to the code that builds it. |
 
+**Opt-out of the observed fallback: `syncobserved: false`.** Operator decision
+D1 (campaign LAST-MILE-MATCHING-2026-11-30): some fields have two writers,
+because both the consumer and EIE write them to CEG (PlasticOS buyer lines, for
+example). For such a field, EIE sending the consumer's observed value back would
+only echo the consumer's own write. A full-mode field whose property declaration
+carries `syncobserved: false` therefore has no observed fallback in G2. If an
+admitted value exists and is not graph-origin, it is sent as `enriched`.
+Otherwise nothing is sent for `F`: no value and no provenance. G1, G4, G5 and
+the graph-origin and conflict exclusions are unchanged. The default is `true`
+when the key is absent, and only a literal boolean `false` opts out. The key
+affects only full-mode fields. A legacy field is byte-identical either way,
+since it never carries an observed value. With no row schema at all, the
+selection is still exactly the admitted fields. The key is read from the
+declaration only (G6). It is EIE-only: it is not part of the typed shape that
+the compatibility contract compares with CEG (`spec_types.shape`).
+
 Rule 9 (*Verified replay*) is unchanged: a replay is verified against the
 stored result's committed `fields`. The stored result holds admitted values
 only, so a pinned observed field or provenance property is absent from it and

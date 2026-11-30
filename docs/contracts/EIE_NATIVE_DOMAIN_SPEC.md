@@ -93,6 +93,16 @@ defined here once and keyed only on declarations:
 
   An observed value never syncs to a field whose provenance property is not
   declared.
+- **`syncobserved`** (`bool`, default `true` when absent) on a property
+  declaration. Under `syncobserved: false`, a full-mode field never falls back
+  to the consumer's observed value. It syncs only an admitted, non-graph-origin
+  value (`enriched`). Otherwise nothing is sent for it. This covers fields with
+  two writers, where the consumer writes the field to CEG itself (operator
+  decision D1, campaign LAST-MILE-MATCHING-2026-11-30), so EIE must not re-emit
+  the consumer's own value. Only a literal `false` opts out. A legacy field is
+  unaffected. The key is EIE-only and is not part of the typed shape compared
+  with CEG (`spec_types.shape`), so declaring it needs nothing from CEG
+  (`docs/contracts/data/graph_sync_intents.md` *Field set and provenance*).
 - **Prerequisite on CEG.** CEG must declare `F_provenance` and the item
   `provenance` with the identical `enum` shape `[observed, enriched]` on the
   target node before EIE sends them; the compatibility contract then compares

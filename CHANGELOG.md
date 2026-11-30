@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`syncobserved: false` opts a full-mode sync field out of the observed
+  fallback (2026-11-30).** Under operator decision D1, the consumer and EIE both
+  write some fields to CEG. For a full-mode field whose declaration carries
+  `syncobserved: false`, `sync_field_set` sends only an admitted, non-graph-origin
+  value (`enriched`). Otherwise it sends nothing and never re-emits the
+  consumer's observation. The default stays `true`. Legacy fields and syncs
+  without a row schema are unchanged. The key is EIE-only and is not part of
+  the CEG-compared typed shape.
 - **Converge results reach CEG, detached from the answer (2026-11-15).** A
   `completed` canonical converge now syncs its admitted `fields` (v2: exactly
   the `field_evidence` entries with `admitted: true`; v1: `fields` after the
