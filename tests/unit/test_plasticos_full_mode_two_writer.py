@@ -286,3 +286,39 @@ async def test_request_entity_values_never_reach_the_row_as_observed(tmp_path: P
     assert {"name", "capacity_tons_month", "tier", "processed_polymers"}.isdisjoint(row)
     assert row["min_mfi"] == 1.5
     assert row["line_provenance"] == ENRICHED
+
+
+@pytest.mark.asyncio
+async def test_no_plasticos_row_carries_any_observed_provenance(tmp_path: Path) -> None:
+    """CEG addendum A1.1: an `enriched` row with any `X_provenance: "observed"` is refused whole.
+
+    Every value the Facility row can carry is offered both in the request entity and
+    as v2 ``observed`` evidence, beside one admitted value; the row EIE hands the Gate
+    SDK still carries no ``observed`` companion and no ``observed`` item.
+    """
+    contract = resolve_graph_sync_contract(PLASTICOS, node_label="Facility")
+    assert contract is not None and contract.row_schema is not None
+    samples = {"string": "odoo", "float": 3.0, "int": 2, "bool": True}
+    observed: dict[str, Any] = {
+        name: samples[decl["type"]]
+        for name, decl in contract.row_schema.items()
+        if decl.get("type") in samples and name not in ("facility_id", "sync_version", "max_mfi")
+    }
+    observed["processed_polymers"] = PROFILES
+    result = {
+        "fields": {"max_mfi": 9.5},
+        "field_evidence": {
+            "max_mfi": {"state": "converged", "admitted": True, "value": 9.5},
+            **{
+                name: {"state": "observed", "admitted": False, "value": value}
+                for name, value in observed.items()
+            },
+        },
+    }
+    fields = await _field_set("plasticos", PLASTICOS, "Facility", result, {"id": "F-6", **observed})
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-6", fields, sync_version=1)
+    (row,) = packet.payload["batch"]
+    assert not [n for n, v in row.items() if n.endswith("_provenance") and v == "observed"]
+    assert all(item.get("provenance") != "observed" for item in row.get("processed_polymers") or [])
+    assert row["max_mfi"] == 9.5
+    assert row["line_provenance"] == ENRICHED
