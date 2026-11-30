@@ -121,13 +121,35 @@ _RETRY_STATUS = {429, 500, 502, 503}
 _MAX_RETRIES = 3
 
 
+_THINK_CLOSE = "</think>"
+
+
+def _json_text(content: Any) -> Any:
+    """The JSON part of a Sonar reply sent with response_format "text".
+
+    A reasoning model may lead with a <think>...</think> section, and any model
+    may wrap the JSON in a Markdown code fence. Both are removed; anything else
+    is returned unchanged for json.loads to accept or reject.
+    """
+    if not isinstance(content, str):
+        return content
+    text = content.strip()
+    if text.startswith("<think>") and _THINK_CLOSE in text:
+        text = text.split(_THINK_CLOSE, 1)[1].strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    return text
+
+
 def _parse_completion(completion: Any, payload: dict[str, Any], start: float) -> SonarResponse:
     """Build a SonarResponse from a successful SDK completion object."""
     latency = int((time.monotonic() - start) * 1000)
     tokens = completion.usage.total_tokens if completion.usage else 0
     content = completion.choices[0].message.content
     try:
-        data = json.loads(content)
+        data = json.loads(_json_text(content))
     except (json.JSONDecodeError, TypeError):
         data = {"_raw": content}
     return SonarResponse(

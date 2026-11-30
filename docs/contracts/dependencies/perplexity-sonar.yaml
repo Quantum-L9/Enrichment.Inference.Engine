@@ -31,7 +31,9 @@ endpoints_used:
         The pinned perplexityai client (0.46.1) validates response_format before
         any request is sent and accepts only "text", "json_schema" (a schema is
         required) or "regex". "json_object" is rejected client-side. JSON output
-        is requested by the prompt; non-JSON content is kept as {"_raw": ...} by
+        is requested by the prompt. perplexity_client._json_text removes a leading
+        <think>...</think> section and a Markdown code fence before json.loads;
+        content that is still not JSON is kept as {"_raw": ...} by
         perplexity_client._parse_completion, and
         enrichment_orchestrator._process_variation_results counts that reply
         as a failed variation, never as fields that vote in consensus.
