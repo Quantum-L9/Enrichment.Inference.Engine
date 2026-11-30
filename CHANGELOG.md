@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **CEG `l9.ceg.sync-ack/v1` sync result classified (2026-11-30, L5 D1).**
+  With `ack_schema` present, a row CEG lists `refused` is terminal
+  (`refused:<reason>`, fix and resend, never a blind retry); a row listed
+  `stale` is terminal and never a confirmation (`stale:stale_sync_version`); an
+  unlisted row is acknowledged only when `rows_truncated` is false, else it is
+  retryable (unknown); `writer_node_unmapped` refuses every row and logs the CEG
+  deployment-config fix; a malformed block never confirms. The echo guard's
+  settled history excludes refused and stale rows. When a childsync entry
+  declares `edgeidentity`, unkeyed line items are dropped (and the field omitted
+  rather than sent as `[]`). Answers without `ack_schema` classify as before.
+  `docs/contracts/data/graph_sync_intents.md` *Versioned sync result*.
 - **Converge results reach CEG, detached from the answer (2026-11-15).** A
   `completed` canonical converge now syncs its admitted `fields` (v2: exactly
   the `field_evidence` entries with `admitted: true`; v1: `fields` after the
