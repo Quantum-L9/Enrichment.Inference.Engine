@@ -20,8 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `polymer_id`; when every profile in such a list is skipped,
   `processed_polymers` is omitted from the shaped fields rather than sent as
   `[]`. An admitted empty list is still sent as `[]`; wire-shaped lists and
-  non-plasticos domains are unchanged. Campaign LAST-MILE-MATCHING-2026-11-30,
-  slice L5 (D1).
+  non-plasticos domains are unchanged. The identity is stated in
+  `docs/contracts/data/graph-schema.yaml` (PROCESSES `line_identity`) and
+  pinned by `tests/contracts/test_processes_line_identity_contract.py`.
+  Campaign LAST-MILE-MATCHING-2026-11-30, slice L5 (D1).
 
 ### Added
 - **Converge results reach CEG, detached from the answer (2026-11-15).** A
