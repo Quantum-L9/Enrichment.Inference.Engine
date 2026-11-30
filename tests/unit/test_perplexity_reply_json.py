@@ -36,3 +36,14 @@ def test_prose_reply_stays_the_raw_fallback() -> None:
 def test_unclosed_think_and_non_string_are_left_alone() -> None:
     assert _json_text("<think>still thinking") == "<think>still thinking"
     assert _json_text(None) is None
+
+
+def test_longer_and_tilde_fences_parse() -> None:
+    assert _parse_completion(_completion('````json\n{"a": 1}\n````'), {}, 0.0).data == {"a": 1}
+    assert _parse_completion(_completion('```json\n{"a": 1}\n`````'), {}, 0.0).data == {"a": 1}
+    assert _parse_completion(_completion('~~~\n{"a": 1}\n~~~'), {}, 0.0).data == {"a": 1}
+
+
+def test_mismatched_or_short_closing_fence_stays_raw() -> None:
+    reply = '````json\n{"a": 1}\n```'
+    assert _parse_completion(_completion(reply), {}, 0.0).data == {"_raw": reply}
