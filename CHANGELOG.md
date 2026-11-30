@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **PlasticOS 0.6.3: buyer lines in full mode under CEG's two-writer contract
+  (2026-11-30, L5).** Operator decision D1: Odoo and EIE both write buyer lines
+  to CEG. Revision `1a7e82e6` (published through `scripts.domain_spec_operator`)
+  declares on the Facility row `sync_version: int` and `line_provenance:
+  enum[observed, enriched]` (EIE always sends `enriched`); on
+  `processed_polymers` items `provenance: enum[observed, enriched]`, with
+  `syncobserved: false` so an Odoo profile list EIE only observed is never
+  re-sent; and on the facilities childsync `edgeidentity: line_id` and
+  `edgeproperties: [line_id, direction, form, provenance]`, exactly as CEG
+  declares them. Scalar `F_provenance` companions stay undeclared (legacy).
+  Tests pinning 0.6.2 now pin the full-mode behaviour;
+  `tests/unit/test_plasticos_full_mode_two_writer.py` witnesses the row EIE
+  hands the Gate SDK.
 - **Converge results reach CEG, detached from the answer (2026-11-15).** A
   `completed` canonical converge now syncs its admitted `fields` (v2: exactly
   the `field_evidence` entries with `admitted: true`; v1: `fields` after the

@@ -205,7 +205,9 @@ sync:
 #
 # Each type is one profile concern of a node. `fields` are the properties EIE
 # may enrich and propose for that concern; every Facility property except its
-# identity belongs to exactly one concern. `ceg_owned` names the properties of
+# identity and the row's transport metadata (sync_version, line_provenance --
+# the intent version and the writer, never a converge target) belongs to
+# exactly one concern. `ceg_owned` names the properties of
 # CEG's node that CEG alone writes: EIE does not declare them, so they can
 # never be a converge target, and matching, ranking and scoring stay with CEG.
 # Both concerns bind to Facility: a second node would leave a request that
