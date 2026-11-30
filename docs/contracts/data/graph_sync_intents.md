@@ -210,7 +210,9 @@ carries `syncobserved: false` therefore has no observed fallback in G2. If an
 admitted value exists and is not graph-origin, it is sent as `enriched`.
 Otherwise nothing is sent for `F`: no value and no provenance. G1, G4, G5 and
 the graph-origin and conflict exclusions are unchanged. The default is `true`
-when the key is absent, and only a literal boolean `false` opts out. The key
+when the key is absent. The check fails closed: only an absent key or a literal
+boolean `true` keeps the observed fallback, and any other value, including a
+malformed `"false"` or `0`, opts the field out. The key
 affects only full-mode fields. A legacy field is byte-identical either way,
 since it never carries an observed value. With no row schema at all, the
 selection is still exactly the admitted fields. The key is read from the

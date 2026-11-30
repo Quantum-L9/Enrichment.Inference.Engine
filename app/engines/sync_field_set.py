@@ -80,8 +80,13 @@ def provenance_properties(row_schema: Mapping[str, Any]) -> frozenset[str]:
 
 
 def syncs_observed(declaration: Mapping[str, Any]) -> bool:
-    """False only when the declaration carries ``syncobserved: false``."""
-    return declaration.get(SYNC_OBSERVED) is not False
+    """True only when ``syncobserved`` is absent or literally ``true``.
+
+    Fails closed: any other value (``false``, or a malformed ``"false"``/``0``)
+    disables the observed fallback, so a mistyped opt-out can never re-emit a
+    two-writer field's observation (D1).
+    """
+    return declaration.get(SYNC_OBSERVED, True) is True
 
 
 def full_mode(name: str, row_schema: Mapping[str, Any]) -> bool:

@@ -113,10 +113,24 @@ def test_without_a_row_schema_the_selection_is_admitted_exactly() -> None:
     assert selection == fs.Selection(values=admitted)
 
 
-def test_only_a_literal_false_opts_out() -> None:
+def test_only_absent_or_literal_true_keeps_the_observed_fallback() -> None:
     assert fs.syncs_observed({"type": "string"}) is True
     assert fs.syncs_observed({"type": "string", "syncobserved": True}) is True
     assert fs.syncs_observed({"type": "string", "syncobserved": False}) is False
+
+
+@pytest.mark.parametrize("malformed", ["false", "true", 0, 1, None, []])
+def test_a_malformed_syncobserved_fails_closed(malformed: Any) -> None:
+    """A mistyped opt-out never re-emits the consumer's observation (D1)."""
+    schema = {**SCHEMA, "grade": {"name": "grade", "type": "string", "syncobserved": malformed}}
+    selection = fs.select(
+        admitted={},
+        observed={"grade": "A"},
+        graph_origin=(),
+        row_schema=schema,
+        id_property="rec_id",
+    )
+    assert "grade" not in selection.values and "grade" not in selection.provenance
 
 
 def test_the_key_is_accepted_by_the_typed_syntax_and_not_part_of_the_shape() -> None:

@@ -99,7 +99,9 @@ defined here once and keyed only on declarations:
   value (`enriched`). Otherwise nothing is sent for it. This covers fields with
   two writers, where the consumer writes the field to CEG itself (operator
   decision D1, campaign LAST-MILE-MATCHING-2026-11-30), so EIE must not re-emit
-  the consumer's own value. Only a literal `false` opts out. A legacy field is
+  the consumer's own value. The check fails closed: only an absent key or a literal `true` keeps the
+  fallback, and any other value (including a malformed `"false"` or `0`) opts
+  the field out. A legacy field is
   unaffected. The key is EIE-only and is not part of the typed shape compared
   with CEG (`spec_types.shape`), so declaring it needs nothing from CEG
   (`docs/contracts/data/graph_sync_intents.md` *Field set and provenance*).
