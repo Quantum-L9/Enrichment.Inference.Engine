@@ -1523,9 +1523,21 @@ def settled_graph_fields(
 async def graph_sync_settled_fields(
     tenant_id: str, entity_id: str, endpoint: str
 ) -> dict[str, dict[str, Any]]:
-    """:func:`settled_graph_fields` for one subject (tenant, entity, endpoint)."""
+    """:func:`settled_graph_fields` for one subject (tenant, entity, endpoint).
+
+    An acknowledged intent whose recorded ``l9.ceg.sync-ack/v1`` answer does not
+    settle this entity's row -- it lists the row refused or stale, refuses the
+    sync for ``writer_node_unmapped``, is truncated or malformed -- counts as
+    sent and not stored, so the echo guard never suppresses a resend of a value
+    CEG did not store (:func:`settled_intent_state`).
+    """
     stmt = (
-        select(GraphSyncIntent.state, GraphSyncIntent.attempts, GraphSyncIntent.fields)
+        select(
+            GraphSyncIntent.state,
+            GraphSyncIntent.attempts,
+            GraphSyncIntent.fields,
+            GraphSyncIntent.last_ack,
+        )
         .where(
             GraphSyncIntent.tenant_id == tenant_id,
             GraphSyncIntent.entity_id == entity_id,
@@ -1535,7 +1547,25 @@ async def graph_sync_settled_fields(
     )
     async with get_session() as session:
         rows = (await session.execute(stmt)).all()
-    return settled_graph_fields((str(s), int(a or 0), dict(f or {})) for s, a, f in rows)
+    return settled_graph_fields(
+        (settled_intent_state(str(s), ack, entity_id), int(a or 0), dict(f or {}))
+        for s, a, f, ack in rows
+    )
+
+
+def settled_intent_state(state: str, last_ack: Any, entity_id: str) -> str:
+    """``state`` as the echo guard reads it: an ack that did not store the row is not one.
+
+    Only ``acknowledged`` changes, and only for a versioned ack
+    (``ack_schema`` present) that does not settle ``entity_id``'s row
+    (``packet_router.sync_ack_settles_row``); it reads as ``failed_terminal``.
+    An ack without ``ack_schema`` reads exactly as before.
+    """
+    from app.engines.packet_router import sync_ack_settles_row
+
+    if state == GRAPH_INTENT_ACKNOWLEDGED and not sync_ack_settles_row(last_ack, entity_id):
+        return GRAPH_INTENT_FAILED_TERMINAL
+    return state
 
 
 # ── Graph-return targets (A4) ─────────────────────────────────────────────
