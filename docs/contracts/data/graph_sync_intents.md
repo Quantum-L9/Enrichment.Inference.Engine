@@ -219,6 +219,32 @@ selection is still exactly the admitted fields. The key is read from the
 declaration only (G6). It is EIE-only: it is not part of the typed shape that
 the compatibility contract compares with CEG (`spec_types.shape`).
 
+**Row line provenance: `line_provenance`.** CEG's FROZEN two-writer contract v1
+(operator decision D1, campaign LAST-MILE-MATCHING-2026-11-30: the consumer and
+EIE both write buyer lines to CEG). An endpoint may declare the row property
+`line_provenance` (`enum` `[observed, enriched]`): the provenance of the row's
+line items as a whole. It is row metadata, never a value field, like
+`sync_version`: a value of that name is never selected, admitted or observed, as
+data. When it is declared:
+
+- every row EIE sends carries `line_provenance: enriched`, whichever fields the
+  row holds, with or without a childsync field. CEG attests EIE's node as
+  `enriched` and refuses the whole row when it is absent
+  (`line_provenance_absent`). A field set with no value field is still empty and
+  sends no row: the property alone is not a row.
+- every item-provenance full-mode field (a `map` or `list<map>` declaring item
+  `provenance`) has no observed fallback in G2, exactly as under
+  `syncobserved: false`: only an admitted, non-graph-origin value is sent, as
+  `enriched`. Every item's `provenance` therefore equals the row's
+  `line_provenance`. CEG refuses the whole row when they differ
+  (`line_provenance_mismatch`).
+- G4 never suppresses `line_provenance` while the row still carries a value. A
+  row whose every value field is suppressed sends nothing.
+
+Scalar `F_provenance` companions are unchanged: a scalar may still sync
+`observed`. `sync_version` (rule 6) is unchanged. Undeclared, the field set is
+byte-identical to before. The key is read from the declaration only (G6).
+
 Rule 9 (*Verified replay*) is unchanged: a replay is verified against the
 stored result's committed `fields`. The stored result holds admitted values
 only, so a pinned observed field or provenance property is absent from it and

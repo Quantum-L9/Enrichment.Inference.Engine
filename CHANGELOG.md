@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**
+  Under CEG's FROZEN two-writer contract v1 (operator decision D1), when an
+  endpoint's row schema declares the row property `line_provenance`,
+  `sync_field_set` stamps `line_provenance: enriched` on every row it sends. The
+  echo guard never drops it from a row that still has a value. It also disables
+  the observed fallback of every item-provenance (`map` / `list<map>`) field of
+  that row, so each item's `provenance` equals the row's. The property is row
+  metadata, never selected as a value field. A row with no value field still
+  sends nothing. Scalar `F_provenance` companions and `sync_version` are
+  unchanged. Undeclared, the field set is byte-identical to before.
 - **`syncobserved: false` opts a full-mode sync field out of the observed
   fallback (2026-11-30).** Under operator decision D1, the consumer and EIE both
   write some fields to CEG. For a full-mode field whose declaration carries

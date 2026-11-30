@@ -20,6 +20,15 @@ absent): the consumer writes that field to the graph itself (two-writer
 operator decision D1), so EIE never re-emits the consumer's observed value for
 it -- only an admitted, non-graph-origin value is sent, as ``enriched``.
 
+A row may declare the row property ``line_provenance`` (FROZEN two-writer
+contract v1, operator decision D1): the provenance of the row's line items as a
+whole. It is row metadata, never a value field. EIE always sends it as
+``enriched`` on every row it sends, and every item-provenance (``map`` /
+``list<map>``) full-mode field of that row is sent only as ``enriched`` (its
+observed fallback is disabled, as under ``syncobserved: false``), so each item's
+``provenance`` equals the row's ``line_provenance``. Scalar ``F_provenance``
+companions are unaffected. Undeclared, nothing changes.
+
 The caller selects (:func:`select`), shapes the selected values with its
 existing single writer, then labels (:func:`label`) and applies the echo guard
 (:func:`apply_echo_guard`, G4). An observed value never reaches a legacy field.
@@ -43,6 +52,9 @@ SYNC_VERSION = "sync_version"
 # Declaration key: ``syncobserved: false`` opts a full-mode field out of the
 # observed fallback. EIE-only; not part of the compared typed shape.
 SYNC_OBSERVED = "syncobserved"
+# Row metadata (FROZEN two-writer contract v1): the provenance of the row's line
+# items. Sent only when the row schema declares it, always as ``enriched``.
+LINE_PROVENANCE = "line_provenance"
 
 
 def provenance_property(name: str) -> str:
@@ -89,6 +101,11 @@ def syncs_observed(declaration: Mapping[str, Any]) -> bool:
     return declaration.get(SYNC_OBSERVED, True) is True
 
 
+def declares_line_provenance(row_schema: Mapping[str, Any] | None) -> bool:
+    """True when the endpoint's row schema declares ``line_provenance``."""
+    return row_schema is not None and LINE_PROVENANCE in row_schema
+
+
 def full_mode(name: str, row_schema: Mapping[str, Any]) -> bool:
     """True when value field ``name`` declares its provenance property."""
     declaration = row_schema.get(name)
@@ -128,9 +145,14 @@ def select(
         return Selection(values=dict(admitted))
     if SYNC_VERSION in row_schema:
         admitted = {k: v for k, v in admitted.items() if k != SYNC_VERSION}
+    line_declared = declares_line_provenance(row_schema)
     from_graph = frozenset(graph_origin)
     conflicts = frozenset(conflicting)
     meta = provenance_properties(row_schema)
+    if line_declared:
+        # Row metadata, never a value field: an admitted value of that name is
+        # not sent as data (label() sets the row's value).
+        meta = meta | {LINE_PROVENANCE}
     values: dict[str, Any] = {}
     provenance: dict[str, str] = {}
     rejected: list[str] = []
@@ -141,7 +163,15 @@ def select(
     for name in row_schema:
         if name in meta or name in (id_property, SYNC_VERSION) or not full_mode(name, row_schema):
             continue
-        choice = _choose(name, admitted, observed, from_graph, conflicts, row_schema[name])
+        declaration = row_schema[name]
+        # A row declaring line_provenance never carries an observed item: its
+        # items' provenance must equal the row's, which EIE sends as enriched.
+        allow_observed = syncs_observed(declaration) and not (
+            line_declared and _item_properties(declaration) is not None
+        )
+        choice = _choose(
+            name, admitted, observed, from_graph, conflicts, declaration, allow_observed
+        )
         if choice == _REJECTED:
             rejected.append(name)
         elif choice is not None:
@@ -159,12 +189,15 @@ def _choose(
     from_graph: frozenset[str],
     conflicts: frozenset[str],
     declaration: Mapping[str, Any],
+    allow_observed: bool,
 ) -> tuple[str, Any] | None:
     """One full-mode field: (provenance, value), ``_REJECTED``, or None (G2, G5)."""
     if name in admitted and name not in from_graph and admitted[name] is not None:
         return ENRICHED, admitted[name]
-    if not syncs_observed(declaration):
-        return None  # the consumer writes this field itself (D1): never echo it
+    if not allow_observed:
+        # syncobserved: false, or an item field of a line_provenance row: the
+        # consumer writes this field itself (D1), never echo its observation.
+        return None
     if name in conflicts or observed.get(name) is None:
         return None
     # A consumer observation is untyped input: one that does not match its
@@ -182,7 +215,12 @@ def _labelled_item(item: Any, provenance: str) -> Any:
 def label(
     values: Mapping[str, Any], provenance: Mapping[str, str], row_schema: Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    """Attach each full-mode field's provenance by the declared convention (G1)."""
+    """Attach each full-mode field's provenance by the declared convention (G1).
+
+    When the row schema declares ``line_provenance``, a non-empty row also
+    carries ``line_provenance: enriched``. An empty row stays empty: a field set
+    with no values sends no row.
+    """
     fields = dict(values)
     for name, source in provenance.items():
         if name not in fields or row_schema is None:
@@ -197,6 +235,10 @@ def label(
             )
         else:
             fields[provenance_property(name)] = source
+    if declares_line_provenance(row_schema):
+        fields.pop(LINE_PROVENANCE, None)
+        if fields:
+            fields[LINE_PROVENANCE] = ENRICHED
     return fields
 
 
@@ -210,7 +252,9 @@ def apply_echo_guard(
     ``settled`` maps a field to the labelled values (``F`` and, for a row field,
     ``F_provenance``) the store may suppress against -- only fields whose every
     sent intent ended acknowledged (``pg_store.graph_sync_settled_fields``).
-    Legacy fields are never suppressed.
+    Legacy fields are never suppressed. ``line_provenance`` is row metadata and
+    is never suppressed while the row still carries a value; a row left with no
+    value field is empty and sends nothing.
     """
     kept = dict(fields)
     for name in provenance:
@@ -224,4 +268,13 @@ def apply_echo_guard(
         if dict(known) == current:
             kept.pop(name, None)
             kept.pop(companion, None)
+    # Row metadata alone is not a row: once every value is suppressed, nothing
+    # is sent. A full-mode field whose companion is ``line_provenance`` owns it
+    # instead (handled by the loop above).
+    if (
+        set(kept) == {LINE_PROVENANCE}
+        and kept[LINE_PROVENANCE] == ENRICHED
+        and not any(provenance_property(name) == LINE_PROVENANCE for name in provenance)
+    ):
+        return {}
     return kept

@@ -105,6 +105,23 @@ defined here once and keyed only on declarations:
   unaffected. The key is EIE-only and is not part of the typed shape compared
   with CEG (`spec_types.shape`), so declaring it needs nothing from CEG
   (`docs/contracts/data/graph_sync_intents.md` *Field set and provenance*).
+- **`line_provenance`** (row property, a scalar `enum` `[observed, enriched]`,
+  declared on the target node) is the provenance of the row's line items as a
+  whole, under CEG's FROZEN two-writer contract v1 (operator decision D1,
+  campaign LAST-MILE-MATCHING-2026-11-30: the consumer and EIE both write buyer
+  lines to CEG). It is row metadata, not a value field: an admitted or observed
+  value of that name is never sent as data. When the endpoint declares it, every
+  row EIE sends carries `line_provenance: enriched`, whatever fields it holds,
+  and the echo guard never drops it from a row that still carries a value. A row
+  left with no value field is still empty and sends nothing. Every
+  item-provenance field (`map` or `list<map>` with item `provenance`) of that
+  row syncs only an admitted value as `enriched`, never an observed one, exactly
+  as under `syncobserved: false`, so every item's `provenance` equals the row's
+  `line_provenance`. CEG attests EIE's node as `enriched` and refuses the whole
+  row when `line_provenance` is absent (`line_provenance_absent`) or an item's
+  `provenance` differs from it (`line_provenance_mismatch`). Scalar
+  `F_provenance` companions and `sync_version` are unaffected. Undeclared, the
+  field set is byte-identical to before (`app/engines/sync_field_set.py`).
 - **Prerequisite on CEG.** CEG must declare `F_provenance` and the item
   `provenance` with the identical `enum` shape `[observed, enriched]` on the
   target node before EIE sends them; the compatibility contract then compares
