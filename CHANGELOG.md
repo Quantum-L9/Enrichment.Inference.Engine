@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A non-boolean `syncobserved` is refused at spec publication
+  (2026-11-30).** `domain_spec_schema.validate_spec` now rejects a property
+  declaration whose `syncobserved` is not a JSON boolean (`"false"`, `0`, `null`,
+  a list), with an error naming the property path, beside the existing
+  `evidenceonly` check. An absent key stays valid. The runtime read in
+  `sync_field_set` keeps failing closed as defence in depth. Every published
+  PlasticOS revision and every test cartridge still validates.
 - **Converge results reach CEG, detached from the answer (2026-11-15).** A
   `completed` canonical converge now syncs its admitted `fields` (v2: exactly
   the `field_evidence` entries with `admitted: true`; v1: `fields` after the
