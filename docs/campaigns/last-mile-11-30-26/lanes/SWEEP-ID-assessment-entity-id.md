@@ -32,9 +32,11 @@ already says only `entities[i].entity_health.{…}` is read.
 2. `parse_assessment` takes the id from `entity_health.entity_id`. An entry
    whose `entity_health` is not a mapping, or whose `entity_health.entity_id`
    is not a string, is not matched to a candidate. That candidate ends
-   `readiness_absent` if no entry names it. This is a deliberate change: today
-   such an entry with a top-level id gives `readiness_malformed` (see the
-   acceptance criteria).
+   `readiness_absent` if no entry names it. This deliberately changes today's
+   outcome for such entries, which today are matched by a top-level id: a
+   non-mapping `entity_health` gives `readiness_malformed`, and a mapping
+   without its own `entity_id` (for example `{}`) gives a readiness. Both
+   become `readiness_absent` (see the acceptance criteria).
 3. A top-level `entity_id` is not CEG's contract and is not read. Do not keep it
    as a fallback; the test double is corrected instead.
 4. Correct `healthy()` to CEG's shape. Every existing sweep test keeps its
@@ -72,8 +74,10 @@ Nothing on CEG changes.
   - an entry whose `entity_health` is absent, not a mapping, or carries no
     string `entity_id` cannot be matched to a candidate, so that candidate ends
     `readiness_absent` unless another entry names it. This is a deliberate
-    change: today a top-level id with a malformed `entity_health` gives
-    `readiness_malformed`, but CEG never sends a top-level id.
+    change. With a top-level id, today a non-mapping `entity_health` gives
+    `readiness_malformed` and a mapping without its own `entity_id` (for
+    example `{}`) gives a readiness. CEG never sends a top-level id, and every
+    `EntityHealth` it sends carries `entity_id`.
 - When `CEG_REPO` is available, an optional contract test builds the reply with
   CEG's own `EntityHealthResponse` and feeds it to `parse_assessment`. It is
   skipped with a stated reason when CEG is absent, as the existing cross-engine
