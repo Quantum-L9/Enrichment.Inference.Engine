@@ -727,7 +727,8 @@ async def run_convergence_loop(
         observations=observations,
         graph_only_capture=graph_only_capture,
     )
-    # Lane L10-c2: a v1 answer's per-field confidences, for the graph leg only.
+    # Lanes L10-c2 (v1) and L10-c3 (v2): each admitted field's consensus field
+    # score, for the graph leg only (M-XCONF).
     _capture_v1_confidences(field_confidence_capture, response, confidence_tracker, state)
     return response
 
@@ -1288,17 +1289,20 @@ def _capture_v1_confidences(
     confidence_tracker: ConfidenceTracker | None,
     state: ConvergenceState,
 ) -> None:
-    """Hand the caller each admitted field's consensus field score on v1 (L10-c2).
+    """Hand the caller each admitted field's consensus field score (L10-c2, L10-c3).
 
-    M-XCONF (2026-12-01): on converge v1, ``X_confidence`` is EIE's consensus
-    field score, the ``per_field_confidence`` of the provider pass's
-    ``feature_vector`` (``consensus_engine._field_score``: bounded 0-1 and
-    uncalibrated). No provider reply states a per-field confidence; CEG
+    M-XCONF (2026-12-01): on converge v1 and v2 alike, ``X_confidence`` is
+    EIE's consensus field score, the ``per_field_confidence`` of the provider
+    pass's ``feature_vector`` (``consensus_engine._field_score``: bounded 0-1
+    and uncalibrated). No provider reply states a per-field confidence; CEG
     addendum A2 (b) requires only a finite 0.0-1.0 float for an enriched value.
+    The name keeps its L10-c2 origin; lane L10-c3 extends it to v2, where the
+    graph leg no longer reads the ``field_evidence`` confidence (the tracker's
+    normalised value, which stays the v2 answer's effective confidence).
 
-    Only for a v1 answer (a v2 answer carries its own per-field confidence in
-    ``field_evidence``) that completed (a failed one admits nothing), and only
-    where the tracker's current value is the admitted value and came from a
+    Only for an answer that completed (a failed or v2-evidence-failed one
+    admits nothing; on v2 ``fields`` is already cut to the request schema), and
+    only where the tracker's current value is the admitted value and came from a
     provider (consensus) pass. Inferred and graph-seeded values get nothing.
     The pass's score is passed through as the pass carried it: the tracker's
     own value is not used, because it is normalised again (clamped,
@@ -1308,12 +1312,7 @@ def _capture_v1_confidences(
     per field. The labeller validates the value (``sync_field_set.label``: an
     invalid one is omitted and logged, never clamped).
     """
-    if (
-        capture is None
-        or confidence_tracker is None
-        or response.contract_version is not None
-        or response.state != "completed"
-    ):
+    if capture is None or confidence_tracker is None or response.state != "completed":
         return
     stated = {pr.pass_number: pr.per_field_confidence or {} for pr in state.pass_results}
     for name, value in response.fields.items():

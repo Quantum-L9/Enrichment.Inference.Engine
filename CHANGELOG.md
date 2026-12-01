@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **v2 `X_confidence` is the consensus field score, as on v1 (L10-c3,
+  M-XCONF, 2026-12-01).** The v2 graph leg labelled companions from the
+  admitted `field_evidence` confidence: the confidence tracker's normalised
+  value, the pass's overall confidence for a field the pass held no score
+  for, and present for inferred values. It now takes the source v1 takes
+  (L10-c2): the consensus field score (`feature_vector.per_field_confidence`)
+  of the pass that produced the admitted value, as the pass carried it, with
+  no fallback; inferred and graph-seeded values send no companion; the
+  labeller still omits and logs an invalid value. The v2 answer (`fields`,
+  `field_evidence`, overall `confidence`) is unchanged.
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
   from Core's nightly scan (issue #379), each classified with evidence.
   - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or
