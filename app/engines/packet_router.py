@@ -46,6 +46,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
+import re
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -72,6 +74,9 @@ from app.engines.spec_types import (
 from app.engines.sync_field_set import (
     CONFIDENCE_SUFFIX,
     ENRICHED,
+    LINE_PROVENANCE,
+    ROW_PROVENANCE_SUFFIX,
+    SYNC_VERSION,
     as_confidence,
     provenance_property,
 )
@@ -140,6 +145,17 @@ class GraphSyncRowProjection:
     dropped: tuple[str, ...] = ()
     unkeyed: tuple[tuple[str, int], ...] = ()
     """``(field, count)`` of line items dropped for lacking their declared edge identity."""
+    extensions: tuple[str, ...] = ()
+    """A2 extension keys sent flat on the row (lane L10-b)."""
+    extensions_pending: tuple[str, ...] = ()
+    """Extension keys not sent because CEG support is not yet seen or the row is not enriched.
+
+    They stay in the durable intent and a later sync carries them.
+    """
+    extensions_overflow: tuple[str, ...] = ()
+    """Extension keys over the 32-key bound, in name order (not sent)."""
+    extensions_rejected: tuple[tuple[str, str], ...] = ()
+    """``(key, defect)`` of extension keys outside A2's bounds (never sent)."""
 
 
 def _ontology_labels(domain_spec: dict[str, Any]) -> set[str]:
@@ -788,6 +804,90 @@ def _retry_allowed(exc: BaseException, *, has_idempotency_key: bool) -> bool:
     return False
 
 
+#: CEG addendum A2 (a) bounds (D21): an enriched row carrying more undeclared
+#: keys, a longer value, a bad name or a non-scalar is refused whole with
+#: ``extension_property_rejected``, so EIE never sends one (lane L10-b).
+EXTENSION_MAX_KEYS = 32
+EXTENSION_MAX_VALUE_BYTES = 4096
+#: The extension names EIE sends: lower snake case, at most 64 characters. A2
+#: freezes "valid name" without publishing the pattern, so EIE sends the
+#: narrowest form any CEG property name takes; anything else is logged, not sent.
+_EXTENSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_EXTENSION_RESERVED_SUFFIXES = (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
+_EXTENSION_RESERVED_NAMES = frozenset({SYNC_VERSION, LINE_PROVENANCE})
+#: CEG's storage prefix for a captured key: never a name EIE sends.
+EXTENSION_CAPTURE_PREFIX = "xenr_"
+
+
+def extension_key_defect(name: str, value: Any) -> str | None:
+    """Why ``name: value`` may not travel as an A2 extension key, or None (lane L10-b).
+
+    ``non_scalar`` -- a value that is not a string, a bool, an int or a finite
+    float (``None`` included: an explicit null never clears a captured value);
+    ``value_too_large`` -- a value whose UTF-8 JSON form exceeds 4 KiB;
+    ``bad_name`` -- a name outside :data:`_EXTENSION_NAME`, CEG's capture prefix,
+    a provenance or confidence companion name, or row metadata.
+    """
+    if (
+        not _EXTENSION_NAME.fullmatch(name)
+        or name.startswith(EXTENSION_CAPTURE_PREFIX)
+        or name.endswith(_EXTENSION_RESERVED_SUFFIXES)
+        or name in _EXTENSION_RESERVED_NAMES
+    ):
+        return "bad_name"
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return "non_scalar"
+    elif not isinstance(value, str | bool | int):
+        return "non_scalar"
+    encoded = value if isinstance(value, str) else json.dumps(value)
+    if len(encoded.encode("utf-8")) > EXTENSION_MAX_VALUE_BYTES:
+        return "value_too_large"
+    return None
+
+
+#: The labeller's attestation in a durable field set: the sorted extension
+#: names it marked (``handlers._with_extension_keys``). Not a lower snake case
+#: name, so never an A2 extension key nor a declared value; never on the wire;
+#: stripped from every input (``handlers._without_companion_values``).
+EXTENSION_ATTESTATION = "eie:extension_keys"
+
+
+def attested_extensions(fields: Mapping[str, Any]) -> frozenset[str]:
+    """The extension names the labeller attested in ``fields``; empty when it did not.
+
+    Anything but a list of strings is no attestation (L9-UNKNOWN-001: never
+    read as one).
+    """
+    attested = fields.get(EXTENSION_ATTESTATION)
+    if not isinstance(attested, list | tuple) or not all(isinstance(n, str) for n in attested):
+        return frozenset()
+    return frozenset(attested)
+
+
+def extension_keys(fields: Mapping[str, Any], schema: Mapping[str, Any]) -> frozenset[str]:
+    """The extension keys of a field set: undeclared names the labeller marked enriched.
+
+    The mark (``X_provenance: enriched`` beside an undeclared X) counts only for
+    a name the labeller also attested (:data:`EXTENSION_ATTESTATION`), which
+    only ``handlers.converge_graph_fields`` writes, when the run's graph-only
+    toggle is ON. A mark no labeller attested (a provider's own value in a live
+    or replayed field set, an intent stored before lane L10-b) is not one: X is
+    an unmarked undeclared key, dropped exactly as before, on every path that
+    builds a wire row.
+    """
+    attested = attested_extensions(fields)
+    return frozenset(
+        name
+        for name in fields
+        if name in attested
+        and name not in schema
+        and not name.endswith(_EXTENSION_RESERVED_SUFFIXES)
+        and fields.get(provenance_property(name)) == ENRICHED
+        and provenance_property(name) not in schema
+    )
+
+
 SYNC_VERSION_PROPERTY = "sync_version"
 
 
@@ -811,6 +911,7 @@ def project_graph_sync_row(
     entity_id: str,
     fields: dict[str, Any],
     contract: GraphSyncContract,
+    extensions_supported: bool = False,
 ) -> GraphSyncRowProjection:
     """Project enriched fields onto one CEG sync row, by the endpoint's declared types.
 
@@ -830,6 +931,11 @@ def project_graph_sync_row(
     non-required property is sent as a clear (CEG applies ``SET n += row``).
     Presence of other required properties is not enforced here: a row is a
     partial ``MERGE`` update and CEG's ingress validation owns presence.
+
+    Lane L10-b: an extension key (:func:`extension_keys`) is sent flat on the
+    row, without its ``X_provenance`` mark, only when ``extensions_supported``
+    (CEG answered with A2 ``ack_extensions`` for this tenant) and the row carries
+    a declared enriched value; see :func:`_keep_extension_keys`.
     """
     schema = contract.row_schema
     if schema is None:
@@ -850,8 +956,18 @@ def project_graph_sync_row(
     row: dict[str, Any] = {contract.id_property: entity_id}
     dropped: list[str] = []
     companions: dict[str, Any] = {}
+    extensions = extension_keys(fields, schema)
+    # Not projected here: the id (set below), each extension's mark (EIE's own
+    # label, never on the wire), and the extension keys and their companions
+    # (decided once the row's declared values are known).
+    deferred = (
+        {contract.id_property, EXTENSION_ATTESTATION}
+        | set(extensions)
+        | {provenance_property(name) for name in extensions}
+        | {name + CONFIDENCE_SUFFIX for name in extensions}
+    )
     for key, value in fields.items():
-        if key == contract.id_property:
+        if key in deferred:
             continue
         decl = schema.get(key)
         if key.endswith(CONFIDENCE_SUFFIX) and key[: -len(CONFIDENCE_SUFFIX)] in schema:
@@ -872,7 +988,85 @@ def project_graph_sync_row(
     row[contract.id_property] = encode_value(entity_id, id_decl)
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
     _keep_confidence_companions(row, fields, companions, dropped, schema)
-    return GraphSyncRowProjection(row=row, dropped=tuple(dropped), unkeyed=unkeyed)
+    sent, pending, overflow, rejected = _keep_extension_keys(
+        row, fields, extensions, schema, supported=extensions_supported
+    )
+    return GraphSyncRowProjection(
+        row=row,
+        dropped=tuple(dropped),
+        unkeyed=unkeyed,
+        extensions=sent,
+        extensions_pending=pending,
+        extensions_overflow=overflow,
+        extensions_rejected=rejected,
+    )
+
+
+def enriched_row(row: Mapping[str, Any], schema: Mapping[str, Any]) -> bool:
+    """Whether ``row`` (or a field set) is one CEG classifies as enriched (A2 (a)).
+
+    It declares ``line_provenance: enriched``, or it carries a declared value
+    labelled ``enriched`` (a declared ``X_provenance``). A row of observed or
+    unlabelled values is not one: CEG drops undeclared keys there.
+    """
+    if row.get(LINE_PROVENANCE) == ENRICHED:
+        return True
+    return any(
+        key in schema
+        and key.endswith(ROW_PROVENANCE_SUFFIX)
+        and key[: -len(ROW_PROVENANCE_SUFFIX)] in row
+        and value == ENRICHED
+        for key, value in row.items()
+    )
+
+
+def _keep_extension_keys(
+    row: dict[str, Any],
+    fields: Mapping[str, Any],
+    extensions: frozenset[str],
+    schema: Mapping[str, Any],
+    *,
+    supported: bool,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """Add, in place, the extension keys CEG can capture (A2 (a), lane L10-b).
+
+    Returns ``(sent, pending, overflow, rejected)``. Nothing is added before CEG
+    support is seen or on a row that is not enriched: those keys are
+    ``pending`` (the durable intent keeps them). A key outside the bounds is
+    ``rejected`` (:func:`extension_key_defect`). The rest go in name order while
+    the row's undeclared keys -- L10-c companions of declared values included,
+    and each key's own ``X_confidence`` -- stay within 32; the remainder is
+    ``overflow``. A key's companion follows the L10-c rule: kept only when it is
+    a finite number in [0.0, 1.0].
+    """
+    if not extensions:
+        return (), (), (), ()
+    names = sorted(extensions)
+    if not supported or not enriched_row(row, schema):
+        return (), tuple(names), (), ()
+    budget = EXTENSION_MAX_KEYS - sum(1 for key in row if key not in schema)
+    sent: list[str] = []
+    overflow: list[str] = []
+    rejected: list[tuple[str, str]] = []
+    for name in names:
+        value = fields[name]
+        defect = extension_key_defect(name, value)
+        if defect is not None:
+            rejected.append((name, defect))
+            continue
+        companion = as_confidence(fields.get(name + CONFIDENCE_SUFFIX))
+        cost = 1 if companion is None else 2
+        if overflow or cost > budget:
+            # The cut is a prefix in name order: once one key does not fit, no
+            # later key is sent, so the same keys overflow on every resend.
+            overflow.append(name)
+            continue
+        row[name] = value
+        if companion is not None:
+            row[name + CONFIDENCE_SUFFIX] = companion
+        budget -= cost
+        sent.append(name)
+    return tuple(sent), (), tuple(overflow), tuple(rejected)
 
 
 def _keep_confidence_companions(
@@ -1303,6 +1497,66 @@ class PacketRouter:
                 source=GRAPH_SYNC_SOURCE_SETTINGS_FALLBACK,
             )
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        # Tenants whose CEG answered a sync with A2 ``ack_extensions`` (lane L10-b).
+        # Only a positive answer is remembered: support is never assumed.
+        self._extension_support: set[str] = set()
+        # Bumped by every answer that decides support, so a durable lookup that
+        # started before a newer answer cannot overwrite it (lane L10-b).
+        self._extension_support_generation: dict[str, int] = {}
+
+    async def _extensions_supported(self, tenant_id: str) -> bool:
+        """Whether EIE has seen CEG's A2 ``ack_extensions`` for ``tenant_id`` (L5-D2).
+
+        Learnt from this process's own sync answers, else from the latest
+        versioned answer in the durable intent history
+        (``pg_store.graph_sync_extension_support_seen``), read until it says yes. Without a store, or when the read
+        fails, the answer is no: extension keys then stay pending, never lost.
+        """
+        if tenant_id in self._extension_support:
+            return True
+        generation = self._extension_support_generation.get(tenant_id, 0)
+        if generation:
+            # A live answer in this process decided; an older durable record
+            # (only acknowledged answers are stored) must not overturn it.
+            return False
+        try:
+            from app.services import pg_store
+
+            if pg_store._engine is None:
+                return False
+            seen = await pg_store.graph_sync_extension_support_seen(tenant_id)
+        # Unknown support is no support: the keys stay pending in the intent.
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "graph_sync_extension_support_unknown", tenant_id=tenant_id, error=str(exc)
+            )
+            return False
+        if self._extension_support_generation.get(tenant_id, 0) != generation:
+            # A newer answer decided while the store was read: it wins.
+            return tenant_id in self._extension_support
+        if seen:
+            self._extension_support.add(tenant_id)
+        return seen
+
+    def _note_extension_support(self, tenant_id: str, ack: Any) -> None:
+        """Track CEG's A2 support from the latest well-formed versioned answer (L5-D2).
+
+        A well-formed block with ``ack_extensions`` turns support on; one
+        without it turns support off again (a CEG rolled back to v1), so EIE
+        stops sending extension keys; they stay pending. A malformed block
+        changes nothing, and so does a well-formed v1 answer whose extension
+        block is malformed or of an unknown version (L5-D2: logged, ignored).
+        """
+        block = parse_sync_ack_v1(ack)
+        if block is None or block.extensions_malformed:
+            return
+        self._extension_support_generation[tenant_id] = (
+            self._extension_support_generation.get(tenant_id, 0) + 1
+        )
+        if block.extensions is not None:
+            self._extension_support.add(tenant_id)
+        else:
+            self._extension_support.discard(tenant_id)
 
     def graph_sync_contract(
         self,
@@ -1539,6 +1793,42 @@ class PacketRouter:
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
 
+    @staticmethod
+    def _log_extension_projection(
+        tenant_id: str,
+        entity_id: str,
+        contract: GraphSyncContract,
+        projection: GraphSyncRowProjection,
+        supported: bool,
+    ) -> None:
+        """Log what the projection did with the row's A2 extension keys (lane L10-b)."""
+        where = {
+            "tenant_id": tenant_id,
+            "entity_id": entity_id,
+            "entity_type": contract.entity_type,
+        }
+        if projection.extensions:
+            logger.info("graph_sync_extension_keys_sent", keys=list(projection.extensions), **where)
+        if projection.extensions_pending:
+            logger.info(
+                "graph_sync_extension_unsupported",
+                keys=list(projection.extensions_pending),
+                reason="ceg_support_not_seen" if not supported else "row_not_enriched",
+                fix="kept pending in the durable graph-sync intent; the next sync of this "
+                "entity carries them once CEG answers with ack_extensions on an enriched row",
+                **where,
+            )
+        if projection.extensions_overflow:
+            logger.warning(
+                "graph_sync_extension_keys_over_bound",
+                keys=list(projection.extensions_overflow),
+                bound=EXTENSION_MAX_KEYS,
+                fix="A2 refuses a row with more than 32 undeclared keys; these were not sent",
+                **where,
+            )
+        for name, defect in projection.extensions_rejected:
+            logger.warning("graph_sync_extension_key_rejected", field=name, reason=defect, **where)
+
     async def notify_graph_sync(
         self,
         tenant_id: str,
@@ -1644,7 +1934,16 @@ class PacketRouter:
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "contract_changed")
         fields = _with_sync_version(fields, sync_version, contract)
-        projection = project_graph_sync_row(entity_id=entity_id, fields=fields, contract=contract)
+        supported = bool(
+            extension_keys(fields, contract.row_schema or {})
+        ) and await self._extensions_supported(tenant_id)
+        projection = project_graph_sync_row(
+            entity_id=entity_id,
+            fields=fields,
+            contract=contract,
+            extensions_supported=supported,
+        )
+        self._log_extension_projection(tenant_id, entity_id, contract, projection, supported)
         if projection.dropped:
             logger.info(
                 "graph_sync_undeclared_fields_dropped",
@@ -1700,6 +1999,7 @@ class PacketRouter:
             logger.warning("graph_sync_failed", entity_id=entity_id, error=str(exc))
             return settle(graph_sync_failure_kind(exc), f"route:{type(exc).__name__}")
         if has_sync_ack_schema(ack):
+            self._note_extension_support(tenant_id, ack)
             kind, reason = self._versioned_sync_outcome(ack, row, contract, entity_id, tenant_id)
             return settle(
                 kind,

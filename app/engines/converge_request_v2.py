@@ -265,7 +265,10 @@ def _check_type(name: str, requested: object, declaration: Mapping[str, Any]) ->
         validate_declaration(requested, f"targets.{name}.type")
     except TypeDeclarationError as exc:
         raise ConvergeRequestRefusedError("invalid_request", str(exc)) from exc
-    assert isinstance(requested, Mapping)  # validate_declaration guarantees it
+    if not isinstance(requested, Mapping):
+        # validate_declaration refuses a non-mapping first; this keeps the
+        # guarantee explicit, so `python -O` cannot strip it.
+        raise ConvergeRequestRefusedError("invalid_request", f"targets.{name}.type is not a map")
     # `required` is the cartridge's own business, not part of the caller's expectation.
     wanted = {**shape(requested), "required": False}
     actual = {**shape(declaration), "required": False}

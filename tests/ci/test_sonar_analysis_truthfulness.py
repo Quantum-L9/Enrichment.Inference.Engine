@@ -103,20 +103,20 @@ def test_only_approved_triggers_and_read_permissions_remain() -> None:
 def test_coverage_comes_from_the_single_test_run_and_is_required() -> None:
     """0% coverage was imported because no job produced coverage.xml.
 
-    The Test Suite job's one ``make test`` run writes it; Sonar downloads it and
-    fails closed when it is absent. No second test run is made for Sonar.
+    The Test Suite job's one ``make test-fast`` run writes it; Sonar downloads it
+    and fails closed when it is absent. No second test run is made for Sonar.
     """
     test_steps = _ci_jobs()["test"]["steps"]
     runs = [step.get("run", "") for step in test_steps]
     assert sum(run.strip().startswith("make test") for run in runs) == 1
-    assert "make test PR_FAST_COVERAGE_XML=coverage.xml" in runs
+    assert "make test-fast PR_FAST_COVERAGE_XML=coverage.xml" in runs
     upload = next(
         step for step in test_steps if step.get("uses", "").startswith("actions/upload-artifact@")
     )
     assert upload["with"]["name"] == COVERAGE_ARTIFACT
     assert upload["with"]["path"] == "coverage.xml"
     assert upload["with"]["if-no-files-found"] == "error"
-    assert test_steps.index(upload) > runs.index("make test PR_FAST_COVERAGE_XML=coverage.xml")
+    assert test_steps.index(upload) > runs.index("make test-fast PR_FAST_COVERAGE_XML=coverage.xml")
 
     steps = _job()["steps"]
     download = next(

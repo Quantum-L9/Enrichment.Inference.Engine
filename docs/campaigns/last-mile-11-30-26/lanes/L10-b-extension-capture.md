@@ -60,3 +60,26 @@ Whichever of L10-b and L10-a2 merges second merges `main` in, never rebases
 ## Dependencies
 
 L5-D2, L10-a, L10-e merged.
+
+## As built (#454), recorded under M-L10B-SCOPE
+
+#454 merges with three limits. Each fails closed, and lane
+[`L10-b2-extension-completeness.md`](L10-b2-extension-completeness.md) removes
+all three. L10 is not reported done until L10-b2 merges.
+
+1. Extension keys are sent on rows only, never on line items.
+2. Undeclared values that the request schema drops in `_run_canonical_converge`
+   are not sent.
+3. When the extension history (`_pending_graph_extensions`: pending values and
+   keys CEG refused) cannot be read, no extension key is sent (the declared
+   values still go), and that run's extension values are not kept for a later
+   sync. This is separate from the echo guard's history
+   (`_settled_graph_fields`): when that one cannot be read the guard
+   suppresses nothing, so declared values CEG already holds are sent again.
+   That rule ("no history means resend, never drop") predates L10-b, and the
+   resend is safe.
+
+EIE sender-side rules, stricter than A2 and not changes to it:
+
+- names are lower snake case of at most 64 characters;
+- `X_confidence` companions count toward the 32-key limit.

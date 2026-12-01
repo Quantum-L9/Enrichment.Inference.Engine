@@ -320,10 +320,20 @@ is not.
 - **Never.** On an `observed` value, on a legacy (unlabelled) value, on a
   childsync container (`map` / `list<map>`), or without admitted evidence
   confidence. A confidence is never fabricated and never clamped.
-- **Converge v2 only.** `field_evidence` exists only on a converge v2 response,
-  so a converge v1 run sends no companion (v1 carries only the overall
-  `confidence`, never a per-field one). Per-field confidence for v1 is a
-  separate lane (L10-c2).
+- **Converge v1 and v2.** On v2 the confidence is the admitted
+  `field_evidence` entry's. A v1 response has no `field_evidence`, so on a
+  completed v1 run the loop hands the graph leg, for each admitted field whose
+  tracked value is the admitted value being sent and came from a provider
+  (consensus) pass, EIE's consensus field score for that field: the pass's
+  `feature_vector.per_field_confidence` (`consensus_engine._field_score`),
+  bounded 0.0–1.0 and **uncalibrated** (lane L10-c2, ruling M-XCONF). It is not
+  a confidence a provider stated per field: provider replies state only an
+  overall `confidence`. A2 (b) requires only a finite float in [0.0, 1.0] for
+  an enriched value; an invalid one is still omitted and logged like any other.
+  An inferred value, a graph-seeded value, a field the pass carried no score
+  for, or a tracked value that differs gets no companion. The overall response
+  `confidence` is never used per field, a failed or degraded v1 run passes
+  none, and the v1 answer itself is unchanged.
 - **Invalid evidence.** A confidence that is out of range, not finite or not a
   number is omitted and logged (`sync_confidence_companion_omitted`), and the
   row is still sent with its value.
@@ -335,6 +345,106 @@ is not.
   the settled history holds the same confidence; an absent or different
   settled confidence resends the field with its companion. A suppressed field's
   companion is dropped with it.
+
+### Extension keys (undeclared enriched values, CEG addendum A2 (a))
+
+Lane L10-b. CEG addendum A2 (a) captures an undeclared key that travels flat
+on an *enriched* row as `xenr_<name>`, drops one on an observed row, and never
+captures a key that matches a declared property. It refuses the whole row with
+`extension_property_rejected` when the row's undeclared keys break the bounds:
+more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
+
+- **When.** Only when the run's effective graph-only toggle is ON
+  (`EnrichRequest.graph_only_targets_enabled`). With it OFF the field set
+  carries no extension key, so the row carries none, and CEG's captured values
+  are left untouched (A2 *Omission*).
+- **What.** An admitted, non-null scalar value of a name the endpoint does not
+  declare (nor its `X_provenance` or `X_confidence`). Never an observation,
+  never a value CEG seeded (G4), never a declared name.
+- **Who labels it.** `handlers.converge_graph_fields` passes each one to the
+  labeller (`sync_field_set.label`), which marks it `X_provenance: enriched`
+  in the durable field set and is its only `X_confidence` source, under the
+  same rule as *Confidence companions*. The mark is EIE's own: it is never sent.
+  The labeller is the only source of every EIE companion (`X_provenance`,
+  `X_confidence`, `line_provenance`) on every path into a sync payload. An
+  input value of such a name (a provider may fill it, a request schema may
+  name it, a consumer may send it) is dropped when its base X is present or
+  declared (`handlers._without_companion_values`): on converge v1 and v2 from
+  the admitted values and the consumer-observed values before selection; on
+  the `enrich` action, which syncs the provider's raw `fields` and has no
+  labeller, from those fields (`handlers._unlabelled_graph_fields`), so an
+  `enrich` row carries no provenance or confidence. None can then mark X as an
+  extension key with the toggle OFF, with an unreadable history, or after CEG
+  refused X.
+- **Attestation.** The labeller also records the extension names it marked in
+  the durable field set under `eie:extension_keys`
+  (`packet_router.EXTENSION_ATTESTATION`), a name no A2 key or declared value
+  can have; every input value of that name is dropped as above, and it is
+  never sent. Wherever a wire row is built from a field set, live or replayed
+  by the durable recovery loop, and wherever the extension history is read
+  (`pg_store.pending_extension_values`), a mark counts only for an attested
+  name (`packet_router.extension_keys`). A stored intent no labeller wrote (an
+  `enrich` intent, or any intent stored before this lane) therefore yields no
+  extension key and no pending value.
+- **Bounds before sending.** A value or name outside A2's bounds
+  (`packet_router.extension_key_defect`: `non_scalar`, `value_too_large`,
+  `bad_name`) is logged (`graph_sync_extension_key_rejected`) and never sent,
+  so it cannot refuse the row. EIE sends only lower snake case names of at most
+  64 characters, never `xenr_*`, `*_provenance`, `*_confidence`,
+  `sync_version` or `line_provenance`. At most 32 undeclared keys go on one
+  row, counting the L10-c companions of declared values and each key's own
+  `X_confidence`; keys are taken in name order and the rest are logged
+  (`graph_sync_extension_keys_over_bound`) and not sent.
+- **CEG support.** `project_graph_sync_row` sends extension keys only once EIE
+  has seen a well-formed `ack_extensions: "l9.ceg.sync-ack/v1.1"` block from
+  CEG for the tenant (in an answer this process received, or in a recorded
+  `last_ack`), and only on a row that carries `line_provenance: enriched` or a
+  declared value labelled `enriched`. The newest well-formed versioned answer
+  decides: one without `ack_extensions` (a CEG rolled back to v1) turns
+  extension egress off again, and the keys stay pending. An answer whose
+  extension block is malformed or of an unknown version changes nothing. Once
+  a live answer has decided support in a process, the durable record (which
+  holds acknowledged answers only) is not consulted again by it.
+- **Echo guard (G4).** When the guard suppressed every declared enriched value
+  of a field set that carries extension keys, the unguarded field set is sent
+  instead, so the row stays enriched and the keys can be captured.
+- **Refused rows.** A row CEG refused with `extension_property_rejected` does
+  not say which key broke its bounds, so none of the extension keys that row
+  carried is sent again (logged as `graph_sync_extension_key_rejected`, reason
+  `refused_by_ceg`) until CEG reports it captured. The refusal is read from the
+  intent's `last_error` (`refused:extension_property_rejected`), and the keys
+  it carried by projecting the refused field set again: a key held back over
+  the 32-key bound was not sent and stays pending.
+- **Retention, no loss.** Until then the keys stay in the intent's pinned
+  `fields`; the run logs `graph_sync_extension_unsupported`. An extension key
+  is pending until an answer that settles the entity's row lists it (as `X` or
+  `xenr_X`) in `extensions.captured` (`pg_store.pending_extension_values`).
+  The next sync of the same subject with the toggle ON carries every pending
+  key; the current run's value wins and its confidence moves with it. A value
+  CEG last captured unchanged (same value, same confidence) is not sent again
+  (A2 *Omission*), so it never takes a pending key's place under the bound.
+  When a configured store cannot be read, which keys CEG refused is unknown,
+  so the run sends no extension key (its declared values still go) and logs
+  `handlers.graph_extension_history_unavailable`.
+
+**EIE sender-side rules, stricter than A2 (not changes to it).** A2 publishes
+no name pattern and does not say whether `X_confidence` companions count toward
+its 32-key bound. EIE sends only names in lower snake case of at most 64
+characters, and counts every `X_confidence` companion (of a declared value or
+of an extension key) toward the 32-key bound. Both rules can only withhold a
+key; neither lets EIE send a row CEG would refuse whole.
+
+**As built (L10-b); removed by L10-b2.** Each limit fails closed: nothing
+half-formed is sent, and CEG never receives a row it would refuse whole.
+
+- Extension keys go on rows only, never on line items. Undeclared keys inside
+  a line item are dropped by the row projection, as before.
+- Undeclared values that the request schema drops in `_run_canonical_converge`
+  are not sent: they never reach the graph field set.
+- When the extension history (`_pending_graph_extensions`) cannot be read, no
+  extension key is sent, the declared values still go, and that run's
+  extension values are not kept: they are sent only if a later converge admits
+  them again.
 
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 

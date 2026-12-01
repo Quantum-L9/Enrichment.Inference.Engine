@@ -9,7 +9,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Admitted undeclared enriched values reach CEG as A2 extension keys
+  (2026-12-01, lane L10-b).** With the run's graph-only toggle ON,
+  `handlers.converge_graph_fields` adds each admitted, non-null scalar value
+  of a name the endpoint does not declare to the graph field set, labelled
+  `X_provenance: enriched` (with the labeller's `X_confidence`, L10-c rule).
+  `project_graph_sync_row` sends it flat on the row, without the mark, only
+  once CEG has answered with a well-formed `ack_extensions`
+  (`l9.ceg.sync-ack/v1.1`) for the tenant, and only on an enriched row; CEG
+  captures it as `xenr_<name>` (addendum A2 (a)). A2's bounds are applied
+  before sending (scalar, at most 4 KiB, lower snake case name, at most 32
+  undeclared keys per row in name order); anything outside is logged and not
+  sent. Until CEG reports a key captured it stays pending in the durable
+  intent, and the next sync of the subject carries it
+  (`pg_store.pending_extension_values`). `graph_sync_intents.md` gains an
+  *Extension keys* subsection.
+  As built, with three limits that lane L10-b2 removes: extension keys go on
+  rows only, never on line items; undeclared values the request schema drops
+  in `_run_canonical_converge` are not sent; and when the extension history
+  cannot be read, no extension key is sent, the declared values still go, and
+  that run's extension values are not kept.
+  The labeller is the only source of every EIE companion (`X_provenance`,
+  `X_confidence`, `line_provenance`) on every path into a sync payload: an
+  input value of such a name beside a present or declared X is dropped, on
+  converge v1 and v2 from the admitted and consumer-observed values, and on
+  the `enrich` action from the provider's raw `fields`, so an `enrich` row no
+  longer carries the provider's provenance or confidence. None forges the
+  extension mark (audits of #454 at `e24a5e3` and `8e260b8`, PR #464). The
+  labeller attests the names it marked (`eie:extension_keys`, never sent), and
+  the router and the extension history read a mark only for an attested name,
+  so a stored intent no labeller wrote, replayed by the recovery loop or
+  written before this lane, yields no extension key (re-audit at `0c8471f`).
+
 ### Fixed
+- **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
+  from Core's nightly scan (issue #379), each classified with evidence.
+  - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or
+    be absolute (the tenant-id grammar refuses it), but the legacy loader
+    followed a symlink out of the domain root. Every path built from a domain
+    name is now resolved and refused when it leaves the root, judged on
+    path components (`a..b` still loads). An in-root symlinked legacy spec
+    keeps its tenant directory as the base of a relative
+    `inference_rules_path`, as before.
+  - File modes (#1768): the publication store created directories `0o755`
+    and files `0o444`, open to other users, against its own `0o550`
+    no-access-for-others contract. Directories are now `0o750`, files
+    `0o440`. #1260 matched the `0o550` revision mode itself, now a named
+    constant.
+  - Broad excepts (#1259, #1261, #1262, #1266, #1268, #1269): the Redis
+    loop-state fallback and the Anthropic and OpenAI availability probes
+    swallowed failures silently; each now logs its cause. The other three
+    already re-raised or logged and keep their behaviour.
+  - Bandit: the converge v2 type guard is an explicit refusal instead of an
+    `assert` (#1729). The `"pass"` gate verdict (#1730) and the seeded
+    simulation PRNG (#1731, #1732) are not security-relevant; evidence is in
+    the PR.
 - **The enrichment sweep reads the assessed id where CEG puts it
   (2026-12-01).** `enrichment_sweep.parse_assessment` read each
   `health_batch_assess` reply entry's id from a top-level `entity_id`. CEG's
@@ -78,6 +133,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runtime never had. Documentation and tests only; no runtime change. Refusing
   unknown members is a public-contract change left to the operator.
   Campaign LAST-MILE-MATCHING-2026-11-30, M-OPENAPI-EXTRA.
+
+- **Deep nightly CI test re-pinned to `make test-fast` (2026-12-01).**
+  Every deep `workflow_dispatch` (`mode=apply`) since 2026-11-27 failed on one
+  test, `tests/ci/test_sonar_analysis_truthfulness.py::
+  test_coverage_comes_from_the_single_test_run_and_is_required`. It pinned the
+  Test Suite step `make test PR_FAST_COVERAGE_XML=coverage.xml`, which #403
+  renamed to `make test-fast ...`; `tests/ci/` was not in the pull-request
+  selection, so only the nightly ran it. The test now pins the step `ci.yml`
+  runs; every other assertion (one test run, the fail-closed coverage upload,
+  the Sonar download) is unchanged. `tests/ci/` now joins the pull-request
+  selection (`Repo.mk` `repo-test-fast`, a literal path in place of its one
+  named file there), so a workflow change that breaks a CI-contract test fails
+  its own pull request. The `ci.yml` trigger comment no longer claims the
+  schedule runs the deep plan: it runs the PR selection, and the full catalog
+  runs only on a Core-scheduler dispatch with `mode=apply`. No job, trigger or
+  condition change; the 02:23Z schedule stays.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-NIGHTLY, M-NIGHTLY-2.
 
 ### Added
 - **PlasticOS 0.6.3: buyer lines in full mode under CEG's two-writer contract
@@ -164,6 +236,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `feature_vector.cost_attribution`, which the durable result persists. A pass
   carrying both target sets is split in proportion and marked `proportional`.
   CRM-mapped fields and the v1 answer contract are unchanged.
+- **Per-field `X_confidence` on converge v1 (2026-12-01).** Lane L10-c2
+  (M-L10-GO D10-2, M-A2, M-L10-A2C2; CEG addendum A2 (b)). L10-c sent
+  `X_confidence` only from a v2 answer's `field_evidence`, so v1 runs (the Odoo
+  and Salesforce path) sent none. On a completed v1 run the loop now hands the
+  graph leg EIE's consensus field score for each admitted provider field
+  (`feature_vector.per_field_confidence`, bounded 0–1 and uncalibrated; ruling
+  M-XCONF), only where the tracked value is the admitted value, and the
+  labeller sets `X_confidence` under L10-c's rules (an invalid one is omitted
+  and logged, never clamped). Inferred and graph-seeded values send none, the
+  overall `confidence` is never used per field, a failed or degraded run passes
+  none, the v1 answer is unchanged and v2 still reads `field_evidence`.
 - **Admitted graph-only fields reach CEG on converge v2 (2026-12-01).** Lane
   L10-a2 (M-L10-GO D10-1, D10-3, M-L10A-SCOPE). A v2 answer is cut to its
   targets inside the loop, so L10-a's capture saw no non-target graph-only

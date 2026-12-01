@@ -6,8 +6,13 @@ validate EIE's lanes against it. Nothing a decision or a proof depends on lives
 only in a session transcript or scratch file. It lives here.
 
 - Repository: `Quantum-L9/Enrichment.Inference.Engine`
-- EIE CTO session: `session_017xwbxxkx1LzX997zwHp12i`
-- Master CTO session: `session_017xwbxvaCHZNqUUPmnzzuNf`
+- EIE CTO session: `session_013kCcgMPzvCf8kfAwN9P4Ah` (resumed 2026-12-01 ~16:20Z;
+  the earlier CTO `session_017xwbxxkx1LzX997zwHp12i`, its pool and its auditor
+  no longer exist; session ids in older rows are history)
+- Master CTO session: `session_013kCcgLQDJ5e32dDYgTPMLB` (earlier
+  `session_017xwbxvaCHZNqUUPmnzzuNf`)
+- Pool (operator, 2026-12-01): at most four coding agents and one auditor;
+  members are listed in [`LANES.md`](LANES.md) *Pool*
 - Cross-repository contracts and operator decisions: the master ledger in
   Cursor-Governance,
   [`docs/campaigns/last-mile-11-30-26/MASTER_LEDGER.md`](https://github.com/Quantum-L9/Cursor-Governance/blob/main/docs/campaigns/last-mile-11-30-26/MASTER_LEDGER.md).

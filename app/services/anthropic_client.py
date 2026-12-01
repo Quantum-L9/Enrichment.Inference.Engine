@@ -110,7 +110,8 @@ class AnthropicClient:
                     timeout=5,
                 )
             available = resp.status_code in (200, 400)
-        except Exception:
+        except Exception as exc:
+            logger.warning("anthropic_availability_check_failed", error_type=type(exc).__name__)
             available = False
         self._availability_cache = (available, now)
         return available
