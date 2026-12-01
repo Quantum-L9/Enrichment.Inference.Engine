@@ -54,10 +54,10 @@ All ready lines state `method=` (master rule, 2026-12-01 ~03:45Z); every lane in
 
 | Slot | Session | Current lane |
 |---|---|---|
-| A | `session_013kCcgKu7KbnPUHr8QWkAj8` | SCAN-72 (#463) |
-| B | `session_013kCcgL3tR9TEdq8tqHtjQg` | CI-NIGHTLY (#461) |
-| C | `session_013kCcgMBGh5QVFUdTdZtPp1` | L10-c2 (#459) |
-| Auditor | `session_013kCcgNtpJFHes6HUaTdLPx` | queue: #454 @ `e24a5e3`, #459 after #462, then #463, #461 |
+| A | `session_013kCcgKu7KbnPUHr8QWkAj8` | L5-C (#455) prep: DO-NOT-DEPLOY note, merges last |
+| B | `session_013kCcgL3tR9TEdq8tqHtjQg` | L-SEMGREP-EIE |
+| C | `session_013kCcgMBGh5QVFUdTdZtPp1` | archived after #459 |
+| Auditor | `session_013kCcgNtpJFHes6HUaTdLPx` | L5-GUARD red tests (`audit/l5-guard-red`); L10-c4 red tests #469 |
 
 Pool sized 3 + 1 under the 4 + 1 cap (M-POOL-4-1): L5-C-F1, L10-b2 and L10-c3 are sequenced behind open PRs on the same files and go to idle slots.
 
@@ -77,4 +77,21 @@ Pool sized 3 + 1 under the 4 + 1 cap (M-POOL-4-1): L5-C-F1, L10-b2 and L10-c3 ar
 |---|---|---|
 | L10-c4 | [`lanes/L10-c4-echo-guard-companion-resync.md`](lanes/L10-c4-echo-guard-companion-resync.md) | specced (M-L10C4); ack question open with the master; build after #466 |
 | L10-b2 | [`lanes/L10-b2-extension-completeness.md`](lanes/L10-b2-extension-completeness.md) | held until #466 merges (shared files) |
+| L5-C-F1 | [`lanes/L5-C-F1-echo-admission.md`](lanes/L5-C-F1-echo-admission.md) | held until #455 merges |
+
+## Since pack update 9
+
+| PR | Lane | Head | Merge | Audit |
+|---|---|---|---|---|
+| #467 | L10-c3 audit tests (into lane) | `c9ba6c99e9b46ea91611949ed2ccd2b6c80718d9` | `58335d2` (lane branch) | auditor-authored F4 |
+| #466 | L10-c3 | `58335d24c33e9af4a832dbd9f85d1c86f453e7f3` | `5f0ab29` | FAIL F4 @ `1e31ed6`; PASS @ `d3b1baf`; head moved only by #467 |
+| #469 | L10-c4 red tests | `4155485b7786a49234610dab42b9f894592e0805` | open, red by design | auditor-authored; retargeted onto the L10-c4 lane branch when it opens (M-CYCLE) |
+
+| Lane | Spec | Status |
+|---|---|---|
+| L5-GUARD | [`lanes/L5-GUARD-two-writer-live.md`](lanes/L5-GUARD-two-writer-live.md) | approved (M16); red tests first; builds next |
+| L10-c4 | [`lanes/L10-c4-echo-guard-companion-resync.md`](lanes/L10-c4-echo-guard-companion-resync.md) | every second-writer row witnessed (CEG #629, #634, #635); builds after L5-GUARD |
+| L-SEMGREP-EIE | [`lanes/L-SEMGREP-EIE.md`](lanes/L-SEMGREP-EIE.md) | triage final (4 TRUE / 20 FP); TRUE fixes in progress; 7 FP rows refused by l9-ci-core |
+| L5-C (#455) | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | requires L5-GUARD and CEG flags; merges last; final proof then |
+| L10-b2 | [`lanes/L10-b2-extension-completeness.md`](lanes/L10-b2-extension-completeness.md) | unblocked by #466; not yet dispatched |
 | L5-C-F1 | [`lanes/L5-C-F1-echo-admission.md`](lanes/L5-C-F1-echo-admission.md) | held until #455 merges |
