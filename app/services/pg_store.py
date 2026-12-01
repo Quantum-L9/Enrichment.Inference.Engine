@@ -1568,6 +1568,99 @@ def settled_intent_state(state: str, last_ack: Any, entity_id: str) -> str:
     return state
 
 
+def pending_extension_values(
+    intents: Iterable[tuple[Mapping[str, Any], Any]],
+    declared: frozenset[str],
+    entity_id: str,
+) -> dict[str, dict[str, Any]]:
+    """A2 extension keys of one subject CEG has not yet captured (lane L10-b).
+
+    ``intents`` are the subject's ``(fields, last_ack)`` in ``seq`` order. An
+    extension key is an undeclared name the labeller marked
+    ``X_provenance: enriched``. A key is captured once an answer that settles
+    this entity's row (:func:`settled_intent_state`) lists it -- as ``X`` or
+    ``xenr_X`` -- in its A2 ``extensions.captured``; until then its latest
+    value, with the confidence sent beside it, is pending and the next sync
+    carries it. Nothing else is: no declared name, no unmarked key.
+    """
+    from app.engines.packet_router import (
+        EXTENSION_CAPTURE_PREFIX,
+        sync_ack_captured_keys,
+        sync_ack_settles_row,
+    )
+
+    pending: dict[str, dict[str, Any]] = {}
+    for fields, ack in intents:
+        captured = (
+            frozenset(sync_ack_captured_keys(ack))
+            if ack is not None and sync_ack_settles_row(ack, entity_id)
+            else frozenset()
+        )
+        for name, value in fields.items():
+            mark = f"{name}_provenance"
+            if name in declared or mark in declared or fields.get(mark) != "enriched":
+                continue
+            if name.endswith(("_provenance", "_confidence")):
+                continue
+            if name in captured or f"{EXTENSION_CAPTURE_PREFIX}{name}" in captured:
+                pending.pop(name, None)
+                continue
+            entry = {name: value}
+            companion = f"{name}_confidence"
+            if companion in fields:
+                entry[companion] = fields[companion]
+            pending[name] = entry
+    return pending
+
+
+async def graph_sync_pending_extensions(
+    tenant_id: str, entity_id: str, endpoint: str, declared: frozenset[str]
+) -> dict[str, dict[str, Any]]:
+    """:func:`pending_extension_values` for one subject (tenant, entity, endpoint)."""
+    stmt = (
+        select(GraphSyncIntent.fields, GraphSyncIntent.last_ack)
+        .where(
+            GraphSyncIntent.tenant_id == tenant_id,
+            GraphSyncIntent.entity_id == entity_id,
+            GraphSyncIntent.endpoint == endpoint,
+        )
+        .order_by(GraphSyncIntent.seq)
+    )
+    async with get_session() as session:
+        rows = (await session.execute(stmt)).all()
+    return pending_extension_values(((dict(f or {}), ack) for f, ack in rows), declared, entity_id)
+
+
+async def graph_sync_extension_support_seen(tenant_id: str) -> bool:
+    """Whether any recorded sync answer for ``tenant_id`` carried A2 ``ack_extensions``.
+
+    The durable half of the CEG support signal (lane L10-b): once a CEG answer
+    declared ``l9.ceg.sync-ack/v1.1``, a restarted process still knows.
+    """
+    from app.engines.packet_router import SYNC_ACK_EXTENSIONS_V1_1, parse_sync_ack_v1
+
+    stmt = (
+        select(GraphSyncIntent.last_ack)
+        .where(
+            GraphSyncIntent.tenant_id == tenant_id,
+            GraphSyncIntent.last_ack["ack_extensions"].astext == SYNC_ACK_EXTENSIONS_V1_1,
+        )
+        .order_by(GraphSyncIntent.seq.desc())
+        .limit(_EXTENSION_SUPPORT_SCAN)
+    )
+    async with get_session() as session:
+        acks: list[Any] = list((await session.execute(stmt)).scalars().all())
+    # Only a well-formed block is support, exactly as in the live answer path.
+    return any(
+        (block := parse_sync_ack_v1(ack)) is not None and block.extensions is not None
+        for ack in acks
+    )
+
+
+#: Recorded answers read to establish extension support; a malformed one is not support.
+_EXTENSION_SUPPORT_SCAN = 20
+
+
 # ── Graph-return targets (A4) ─────────────────────────────────────────────
 # CEG's graph-inference-result outputs, retained durably until a later
 # eligible converge of their tenant and entity consumes them. Internal state

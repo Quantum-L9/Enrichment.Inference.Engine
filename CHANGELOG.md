@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Admitted undeclared enriched values reach CEG as A2 extension keys
+  (2026-12-01, lane L10-b).** With the run's graph-only toggle ON,
+  `handlers.converge_graph_fields` adds each admitted, non-null scalar value
+  of a name the endpoint does not declare to the graph field set, labelled
+  `X_provenance: enriched` (with the labeller's `X_confidence`, L10-c rule).
+  `project_graph_sync_row` sends it flat on the row, without the mark, only
+  once CEG has answered with a well-formed `ack_extensions`
+  (`l9.ceg.sync-ack/v1.1`) for the tenant, and only on an enriched row; CEG
+  captures it as `xenr_<name>` (addendum A2 (a)). A2's bounds are applied
+  before sending (scalar, at most 4 KiB, lower snake case name, at most 32
+  undeclared keys per row in name order); anything outside is logged and not
+  sent. Until CEG reports a key captured it stays pending in the durable
+  intent, and the next sync of the subject carries it
+  (`pg_store.pending_extension_values`). `graph_sync_intents.md` gains an
+  *Extension keys* subsection.
+
 ### Fixed
 - **The enrichment sweep reads the assessed id where CEG puts it
   (2026-12-01).** `enrichment_sweep.parse_assessment` read each

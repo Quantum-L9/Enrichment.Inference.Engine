@@ -348,7 +348,111 @@ async def converge_graph_fields(
     if selection.provenance and entity_id and contract is not None:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
         fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
+    if include_graph_only and contract is not None and row_schema:
+        fields = await _with_extension_keys(
+            fields,
+            tenant=tenant,
+            entity_id=entity_id,
+            contract=contract,
+            admitted=admitted,
+            from_graph=graph_origin_fields(result),
+            confidences=confidences,
+        )
     return fields
+
+
+async def _with_extension_keys(
+    fields: dict[str, Any],
+    *,
+    tenant: str,
+    entity_id: str | None,
+    contract: GraphSyncContract,
+    admitted: Mapping[str, Any],
+    from_graph: frozenset[str],
+    confidences: Mapping[str, Any],
+) -> dict[str, Any]:
+    """``fields`` plus the run's A2 extension keys, labelled (lane L10-b).
+
+    Called only when the run's graph-only toggle is ON. An extension key is an
+    admitted, non-null value of a name the endpoint does not declare (nor its
+    ``X_provenance`` / ``X_confidence``), never a value CEG seeded (G4). Keys a
+    previous sync of this subject left pending (not yet captured by CEG,
+    ``pg_store.pending_extension_values``) join them; the current run's value
+    wins, and its confidence moves with it. Each is checked against A2's
+    bounds here (``packet_router.extension_key_defect``): one outside them is
+    logged and never recorded. The labeller marks the rest
+    ``X_provenance: enriched`` and is their only ``X_confidence`` source. Whether
+    and when they are sent is the projection's decision.
+    """
+    from app.engines import sync_field_set
+    from app.engines.packet_router import extension_key_defect
+
+    schema = contract.row_schema or {}
+    declared = frozenset(schema) | {contract.id_property}
+
+    def undeclared(name: str) -> bool:
+        return (
+            name not in declared
+            and sync_field_set.provenance_property(name) not in declared
+            and sync_field_set.confidence_property(name) not in declared
+            and name not in from_graph
+        )
+
+    values: dict[str, Any] = {}
+    evidence: dict[str, Any] = {}
+    pending = (
+        await _pending_graph_extensions(tenant, entity_id, contract.entity_type, declared)
+        if entity_id
+        else {}
+    )
+    for name, entry in pending.items():
+        if undeclared(name) and name not in admitted:
+            values[name] = entry.get(name)
+            evidence[name] = entry.get(sync_field_set.confidence_property(name))
+    for name, value in admitted.items():
+        if undeclared(name) and value is not None:
+            values[name] = value
+            evidence[name] = confidences.get(name)
+    kept: dict[str, Any] = {}
+    for name in sorted(values):
+        defect = extension_key_defect(name, values[name])
+        if defect is not None:
+            logger.info(
+                "graph_sync_extension_key_rejected",
+                tenant=tenant,
+                entity_id=entity_id,
+                field=name,
+                reason=defect,
+                fix="CEG addendum A2 bounds: scalar, at most 4 KiB, a lower snake case "
+                "name; the value is not sent as an extension key",
+            )
+            continue
+        kept[name] = values[name]
+    if not kept:
+        return fields
+    labelled = sync_field_set.label(
+        kept,
+        dict.fromkeys(kept, sync_field_set.ENRICHED),
+        {},  # no declaration: the labeller's own convention, X_provenance beside X
+        {name: evidence[name] for name in kept if evidence.get(name) is not None},
+    )
+    return {**fields, **labelled}
+
+
+async def _pending_graph_extensions(
+    tenant: str, entity_id: str, endpoint: str, declared: frozenset[str]
+) -> dict[str, dict[str, Any]]:
+    """Extension keys a previous sync left uncaptured; empty without a durable store."""
+    try:
+        from app.services import pg_store
+
+        if pg_store._engine is None:
+            return {}
+        return await pg_store.graph_sync_pending_extensions(tenant, entity_id, endpoint, declared)
+    # An unreadable history adds nothing; the current run's keys are still sent.
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("handlers.graph_extension_history_unavailable", error=str(exc))
+        return {}
 
 
 def _receiving_graph_only(

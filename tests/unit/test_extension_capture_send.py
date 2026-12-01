@@ -1,0 +1,533 @@
+"""Admitted undeclared enriched values reach CEG as A2 extension keys (lane L10-b).
+
+CEG addendum A2 (a): an undeclared key travelling flat on an *enriched* row is
+captured by CEG as ``xenr_<name>``; on an observed row it is dropped; a key that
+matches a declared property is never captured; a row whose extension keys break
+the bounds (more than 32 keys, a value over 4 KiB, a bad name, a non-scalar) is
+refused whole with ``extension_property_rejected``.
+
+EIE therefore:
+
+* puts an extension key in the field set only when the run's graph-only toggle
+  is ON, and only for an admitted, non-null scalar value of a name the endpoint
+  does not declare (never an observation, never a value CEG seeded, never a
+  declared name); the labeller marks it ``X_provenance: enriched`` in the
+  durable field set and is its only ``X_confidence`` source;
+* sends it only once it has seen CEG's ``ack_extensions`` support for the
+  tenant, and only on a row that carries a declared enriched value; until then
+  it stays pending in the durable intent and the next sync carries it, so
+  nothing is lost;
+* pre-filters to A2's bounds, so a bad key is logged and never sent rather than
+  refusing the row.
+
+L9_META:
+  tier: 2
+  domain: graph-sync
+  authority: LAST-MILE-MATCHING-2026-11-30 lane L10-b (eie-l10-b)
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+import yaml
+from constellation_node_sdk.transport import create_transport_packet
+
+from app.engines.domain_yaml_reader import DomainYamlReader
+from app.engines.packet_router import (
+    EXTENSION_MAX_KEYS,
+    EXTENSION_MAX_VALUE_BYTES,
+    GraphSyncContract,
+    GraphSyncOutcome,
+    PacketRouter,
+    extension_key_defect,
+    project_graph_sync_row,
+    resolve_graph_sync_contract,
+)
+from app.services import pg_store
+
+pytestmark = pytest.mark.unit
+
+GATE = "https://gate-node:8080"
+TENANT = "synthco"
+ROW_ID = "d-1"
+V1_1 = "l9.ceg.sync-ack/v1.1"
+
+SPEC: dict[str, Any] = {
+    "name": TENANT,
+    "version": "1.0.0",
+    "ontology": {
+        "nodes": [
+            {
+                "label": "Depot",
+                "properties": [
+                    {"name": "depot_id", "type": "string"},
+                    {"name": "capacity", "type": "float"},  # legacy (no provenance)
+                    {"name": "city", "type": "string"},  # full mode
+                    {"name": "city_provenance", "type": "string"},
+                ],
+            },
+        ]
+    },
+    "sync": {
+        "endpoints": [
+            {"path": "/v1/sync/depots", "targetnode": "Depot", "idproperty": "depot_id"},
+        ]
+    },
+}
+
+
+def _contract() -> GraphSyncContract:
+    contract = resolve_graph_sync_contract(SPEC, node_label="Depot")
+    assert contract is not None and contract.row_schema is not None
+    return contract
+
+
+ENRICHED_ROW = {"city": "Austin", "city_provenance": "enriched"}
+
+
+def _ext(name: str, value: Any, confidence: float | None = None) -> dict[str, Any]:
+    """An extension key as the labeller writes it into the durable field set."""
+    out = {name: value, f"{name}_provenance": "enriched"}
+    if confidence is not None:
+        out[f"{name}_confidence"] = confidence
+    return out
+
+
+def _project(fields: dict[str, Any], *, supported: bool = True) -> Any:
+    return project_graph_sync_row(
+        entity_id=ROW_ID, fields=fields, contract=_contract(), extensions_supported=supported
+    )
+
+
+# ── the bounds (A2 (a), D21) ────────────────────────────────────────────────
+
+
+def test_the_a2_bounds_are_the_frozen_ones() -> None:
+    assert EXTENSION_MAX_KEYS == 32
+    assert EXTENSION_MAX_VALUE_BYTES == 4096
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("fleet_size", 12),
+        ("fleet_size", 1.5),
+        ("hazmat_certified", True),
+        ("website", "https://example.com"),
+        ("note", "x" * EXTENSION_MAX_VALUE_BYTES),
+    ],
+)
+def test_a_bounded_scalar_with_a_valid_name_has_no_defect(name: str, value: Any) -> None:
+    assert extension_key_defect(name, value) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "defect"),
+    [
+        ("tags", ["a"], "non_scalar"),
+        ("address", {"street": "x"}, "non_scalar"),
+        ("missing", None, "non_scalar"),
+        ("ratio", float("nan"), "non_scalar"),
+        ("note", "x" * (EXTENSION_MAX_VALUE_BYTES + 1), "value_too_large"),
+        ("note", "é" * (EXTENSION_MAX_VALUE_BYTES // 2 + 1), "value_too_large"),
+        ("Fleet Size", 1, "bad_name"),
+        ("FleetSize", 1, "bad_name"),
+        ("1st", 1, "bad_name"),
+        ("", 1, "bad_name"),
+        ("xenr_fleet", 1, "bad_name"),
+        ("fleet_provenance", "enriched", "bad_name"),
+        ("fleet_confidence", 0.5, "bad_name"),
+        ("sync_version", 3, "bad_name"),
+        ("line_provenance", "enriched", "bad_name"),
+        ("a" * 65, 1, "bad_name"),
+    ],
+)
+def test_anything_outside_the_bounds_has_a_defect(name: str, value: Any, defect: str) -> None:
+    assert extension_key_defect(name, value) == defect
+
+
+# ── the projection (packet_router.project_graph_sync_row) ───────────────────
+
+
+def test_an_extension_key_is_sent_flat_on_an_enriched_row_once_supported() -> None:
+    projection = _project({**ENRICHED_ROW, **_ext("fleet_size", 12, 0.7)})
+    assert projection.row == {
+        "depot_id": ROW_ID,
+        "city": "Austin",
+        "city_provenance": "enriched",
+        "fleet_size": 12,
+        "fleet_size_confidence": 0.7,
+    }
+    # The marker is EIE's own label: never on the wire, never reported as dropped.
+    assert "fleet_size_provenance" not in projection.row
+    assert projection.extensions == ("fleet_size",)
+    assert projection.dropped == ()
+
+
+def test_before_support_is_seen_nothing_is_sent_and_the_key_is_pending() -> None:
+    projection = _project({**ENRICHED_ROW, **_ext("fleet_size", 12, 0.7)}, supported=False)
+    assert projection.row == {"depot_id": ROW_ID, "city": "Austin", "city_provenance": "enriched"}
+    assert projection.extensions == ()
+    assert projection.extensions_pending == ("fleet_size",)
+
+
+def test_a_row_without_a_declared_enriched_value_never_carries_extension_keys() -> None:
+    observed = {"city": "Dallas", "city_provenance": "observed", **_ext("fleet_size", 12)}
+    projection = _project(observed)
+    assert "fleet_size" not in (projection.row or {})
+    assert projection.extensions_pending == ("fleet_size",)
+
+    legacy_only = {"capacity": 2.5, **_ext("fleet_size", 12)}
+    projection = _project(legacy_only)
+    assert "fleet_size" not in (projection.row or {})
+
+
+def test_an_unlabelled_undeclared_key_is_still_dropped_as_before() -> None:
+    projection = _project({**ENRICHED_ROW, "fleet_size": 12})
+    assert "fleet_size" not in (projection.row or {})
+    assert projection.dropped == ("fleet_size",)
+    assert projection.extensions == ()
+
+
+def test_more_than_32_candidates_sends_32_in_name_order_and_reports_the_rest() -> None:
+    fields: dict[str, Any] = dict(ENRICHED_ROW)
+    names = [f"ext_{i:02d}" for i in range(EXTENSION_MAX_KEYS + 3)]
+    for name in names:
+        fields.update(_ext(name, 1))
+    projection = _project(fields)
+    assert projection.extensions == tuple(names[:EXTENSION_MAX_KEYS])
+    assert projection.extensions_overflow == tuple(names[EXTENSION_MAX_KEYS:])
+    assert all(name not in projection.row for name in names[EXTENSION_MAX_KEYS:])
+
+
+def test_undeclared_companions_count_against_the_32_key_budget() -> None:
+    """Every undeclared key on the wire counts, so CEG never sees more than 32."""
+    fields: dict[str, Any] = {**ENRICHED_ROW, "city_confidence": 0.9}  # undeclared companion
+    for i in range(EXTENSION_MAX_KEYS):
+        fields.update(_ext(f"ext_{i:02d}", 1, 0.5))
+    projection = _project(fields)
+    assert projection.row is not None
+    schema = _contract().row_schema or {}
+    undeclared = [key for key in projection.row if key not in schema]
+    assert len(undeclared) <= EXTENSION_MAX_KEYS
+    assert projection.row["city_confidence"] == 0.9
+    assert projection.extensions_overflow
+
+
+def test_a_value_outside_the_bounds_is_never_sent_and_never_refuses_the_row() -> None:
+    fields = {
+        **ENRICHED_ROW,
+        **_ext("tags", ["a", "b"]),
+        **_ext("note", "x" * (EXTENSION_MAX_VALUE_BYTES + 1)),
+        **_ext("fleet_size", 12),
+    }
+    projection = _project(fields)
+    assert projection.row is not None
+    assert projection.row["fleet_size"] == 12
+    assert "tags" not in projection.row and "note" not in projection.row
+    assert dict(projection.extensions_rejected) == {
+        "note": "value_too_large",
+        "tags": "non_scalar",
+    }
+
+
+def test_a_declared_name_is_never_sent_twice() -> None:
+    # `city` is declared: its label is the declared path's, never an extension.
+    projection = _project({**ENRICHED_ROW, "capacity": 2.5})
+    assert projection.extensions == ()
+    assert projection.row is not None
+    assert list(projection.row).count("city") == 1
+
+
+def test_an_extension_companion_is_kept_only_when_valid() -> None:
+    projection = _project({**ENRICHED_ROW, **_ext("fleet_size", 12, 1.5)})
+    assert projection.row is not None
+    assert projection.row["fleet_size"] == 12
+    assert "fleet_size_confidence" not in projection.row
+
+
+def test_the_l10c_companion_rule_is_unchanged() -> None:
+    projection = _project({"city": "Austin", "city_provenance": "observed", "city_confidence": 0.9})
+    assert projection.row is not None
+    assert "city_confidence" not in projection.row
+
+
+# ── the field set (handlers.converge_graph_fields) ──────────────────────────
+
+
+def _v2(**evidence: dict[str, Any]) -> dict[str, Any]:
+    return {"response_contract": "v2", "field_evidence": evidence}
+
+
+def _admitted(value: Any, confidence: float | None = None) -> dict[str, Any]:
+    entry: dict[str, Any] = {"state": "inferred", "admitted": True, "value": value}
+    if confidence is not None:
+        entry["confidence"] = confidence
+    return entry
+
+
+async def _field_set(
+    result: dict[str, Any],
+    *,
+    toggle: bool,
+    request_entity: dict[str, Any] | None = None,
+    pending: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    from app.engines.handlers import converge_graph_fields
+
+    with (
+        patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value={})),
+        patch(
+            "app.engines.handlers._pending_graph_extensions",
+            new=AsyncMock(return_value=pending or {}),
+        ),
+    ):
+        return await converge_graph_fields(
+            tenant=TENANT,
+            entity_id=ROW_ID,
+            domain=TENANT,
+            result=result,
+            request_entity=request_entity or {},
+            domain_spec=SPEC,
+            node_label="Depot",
+            shape=lambda _domain, values: values,
+            include_graph_only=toggle,
+        )
+
+
+@pytest.mark.asyncio
+async def test_toggle_on_labels_an_admitted_undeclared_scalar_as_an_extension() -> None:
+    fields = await _field_set(
+        _v2(city=_admitted("Austin", 0.8), fleet_size=_admitted(12, 0.6)), toggle=True
+    )
+    assert fields["fleet_size"] == 12
+    assert fields["fleet_size_provenance"] == "enriched"
+    assert fields["fleet_size_confidence"] == 0.6
+    assert fields["city_provenance"] == "enriched"
+
+
+@pytest.mark.asyncio
+async def test_toggle_off_sends_no_extension_key() -> None:
+    fields = await _field_set(
+        _v2(city=_admitted("Austin"), fleet_size=_admitted(12, 0.6)),
+        toggle=False,
+        pending={"hours": {"hours": "24/7"}},
+    )
+    assert "fleet_size_provenance" not in fields
+    assert "fleet_size_confidence" not in fields
+    assert "hours" not in fields
+
+
+@pytest.mark.asyncio
+async def test_only_admitted_bounded_values_become_extension_keys() -> None:
+    result = _v2(
+        city=_admitted("Austin"),
+        tags=_admitted(["a"]),
+        note=_admitted("x" * (EXTENSION_MAX_VALUE_BYTES + 1)),
+        rumour={"state": "inferred", "admitted": False, "value": "maybe", "confidence": 0.9},
+    )
+    with patch("app.engines.handlers.logger") as log:
+        fields = await _field_set(result, toggle=True, request_entity={"phone": "555"})
+    assert "tags_provenance" not in fields
+    assert "note_provenance" not in fields
+    assert "rumour" not in fields
+    assert "phone_provenance" not in fields  # an observation is never an extension
+    rejected = [
+        c.kwargs
+        for c in log.info.call_args_list
+        if c.args[0] == "graph_sync_extension_key_rejected"
+    ]
+    assert {r["field"]: r["reason"] for r in rejected} == {
+        "note": "value_too_large",
+        "tags": "non_scalar",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_value_ceg_seeded_is_never_echoed_as_an_extension() -> None:
+    result = _v2(city=_admitted("Austin"), fleet_size=_admitted(12))
+    with patch("app.engines.handlers.graph_origin_fields", return_value=frozenset({"fleet_size"})):
+        fields = await _field_set(result, toggle=True)
+    assert "fleet_size_provenance" not in fields
+
+
+@pytest.mark.asyncio
+async def test_an_incoming_extension_confidence_never_passes_through() -> None:
+    """The labeller is the only ``X_confidence`` source (A2 (b), lane L10-c)."""
+    result = _v2(city=_admitted("Austin"), fleet_size=_admitted(12))
+    result["field_evidence"]["fleet_size_confidence"] = _admitted(0.99)
+    fields = await _field_set(result, toggle=True)
+    assert fields["fleet_size_provenance"] == "enriched"
+    assert "fleet_size_confidence" not in fields or fields.get("fleet_size_confidence") != 0.99
+
+
+@pytest.mark.asyncio
+async def test_a_pending_extension_rides_the_next_sync_and_the_current_value_wins() -> None:
+    pending = {
+        "hours": {"hours": "24/7", "hours_confidence": 0.4},
+        "fleet_size": {"fleet_size": 3, "fleet_size_confidence": 0.9},
+    }
+    fields = await _field_set(
+        _v2(city=_admitted("Austin"), fleet_size=_admitted(12)), toggle=True, pending=pending
+    )
+    assert fields["hours"] == "24/7"
+    assert fields["hours_provenance"] == "enriched"
+    assert fields["hours_confidence"] == 0.4
+    # Confidence moves with its value: the current value carries no stale one.
+    assert fields["fleet_size"] == 12
+    assert "fleet_size_confidence" not in fields
+
+
+# ── retention (pg_store.pending_extension_values) ───────────────────────────
+
+
+def _v11_ack(captured: dict[str, int], *rows: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": "success" if not rows else "all_rejected",
+        "entity_type": "depots",
+        "synced_count": 1 - len(rows),
+        "stale_count": 0,
+        "rejected_count": len(rows),
+        "ack_schema": "l9.ceg.sync-ack/v1",
+        "rows": list(rows),
+        "rows_truncated": False,
+        "lines": {},
+        "ack_extensions": V1_1,
+        "extensions": {"captured": captured, "rejected_rows": 0},
+    }
+
+
+DECLARED = frozenset({"depot_id", "capacity", "city", "city_provenance"})
+
+
+def test_an_extension_not_yet_captured_stays_pending() -> None:
+    intents = [
+        ({**ENRICHED_ROW, **_ext("hours", "24/7", 0.4)}, None),
+        ({**ENRICHED_ROW, **_ext("fleet_size", 3)}, {"status": "success", "synced_count": 1}),
+    ]
+    assert pg_store.pending_extension_values(intents, DECLARED, ROW_ID) == {
+        "hours": {"hours": "24/7", "hours_confidence": 0.4},
+        "fleet_size": {"fleet_size": 3},
+    }
+
+
+@pytest.mark.parametrize("key", ["fleet_size", "xenr_fleet_size"])
+def test_a_captured_extension_is_no_longer_pending(key: str) -> None:
+    intents = [({**ENRICHED_ROW, **_ext("fleet_size", 3)}, _v11_ack({key: 1}))]
+    assert pg_store.pending_extension_values(intents, DECLARED, ROW_ID) == {}
+
+
+def test_a_capture_on_a_refused_row_does_not_count() -> None:
+    refused = {
+        "id": ROW_ID,
+        "outcome": "refused",
+        "reason": "extension_property_rejected",
+        "stored_version": None,
+        "incoming_version": None,
+    }
+    intents = [({**ENRICHED_ROW, **_ext("fleet_size", 3)}, _v11_ack({"fleet_size": 1}, refused))]
+    assert pg_store.pending_extension_values(intents, DECLARED, ROW_ID) == {
+        "fleet_size": {"fleet_size": 3}
+    }
+
+
+def test_the_latest_value_wins_and_declared_or_unlabelled_names_are_never_pending() -> None:
+    intents = [
+        ({**ENRICHED_ROW, **_ext("fleet_size", 3)}, None),
+        ({**ENRICHED_ROW, **_ext("fleet_size", 5), "loose": 1}, None),
+    ]
+    assert pg_store.pending_extension_values(intents, DECLARED, ROW_ID) == {
+        "fleet_size": {"fleet_size": 5}
+    }
+
+
+# ── end to end through the router (support is learnt from CEG's ack) ────────
+
+
+def _router(tmp_path: Path) -> PacketRouter:
+    root = tmp_path / "domains"
+    (root / TENANT).mkdir(parents=True, exist_ok=True)
+    (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(SPEC), encoding="utf-8")
+    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root))
+
+
+def _answer(payload: dict[str, Any]) -> Any:
+    return create_transport_packet(
+        action="sync",
+        payload=payload,
+        tenant=TENANT,
+        source_node="gate",
+        destination_node="enrichment-engine",
+        reply_to="gate",
+    )
+
+
+async def _send(router: PacketRouter, ack: dict[str, Any]) -> dict[str, Any]:
+    outcomes: list[GraphSyncOutcome] = []
+    fields = {**ENRICHED_ROW, **_ext("fleet_size", 12, 0.7)}
+    with (
+        patch.object(
+            router._client, "execute", new_callable=AsyncMock, return_value=_answer(ack)
+        ) as ex,
+        patch.object(pg_store, "_engine", None),
+    ):
+        await router.notify_graph_sync(
+            tenant_id=TENANT,
+            entity_id=ROW_ID,
+            fields=fields,
+            domain=TENANT,
+            node_label="Depot",
+            on_outcome=outcomes.append,
+        )
+    (row,) = ex.await_args.kwargs["payload"]["batch"]
+    return dict(row)
+
+
+@pytest.mark.asyncio
+async def test_support_is_learnt_from_a_v1_1_ack_and_the_next_sync_sends(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    v1_only = {k: v for k, v in _v11_ack({}).items() if k not in ("ack_extensions", "extensions")}
+    with patch("app.engines.packet_router.logger") as log:
+        first = await _send(router, v1_only)
+    assert "fleet_size" not in first
+    assert any(c.args[0] == "graph_sync_extension_unsupported" for c in log.info.call_args_list)
+    second = await _send(router, _v11_ack({}))
+    assert "fleet_size" not in second  # support is seen on this answer, not before it
+    third = await _send(router, _v11_ack({"fleet_size": 1}))
+    assert third["fleet_size"] == 12
+    assert third["fleet_size_confidence"] == 0.7
+    assert "fleet_size_provenance" not in third
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_extensions_block_is_not_support(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    bad = {**_v11_ack({}), "extensions": {"captured": "x", "rejected_rows": 0}}
+    await _send(router, bad)
+    assert "fleet_size" not in await _send(router, _v11_ack({}) | {"extensions": "x"})
+
+
+@pytest.mark.asyncio
+async def test_support_recorded_durably_is_read_once_per_tenant(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    seen = AsyncMock(return_value=True)
+    fields = {**ENRICHED_ROW, **_ext("fleet_size", 12)}
+    ok = {"status": "success", "entity_type": "depots", "synced_count": 1}
+    for _ in range(2):
+        with (
+            patch.object(
+                router._client, "execute", new_callable=AsyncMock, return_value=_answer(ok)
+            ) as ex,
+            patch.object(pg_store, "_engine", MagicMock()),
+            patch.object(pg_store, "graph_sync_extension_support_seen", seen),
+        ):
+            await router.notify_graph_sync(
+                tenant_id=TENANT, entity_id=ROW_ID, fields=fields, node_label="Depot"
+            )
+        (row,) = ex.await_args.kwargs["payload"]["batch"]
+        assert row["fleet_size"] == 12
+    seen.assert_awaited_once_with(TENANT)

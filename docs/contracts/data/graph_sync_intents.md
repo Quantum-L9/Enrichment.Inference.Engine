@@ -332,6 +332,46 @@ is not.
   settled confidence resends the field with its companion. A suppressed field's
   companion is dropped with it.
 
+### Extension keys (undeclared enriched values, CEG addendum A2 (a))
+
+Lane L10-b. CEG addendum A2 (a) captures an undeclared key that travels flat
+on an *enriched* row as `xenr_<name>`, drops one on an observed row, and never
+captures a key that matches a declared property. It refuses the whole row with
+`extension_property_rejected` when the row's undeclared keys break the bounds:
+more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
+
+- **When.** Only when the run's effective graph-only toggle is ON
+  (`EnrichRequest.graph_only_targets_enabled`). With it OFF the field set
+  carries no extension key, so the row carries none, and CEG's captured values
+  are left untouched (A2 *Omission*).
+- **What.** An admitted, non-null scalar value of a name the endpoint does not
+  declare (nor its `X_provenance` or `X_confidence`). Never an observation,
+  never a value CEG seeded (G4), never a declared name.
+- **Who labels it.** `handlers.converge_graph_fields` passes each one to the
+  labeller (`sync_field_set.label`), which marks it `X_provenance: enriched`
+  in the durable field set and is its only `X_confidence` source, under the
+  same rule as *Confidence companions*. The mark is EIE's own: it is never sent.
+- **Bounds before sending.** A value or name outside A2's bounds
+  (`packet_router.extension_key_defect`: `non_scalar`, `value_too_large`,
+  `bad_name`) is logged (`graph_sync_extension_key_rejected`) and never sent,
+  so it cannot refuse the row. EIE sends only lower snake case names of at most
+  64 characters, never `xenr_*`, `*_provenance`, `*_confidence`,
+  `sync_version` or `line_provenance`. At most 32 undeclared keys go on one
+  row, counting the L10-c companions of declared values and each key's own
+  `X_confidence`; keys are taken in name order and the rest are logged
+  (`graph_sync_extension_keys_over_bound`) and not sent.
+- **CEG support.** `project_graph_sync_row` sends extension keys only once EIE
+  has seen a well-formed `ack_extensions: "l9.ceg.sync-ack/v1.1"` block from
+  CEG for the tenant (in an answer this process received, or in a recorded
+  `last_ack`), and only on a row that carries `line_provenance: enriched` or a
+  declared value labelled `enriched`.
+- **Retention, no loss.** Until then the keys stay in the intent's pinned
+  `fields`; the run logs `graph_sync_extension_unsupported`. An extension key
+  is pending until an answer that settles the entity's row lists it (as `X` or
+  `xenr_X`) in `extensions.captured` (`pg_store.pending_extension_values`).
+  The next sync of the same subject with the toggle ON carries every pending
+  key; the current run's value wins and its confidence moves with it.
+
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 
 | Outcome | Settles as | Cause |
