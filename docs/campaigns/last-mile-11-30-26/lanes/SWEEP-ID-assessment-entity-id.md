@@ -39,14 +39,21 @@ already says only `entities[i].entity_health.{…}` is read.
    as a fallback; the test double is corrected instead.
 4. Correct `healthy()` to CEG's shape. Every existing sweep test keeps its
    intent and passes against the corrected double.
-5. Correct `docs/contracts/enrichment-sweep.md` §3.4 item 2 to name
-   `entity_health.entity_id` as the key that matches an entry to a candidate.
+5. Correct `docs/contracts/enrichment-sweep.md` to match the runtime:
+   - §3.4 item 2 names `entity_health.entity_id` as the key that matches an
+     entry to a candidate;
+   - the skip-reason table (today the row "an entry whose `entity_health` is
+     malformed → `readiness_malformed`") and any other malformed-shape wording
+     distinguish the two cases: no `entity_health` or no string
+     `entity_health.entity_id` → the candidate is `readiness_absent`; an
+     `entity_health` that names a requested id but has malformed readiness
+     fields → `readiness_malformed`.
 
 ## Exclusive write paths
 
 - `app/engines/enrichment_sweep.py` (`parse_assessment` only)
 - `tests/unit/test_enrichment_sweep.py`
-- `docs/contracts/enrichment-sweep.md` (§3.4 only)
+- `docs/contracts/enrichment-sweep.md` (§3.4 and the skip-reason table only)
 - one `CHANGELOG.md` entry
 
 ## Not touched
