@@ -62,9 +62,27 @@ async def test_a_deferred_intent_spends_no_attempt_and_is_never_claimed(db: None
     intent = await pg_store.get_graph_intent(TENANT, "op-1")
     assert intent is not None
     assert intent.state == "deferred" and intent.last_error == "contract_unproven"
-    assert intent.attempts <= 1, "a deferral is not a failed attempt"
+    assert intent.attempts == 0, "a deferral is not a failed attempt"
     far = datetime.now(UTC) + timedelta(days=30)
     assert await pg_store.claim_graph_intents(owner="w2", lease_seconds=30, now=far) == []
+
+
+async def test_repeated_deferrals_never_accumulate_attempts(db: None) -> None:
+    """A tenant that stays unproven must not exhaust ``max_attempts`` by deferring."""
+    await _defer("op-1")
+    far = datetime.now(UTC) + timedelta(days=1)
+    for _ in range(2):
+        assert await pg_store.release_deferred_graph_intents(TENANT) == 1
+        (claimed,) = await pg_store.claim_graph_intents(
+            owner="w2", lease_seconds=30, tenant_id=TENANT, effect_key="op-1", now=far
+        )
+        state = await pg_store.settle_graph_intent(
+            claimed.id, owner=claimed.lease_owner, outcome="deferred", error="contract_unproven"
+        )
+        assert state == "deferred"
+        intent = await pg_store.get_graph_intent(TENANT, "op-1")
+        assert intent is not None
+        assert (intent.state, intent.attempts) == ("deferred", 0)
 
 
 async def test_deferred_intents_survive_restart(db: None) -> None:

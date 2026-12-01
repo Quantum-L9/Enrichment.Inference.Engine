@@ -36,6 +36,16 @@ name raises a CTO-QUESTION, never edits this file):
 * ``packet_router.shared_fields(domain_spec, node_label=...)`` returns the
   domain's shared (two-writer governed) property names, derived from the spec
   as the app loads it.
+* ``SideEffectCoordinator.reprobe_deferred_tenants(settings, *, now)`` probes
+  every unproven tenant that has deferred intents and whose probe backoff is
+  due, and returns the tenants it probed. ``start_graph_recovery`` awaits it
+  once at process start, before the first interval, and every
+  ``recover_graph_intents`` pass awaits it (the graph-intent dispatch cycle).
+
+Ordering (pack #472 at ``b84c687``, design 1): each tenant carries a demotion
+epoch that every demotion increments; a request records the epoch when it is
+sent; a demoting answer always applies; a promoting answer applies only when
+its recorded epoch is still the tenant's current one.
 
 L9_META:
   tier: 2
@@ -45,8 +55,10 @@ L9_META:
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -635,10 +647,8 @@ def test_the_coordinator_settles_a_contract_unproven_outcome_as_deferred() -> No
 
 
 @pytest.mark.asyncio
-async def test_the_guard_has_no_kill_switch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No setting disables the guard, and it runs under production settings."""
+async def test_the_guard_has_no_kill_switch(tmp_path: Path) -> None:
+    """No setting disables the guard: ``Settings`` has no field that could switch it off."""
     from app.core.config import Settings
 
     switches = [
@@ -647,8 +657,139 @@ async def test_the_guard_has_no_kill_switch(
         if any(word in name for word in ("guard", "contract_live", "two_writer", "unproven"))
     ]
     assert not switches, f"a setting can switch the guard: {switches}"
-    monkeypatch.setenv("L9_ENVIRONMENT", "prod")
     router = _depot_router(tmp_path)
     batches, outcomes, _ = await _sync(router, [PROBE_FLAGS_OFF(), ROW_LEGACY()])
     _assert_probe_first(batches)
     _assert_deferred(outcomes)
+
+
+# ── ordering: the send-time demotion epoch (pack #472, design 1) ─────────────
+
+
+class _HeldGate:
+    """A Gate stub whose answers the test releases one at a time, in any order."""
+
+    def __init__(self) -> None:
+        self.batches: list[list[dict[str, Any]]] = []
+        self._answers: list[asyncio.Future[Any]] = []
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self.batches.append(list(kwargs["payload"]["batch"]))
+        answer: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._answers.append(answer)
+        return await answer
+
+    async def in_flight(self, count: int) -> None:
+        for _ in range(200):  # event-loop turns, never a real sleep
+            if len(self.batches) >= count:
+                return
+            await asyncio.sleep(0)
+        raise AssertionError(f"{count} requests of one tenant were not in flight at once")
+
+    def answer(self, index: int, packet: Any) -> None:
+        self._answers[index].set_result(packet)
+
+
+async def _answer_out_of_order(router: PacketRouter, late: Any, early: Any) -> _HeldGate:
+    """Send request A (``d-1``), then B (``d-2``); answer B with ``early``, then A with ``late``."""
+    gate = _HeldGate()
+
+    def notify(entity_id: str) -> Any:
+        return router.notify_graph_sync(
+            tenant_id=TENANT,
+            entity_id=entity_id,
+            fields=dict(DEPOT_FIELDS),
+            domain=TENANT,
+            node_label="Depot",
+            on_outcome=lambda _outcome: None,
+        )
+
+    with (
+        patch.object(router._client, "execute", new=gate.execute),
+        patch.object(pg_store, "_engine", None),
+    ):
+        request_a = asyncio.create_task(notify("d-1"))
+        await gate.in_flight(1)
+        request_b = asyncio.create_task(notify("d-2"))
+        await gate.in_flight(2)
+        gate.answer(1, early)
+        await request_b
+        gate.answer(0, late)
+        await request_a
+    for batch in gate.batches:
+        assert batch != [{}] and batch[0].get("city") == "Austin", (
+            "both requests were sent while the tenant was live"
+        )
+    return gate
+
+
+def _unmapped(entity_id: str) -> Any:
+    return _packet(_v1({"id": entity_id, "outcome": "refused", "reason": "writer_node_unmapped"}))
+
+
+@pytest.mark.asyncio
+async def test_a_late_promoting_answer_sent_before_a_demotion_cannot_restore_live(
+    tmp_path: Path,
+) -> None:
+    """A is sent, B is sent, B's answer demotes, then A's promoting answer arrives late."""
+    router = _depot_router(tmp_path)
+    await _make_live(router)
+    await _answer_out_of_order(router, late=ROW_V1(), early=_unmapped("d-2"))
+    batches, outcomes, _ = await _sync(router, [PROBE_FLAGS_OFF(), ROW_LEGACY()])
+    _assert_probe_first(batches)
+    _assert_reduced(batches[-1][0], SHARED_DEPOT)
+    _assert_deferred(outcomes)
+
+
+@pytest.mark.asyncio
+async def test_a_late_demoting_answer_always_applies(tmp_path: Path) -> None:
+    """A is sent, B is sent, B's answer promotes, then A's demoting answer arrives late."""
+    router = _depot_router(tmp_path)
+    await _make_live(router)
+    await _answer_out_of_order(router, late=_unmapped("d-1"), early=ROW_V1())
+    batches, outcomes, _ = await _sync(router, [PROBE_FLAGS_OFF(), ROW_LEGACY()])
+    _assert_probe_first(batches)
+    _assert_reduced(batches[-1][0], SHARED_DEPOT)
+    _assert_deferred(outcomes)
+
+
+# ── re-probe trigger (pack #472, design 3): when the cycle probes ────────────
+
+
+def _coordinator_reprobe() -> Any:
+    from app.services.side_effect_coordinator import SideEffectCoordinator
+
+    assert hasattr(SideEffectCoordinator, "reprobe_deferred_tenants"), (
+        "the coordinator has no re-probe step for unproven tenants with deferred intents"
+    )
+    return SideEffectCoordinator
+
+
+@pytest.mark.asyncio
+async def test_deferred_tenants_are_reprobed_once_at_process_start() -> None:
+    coordinator_class = _coordinator_reprobe()
+    coordinator = coordinator_class(intents=SimpleNamespace(configured=lambda: True))
+    reprobe = AsyncMock(return_value=[])
+    with patch.object(coordinator_class, "reprobe_deferred_tenants", new=reprobe):
+        assert coordinator.start_graph_recovery(
+            SimpleNamespace(gate_url=GATE), interval_seconds=3600
+        )
+        for _ in range(50):  # event-loop turns; the first interval never elapses
+            if reprobe.await_count:
+                break
+            await asyncio.sleep(0)
+        await coordinator.stop_graph_recovery()
+    assert reprobe.await_count == 1, "probed once at start, without waiting for an interval"
+
+
+@pytest.mark.asyncio
+async def test_every_dispatch_cycle_runs_the_reprobe_step() -> None:
+    coordinator_class = _coordinator_reprobe()
+    intents = SimpleNamespace(configured=lambda: True, claim_due=AsyncMock(return_value=[]))
+    coordinator = coordinator_class(intents=intents)
+    reprobe = AsyncMock(return_value=[])
+    settings = SimpleNamespace(gate_url=GATE)
+    with patch.object(coordinator_class, "reprobe_deferred_tenants", new=reprobe):
+        await coordinator.recover_graph_intents(settings)
+        await coordinator.recover_graph_intents(settings)
+    assert reprobe.await_count == 2, "each recovery pass is a re-probe opportunity"

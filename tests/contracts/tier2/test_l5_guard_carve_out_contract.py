@@ -68,12 +68,43 @@ def _worker_class_names(module: ast.Module) -> set[str]:
             if not isinstance(node, ast.Compare):
                 continue
             for operand in (node.left, *node.comparators):
-                if isinstance(operand, ast.Constant) and isinstance(operand.value, str):
-                    if _CLASS_NAME.match(operand.value):
-                        names.add(operand.value)
-                elif isinstance(operand, ast.Name) and operand.id in constants:
-                    names.add(constants[operand.id])
+                # A membership test (``error in ("AError", B_ERROR)``) reads each element.
+                members = (
+                    operand.elts
+                    if isinstance(operand, ast.Tuple | ast.List | ast.Set)
+                    else [operand]
+                )
+                for member in members:
+                    if isinstance(member, ast.Constant) and isinstance(member.value, str):
+                        if _CLASS_NAME.match(member.value):
+                            names.add(member.value)
+                    elif isinstance(member, ast.Name) and member.id in constants:
+                        names.add(constants[member.id])
     return names
+
+
+def test_the_scanner_reads_names_inside_membership_operands() -> None:
+    """A second worker class hidden in a tuple, list or set comparison is still found."""
+    single = ast.parse(
+        "NOT_LIVE = 'TwoWriterContractNotLiveError'\n"
+        "def graph_sync_failure_kind(error):\n"
+        "    return error == NOT_LIVE\n"
+    )
+    assert _worker_class_names(single) == {NOT_LIVE}
+    for shape in ("({!r},)", "[{!r}]", "{{{!r}}}"):
+        widened = ast.parse(
+            "NOT_LIVE = 'TwoWriterContractNotLiveError'\n"
+            "OTHER = 'SchemaMismatchError'\n"
+            "def graph_sync_failure_kind(error):\n"
+            "    if error == NOT_LIVE:\n"
+            "        return 1\n"
+            f"    return error in {shape.format('ValidationError')} or error in (OTHER,)\n"
+        )
+        assert _worker_class_names(widened) == {
+            NOT_LIVE,
+            "ValidationError",
+            "SchemaMismatchError",
+        }, shape
 
 
 def test_the_carve_out_is_the_only_worker_class_name_entity_sync_reads() -> None:
