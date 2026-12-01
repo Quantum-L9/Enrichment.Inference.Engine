@@ -107,32 +107,50 @@ def _label(
 
 
 def test_an_admitted_value_with_confidence_carries_its_companion_in_range() -> None:
-    fields = _label(
-        {"capacity": 2.5, "city": "Austin"},
-        {"city": "enriched"},
-        {"capacity": 0.8, "city": 1},
-    )
-    assert fields["capacity_confidence"] == 0.8
+    fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 1})
     assert fields["city_confidence"] == 1.0
     assert isinstance(fields["city_confidence"], float)
     assert fields["city_provenance"] == "enriched"
-    for key in ("capacity_confidence", "city_confidence"):
-        assert sync_field_set.valid_confidence(fields[key])
+    assert sync_field_set.valid_confidence(fields["city_confidence"])
+
+
+def test_a_legacy_unlabelled_value_carries_no_companion() -> None:
+    """Only a value labelled ``enriched`` carries one (the projection keeps nothing else)."""
+    assert _label({"capacity": 2.5}, {}, {"capacity": 0.8}) == {"capacity": 2.5}
 
 
 def test_no_confidence_evidence_sends_no_companion() -> None:
-    assert _label({"capacity": 2.5}, {}, None) == {"capacity": 2.5}
-    assert _label({"capacity": 2.5}, {}, {}) == {"capacity": 2.5}
-    assert _label({"capacity": 2.5}, {}, {"capacity": None}) == {"capacity": 2.5}
+    enriched = {"city": "enriched"}
+    expected = {"city": "Austin", "city_provenance": "enriched"}
+    assert _label({"city": "Austin"}, enriched, None) == expected
+    assert _label({"city": "Austin"}, enriched, {}) == expected
+    assert _label({"city": "Austin"}, enriched, {"city": None}) == expected
     # A confidence for a field that is not sent invents nothing.
-    assert _label({"capacity": 2.5}, {}, {"city": 0.9}) == {"capacity": 2.5}
+    assert _label({"city": "Austin"}, enriched, {"capacity": 0.9}) == expected
+
+
+@pytest.mark.parametrize(
+    ("evidence", "expected"),
+    [(0.7, {"city_confidence": 0.7}), (None, {})],
+    ids=["replaced_by_evidence", "dropped_without_evidence"],
+)
+def test_an_incoming_companion_never_passes_through(
+    evidence: float | None, expected: dict[str, float]
+) -> None:
+    """The labeller is the only source of ``X_confidence`` (CTO Q3 (b))."""
+    fields = _label(
+        {"city": "Austin", "city_confidence": 0.99},
+        {"city": "enriched"},
+        {"city": evidence} if evidence is not None else {},
+    )
+    assert fields == {"city": "Austin", "city_provenance": "enriched", **expected}
 
 
 @pytest.mark.parametrize("bad", [1.5, -0.1, math.nan, math.inf, -math.inf, True, "0.9"])
 def test_an_invalid_confidence_is_omitted_and_logged_never_clamped(bad: Any) -> None:
     with patch.object(sync_field_set, "logger") as log:
-        fields = _label({"capacity": 2.5, "city": "Austin"}, {"city": "enriched"}, {"city": bad})
-    assert fields == {"capacity": 2.5, "city": "Austin", "city_provenance": "enriched"}
+        fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": bad})
+    assert fields == {"city": "Austin", "city_provenance": "enriched"}
     (call,) = log.warning.call_args_list
     assert call.args[0] == "sync_confidence_companion_omitted"
     assert call.kwargs["field"] == "city"
@@ -185,28 +203,54 @@ def test_the_echo_guard_drops_the_companion_with_its_value() -> None:
 def test_the_projection_keeps_an_undeclared_companion_of_an_enriched_value() -> None:
     projection = project_graph_sync_row(
         entity_id=ROW_ID,
-        fields={
-            "capacity": 2.5,
-            "capacity_confidence": 0.8,
-            "city": "Austin",
-            "city_provenance": "enriched",
-            "city_confidence": 0.6,
-        },
+        fields={"city": "Austin", "city_provenance": "enriched", "city_confidence": 0.6},
         contract=_contract(),
     )
     assert projection.row is not None
-    assert projection.row["capacity_confidence"] == 0.8
     assert projection.row["city_confidence"] == 0.6
-    assert "capacity_confidence" not in projection.dropped
+    assert "city_confidence" not in projection.dropped
+
+
+def test_the_projection_applies_the_rule_to_a_declared_companion_too() -> None:
+    declared = {
+        **SPEC,
+        "ontology": {"nodes": [dict(SPEC["ontology"]["nodes"][0]), SPEC["ontology"]["nodes"][1]]},
+    }
+    node = declared["ontology"]["nodes"][0]
+    node["properties"] = [*node["properties"], {"name": "city_confidence", "type": "float"}]
+    contract = resolve_graph_sync_contract(declared, node_label="Depot")
+    assert contract is not None and contract.row_schema is not None
+    assert "city_confidence" in contract.row_schema
+    kept = project_graph_sync_row(
+        entity_id=ROW_ID,
+        fields={"city": "Austin", "city_provenance": "enriched", "city_confidence": 0.6},
+        contract=contract,
+    )
+    observed = project_graph_sync_row(
+        entity_id=ROW_ID,
+        fields={"city": "Austin", "city_provenance": "observed", "city_confidence": 0.6},
+        contract=contract,
+    )
+    assert kept.row is not None and kept.row["city_confidence"] == 0.6
+    assert observed.row is not None and "city_confidence" not in observed.row
 
 
 @pytest.mark.parametrize(
     ("fields", "reason"),
     [
         ({"city": "Austin", "city_provenance": "observed", "city_confidence": 0.6}, "observed"),
-        ({"capacity_confidence": 0.8}, "value not in the row"),
-        ({"capacity": 2.5, "capacity_confidence": 1.2}, "out of range"),
-        ({"capacity": 2.5, "capacity_confidence": math.nan}, "not finite"),
+        ({"capacity": 2.5, "capacity_confidence": 0.8}, "base not labelled enriched"),
+        ({"city_provenance": "enriched", "city_confidence": 0.8}, "value not in the row"),
+        ({"city": "A", "city_provenance": "enriched", "city_confidence": 1.2}, "out of range"),
+        ({"city": "A", "city_provenance": "enriched", "city_confidence": math.nan}, "not finite"),
+        (
+            {
+                "handled_items": [{"code": "PP"}],
+                "handled_items_provenance": "enriched",
+                "handled_items_confidence": 0.5,
+            },
+            "container base",
+        ),
         ({"undeclared": 1, "undeclared_confidence": 0.5}, "value undeclared"),
     ],
 )
@@ -232,7 +276,7 @@ def _router(tmp_path: Path) -> PacketRouter:
 async def test_the_row_is_sent_with_or_without_its_companion(
     tmp_path: Path, confidence: float, expected: float | None
 ) -> None:
-    fields = _label({"capacity": 2.5}, {}, {"capacity": confidence})
+    fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": confidence})
     router = _router(tmp_path)
     outcomes: list[GraphSyncOutcome] = []
     answer = create_transport_packet(
@@ -254,5 +298,57 @@ async def test_the_row_is_sent_with_or_without_its_companion(
         )
     assert outcomes[0].kind is GraphSyncOutcomeKind.ACKNOWLEDGED
     (row,) = ex.await_args.kwargs["payload"]["batch"]
-    assert row["capacity"] == 2.5
-    assert row.get("capacity_confidence") == expected
+    assert row["city"] == "Austin"
+    assert row.get("city_confidence") == expected
+
+
+# ── end to end through the converge graph leg (handlers.converge_graph_fields) ──
+
+
+@pytest.mark.asyncio
+async def test_converge_graph_fields_sends_the_admitted_evidence_confidence() -> None:
+    """An admitted value with confidence gets ``X_confidence``; an observed one never does."""
+    from app.engines.handlers import converge_graph_fields
+
+    result = {
+        "response_contract": "v2",
+        "field_evidence": {
+            "city": {"state": "inferred", "admitted": True, "value": "Austin", "confidence": 0.82},
+            "capacity": {"state": "inferred", "admitted": True, "value": 2.5, "confidence": 0.4},
+        },
+    }
+    with patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value={})):
+        fields = await converge_graph_fields(
+            tenant=TENANT,
+            entity_id=ROW_ID,
+            domain=TENANT,
+            result=result,
+            request_entity={},
+            domain_spec=SPEC,
+            node_label="Depot",
+            shape=lambda _domain, values: values,
+        )
+    assert fields["city"] == "Austin"
+    assert fields["city_provenance"] == "enriched"
+    assert fields["city_confidence"] == 0.82
+    assert "capacity_confidence" not in fields  # legacy (unlabelled): no companion
+
+    observed_result = {
+        "response_contract": "v2",
+        "field_evidence": {
+            "city": {"state": "observed", "admitted": False, "value": "Dallas", "confidence": 0.9},
+        },
+    }
+    with patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value={})):
+        observed = await converge_graph_fields(
+            tenant=TENANT,
+            entity_id=ROW_ID,
+            domain=TENANT,
+            result=observed_result,
+            request_entity={"city": "Dallas"},
+            domain_spec=SPEC,
+            node_label="Depot",
+            shape=lambda _domain, values: values,
+        )
+    assert observed.get("city_provenance") == "observed"
+    assert "city_confidence" not in observed

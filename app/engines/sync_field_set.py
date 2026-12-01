@@ -267,16 +267,17 @@ def _confidence_companions(
 ) -> dict[str, float]:
     """``X_confidence`` for each enriched scalar value X with a valid evidence confidence.
 
-    Enriched means admitted: a full-mode field labelled ``enriched``, or a legacy
-    field (unlabelled means enriched). An observed value never carries one. A
-    container value (a childsync ``map`` / ``list<map>``) has no row-level
-    companion. A confidence that is absent sends none; one that is out of range,
-    non-finite or not a number is omitted and logged, never clamped, and the
-    value itself is still sent.
+    Enriched means a full-mode field labelled ``enriched`` (the row projection
+    keeps a companion only beside such a label). An observed value never carries
+    one, and neither does a legacy (unlabelled) field. A container value (a
+    childsync ``map`` / ``list<map>``) has no row-level companion. A confidence
+    that is absent sends none; one that is out of range, non-finite or not a
+    number is omitted and logged, never clamped, and the value itself is still
+    sent.
     """
     companions: dict[str, float] = {}
     for name, value in fields.items():
-        if name in (SYNC_VERSION, LINE_PROVENANCE) or provenance.get(name) == OBSERVED:
+        if name in (SYNC_VERSION, LINE_PROVENANCE) or provenance.get(name) != ENRICHED:
             continue
         if name.endswith((ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)) or name not in confidences:
             continue
@@ -316,9 +317,17 @@ def label(
     ``confidences`` maps a field to its admitted evidence confidence. Each
     enriched scalar value with a valid one gains ``X_confidence`` (CEG addendum
     A2 (b)), kept even when the row schema does not declare it; see
-    :func:`_confidence_companions`. Without ``confidences`` nothing changes.
+    :func:`_confidence_companions`. An ``X_confidence`` already in ``values``
+    beside its value X never passes through: the labeller is its only source.
     """
-    fields = dict(values)
+    # The labeller is the only source of ``X_confidence``: a value of that name
+    # beside a value field is never passed through; it is replaced by the
+    # labeller's companion below, or dropped when there is no evidence.
+    fields = {
+        k: v
+        for k, v in values.items()
+        if not (k.endswith(CONFIDENCE_SUFFIX) and k[: -len(CONFIDENCE_SUFFIX)] in values)
+    }
     companions = (
         _confidence_companions(fields, provenance, row_schema, confidences) if confidences else {}
     )

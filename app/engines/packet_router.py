@@ -70,7 +70,7 @@ from app.engines.spec_types import (
 )
 from app.engines.sync_field_set import (
     CONFIDENCE_SUFFIX,
-    OBSERVED,
+    ENRICHED,
     as_confidence,
     provenance_property,
 )
@@ -807,8 +807,10 @@ def project_graph_sync_row(
         if key == contract.id_property:
             continue
         decl = schema.get(key)
-        if decl is None and key.endswith(CONFIDENCE_SUFFIX):
-            companions[key] = value  # decided once the row's values are known
+        if key.endswith(CONFIDENCE_SUFFIX) and key[: -len(CONFIDENCE_SUFFIX)] in schema:
+            # A companion of a declared value, declared itself or not: decided
+            # once the row's values are known (A2 (b), lane L10-c).
+            companions[key] = value
             continue
         if decl is None:
             dropped.append(key)
@@ -821,8 +823,8 @@ def project_graph_sync_row(
     if defects:
         return GraphSyncRowProjection(row=None, defects=tuple(defects), dropped=tuple(dropped))
     row[contract.id_property] = encode_value(entity_id, id_decl)
-    _keep_confidence_companions(row, fields, companions, dropped)
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
+    _keep_confidence_companions(row, fields, companions, dropped)
     return GraphSyncRowProjection(row=row, dropped=tuple(dropped), unkeyed=unkeyed)
 
 
@@ -832,19 +834,21 @@ def _keep_confidence_companions(
     companions: Mapping[str, Any],
     dropped: list[str],
 ) -> None:
-    """Keep each undeclared ``X_confidence`` of an enriched value X in ``row`` (A2 (b)).
+    """Keep ``X_confidence`` in ``row`` only beside an enriched scalar value X (A2 (b)).
 
     CEG addendum A2 defines the companion for every enriched X, declared or not,
-    so the projection keeps it even when the spec does not declare it, when X is
-    in the row, X is not labelled ``observed`` and the companion is a finite
-    number in [0.0, 1.0]. Any other undeclared ``*_confidence`` key is dropped
-    like every undeclared field (a companion is never clamped or invented).
+    so the projection keeps it whether or not the spec declares it -- but only
+    when X is in the row as a scalar (never a container, checked after the
+    unkeyed-item drop), X is labelled ``enriched`` (``X_provenance``, which only
+    the labeller sets) and the companion is a finite number in [0.0, 1.0].
+    Anything else is dropped (a companion is never clamped or invented).
     """
     for key, value in companions.items():
         base = key[: -len(CONFIDENCE_SUFFIX)]
-        enriched = fields.get(provenance_property(base)) != OBSERVED
+        enriched = fields.get(provenance_property(base)) == ENRICHED
+        scalar = base in row and not isinstance(row[base], Mapping | list)
         confidence = as_confidence(value)
-        if base in row and enriched and confidence is not None:
+        if scalar and enriched and confidence is not None:
             row[key] = confidence
         else:
             dropped.append(key)
