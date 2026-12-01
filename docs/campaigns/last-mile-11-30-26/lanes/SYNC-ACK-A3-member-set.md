@@ -1,7 +1,7 @@
 # Lane SYNC-ACK-A3 — the exact top-level member set of a two-writer ack
 
 - Implements: M-A3 ([`../DECISIONS.md`](../DECISIONS.md)), contract addendum A3
-- Status: dispatchable
+- Status: in review as #449; see [`../LANES.md`](../LANES.md)
 - C-13: touches `app/engines/packet_router.py`; the PR names every other C-13
   file and states it needs no change
 - Merge method: squash, off `main`, not stacked

@@ -1,7 +1,7 @@
 # Lane OPENAPI-EXTRA — make the `EnrichRequest` document match the runtime
 
 - Implements: M-OPENAPI-EXTRA ([`../DECISIONS.md`](../DECISIONS.md))
-- Status: dispatchable
+- Status: merged `613104a` (#450, squash)
 - Merge method: squash, off `main`, not stacked
 
 ## Defect
