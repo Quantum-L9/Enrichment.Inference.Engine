@@ -881,11 +881,32 @@ def probe_answer_proves_contract(ack: Any) -> bool:
         reason = entry["reason"]
         if not isinstance(entry["id"], str) or not isinstance(reason, str) or not reason:
             return False
-        if entry["outcome"] not in {"refused", "stale"}:
+        outcome = entry["outcome"]
+        # A non-string outcome (a list or a mapping is unhashable) is malformed:
+        # not live, never an exception (L9-UNKNOWN-001).
+        if not isinstance(outcome, str) or outcome not in {"refused", "stale"}:
             return False
         if reason == SYNC_ACK_WRITER_NODE_UNMAPPED:
             return False
     return True
+
+
+def _reads_true(check: Callable[[Any], bool], ack: Any) -> bool:
+    """``check(ack)``, with any exception read as False and logged (lane L5-GUARD).
+
+    The liveness readers check every type they rely on; this is the backstop
+    so that no malformed, unexpected-type or partial answer can raise out of
+    the guard. An answer that cannot be read is not live (L9-UNKNOWN-001).
+    """
+    try:
+        return check(ack) is True
+    except Exception as exc:  # noqa: BLE001 — unreadable is unknown, never an error
+        logger.warning(
+            "graph_sync_contract_answer_unreadable",
+            check=getattr(check, "__name__", str(check)),
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return False
 
 
 def _names_writer_node_unmapped(ack: Any) -> bool:
@@ -1805,7 +1826,7 @@ class PacketRouter:
             )
             self._note_contract_answer(tenant_id, False, cause="probe_failed", epoch=epoch)
             return False
-        live = probe_answer_proves_contract(ack)
+        live = _reads_true(probe_answer_proves_contract, ack)
         logger.info(
             "graph_sync_contract_probe",
             tenant_id=tenant_id,
@@ -2359,7 +2380,10 @@ class PacketRouter:
                 return None
             return settle(failure, f"route:{type(exc).__name__}")
         self._note_contract_answer(
-            tenant_id, sync_answer_proves_contract(ack), cause="sync_answer", epoch=epoch
+            tenant_id,
+            _reads_true(sync_answer_proves_contract, ack),
+            cause="sync_answer",
+            epoch=epoch,
         )
         captured: tuple[str, ...] = ()
         if has_sync_ack_schema(ack):
@@ -2384,7 +2408,9 @@ class PacketRouter:
             kind, reason = _unconfirmed_outcome(ack, contract.entity_type)
         else:
             kind, reason = GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged"
-        if reason == f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}" or _names_writer_node_unmapped(ack):
+        if reason == f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}" or _reads_true(
+            _names_writer_node_unmapped, ack
+        ):
             # The writer map is not set: the contract is not live for this tenant.
             self._defer_graph_sync(
                 settle, tenant_id, entity_id, contract, SYNC_ACK_WRITER_NODE_UNMAPPED, projection
