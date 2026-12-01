@@ -2,7 +2,7 @@
 
 - Implements: M-L10-GO D10-1 (capture), M-A2 ([`../DECISIONS.md`](../DECISIONS.md));
   CEG addendum A2 (CEG PR #609, `contracts/two-writer-contract-v1-A2.md`)
-- Status: held until L10-a and L10-c merge (shared files); L5-D2 and L10-e merged
+- Status: dispatchable; L10-a (`c6156ac`), L10-c (`f661590`), L5-D2 and L10-e merged
 - C-13: touches `app/engines/packet_router.py` and `app/engines/handlers.py`;
   the PR names every other C-13 file
 - Merge method: squash, off `main`, not stacked
@@ -35,7 +35,16 @@ captures them as `xenr_<name>`.
 - `app/engines/handlers.py` (field-set input)
 - `app/services/pg_store.py` (pending retention, if needed)
 - `tests/unit/test_extension_capture_send.py`
+- `docs/contracts/data/graph_sync_intents.md`, one *Extension keys* subsection,
+  and one Tier 2 contract test under `tests/contracts/` (the Contract-Bound
+  Change Gate requires a contract companion for `app/engines/` changes)
 - one `CHANGELOG.md` entry
+
+Shares `handlers.py` with L10-a2 (different functions: L10-b changes the
+field-set input in `converge_graph_fields`, L10-a2 the capture in
+`_run_canonical_converge`) and `packet_router.py` with nothing in flight.
+Whichever of L10-b and L10-a2 merges second merges `main` in, never rebases
+(M-SAME-FILE).
 
 ## Acceptance criteria and required tests
 

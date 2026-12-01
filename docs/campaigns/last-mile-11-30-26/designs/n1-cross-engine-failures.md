@@ -1,6 +1,6 @@
 # Finding N-1 — five cross-engine tests fail on unmodified `main` (2026-11-30)
 
-Status: open. Owner: lane L5-C ([`../lanes/L5-C-plasticos-0-6-3.md`](../lanes/L5-C-plasticos-0-6-3.md)).
+Status: open; L5-C released against GATE `296082d69f7c` (M-GATE-C2) to resolve it. Owner: lane L5-C ([`../lanes/L5-C-plasticos-0-6-3.md`](../lanes/L5-C-plasticos-0-6-3.md)).
 
 ## Evidence
 
