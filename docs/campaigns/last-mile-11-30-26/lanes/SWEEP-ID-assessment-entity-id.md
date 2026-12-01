@@ -55,6 +55,10 @@ already says only `entities[i].entity_health.{…}` is read.
 
 - `app/engines/enrichment_sweep.py` (`parse_assessment` only)
 - `tests/unit/test_enrichment_sweep.py`
+- `tests/integration/test_sweep_interrupted_pg.py`, limited to moving `entity_id`
+  into `entity_health` in its `_assess` double (the same test-double
+  correction as `healthy()`), so the test still reaches the converge it
+  interrupts
 - `docs/contracts/enrichment-sweep.md` (§3.4 and the skip-reason table only)
 - one `CHANGELOG.md` entry
 
