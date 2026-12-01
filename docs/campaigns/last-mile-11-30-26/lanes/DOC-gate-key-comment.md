@@ -2,7 +2,7 @@
 
 - Implements: M-DOC-GATE-KEY ([`../DECISIONS.md`](../DECISIONS.md)); finding 2 of
   [`../designs/gate-ingress-key-binding.md`](../designs/gate-ingress-key-binding.md)
-- Status: dispatchable
+- Status: merged `e79f12b` (#440)
 - Merge method: squash, off `main`, not stacked
 
 ## Objective

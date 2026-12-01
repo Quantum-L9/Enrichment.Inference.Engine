@@ -3,7 +3,7 @@
 - Implements: M-A2 ([`../DECISIONS.md`](../DECISIONS.md)); CEG addendum A2,
   `Quantum-L9/Cognitive.Engine.Graphs` PR #609,
   `docs/campaigns/last-mile-11-30-26/contracts/two-writer-contract-v1-A2.md`
-- Status: dispatchable
+- Status: merged `268c7e8` (#441)
 - C-13: touches `app/engines/packet_router.py`; the PR names every other C-13
   file and states it needs no change
 - Merge method: squash, off `main`, not stacked

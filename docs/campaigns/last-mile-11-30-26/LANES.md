@@ -22,6 +22,8 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 | L10-b | [`lanes/L10-b-extension-capture.md`](lanes/L10-b-extension-capture.md) | not yet | n/a | n/a | none yet | held (L10-a, L10-c; L5-D2 and L10-e merged) |
 | L10-a | [`lanes/L10-a-graph-only-field-set.md`](lanes/L10-a-graph-only-field-set.md) | not yet | n/a | n/a | none yet | dispatched 2026-12-01 ~05:47Z (L10-d, L10-e merged) |
 | SWEEP-ID | [`lanes/SWEEP-ID-assessment-entity-id.md`](lanes/SWEEP-ID-assessment-entity-id.md) | #445 | in review | pending | none yet | dispatched 2026-12-01 ~04:52Z; spec merged via #444 (`74e7350`) |
+| SYNC-ACK-A3 | [`lanes/SYNC-ACK-A3-member-set.md`](lanes/SYNC-ACK-A3-member-set.md) | not yet | n/a | n/a | none yet | dispatchable (M-A3) |
+| OPENAPI-EXTRA | [`lanes/OPENAPI-EXTRA-enrich-request.md`](lanes/OPENAPI-EXTRA-enrich-request.md) | not yet | n/a | n/a | none yet | dispatchable (M-OPENAPI-EXTRA) |
 | L10-f, g, h, NAMING | [`lanes/L10-held.md`](lanes/L10-held.md) | not yet | n/a | n/a | none yet | held |
 
 Not lanes yet (designs, held): [`designs/l10-beyond-crm-fields.md`](designs/l10-beyond-crm-fields.md),
