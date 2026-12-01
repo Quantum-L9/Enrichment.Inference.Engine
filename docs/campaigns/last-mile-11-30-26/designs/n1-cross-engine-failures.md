@@ -1,6 +1,6 @@
 # Finding N-1 — five cross-engine tests fail on unmodified `main` (2026-11-30)
 
-Status: open. Owner: lane L5-C ([`../lanes/L5-C-plasticos-0-6-3.md`](../lanes/L5-C-plasticos-0-6-3.md)).
+Status: resolved by #455 at `b69a81f` (pending merge): all five pass against CEG `296082d`, none skipped (EVIDENCE.md). Root cause: the EIE/CEG pair mismatch (CEG declared item `provenance` that EIE 0.6.2 did not, then EIE 0.6.3 declared `line_provenance` that CEG's pack did not), resolved by EIE 0.6.3 with CEG #612. Owner: lane L5-C ([`../lanes/L5-C-plasticos-0-6-3.md`](../lanes/L5-C-plasticos-0-6-3.md)).
 
 ## Evidence
 

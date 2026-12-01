@@ -286,9 +286,13 @@ removed from the admitted input and nothing is sent for it. In both modes a
 graph-only name is removed from the observed input: an observed value is never
 sent for a graph-only field, whatever `syncobserved` says. A value that
 originated from a CEG `graph-inference-result` is never captured (G4: no echo).
-Null, unadmitted and abstained values never pass (G5). Capture is v1 only:
-under v2 a graph-only field reaches CEG only when it is itself a target, since
-the v2 answer is cut to its targets before the graph leg. Rule 9 applies
+Null, unadmitted and abstained values never pass (G5). Converge v2 behaves the
+same: the loop hands back the admitted values its own cut to the targets
+removes (only for a completed answer, judged on the final state as the field
+evidence is, so a value a later pass admitted counts even if an earlier pass
+withheld it; never an observed name), and
+they are captured exactly as on v1, while the v2 answer and its field evidence
+are unchanged. Rule 9 applies
 unchanged: a pinned graph-only value is absent from the stored result's
 committed `fields`, so its replay is a `GraphIntentReplayMismatchError` (fails
 closed). Fields without the marker, and domains without any, are byte-identical
