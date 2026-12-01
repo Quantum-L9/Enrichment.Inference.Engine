@@ -149,12 +149,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (M-L10-GO D10-2, M-A2, M-L10-A2C2; CEG addendum A2 (b)). L10-c sent
   `X_confidence` only from a v2 answer's `field_evidence`, so v1 runs (the Odoo
   and Salesforce path) sent none. On a completed v1 run the loop now hands the
-  graph leg the confidence the provider stated for each admitted field,
-  unnormalised, only where the tracked value is the admitted value, and the
+  graph leg EIE's consensus field score for each admitted provider field
+  (`feature_vector.per_field_confidence`, bounded 0–1 and uncalibrated; ruling
+  M-XCONF), only where the tracked value is the admitted value, and the
   labeller sets `X_confidence` under L10-c's rules (an invalid one is omitted
-  and logged, never clamped). The overall `confidence` is never used per field, a failed or
-  degraded run passes none, the v1 answer is unchanged and v2 still reads
-  `field_evidence`.
+  and logged, never clamped). Inferred and graph-seeded values send none, the
+  overall `confidence` is never used per field, a failed or degraded run passes
+  none, the v1 answer is unchanged and v2 still reads `field_evidence`.
 - **Admitted graph-only fields reach CEG on converge v2 (2026-12-01).** Lane
   L10-a2 (M-L10-GO D10-1, D10-3, M-L10A-SCOPE). A v2 answer is cut to its
   targets inside the loop, so L10-a's capture saw no non-target graph-only

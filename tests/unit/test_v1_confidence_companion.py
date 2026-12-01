@@ -5,8 +5,9 @@ Spec: docs/campaigns/last-mile-11-30-26/lanes/L10-c2-v1-confidence.md
 
 L10-c sends ``X_confidence`` only from the admitted ``field_evidence`` of a v2
 answer, so a v1 run (the Odoo and Salesforce path) sent none. The loop now hands
-its caller, for a completed v1 run only, the tracked confidence of each admitted
-field whose tracked value is the admitted value. That reaches
+its caller, for a completed v1 run only, EIE's consensus field score (ruling
+M-XCONF: bounded 0-1, uncalibrated) of each admitted provider field whose
+tracked value is the admitted value. That reaches
 ``converge_graph_fields`` as the same ``confidences`` input L10-c reads from v2
 evidence. The labeller stays the only source of ``X_confidence``. The v1 answer
 is unchanged and the overall ``confidence`` is never used per field.
@@ -304,12 +305,12 @@ def test_a_tracked_value_that_differs_from_the_admitted_value_passes_nothing():
     response = EnrichResponse(fields=dict(CRM), confidence=0.9, state="completed")
     capture: dict[str, Any] = {}
     _capture_v1_confidences(capture, response, tracker, state)  # type: ignore[arg-type]
-    # The provider's stated confidence (0.6), never the tracker's normalised one (0.5).
+    # The pass's consensus field score (0.6), never the tracker's normalised one (0.5).
     assert capture == {"size": 0.6}, "only the field whose tracked value is the admitted one"
 
 
 def test_a_value_the_provider_did_not_produce_passes_nothing():
-    """An inferred or graph-seeded value has no provider-stated confidence."""
+    """An inferred or graph-seeded value has no consensus field score (M-XCONF)."""
     from types import SimpleNamespace
 
     from app.engines.convergence_controller import _capture_v1_confidences
@@ -336,3 +337,110 @@ def test_a_degraded_answer_passes_no_confidence():
     assert _admitted_confidences({"state": "completed"}, {"website": 0.8}) == {"website": 0.8}
     assert _admitted_confidences({"state": "degraded"}, {"website": 0.8}) == {}
     assert _admitted_confidences({"state": "failed"}, {"website": 0.8}) == {}
+
+
+# ── M-XCONF: the source is the consensus field score ────────────────────────
+
+
+async def test_v1_companion_is_the_consensus_field_score_and_nothing_else():
+    """M-XCONF (2026-12-01): on v1, ``X_confidence`` is EIE's consensus field score.
+
+    The source is ``feature_vector.per_field_confidence`` as the real consensus
+    engine computes it (``consensus_engine._field_score``: bounded 0-1,
+    uncalibrated). No provider reply states a per-field confidence, only its
+    overall ``confidence``. This runs the real ``run_convergence_loop`` over the
+    real ``enrich_entity`` and ``synthesize``, with only the provider call
+    stubbed, and pins the no-companion cases: an inferred value, a graph-seeded
+    value and a failed run.
+    """
+    from app.engines.convergence.confidence_tracker import ConfidenceTracker
+    from app.engines.convergence_controller import (
+        GRAPH_INFERENCE_SOURCE,
+        INFERENCE_SOURCE,
+        ConvergenceState,
+        PassResult,
+        _capture_v1_confidences,
+    )
+    from app.engines.enrichment_orchestrator import enrich_entity
+    from app.services.consensus_engine import synthesize
+    from app.services.perplexity_client import SonarResponse
+
+    # Two replies agree on ``website``; only the second states ``size`` (so the
+    # first does not fill the schema and the second variation is sent). Each
+    # carries an overall confidence and no per-field one.
+    replies = [
+        {"website": CRM["website"], "confidence": 0.9},
+        {"website": CRM["website"], "size": CRM["size"], "confidence": 0.6},
+    ]
+    returned: list[EnrichResponse] = []
+
+    async def enricher(pass_request, settings, kb_resolver, idem_store, sonar_config=None):
+        response = await enrich_entity(
+            pass_request, settings, kb_resolver, idem_store, sonar_config
+        )
+        returned.append(response)
+        return response
+
+    async def run(sonar: list[SonarResponse], capture: dict[str, Any]) -> EnrichResponse:
+        request = EnrichRequest(
+            entity={"id": "rec:1", "name": "Acme"},
+            object_type="Account",
+            objective="Fill the record",
+            schema=SCHEMA,
+            max_variations=2,
+            consensus_threshold=0.5,
+        )
+        with patch(
+            "app.engines.enrichment_orchestrator.query_perplexity",
+            new_callable=AsyncMock,
+            side_effect=sonar,
+        ):
+            return await run_convergence_loop(
+                request=request,
+                settings=_settings(),
+                kb_resolver=_resolver(),
+                enricher=enricher,
+                convergence_config=ConvergenceConfig(max_passes=1),
+                field_confidence_capture=capture,
+            )
+
+    capture: dict[str, Any] = {}
+    response = await run(
+        [SonarResponse(data=dict(r), tokens_used=5, model="sonar") for r in replies], capture
+    )
+    assert response.state == "completed"
+    assert response.fields == CRM
+
+    # The source: the consensus engine's field score, exactly as the pass carried it.
+    consensus = synthesize([dict(r) for r in replies], 0.5, total_attempted=len(replies))
+    scores = consensus["per_field_confidence"]
+    assert returned[0].feature_vector is not None
+    assert returned[0].feature_vector["per_field_confidence"] == scores
+    assert capture == scores
+    assert capture == {"website": pytest.approx(0.9), "size": pytest.approx(0.6)}
+    # Not the overall answer confidence (the mean of the scores, 0.75).
+    assert response.confidence == pytest.approx(0.75)
+    assert all(value != pytest.approx(response.confidence) for value in capture.values())
+
+    # A failed run admits nothing, so nothing is captured.
+    failed_capture: dict[str, Any] = {}
+    failed = await run(
+        [SonarResponse(data={"_raw": "not json"}, tokens_used=5, model="sonar")] * 2,
+        failed_capture,
+    )
+    assert failed.state == "failed"
+    assert failed_capture == {}
+
+    # Inferred and graph-seeded values send no companion, even when the pass
+    # carried a consensus score under the same field name.
+    for source in (INFERENCE_SOURCE, GRAPH_INFERENCE_SOURCE):
+        tracker = ConfidenceTracker()
+        tracker.update_field("website", CRM["website"], 0.9, 1, "consensus")
+        tracker.update_field("size", CRM["size"], 0.95, 1, source)
+        state = ConvergenceState(
+            pass_results=[PassResult(pass_number=1, per_field_confidence=dict(scores))]
+        )
+        answer = EnrichResponse(fields=dict(CRM), confidence=0.75, state="completed")
+        source_capture: dict[str, Any] = {}
+        _capture_v1_confidences(source_capture, answer, tracker, state)
+        assert source_capture == {"website": pytest.approx(0.9)}, source

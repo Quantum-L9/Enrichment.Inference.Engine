@@ -396,8 +396,9 @@ def _label_confidences(
     """The per-field confidences the labeller may turn into ``X_confidence``.
 
     CEG addendum A2 (b). v2 (lane L10-c): each admitted ``field_evidence``
-    entry's confidence. v1 (lane L10-c2): the loop's tracked confidence of each
-    admitted field whose tracked value is the admitted value
+    entry's confidence. v1 (lane L10-c2, ruling M-XCONF): EIE's consensus field
+    score (bounded 0-1, uncalibrated) of each admitted provider field whose
+    tracked value is the admitted value
     (``convergence_controller._capture_v1_confidences``). A field with neither
     has none here, so no companion is sent; the overall ``confidence`` is never
     used per field.
@@ -652,7 +653,7 @@ def _graph_only_extra(
 
 
 def _request_v1_confidences(loop_kwargs: dict[str, Any], *, is_v1: bool) -> dict[str, Any] | None:
-    """Ask the loop for each admitted field's tracked confidence on v1 (L10-c2).
+    """Ask the loop for each admitted field's consensus field score on v1 (L10-c2, M-XCONF).
 
     v2 states per-field confidence in its own ``field_evidence``, so only v1
     asks. The mapping is filled by ``convergence_controller._capture_v1_confidences``.
@@ -736,7 +737,7 @@ async def _run_canonical_converge(
     include_graph_only = request.graph_only_targets_enabled()
     v2_cut = _request_v2_cut(loop_kwargs, is_v2=resolved is not None, enabled=include_graph_only)
     # Lane L10-c2: a v1 answer carries only its overall confidence, so the loop
-    # hands back each admitted field's tracked confidence for the graph leg.
+    # hands back each admitted field's consensus field score for the graph leg.
     v1_confidences = _request_v1_confidences(loop_kwargs, is_v1=resolved is None)
 
     # EIE-POST-F001: identity lets each pass consume this entity's
