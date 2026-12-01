@@ -355,6 +355,12 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   labeller (`sync_field_set.label`), which marks it `X_provenance: enriched`
   in the durable field set and is its only `X_confidence` source, under the
   same rule as *Confidence companions*. The mark is EIE's own: it is never sent.
+  The labeller is its only source: an admitted value named `X_provenance` or
+  `X_confidence` beside an admitted X (a request schema may name it, a provider
+  may fill it) is dropped before selection
+  (`handlers._without_companion_values`), so it can never mark X as an
+  extension key with the toggle OFF, with an unreadable history, or after CEG
+  refused X.
 - **Bounds before sending.** A value or name outside A2's bounds
   (`packet_router.extension_key_defect`: `non_scalar`, `value_too_large`,
   `bad_name`) is logged (`graph_sync_extension_key_rejected`) and never sent,
