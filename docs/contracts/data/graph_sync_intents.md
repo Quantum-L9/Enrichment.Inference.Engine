@@ -252,6 +252,11 @@ rolled out in this order (the campaign master tracks the actual rollout):
 1. The CEG pack declaring `line_provenance` is live before any EIE spec revision
    that declares it is published. Otherwise CEG's declared projection drops or
    refuses the property.
+   Before that EIE revision publishes, drain the affected endpoints'
+   outstanding intents (`pending` or `dispatching`). The revision changes the
+   typed row schema, so an intent still pinned to the old contract settles as
+   `failed_terminal` (`refused:contract_changed`, rule 3) and is not resent
+   until a later converge of that subject records a new one.
 2. CEG's `sync_writer_scoped_line_delete_enabled` is switched on only after both
    writers send `line_provenance`.
 3. EIE rows whose endpoint does not declare `line_provenance` are unchanged
