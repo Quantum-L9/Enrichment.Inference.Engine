@@ -509,8 +509,10 @@ _SYNC_ACK_ROW_KEYS = frozenset({"id", "outcome", "reason", "stored_version", "in
 #: sets decide only which members are permitted; row classification is unchanged.
 #: The v1 block members.
 SYNC_ACK_CORE_MEMBERS = frozenset({"ack_schema", "rows", "rows_truncated", "lines"})
-#: Legacy summary members an ack may also carry. ``sync_ack_row_outcome`` still
-#: reads ``entity_type``, ``status`` and ``synced_count`` exactly as before.
+#: Legacy summary members an ack may also carry; the parser permits them. Row
+#: classification is unchanged: ``sync_ack_row_outcome`` still reads
+#: ``entity_type`` and, for a row the ack does not list, the success summary
+#: (``status``, ``synced_count``, ``rejected_count``) exactly as before.
 SYNC_ACK_LEGACY_SUMMARY_MEMBERS = frozenset(
     {
         "status",

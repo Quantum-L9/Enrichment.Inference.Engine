@@ -151,7 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed block is still logged and ignored). Any other member makes the
   block malformed: it never confirms a row, which stays retryable as
   `ack_malformed`. Previously an ack with an unknown member confirmed. Row
-  classification is otherwise unchanged. The sets are the named constants
+  classification is otherwise unchanged: it still reads `entity_type` and, for
+  a row the ack does not list, `status`, `synced_count` and `rejected_count`. The sets are the named constants
   `SYNC_ACK_CORE_MEMBERS`, `SYNC_ACK_LEGACY_SUMMARY_MEMBERS` and
   `SYNC_ACK_EXTENSION_MEMBERS`; `packet_id`, EIE's own transport annotation
   from `PacketRouter.route`, is exempt. Results without `ack_schema` are

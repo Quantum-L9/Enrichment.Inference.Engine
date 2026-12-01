@@ -328,7 +328,8 @@ values keep the handling above: an unknown version or a malformed block is
 logged and ignored). Any other top-level member makes the block malformed: it
 never confirms a row, and the row stays RETRYABLE `ack_malformed`. This
 decides only which members are permitted; row classification is unchanged
-(the table above still reads `entity_type`, `status` and `synced_count`).
+(the table above still reads `entity_type` and, for a row the ack does not
+list, the success summary `status`, `synced_count` and `rejected_count`).
 `packet_id` is not a CEG member: `PacketRouter.route` annotates every routed
 answer with the transport header's `packet_id`, so it is exempt. A result
 without `ack_schema` is not a two-writer ack and is classified by `status`,
