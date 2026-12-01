@@ -43,6 +43,7 @@ from app.engines.packet_router import PacketRouter
 from app.services import pg_store
 from app.services.side_effect_coordinator import SideEffectCoordinator
 from tests.integration.test_graph_intent_store_pg import TENANT, _save, _spec, db
+from tests.integration.test_l5_guard_deferral_pg import drain
 from tests.unit.test_l5_guard import (
     GATE,
     PROBE_FLAGS_OFF,
@@ -182,9 +183,10 @@ async def test_a_live_probe_answer_starts_the_ordered_replay(db: None, tmp_path:
     assert counts.get("deferred", 0) == 0, f"a live answer releases every deferred intent: {counts}"
     assert counts.get("failed_terminal", 0) == 0, f"no released intent is lost: {counts}"
     sent = [row for batch in batches[1:] for row in batch]
-    far = datetime.now(UTC) + timedelta(days=1)
-    waiting = await pg_store.claim_graph_intents(owner="w9", lease_seconds=30, limit=10, now=far)
+    waiting = await drain(now=datetime.now(UTC) + timedelta(days=1))
     replayed = [row["capacity"] for row in sent if row.get("depot_id") == "a"] + [
         record.fields["capacity"] for record in waiting if record.entity_id == "a"
     ]
-    assert replayed == [1.0, 3.0, 4.0], "never an older intent after a newer one"
+    assert replayed == [1.0, 3.0, 4.0], (
+        "every deferred intent of the entity replays, never an older one after a newer one"
+    )
