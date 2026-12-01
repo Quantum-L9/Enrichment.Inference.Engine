@@ -141,14 +141,7 @@ class EnrichmentLifecycle(LifecycleHook):
         from .api.v1 import converge as converge_module
         from .services.enrichment_profile import ProfileRegistry
 
-        try:
-            from .engines.convergence.loop_state import RedisLoopStateStore
-
-            loop_state_store = (
-                RedisLoopStateStore(redis_client=_idem.client) if _idem else _fallback_loop_store()
-            )
-        except Exception:
-            loop_state_store = _fallback_loop_store()
+        loop_state_store = _build_loop_state_store(_idem)
 
         domain_specs = _load_domain_registry(domain_reader)
 
@@ -460,6 +453,24 @@ async def _hydrate_domain_registry() -> dict[str, int]:
         logger.error("domain_registry_hydrate_failed", error=str(exc))
         _domain_registry_state = "hydrate_failed"
         return {}
+
+
+def _build_loop_state_store(idem: Any) -> Any:
+    """The Redis-backed loop-state store, or the in-memory one, never silently.
+
+    Without Redis (``idem`` is None) the in-memory store is the configured
+    choice. With Redis, a store that cannot be built is a degradation: it is
+    logged with its cause before the in-memory store stands in.
+    """
+    if idem is None:
+        return _fallback_loop_store()
+    try:
+        from .engines.convergence.loop_state import RedisLoopStateStore
+
+        return RedisLoopStateStore(redis_client=idem.client)
+    except Exception as exc:
+        logger.warning("loop_state_store_fallback", error=str(exc), exc_info=True)
+        return _fallback_loop_store()
 
 
 def _fallback_loop_store():

@@ -142,11 +142,13 @@ def _json_bytes(value: dict[str, Any]) -> bytes:
 
 def _track_descriptor(tracked: list[int], descriptor: int) -> int:
     """Register a descriptor for cleanup before any later call can skip it."""
+    registered = False
     try:
         tracked.append(descriptor)
-    except Exception:
-        os.close(descriptor)
-        raise
+        registered = True
+    finally:
+        if not registered:
+            os.close(descriptor)  # the failure itself propagates unchanged
     return descriptor
 
 
