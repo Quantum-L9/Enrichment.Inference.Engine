@@ -291,6 +291,10 @@ is not.
 - **Never.** On an `observed` value, on a legacy (unlabelled) value, on a
   childsync container (`map` / `list<map>`), or without admitted evidence
   confidence. A confidence is never fabricated and never clamped.
+- **Converge v2 only.** `field_evidence` exists only on a converge v2 response,
+  so a converge v1 run sends no companion (v1 carries only the overall
+  `confidence`, never a per-field one). Per-field confidence for v1 is a
+  separate lane (L10-c2).
 - **Invalid evidence.** A confidence that is out of range, not finite or not a
   number is omitted and logged (`sync_confidence_companion_omitted`), and the
   row is still sent with its value.
