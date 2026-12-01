@@ -149,8 +149,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   L10-a2 (M-L10-GO D10-1, D10-3, M-L10A-SCOPE). A v2 answer is cut to its
   targets inside the loop, so L10-a's capture saw no non-target graph-only
   value there. With the toggle ON, the loop now hands the admitted values that
-  cut removes to the graph leg (completed answers only; never an observed,
-  withheld or null value), and they reach CEG as `enriched` under L10-a's
+  cut removes to the graph leg (completed answers only, admission judged on the
+  final state as the field evidence is; never an observed or null value), and
+  they reach CEG as `enriched` under L10-a's
   exclusions. The v2 answer and its field evidence are unchanged, and v1 is
   untouched.
 - **Admitted graph-only fields reach CEG (2026-12-01).** Lane L10-a

@@ -288,7 +288,9 @@ sent for a graph-only field, whatever `syncobserved` says. A value that
 originated from a CEG `graph-inference-result` is never captured (G4: no echo).
 Null, unadmitted and abstained values never pass (G5). Converge v2 behaves the
 same: the loop hands back the admitted values its own cut to the targets
-removes (only for a completed answer, never an observed or withheld name), and
+removes (only for a completed answer, judged on the final state as the field
+evidence is, so a value a later pass admitted counts even if an earlier pass
+withheld it; never an observed name), and
 they are captured exactly as on v1, while the v2 answer and its field evidence
 are unchanged. Rule 9 applies
 unchanged: a pinned graph-only value is absent from the stored result's
