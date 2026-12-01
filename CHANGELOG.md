@@ -162,6 +162,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `feature_vector.cost_attribution`, which the durable result persists. A pass
   carrying both target sets is split in proportion and marked `proportional`.
   CRM-mapped fields and the v1 answer contract are unchanged.
+- **Admitted graph-only fields reach CEG on converge v2 (2026-12-01).** Lane
+  L10-a2 (M-L10-GO D10-1, D10-3, M-L10A-SCOPE). A v2 answer is cut to its
+  targets inside the loop, so L10-a's capture saw no non-target graph-only
+  value there. With the toggle ON, the loop now hands the admitted values that
+  cut removes to the graph leg (completed answers only, admission judged on the
+  final state as the field evidence is; never an observed or null value), and
+  they reach CEG as `enriched` under L10-a's
+  exclusions. The v2 answer and its field evidence are unchanged, and v1 is
+  untouched.
 - **Admitted graph-only fields reach CEG (2026-12-01).** Lane L10-a
   (M-L10-GO D10-1, D10-3). When a converge's `graph_only_targets` toggle is ON,
   any value the loop admitted for a field its domain declares `graphonly: true`,
