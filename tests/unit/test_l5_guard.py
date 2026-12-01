@@ -201,8 +201,12 @@ def _plasticos_router() -> PacketRouter:
 
 
 def _plasticos_spec() -> dict[str, Any]:
-    spec = DomainYamlReader(REPO / "domains").load("plasticos")
-    return spec if isinstance(spec, dict) else spec.model_dump()  # type: ignore[union-attr]
+    """The PlasticOS spec exactly as the app loads it (``DomainEnrichmentConfig.raw_spec``).
+
+    ``packet_router`` reads ``config.raw_spec`` for the sync contract; this reads
+    the same mapping.
+    """
+    return dict(DomainYamlReader(REPO / "domains").load("plasticos").raw_spec)
 
 
 async def _sync(
