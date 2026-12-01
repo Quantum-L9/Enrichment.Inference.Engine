@@ -227,8 +227,10 @@ line items as a whole. It is row metadata, never a value field, like
 `sync_version`: a value of that name is never selected, admitted or observed, as
 data. When it is declared:
 
-- every row EIE sends carries `line_provenance: enriched`, whichever fields the
-  row holds, with or without a childsync field. CEG attests EIE's node as
+- every row EIE sends that carries a declared value carries
+  `line_provenance: enriched`, whichever fields it holds, with or without a
+  childsync field. Keys the endpoint does not declare are dropped at wire
+  projection and do not count. CEG attests EIE's node as
   `enriched` and refuses the whole row when it is absent
   (`line_provenance_absent`). A field set with no value field is still empty and
   sends no row: the property alone is not a row.
@@ -238,8 +240,11 @@ data. When it is declared:
   `enriched`. Every item's `provenance` therefore equals the row's
   `line_provenance`. CEG refuses the whole row when they differ
   (`line_provenance_mismatch`).
-- G4 never suppresses `line_provenance` while the row still carries a value. A
-  row whose every value field is suppressed sends nothing.
+- G4 never suppresses `line_provenance` while the row still carries a value,
+  and never treats it as a field's companion: a declared scalar whose companion
+  would be `line_provenance` syncs in legacy mode, and an item-provenance field
+  named `line` has no row companion. A row whose every value field is
+  suppressed sends nothing.
 
 Scalar `F_provenance` companions are unchanged: a scalar may still sync
 `observed`. `sync_version` (rule 6) is unchanged. Undeclared, the field set is

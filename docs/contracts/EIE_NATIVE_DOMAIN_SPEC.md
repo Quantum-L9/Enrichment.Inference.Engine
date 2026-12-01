@@ -111,8 +111,10 @@ defined here once and keyed only on declarations:
   campaign LAST-MILE-MATCHING-2026-11-30: the consumer and EIE both write buyer
   lines to CEG). It is row metadata, not a value field: an admitted or observed
   value of that name is never sent as data. When the endpoint declares it, every
-  row EIE sends carries `line_provenance: enriched`, whatever fields it holds,
-  and the echo guard never drops it from a row that still carries a value. A row
+  row EIE sends that carries a declared value carries `line_provenance:
+  enriched`, and the echo guard never drops it from a row that still carries a
+  value. It is never a scalar's companion: a scalar whose companion would be
+  `line_provenance` syncs in legacy mode. A row
   left with no value field is still empty and sends nothing. Every
   item-provenance field (`map` or `list<map>` with item `provenance`) of that
   row syncs only an admitted value as `enriched`, never an observed one, exactly

@@ -227,3 +227,45 @@ def test_echo_guard_never_drops_line_provenance_with_a_value_left() -> None:
     settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
     _, fields = _fields(schema, admitted={"grade": "A", "line": "adm"}, settled=settled)
     assert fields == {"line": "adm", fs.LINE_PROVENANCE: fs.ENRICHED}
+
+
+ITEM_LINE: dict[str, Any] = {
+    "name": "line",
+    "type": "map",
+    "properties": [
+        {"name": "ref", "type": "string"},
+        {"name": "provenance", "type": "enum"},
+    ],
+}
+
+
+def test_echo_guard_keeps_stamp_when_suppressing_an_item_field_named_line() -> None:
+    # An item-provenance field ``line`` has no row companion: the settled
+    # history may still pair it with ``line_provenance``, which is ignored, and
+    # the stamp stays on a row that still carries a value.
+    schema = {**DECLARED, "line": ITEM_LINE}
+    assert fs.full_mode("line", schema)
+    settled = {
+        "line": {
+            "line": {"ref": "H", "provenance": fs.ENRICHED},
+            fs.LINE_PROVENANCE: fs.ENRICHED,
+        }
+    }
+    _, fields = _fields(schema, admitted={"line": {"ref": "H"}, "unit": "kg"}, settled=settled)
+    assert "line" not in fields
+    assert fields == {"unit": "kg", fs.LINE_PROVENANCE: fs.ENRICHED}
+
+
+def test_echo_guard_suppresses_item_field_named_line_settled_without_stamp() -> None:
+    schema = {**DECLARED, "line": ITEM_LINE}
+    settled = {"line": {"line": {"ref": "H", "provenance": fs.ENRICHED}}}
+    _, fields = _fields(schema, admitted={"line": {"ref": "H"}}, settled=settled)
+    assert fields == {}
+
+
+def test_row_with_only_undeclared_keys_is_not_stamped() -> None:
+    # Undeclared keys are dropped at wire projection; stamping them would leave
+    # a metadata-only row.
+    _, fields = _fields(DECLARED, admitted={"not_declared": 1})
+    assert fields == {"not_declared": 1}
+    assert fs.label({fs.SYNC_VERSION: 3}, {}, DECLARED) == {fs.SYNC_VERSION: 3}

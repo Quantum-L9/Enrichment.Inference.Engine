@@ -221,9 +221,10 @@ def label(
 ) -> dict[str, Any]:
     """Attach each full-mode field's provenance by the declared convention (G1).
 
-    When the row schema declares ``line_provenance``, a non-empty row also
-    carries ``line_provenance: enriched``. An empty row stays empty: a field set
-    with no values sends no row.
+    When the row schema declares ``line_provenance``, a row that carries at
+    least one declared value also carries ``line_provenance: enriched``. A row
+    with none stays as it is: undeclared keys are dropped at wire projection,
+    and a field set with no values sends no row.
     """
     fields = dict(values)
     for name, source in provenance.items():
@@ -239,9 +240,9 @@ def label(
             )
         else:
             fields[provenance_property(name)] = source
-    if declares_line_provenance(row_schema):
+    if row_schema is not None and declares_line_provenance(row_schema):
         fields.pop(LINE_PROVENANCE, None)
-        if fields:
+        if any(key in row_schema and key != SYNC_VERSION for key in fields):
             fields[LINE_PROVENANCE] = ENRICHED
     return fields
 
@@ -267,14 +268,18 @@ def apply_echo_guard(
             continue
         companion = provenance_property(name)
         current = {name: kept[name]}
-        if companion in kept:
+        # ``line_provenance`` is row metadata, never a field's companion (an
+        # item field ``line`` has none): it is neither compared nor removed. The
+        # settled history may still pair it with ``line``, so it is ignored there.
+        if companion in kept and companion != LINE_PROVENANCE:
             current[companion] = kept[companion]
-        if dict(known) == current:
+        settled_value = {k: v for k, v in known.items() if k != LINE_PROVENANCE}
+        if settled_value == current:
             kept.pop(name, None)
-            kept.pop(companion, None)
+            if companion != LINE_PROVENANCE:
+                kept.pop(companion, None)
     # Row metadata alone is not a row: once every value is suppressed, nothing
-    # is sent. No full-mode field owns ``line_provenance`` as its companion
-    # (:func:`full_mode`), so the loop above never removes it.
+    # is sent. The loop above never removes ``line_provenance``.
     if set(kept) == {LINE_PROVENANCE} and kept[LINE_PROVENANCE] == ENRICHED:
         return {}
     return kept
