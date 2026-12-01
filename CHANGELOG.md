@@ -153,7 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **PlasticOS 0.6.3: buyer lines in full mode under CEG's two-writer contract
-  (2026-11-30, L5).** Operator decision D1: Odoo and EIE both write buyer lines
+  (2026-11-30, L5).** **DO NOT DEPLOY before CEG runs with the four two-writer
+  flags on and the deployment writer map set (enrichment-engine -> enriched).
+  On a flags-off CEG, EIE's enriched values overwrite Odoo's observed values
+  and the legacy keyed delete removes Odoo's PROCESSES lines. A green
+  default-configuration Gate rail does not prove this path.** Operator decision D1: Odoo and EIE both write buyer lines
   to CEG. Revision `55e337c9` (published through `scripts.domain_spec_operator`)
   declares on the Facility row `sync_version: int` and `line_provenance:
   enum[observed, enriched]` (EIE always sends `enriched`); on
