@@ -18,8 +18,16 @@ values reach CEG without their confidence.
 
 ## Scope
 
+Source, as ruled by the master (M-XCONF, 2026-12-01 ~17:03Z): `X_confidence`
+on v1 is EIE's consensus field score (`feature_vector.per_field_confidence` of
+the pass that produced the admitted value), bounded 0–1 and **uncalibrated**,
+passed without EIE re-normalising it. It is not a provider-stated confidence:
+no provider reply states one. Inferred and graph-seeded values send no
+companion. The tracker's normalised value is not read (audit finding #462).
+
+
 1. On a completed v1 run, the per-field confidence the convergence loop already
-   holds for each admitted field (its confidence tracker entry) reaches
+   holds for each admitted field reaches
    `converge_graph_fields` as the `confidences` input, the same input L10-c
    reads from v2 `field_evidence`. Nothing else about labelling changes: the
    labeller stays the only source of `X_confidence`, with L10-c's rules
