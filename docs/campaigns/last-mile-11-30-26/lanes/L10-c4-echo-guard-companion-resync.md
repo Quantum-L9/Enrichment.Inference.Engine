@@ -51,15 +51,28 @@ survives.
 the companion. Run 3 sends `X = w`, `0.8`. If EIE's settled history still holds
 `X_confidence = 0.8` from run 1, the guard finds value, provenance and
 confidence all settled and drops X, and the graph never regains the companion.
-Whether the settled history keeps the run 1 confidence after run 2 is the first
-thing the builder establishes, with a failing test.
+It does: `settled_graph_fields` (`app/services/pg_store.py:1488-1522`) keys
+`X_confidence` as a field of its own and keeps the latest intent that carries
+it; run 2 carries only X, so run 1's `0.8` stays settled. Sequence (b) is
+established. The builder writes its failing test first.
 
 ## Ruling (M-L10C4-C, master ~19:40Z): option C, no wire or A2 change
 
 EIE derives the graph's companion state from its own acknowledged writes:
 an acknowledged write of X without a companion settles the confidence as
 "none", and the guard treats "settled present, current absent" (and the
-reverse) as a difference. Conditions, each with a test:
+reverse) as a difference.
+
+Only intents written by this lane's code settle the confidence state. Each
+new intent records its companion state for every value field it carries
+("present: v" or "none"). An intent from before this lane carries no such
+record, so for confidence it is "unknown" and never settles "none". An
+unscored acknowledged write from before the upgrade could have left a
+companion in the graph, because it was recorded as acknowledged while the
+graph still held the old companion. After the upgrade, the first post-upgrade
+write of each such field is therefore sent (condition 1, pre-lane history).
+CEG's M-XCONF-2 rule clears any stale companion on that write, and later
+matching repeats are suppressed. Conditions, each with a test:
 
 1. **Fail toward re-send.** Where EIE cannot establish the settled companion
    state, the guard does not suppress: no history; unreadable history; history
