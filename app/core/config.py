@@ -98,13 +98,15 @@ class Settings(BaseSettings):
     # restarts the process. The loop closes that without a restart. 0 disables it.
     # C-09 (EIE-212-F004): env name L9_GATE_REREGISTRATION_INTERVAL_SECONDS.
     l9_gate_reregistration_interval_seconds: float = 300.0
-    # GATE-KEY-01: comma-separated key ids Gate signs with. When set, /v1/execute
-    # refuses a packet signed under any other id, and in staging/prod it also
-    # refuses an hmac-sha256 Gate signature. Unset in staging/prod refuses
+    # GATE-KEY-01: comma-separated key ids Gate signs with. Applies only while
+    # Gate-only ingress is enforced (L9_ENFORCE_GATE_ONLY_INGRESS, required in
+    # staging/prod; switched off elsewhere, nothing below runs). When set,
+    # /v1/execute refuses a packet signed under any other id, and in staging/prod
+    # it also refuses an hmac-sha256 Gate signature. Unset in staging/prod refuses
     # startup: the node raises before it accepts connections. Unset in any other
     # environment runs the Gate claim checks only and logs a warning. Authority:
-    # resolve_gate_key_binding / gate_ingress_violation in
-    # app/middleware/gate_ingress.py. Env L9_GATE_SIGNING_KEY_IDS.
+    # install_gate_only_ingress / resolve_gate_key_binding / gate_ingress_violation
+    # in app/middleware/gate_ingress.py. Env L9_GATE_SIGNING_KEY_IDS.
     l9_gate_signing_key_ids: str = ""
     # GRAPH-IDENT-02: the CEG `sync` contract for post-enrichment graph sync is
     # read per tenant from the tenant's own spec (tenant id == domain spec id;

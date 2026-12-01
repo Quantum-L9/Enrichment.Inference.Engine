@@ -16,7 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resolve_gate_key_binding` / `gate_ingress_violation` in
   `app/middleware/gate_ingress.py`: unset in staging/prod refuses startup
   before the node accepts connections; unset elsewhere runs the Gate claim
-  checks only and logs a warning. Comment only; no code or behaviour change.
+  checks only and logs a warning. All of this applies only while Gate-only
+  ingress is enforced (`L9_ENFORCE_GATE_ONLY_INGRESS`, required in
+  staging/prod; when it is switched off elsewhere, `install_gate_only_ingress`
+  returns before the binding is resolved). Comment only; no code or behaviour
+  change.
   Campaign LAST-MILE-MATCHING-2026-11-30, M-DOC-GATE-KEY.
 - **PROCESSES line identity is the Odoo material profile id (2026-11-30).**
   `app/engines/polymer_capability.py` now keys each `processed_polymers` line
