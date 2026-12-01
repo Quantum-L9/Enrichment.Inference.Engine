@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -305,3 +305,40 @@ def test_a_tenant_with_nothing_deferred_is_not_probed() -> None:
     router = _Router(set(), {})
     assert _reprobe(SideEffectCoordinator(intents=_Intents([])), router, T0) == []
     assert router.probes == []
+
+
+def test_each_replayed_intent_is_logged_with_its_seq_and_sync_version() -> None:
+    record = SimpleNamespace(
+        effect_key="op-1",
+        tenant_id="synthco",
+        entity_id="d-1",
+        seq=42,
+        last_error="contract_unproven",
+        fields={},
+        domain="synthco",
+        node_label="Depot",
+        contract_digest="c" * 64,
+        enrichment_result_id=None,
+    )
+    batches = [[record], []]
+
+    async def claim_due(**_: Any) -> list[Any]:
+        return batches.pop(0)
+
+    intents = SimpleNamespace(configured=lambda: True, claim_due=claim_due)
+    coordinator = SideEffectCoordinator(intents=intents)
+    with (
+        patch.object(SideEffectCoordinator, "_graph_leg", new=AsyncMock()),
+        patch("app.services.side_effect_coordinator.logger") as log,
+    ):
+        asyncio.run(coordinator._dispatch_due(SETTINGS, limit=5, held=frozenset()))
+    replayed = [c for c in log.info.call_args_list if c.args[0] == "graph_intent_deferred_replayed"]
+    assert len(replayed) == 1
+    assert {
+        k: replayed[0].kwargs[k] for k in ("tenant_id", "entity_id", "seq", "sync_version")
+    } == {
+        "tenant_id": "synthco",
+        "entity_id": "d-1",
+        "seq": 42,
+        "sync_version": 42,
+    }

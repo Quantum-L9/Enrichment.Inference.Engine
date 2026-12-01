@@ -694,6 +694,18 @@ class SideEffectCoordinator:
                 break
             record = claimed[0]
             attempted += 1
+            if str(getattr(record, "last_error", None) or "").startswith("contract_unproven"):
+                # Lane L5-GUARD: one line per replayed (released) intent, so an
+                # outside rail can check replay order even where the endpoint
+                # declares no sync_version (the intent's seq is the version).
+                logger.info(
+                    "graph_intent_deferred_replayed",
+                    tenant_id=record.tenant_id,
+                    entity_id=record.entity_id,
+                    seq=record.seq,
+                    sync_version=record.seq,
+                    effect_key=record.effect_key,
+                )
             report = SideEffectReport(key=record.effect_key, graph_retry=True)
             try:
                 await self._graph_leg(

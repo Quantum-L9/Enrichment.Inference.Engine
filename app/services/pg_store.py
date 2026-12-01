@@ -1598,6 +1598,22 @@ async def bound_deferred_graph_intents(
             row.resolved_at = at
             row.updated_at = at
             dropped.append(_orm_intent_record(row))
+        remaining = kept[len(over) :]
+    # The per-tenant deferred count an external rail reads (one line per tenant
+    # per recovery pass while anything is deferred).
+    logger.info(
+        "graph_intent_deferred_count",
+        tenant_id=tenant_id,
+        deferred=len(remaining),
+        dropped=len(dropped),
+        oldest_seq=remaining[0].seq if remaining else None,
+        oldest_age_seconds=(
+            round((at - remaining[0].created_at).total_seconds(), 3) if remaining else None
+        ),
+        max_count=max_count,
+        max_age_seconds=max_age.total_seconds(),
+        reason="contract_unproven",
+    )
     for record in dropped:
         reason = (record.last_error or "").removeprefix("deferral_bound:")
         logger.warning(

@@ -645,6 +645,23 @@ version older than a version already sent (one that spent an attempt, so its
 request may have landed) is `superseded` by the existing ordering rule, never
 replayed after it.
 
+**Observability (for an outside rail).** EIE exposes no metrics endpoint; its
+metrics leave by OTLP (`app/bootstrap/telemetry.py`). Read from outside:
+
+- `graph_intent_deferred_count` (info log), one per tenant per recovery pass
+  while anything is deferred: `tenant_id`, `deferred` (the count after the
+  bound), `dropped`, `oldest_seq`, `oldest_age_seconds`, `max_count`,
+  `max_age_seconds`, `reason` (`contract_unproven`);
+- `graph_intent_deferred_dropped` (warning log), one per drop: `tenant_id`,
+  `effect_key`, `entity_id`, `seq`, `reason` (`deferral_bound:count|age`); and
+  the OTLP counter `eie_graph_sync_deferred_dropped_total` {`tenant_id`, `reason`};
+- `graph_sync_deferred` (warning log) per deferral and the OTLP counter
+  `eie_graph_sync_deferred_total` {`tenant_id`, `reason`, `cause`};
+- `graph_intent_deferred_replayed` (info log), one per replayed intent:
+  `tenant_id`, `entity_id`, `seq`, `sync_version` (the intent's `seq`, also
+  where the endpoint declares no `sync_version`), `effect_key`. Replay order
+  per entity is the order of these lines.
+
 **Seam proof.** The seam tests that pin the CEG node count after a probe (flags
 off, writer unmapped, live; Gate two-writer and default configurations) need a
 Neo4j and the pinned peers and run only in the deep plan.
