@@ -63,10 +63,12 @@ defined here once and keyed only on declarations:
 > and full, are live code; which one a field syncs in is chosen per field by the declarations of
 > the published pack, not by an EIE release. The packs in this repository
 > declare provenance properties: `domains/plasticos/spec.yaml` (0.6.3) declares
-> the item `provenance` of `processed_polymers`, so its buyer lines sync in full
-> mode under CEG's two-writer contract (with `syncobserved: false`), while its
-> scalar fields declare no `F_provenance` and stay legacy; the pinned CEG
-> snapshot `tests/fixtures/ceg/plasticos.spec.yaml` declares both conventions.
+> the item `provenance` of `processed_polymers` and the `F_provenance` companion
+> of every governed Facility field it sends, each with `syncobserved: false`, so
+> its rows sync in full mode under CEG's two-writer contract with admitted
+> values only, labelled `enriched` (the PlasticOS reversal of the observed
+> fallback, decision M-F11); the pinned CEG snapshot
+> `tests/fixtures/ceg/plasticos.spec.yaml` declares both conventions.
 > A deployed pack's mode is read from that pack, not from this note
 > (`tests/contracts/test_audit_provenance_status.py`).
 

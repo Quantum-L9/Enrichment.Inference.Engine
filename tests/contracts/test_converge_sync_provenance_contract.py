@@ -12,7 +12,8 @@ the deterministic provider; the persistence/sync sink is captured.
 - PlasticOS 0.6.3 is the two-writer witness (CEG two-writer contract v1, operator
   decision D1): ``processed_polymers`` syncs in full mode -- the one shaped list
   ``shape_graph_fields(domain, admitted_fields(result))`` with every line labelled
-  ``enriched`` -- and its scalar fields stay legacy, unlabelled.
+  ``enriched`` -- and its governed scalar fields are full mode with
+  ``syncobserved: false`` (M-F11): admitted values only, labelled ``enriched``.
 
 L9_META:
   tier: 2
@@ -158,9 +159,11 @@ async def test_plasticos_two_writer_witness_labels_every_line_enriched() -> None
     assert result["state"] == "completed"
     shaped = shape_graph_fields("plasticos", admitted_fields(result))
     fields = sink["graph_fields"]
-    # Scalars stay legacy: the admitted value, no `F_provenance` companion.
+    # Governed scalars are full mode too (M-F11): the admitted value, labelled
+    # `enriched`. No value EIE sends is ever labelled `observed` (A1.1).
     assert fields["capacity_tons_month"] == shaped["capacity_tons_month"]
-    assert not any(name.endswith("_provenance") for name in fields if name != "line_provenance")
+    assert fields["capacity_tons_month_provenance"] == "enriched"
+    assert all(v == "enriched" for n, v in fields.items() if n.endswith("_provenance"))
     # Lines are full mode: any line EIE sends is its own, labelled `enriched`.
     lines = fields.get("processed_polymers", [])
     assert isinstance(lines, list)

@@ -264,10 +264,12 @@ def test_s05_ceg_owned_facility_fields_are_not_claimed_writable() -> None:
     ceg_names = set(ceg_props)
     schema = row_properties(PLASTICOS, "Facility")
     assert schema is not None
-    # CEG's `F_provenance` companions are provenance metadata EIE does not declare
-    # (its scalars stay legacy); they are neither EIE's nor a CEG-owned value.
+    # CEG's `F_provenance` companions are provenance metadata, not values. EIE
+    # sends exactly the companions of the governed fields it sends (0.6.3, M-F11).
     companions = sync_field_set.provenance_properties(ceg_props)
-    assert companions.isdisjoint(schema)
+    assert companions & set(schema) == {
+        name for name in companions if name.removesuffix("_provenance") in schema
+    }
     owned_by_ceg = ceg_names - set(schema) - companions
     assert {"entity_ref", "lat", "lon", "credit_score", "community_id"} <= owned_by_ceg
     declared = {p["name"] for p in node_properties(PLASTICOS, "Facility") or []}

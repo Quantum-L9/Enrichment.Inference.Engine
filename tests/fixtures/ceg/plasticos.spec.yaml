@@ -1,7 +1,7 @@
 # --- EIE TEST SNAPSHOT of a Cognitive.Engine.Graphs tenant spec ---
 # source:   Quantum-L9/Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
-# commit:   26206e1b41fb27304b158bb6a42cd287aa2a7350 (CEG-W design-pack specimen)
-# source sha256: 825e98d143a60db6eabb84c2a00f12a9fe827f0f58250d3cf35e449147fdd863
+# commit:   a39b1b65ffd9ff4a59408880a8cba24ebb957eb8 (CEG main, CEG #604 two-writer engine slice)
+# source sha256: 2177f4edb5d873a164e334d427f0da62d89c775dd4332da83003eefbfa842d31
 # overlay:  none -- the bytes below this header are the source commit's, unmodified.
 # REFRESH REQUIRED whenever the pinned CEG revision moves: replace the bytes below
 # with that commit's, keep this header, and update plasticos.spec.provenance.json,
@@ -48,6 +48,7 @@ ontology:
       type: string
       required: true
       description: Unique facility identifier
+    - {name: sync_version, type: int}  # stale-write guard (#351, EIE #419 rule 6)
     - name: entity_ref
       type: string
       required: false
@@ -57,51 +58,66 @@ ontology:
     - name: name
       type: string
       required: true
+    - {name: name_provenance, type: enum, values: [observed, enriched]}
     - name: lat
       type: float
       description: Latitude for geo-proximity scoring
+    - {name: lat_provenance, type: enum, values: [observed, enriched]}
     - name: lon
       type: float
       description: Longitude for geo-proximity scoring
+    - {name: lon_provenance, type: enum, values: [observed, enriched]}
     - name: credit_score
       type: float
       description: Financial creditworthiness score (0-100)
+    - {name: credit_score_provenance, type: enum, values: [observed, enriched]}
     - name: min_density
       type: float
       description: Minimum acceptable material density (g/cm³)
+    - {name: min_density_provenance, type: enum, values: [observed, enriched]}
     - name: max_density
       type: float
       description: Maximum acceptable material density (g/cm³)
+    - {name: max_density_provenance, type: enum, values: [observed, enriched]}
     - name: min_mfi
       type: float
       description: Minimum acceptable melt flow index
+    - {name: min_mfi_provenance, type: enum, values: [observed, enriched]}
     - name: max_mfi
       type: float
       description: Maximum acceptable melt flow index
+    - {name: max_mfi_provenance, type: enum, values: [observed, enriched]}
     - name: contamination_tolerance
       type: float
       description: Maximum contamination percentage accepted (0-100)
+    - {name: contamination_tolerance_provenance, type: enum, values: [observed, enriched]}
     - name: food_grade_certified
       type: bool
       description: FDA food-grade certification status
+    - {name: food_grade_certified_provenance, type: enum, values: [observed, enriched]}
     - name: capacity_tons_month
       type: float
       description: Monthly processing capacity in tons
+    - {name: capacity_tons_month_provenance, type: enum, values: [observed, enriched]}
     - name: tier
       type: string
       description: Facility tier (premium, standard, economy)
+    - {name: tier_provenance, type: enum, values: [observed, enriched]}
     - name: community_id
       type: int
       description: Louvain community assignment for network effects
     - name: rate_per_ton
       type: float
       description: Current rate per ton
+    - {name: rate_per_ton_provenance, type: enum, values: [observed, enriched]}
     - name: rate_confidence
       type: float
       description: Confidence in rate accuracy (0-1)
+    - {name: rate_confidence_provenance, type: enum, values: [observed, enriched]}
     - name: last_transaction_date
       type: datetime
       description: Date of most recent transaction
+    - {name: last_transaction_date_provenance, type: enum, values: [observed, enriched]}
     # Wire-only (list<map>): consumed by the facilities endpoint's childsync,
     # never stored on Facility. Each element names one PolymerFamily by code
     # and, when line_id is present, one PROCESSES relationship. direction and
@@ -126,6 +142,7 @@ ontology:
         - name: form
           type: string
           description: Physical form this line accepts or ships. Blank is not a form.
+        - {name: provenance, type: enum, values: [observed, enriched]}  # #351 revision, EIE #419
   - label: MaterialIntake
     managedby: api
     queryentity: true
@@ -194,24 +211,31 @@ ontology:
     - name: opportunity_id
       type: string
       required: true
+    - {name: sync_version, type: int}  # stale-write guard (#351, EIE #419 rule 6)
     - name: facility_id
       type: string
       required: true
       description: Owning facility capability identity
     - name: polymer_type
       type: string
+    - {name: polymer_type_provenance, type: enum, values: [observed, enriched]}
     - name: available_tons
       type: float
       description: Currently available active supply tons
+    - {name: available_tons_provenance, type: enum, values: [observed, enriched]}
     - name: lat
       type: float
+    - {name: lat_provenance, type: enum, values: [observed, enriched]}
     - name: lon
       type: float
+    - {name: lon_provenance, type: enum, values: [observed, enriched]}
     - name: rate_per_ton
       type: float
+    - {name: rate_per_ton_provenance, type: enum, values: [observed, enriched]}
     - name: active
       type: bool
       description: True only when opportunity is currently offerable
+    - {name: active_provenance, type: enum, values: [observed, enriched]}
   - label: BuyerDemand
     managedby: api
     queryentity: true
@@ -249,6 +273,7 @@ ontology:
     - name: form
       type: string
       description: Physical form of this line. Blank is not eligible.
+    - {name: provenance, type: enum, values: [observed, enriched]}  # #351 revision, EIE #419
   - type: ACCEPTS_FORM
     from: Facility
     to: MaterialForm
@@ -580,6 +605,7 @@ sync:
       - line_id
       - direction
       - form
+      - provenance
       fromrow:
       - direction
       - form

@@ -46,7 +46,10 @@ def test_vocabulary_is_material_and_facility_for_supplier_and_buyer() -> None:
 
 
 def test_every_profile_field_is_declared_and_no_property_is_orphaned_or_shared() -> None:
-    declared = set(_props(EIE, "Facility")) - {"facility_id"} - TRANSPORT
+    facility_props = _props(EIE, "Facility")
+    # A governed field's `F_provenance` companion is metadata of that field, not a profile field.
+    companions = sync_field_set.provenance_properties(facility_props)
+    declared = set(facility_props) - {"facility_id"} - TRANSPORT - companions
     facility, material = (set(TYPES[name]["fields"]) for name in ("facility", "material"))
     assert facility | material == declared
     assert facility & material == set()
@@ -56,10 +59,13 @@ def test_ceg_owned_properties_are_cegs_and_never_declared_by_eie() -> None:
     eie, ceg = set(_props(EIE, "Facility")), set(_props(CEG, "Facility"))
     owned = [name for entry in TYPES.values() for name in entry["ceg_owned"]]
     assert len(owned) == len(set(owned))
-    # CEG's `F_provenance` companions are provenance metadata, not properties:
-    # EIE declares none of them, so its scalar fields stay legacy (unlabelled).
+    # CEG's `F_provenance` companions are provenance metadata, not properties.
+    # EIE declares exactly the companions of the governed fields it sends
+    # (0.6.3, M-F11); the companions of CEG-owned fields stay CEG's.
     companions = sync_field_set.provenance_properties(_props(CEG, "Facility"))
-    assert companions.isdisjoint(eie)
+    assert companions & eie == {
+        name for name in companions if name.removesuffix("_provenance") in eie
+    }
     # Exactly the other properties CEG's Facility declares and EIE's does not.
     # entity_ref is one of them: the published CEG specimen owns it. EIE does
     # not declare it and does not put it on the sync row.

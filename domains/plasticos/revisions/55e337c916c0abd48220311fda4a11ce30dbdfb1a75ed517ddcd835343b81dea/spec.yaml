@@ -39,15 +39,27 @@ ontology:
     # CEG declares them.
     - {name: sync_version, type: int}
     - {name: line_provenance, type: enum, values: [observed, enriched]}
-    - {name: name, type: string, required: true}
-    - {name: min_density, type: float, unit: g/cm3}
-    - {name: max_density, type: float, unit: g/cm3}
-    - {name: min_mfi, type: float, unit: g/10min}
-    - {name: max_mfi, type: float, unit: g/10min}
-    - {name: contamination_tolerance, type: float, unit: percent}
+    # Governed fields (0.6.3, decision M-F11): each declares its provenance
+    # companion exactly as CEG does, and `syncobserved: false` -- Odoo is the
+    # only writer of the facts it holds, so EIE sends a value only when EIE
+    # produced it, always labelled `enriched`, never an observation.
+    - {name: name, type: string, required: true, syncobserved: false}
+    - {name: name_provenance, type: enum, values: [observed, enriched]}
+    - {name: min_density, type: float, unit: g/cm3, syncobserved: false}
+    - {name: min_density_provenance, type: enum, values: [observed, enriched]}
+    - {name: max_density, type: float, unit: g/cm3, syncobserved: false}
+    - {name: max_density_provenance, type: enum, values: [observed, enriched]}
+    - {name: min_mfi, type: float, unit: g/10min, syncobserved: false}
+    - {name: min_mfi_provenance, type: enum, values: [observed, enriched]}
+    - {name: max_mfi, type: float, unit: g/10min, syncobserved: false}
+    - {name: max_mfi_provenance, type: enum, values: [observed, enriched]}
+    - {name: contamination_tolerance, type: float, unit: percent, syncobserved: false}
+    - {name: contamination_tolerance_provenance, type: enum, values: [observed, enriched]}
     # t = metric tonne (1000 kg), per the operator's decision of 2026-11-13.
-    - {name: capacity_tons_month, type: float, unit: t/month}
-    - {name: tier, type: string}
+    - {name: capacity_tons_month, type: float, unit: t/month, syncobserved: false}
+    - {name: capacity_tons_month_provenance, type: enum, values: [observed, enriched]}
+    - {name: tier, type: string, syncobserved: false}
+    - {name: tier_provenance, type: enum, values: [observed, enriched]}
     # Wire-only shape: one element is one Odoo capability line
     # (plasticos.capability) and the polymer code that line names. line_id is
     # the bare decimal Odoo material profile id (CEG's edgeidentity). direction
@@ -205,9 +217,9 @@ sync:
 #
 # Each type is one profile concern of a node. `fields` are the properties EIE
 # may enrich and propose for that concern; every Facility property except its
-# identity and the row's transport metadata (sync_version, line_provenance --
-# the intent version and the writer, never a converge target) belongs to
-# exactly one concern. `ceg_owned` names the properties of
+# identity, the row's transport metadata (sync_version, line_provenance -- the
+# intent version and the writer, never a converge target) and the `F_provenance`
+# companions of governed fields belongs to exactly one concern. `ceg_owned` names the properties of
 # CEG's node that CEG alone writes: EIE does not declare them, so they can
 # never be a converge target, and matching, ranking and scoring stay with CEG.
 # Both concerns bind to Facility: a second node would leave a request that
