@@ -27,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed readiness fields stays `readiness_malformed`.
 
 ### Changed
+- **Enriched values carry `X_confidence` (2026-12-01, L10-c).** Under CEG
+  addendum A2 (b), `handlers.converge_graph_fields` passes each admitted
+  field's `field_evidence` confidence to `sync_field_set.label`, which adds
+  `X_confidence` (a finite float in [0.0, 1.0]) beside each scalar value
+  labelled `enriched`. The labeller is its only source: an incoming
+  `X_confidence` is replaced or dropped. None is sent without evidence (never
+  fabricated), for an observed or legacy value, or for a childsync container;
+  an invalid confidence is omitted and logged
+  (`sync_confidence_companion_omitted`), never clamped, and the row is still
+  sent. `project_graph_sync_row` keeps a companion, declared or not, only
+  beside a scalar labelled `enriched`; the echo guard resends a field whose
+  confidence the graph does not hold. Contract:
+  `docs/contracts/data/graph_sync_intents.md` *Confidence companions*.
 - **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**
   The settings comment in `app/core/config.py` said an unset binding in
   staging/prod is "logged at error level". It now matches

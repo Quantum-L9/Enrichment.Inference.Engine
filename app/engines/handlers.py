@@ -329,7 +329,22 @@ async def converge_graph_fields(
             fix="the request entity's value does not match the endpoint's declared type; "
             "it is not synced, the other fields are",
         )
-    fields = sync_field_set.label(shape(domain, selection.values), selection.provenance, row_schema)
+    # CEG addendum A2 (b), lane L10-c: each admitted field's evidence confidence
+    # (v2 ``field_evidence``), the only source of ``X_confidence``. A field with
+    # no admitted evidence confidence has none here, so no companion is sent.
+    evidence = result.get("field_evidence")
+    confidences = (
+        {
+            name: entry.get("confidence")
+            for name, entry in evidence.items()
+            if isinstance(entry, Mapping) and entry.get("admitted") is True
+        }
+        if isinstance(evidence, Mapping)
+        else {}
+    )
+    fields = sync_field_set.label(
+        shape(domain, selection.values), selection.provenance, row_schema, confidences
+    )
     if selection.provenance and entity_id and contract is not None:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
         fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
