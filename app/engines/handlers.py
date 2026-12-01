@@ -19,11 +19,14 @@ Integration fixes applied (PR#21/PR#22 merge pass):
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiofiles
 import structlog
 import yaml
+
+if TYPE_CHECKING:
+    from .packet_router import GraphSyncContract
 
 from ..core.config import get_settings
 from ..engines.converge_contract import (
@@ -300,35 +303,13 @@ async def converge_graph_fields(
     # CEG for it (D10-3): an observation never falls back for it, in either mode.
     observed = {name: value for name, value in observed.items() if name not in graph_only}
     if include_graph_only:
-        # A value CEG itself seeded (graph-inference-result) is never echoed back
-        # (G4): the cut dropped it from the answer, and legacy selection does not
-        # check graph origin, so it is excluded here before it can be captured.
-        from_graph = graph_origin_fields(result)
-        # Only a name the receiving endpoint's own node marks graph-only may be
-        # added: with no resolved node, ``graph_only`` is every node's union, and
-        # another node's marker must not admit a value into this row.
-        target = contract.target_node if contract is not None else None
-        if target and domain_spec and delivery_node_label is not None:
-            # Delivery resolves its contract from the request's label, which may
-            # differ from the bundle's; capture only when both name this node.
-            delivery = resolve_graph_sync_contract(
-                dict(domain_spec), node_label=delivery_node_label
-            )
-            if delivery is None or delivery.target_node != target:
-                target = None
-        receiving = (
-            graph_only_fields(domain_spec, target) if target and domain_spec else frozenset()
-        )
-        extra = {
-            name: value
-            for name, value in (graph_only_extra or {}).items()
-            if name in graph_only
-            and name in receiving
-            and value is not None
-            and name not in admitted
-            and name not in from_graph
+        receiving = _receiving_graph_only(domain_spec, contract, delivery_node_label)
+        admitted = {
+            **admitted,
+            **_graph_only_capture(
+                graph_only_extra, graph_only & receiving, admitted, graph_origin_fields(result)
+            ),
         }
-        admitted = {**admitted, **extra}
     else:
         admitted = {name: value for name, value in admitted.items() if name not in graph_only}
     selection = sync_field_set.select(
@@ -353,6 +334,54 @@ async def converge_graph_fields(
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
         fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
     return fields
+
+
+def _receiving_graph_only(
+    domain_spec: Mapping[str, Any] | None,
+    contract: GraphSyncContract | None,
+    delivery_node_label: str | None,
+) -> frozenset[str]:
+    """The ``graphonly`` names of the node this row is delivered to (lane L10-a).
+
+    Only the receiving endpoint's own node counts: with no resolved node the
+    caller's set is every node's union, and another node's marker must not admit
+    a value into this row. Delivery pins the intent's contract from the request's
+    label (``delivery_node_label``), which may differ from the bundle's, so both
+    must resolve the same target node; otherwise nothing qualifies.
+    """
+    from app.engines.packet_router import resolve_graph_sync_contract
+
+    target = contract.target_node if contract is not None else None
+    if not target or not domain_spec:
+        return frozenset()
+    if delivery_node_label is not None:
+        delivery = resolve_graph_sync_contract(dict(domain_spec), node_label=delivery_node_label)
+        if delivery is None or delivery.target_node != target:
+            return frozenset()
+    return graph_only_fields(domain_spec, target)
+
+
+def _graph_only_capture(
+    extra: Mapping[str, Any] | None,
+    eligible: frozenset[str],
+    admitted: Mapping[str, Any],
+    from_graph: frozenset[str],
+) -> dict[str, Any]:
+    """The captured graph-only values that may join the admitted input (lane L10-a).
+
+    A value CEG itself seeded (graph-inference-result) is never echoed back (G4):
+    the cut dropped it from the answer and legacy selection does not check graph
+    origin, so it is excluded here. Null values and names already admitted are
+    skipped.
+    """
+    return {
+        name: value
+        for name, value in (extra or {}).items()
+        if name in eligible
+        and value is not None
+        and name not in admitted
+        and name not in from_graph
+    }
 
 
 async def _settled_graph_fields(
