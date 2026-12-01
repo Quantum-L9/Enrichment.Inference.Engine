@@ -2,8 +2,8 @@
 
 - Implements: M-L10-GO requirement (2) ([`../DECISIONS.md`](../DECISIONS.md)),
   design [`../designs/l10-interop-defaults-and-toggle.md`](../designs/l10-interop-defaults-and-toggle.md)
-- Status: dispatchable. Key `graph_only_targets: bool` (Q-L10-2, accepted);
-  absent = OFF (Q-L10-3: build OFF; operator confirmation still owed)
+- Status: merged `fb828b3` (#443). Key `graph_only_targets: bool` (Q-L10-2,
+  accepted); absent = OFF (Q-L10-3: built OFF; operator confirmation still owed)
 - Merge method: squash, off `main`, not stacked
 
 ## Objective

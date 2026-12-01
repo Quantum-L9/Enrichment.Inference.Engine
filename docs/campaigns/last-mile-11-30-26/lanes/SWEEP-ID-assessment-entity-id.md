@@ -1,7 +1,7 @@
 # Lane SWEEP-ID — read the assessed entity id where CEG puts it
 
 - Implements: M-SWEEP-ID ([`../DECISIONS.md`](../DECISIONS.md))
-- Status: dispatchable
+- Status: dispatched 2026-12-01 ~04:52Z; in review as #445
 - Merge method: squash, off `main`, not stacked
 - Found by: Gate's live seam rail, test b2 (relayed by the master, 2026-12-01)
 

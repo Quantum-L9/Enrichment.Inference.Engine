@@ -12,6 +12,10 @@
 | #438 | L10-d | `939210c70f1c52abed8a52ffc955c7b31b9e7300` | `14155710738686b0492f5615e4a4e62d4e64b34e` |
 | #439 | PACK-1 | `45ab9a5b4aefec878f6d09a66ee5ba46a4ac3c1e` | `aa5b766aa2aa41e9c3219768ddf68469a19a8d7a` |
 | #440 | DOC-gate-key | `b81c935b2af8b66e919bb733aa7f26f14f926897` | `e79f12bba460b6e2ccfb5a173ba121589227a7eb` |
+| #441 | L5-D2 | `45959324361245169f80a13e4159197b629f0e2f` | `268c7e848768575ff22b38b8e025a16ef4aca6ea` |
+| #442 | PACK-2 | `f56669b2f5e22762ad5d9d3610dc8f687d9872f6` | `a8a35c3f3bd8778161bcd18c743050c9478f8922` |
+| #443 | L10-e | `d18ff5ddff4ce3243a3271dacecef8b0b585062e` | `fb828b36d428fc393eb547a9ce72811a365ca601` |
+| #444 | SWEEP-ID spec | `49837275dd66db7590343374c3d38fdf308fdcb5` | `74e73506f2347bffc2f5e2a3c59eacd4f9d107df` |
 
 ## CI runs on the ready-to-merge heads (GitHub Actions run ids)
 
@@ -51,3 +55,4 @@ CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
 | 2026-12-01 | unmodified `main` `b30c6ce` | `baf2859` with `CEG_PYTHON` | the same 5 N-1 tests fail (4 passed in those two files): #438 adds no failure |
 | 2026-12-01 | #440 `b81c935` | n/a | comment only; text checked against `app/middleware/gate_ingress.py` `gate_ingress_violation`, `resolve_gate_key_binding`, `install_gate_only_ingress`; CI green (one cancelled `pr / body` run superseded by a successful re-run) |
 | 2026-12-01 | L5-C local `ee411f2` | GATE `a39b1b65` | pair check fails: `Facility.line_provenance: sent by EIE, not declared by CEG`; `tests/unit` + `tests/contracts` 39 failed (all that one defect), 3522 passed. Same branch against a local, never-pushed CEG copy that adds only that property: 3561 passed, 2 skipped, 0 failed; N-1 47 passed (child-reported, not yet re-run by the CTO) |
+| 2026-12-01 | `main` `a8a35c3` + #441 `4595932` + #443 `d18ff5d` (local merges, not pushed) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3661 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |

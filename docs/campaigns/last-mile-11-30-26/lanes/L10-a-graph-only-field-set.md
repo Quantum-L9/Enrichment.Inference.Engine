@@ -1,7 +1,7 @@
 # Lane L10-a — send admitted graph-only fields to CEG
 
 - Implements: M-L10-GO D10-1 (declared part), D10-3 ([`../DECISIONS.md`](../DECISIONS.md))
-- Status: held on Q-L10-2 (toggle key name) and L10-d merge
+- Status: dispatched 2026-12-01 ~05:47Z (dependencies merged); see [`../LANES.md`](../LANES.md)
 - C-13: touches `app/engines/handlers.py`; the PR names every other C-13 file
   and states it needs no change
 - Merge method: squash, off `main`, not stacked
