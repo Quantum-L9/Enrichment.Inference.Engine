@@ -56,9 +56,15 @@ Nothing on CEG changes.
 ## Acceptance criteria and required tests
 
 - The new real-shape test fails on `main` and passes on the branch.
-- Duplicate, unknown and missing ids, and malformed `entity_health`, keep their
-  current outcomes (`readiness_absent` / `readiness_malformed`), each tested in
-  the real shape.
+- Outcomes, each tested in the real shape:
+  - duplicate, unknown and missing ids keep their current outcomes;
+  - an entry whose `entity_health` carries a requested `entity_id` but whose
+    other readiness fields are malformed stays `readiness_malformed`;
+  - an entry whose `entity_health` is absent, not a mapping, or carries no
+    string `entity_id` cannot be matched to a candidate, so that candidate ends
+    `readiness_absent` unless another entry names it. This is a deliberate
+    change: today a top-level id with a malformed `entity_health` gives
+    `readiness_malformed`, but CEG never sends a top-level id.
 - When `CEG_REPO` is available, an optional contract test builds the reply with
   CEG's own `EntityHealthResponse` and feeds it to `parse_assessment`. It is
   skipped with a stated reason when CEG is absent, as the existing cross-engine
