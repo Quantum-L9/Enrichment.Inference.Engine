@@ -262,6 +262,7 @@ async def converge_graph_fields(
     graph_only: frozenset[str] = frozenset(),
     include_graph_only: bool = False,
     graph_only_extra: Mapping[str, Any] | None = None,
+    delivery_node_label: str | None = None,
 ) -> dict[str, Any]:
     """The converge graph leg's field set (graph_sync_intents.md *Field set and provenance*).
 
@@ -276,7 +277,9 @@ async def converge_graph_fields(
     ``graph_only_extra`` (admitted values the answer's schema cut dropped,
     ``converge_contract.graph_only_admitted``) to the admitted input, so they
     are selected and labelled like any admitted value; only names the resolved
-    endpoint's own target node marks graph-only qualify. OFF removes every
+    endpoint's own target node marks graph-only qualify, and only when the
+    label delivery pins the intent with (``delivery_node_label``) resolves the
+    same target node: otherwise nothing is captured. OFF removes every
     graph-only name from the admitted input. In both modes a graph-only name is
     removed from the observed input: only an admitted value may be sent for it,
     never an observation. With no graph-only property the field set is exactly
@@ -305,6 +308,14 @@ async def converge_graph_fields(
         # added: with no resolved node, ``graph_only`` is every node's union, and
         # another node's marker must not admit a value into this row.
         target = contract.target_node if contract is not None else None
+        if target and domain_spec and delivery_node_label is not None:
+            # Delivery resolves its contract from the request's label, which may
+            # differ from the bundle's; capture only when both name this node.
+            delivery = resolve_graph_sync_contract(
+                dict(domain_spec), node_label=delivery_node_label
+            )
+            if delivery is None or delivery.target_node != target:
+                target = None
         receiving = (
             graph_only_fields(domain_spec, target) if target and domain_spec else frozenset()
         )
@@ -692,6 +703,8 @@ async def _run_canonical_converge(
                 graph_only=graph_only,
                 include_graph_only=include_graph_only,
                 graph_only_extra=graph_only_extra,
+                # The label `_persist_and_sync` pins the intent's contract with.
+                delivery_node_label=persist_payload.get("node_label") or request.object_type,
             )
         try:
             report = await _persist_and_sync(

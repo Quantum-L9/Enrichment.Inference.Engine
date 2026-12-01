@@ -358,3 +358,65 @@ async def test_receiving_node_marker_admits_with_unresolved_node_label():
     )
     assert sent["segment_score"] == 0.42
     assert sent["segment_score_provenance"] == "enriched"
+
+
+def _two_endpoint_spec() -> dict[str, Any]:
+    """``Account`` and ``Peer`` each declare an endpoint and mark ``segment_score``."""
+    spec = copy.deepcopy(SPEC)
+    spec["ontology"]["nodes"].append(
+        {
+            "label": "Peer",
+            "properties": [
+                {"name": "peer_id", "type": "string", "required": True},
+                {"name": "segment_score", "type": "float", "graphonly": True},
+            ],
+        }
+    )
+    spec["sync"]["endpoints"].append(
+        {"path": "/v1/sync/peers", "targetnode": "Peer", "idproperty": "peer_id"}
+    )
+    return spec
+
+
+async def _bound_field_set(spec: dict[str, Any], delivery_node_label: str | None) -> dict:
+    from app.engines.handlers import converge_graph_fields
+
+    return await converge_graph_fields(
+        tenant=TENANT,
+        entity_id=None,
+        domain="generic",
+        result={"fields": {"website": "https://a.test"}, "inferences": []},
+        request_entity=None,
+        domain_spec=spec,
+        node_label="Account",
+        shape=lambda _domain, fields: dict(fields),
+        graph_only=graph_only_fields(spec, "Account"),
+        include_graph_only=True,
+        graph_only_extra={"segment_score": 0.42},
+        delivery_node_label=delivery_node_label,
+    )
+
+
+async def test_capture_when_delivery_resolves_the_same_node():
+    sent = await _bound_field_set(_two_endpoint_spec(), "Account")
+    assert sent["segment_score"] == 0.42
+    assert sent["segment_score_provenance"] == "enriched"
+
+
+@pytest.mark.parametrize(
+    "delivery_label",
+    [
+        pytest.param("Peer", id="delivery-resolves-another-node"),
+        pytest.param("account", id="delivery-resolves-no-endpoint"),
+    ],
+)
+async def test_no_capture_when_delivery_resolves_elsewhere(delivery_label):
+    """Delivery pins the intent's contract from the request's label, not the bundle's.
+
+    When that label names another endpoint, or none among several, the captured
+    value must not ride this row: nothing graph-only is added. Other fields are
+    unchanged.
+    """
+    sent = await _bound_field_set(_two_endpoint_spec(), delivery_label)
+    assert "segment_score" not in sent
+    assert sent["website"] == "https://a.test"

@@ -278,7 +278,9 @@ admitted, non-null value the loop produced for such a field is captured before
 that cut and added to the admitted input of the field set, so it is sent
 labelled `enriched` (unlabelled in legacy mode, which means enriched). Only a
 name the resolved endpoint's own `targetnode` declares `graphonly: true` is
-captured: another node's marker never admits a value into this row. The
+captured: another node's marker never admits a value into this row, and
+nothing is captured unless the label the intent's contract is pinned with
+(`node_label`, else `object_type`) resolves that same endpoint node. The
 answer is unchanged. When the toggle is OFF, or absent, every graph-only name is
 removed from the admitted input and nothing is sent for it. In both modes a
 graph-only name is removed from the observed input: an observed value is never
