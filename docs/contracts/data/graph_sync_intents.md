@@ -276,7 +276,9 @@ it and the response cut (`restrict_fields_to_schema`) drops it from the answer.
 When the run's toggle is ON (`EnrichRequest.graph_only_targets_enabled()`), the
 admitted, non-null value the loop produced for such a field is captured before
 that cut and added to the admitted input of the field set, so it is sent
-labelled `enriched` (unlabelled in legacy mode, which means enriched). The
+labelled `enriched` (unlabelled in legacy mode, which means enriched). Only a
+name the resolved endpoint's own `targetnode` declares `graphonly: true` is
+captured: another node's marker never admits a value into this row. The
 answer is unchanged. When the toggle is OFF, or absent, every graph-only name is
 removed from the admitted input and nothing is sent for it. In both modes a
 graph-only name is removed from the observed input: an observed value is never
