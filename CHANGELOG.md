@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**
+  The settings comment in `app/core/config.py` said an unset binding in
+  staging/prod is "logged at error level". It now matches
+  `resolve_gate_key_binding` / `gate_ingress_violation` in
+  `app/middleware/gate_ingress.py`: unset in staging/prod refuses startup
+  before the node accepts connections; unset elsewhere runs the Gate claim
+  checks only and logs a warning. Comment only; no code or behaviour change.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-DOC-GATE-KEY.
 - **PROCESSES line identity is the Odoo material profile id (2026-11-30).**
   `app/engines/polymer_capability.py` now keys each `processed_polymers` line
   on the bare decimal string of `plasticos.material.profile.id` (the profile
