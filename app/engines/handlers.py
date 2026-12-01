@@ -463,10 +463,26 @@ def _extension_candidates(
             values[name] = entry.get(name)
             evidence[name] = entry.get(confidence_property(name))
     for name, value in admitted.items():
-        if eligible(name) and value is not None:
-            values[name] = value
-            evidence[name] = confidences.get(name)
+        if not eligible(name) or value is None:
+            continue
+        if _already_captured(history.captured.get(name), name, value, confidences.get(name)):
+            # A2 Omission: an unchanged captured value is left as CEG holds it,
+            # so it never takes a pending key's place under the 32-key bound.
+            continue
+        values[name] = value
+        evidence[name] = confidences.get(name)
     return values, evidence
+
+
+def _already_captured(
+    captured: Mapping[str, Any] | None, name: str, value: Any, confidence: Any
+) -> bool:
+    """Whether CEG last captured exactly this value and confidence for ``name``."""
+    from app.engines.sync_field_set import as_confidence, confidence_property
+
+    if captured is None or captured.get(name) != value:
+        return False
+    return as_confidence(captured.get(confidence_property(name))) == as_confidence(confidence)
 
 
 def _no_extension_history() -> ExtensionHistory:

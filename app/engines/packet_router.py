@@ -1490,6 +1490,10 @@ class PacketRouter:
         if tenant_id in self._extension_support:
             return True
         generation = self._extension_support_generation.get(tenant_id, 0)
+        if generation:
+            # A live answer in this process decided; an older durable record
+            # (only acknowledged answers are stored) must not overturn it.
+            return False
         try:
             from app.services import pg_store
 

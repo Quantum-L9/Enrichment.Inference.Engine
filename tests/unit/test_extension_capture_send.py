@@ -660,3 +660,62 @@ async def test_a_newer_answer_wins_over_a_durable_lookup_in_flight(tmp_path: Pat
     ):
         assert await router._extensions_supported(TENANT) is False
     assert TENANT not in router._extension_support
+
+
+# ── CodeRabbit #454 third review ────────────────────────────────────────────
+
+
+def test_history_remembers_the_value_ceg_captured() -> None:
+    sent = {**ENRICHED_ROW, **_ext("fleet_size", 3, 0.5)}
+    history = pg_store.extension_history([(sent, _v11_ack({"fleet_size": 1}))], DECLARED, ROW_ID)
+    assert history.captured == {"fleet_size": {"fleet_size": 3, "fleet_size_confidence": 0.5}}
+    assert history.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_captured_value_never_starves_a_pending_key() -> None:
+    captured = {f"ext_{i:02d}": {f"ext_{i:02d}": 1} for i in range(EXTENSION_MAX_KEYS)}
+    evidence = {f"ext_{i:02d}": _admitted(1) for i in range(EXTENSION_MAX_KEYS)}
+    evidence["ext_00"] = _admitted(2)  # changed since CEG captured it
+    from app.engines.handlers import converge_graph_fields
+
+    history = pg_store.ExtensionHistory(
+        pending={"ext_99": {"ext_99": 7}}, refused=frozenset(), captured=captured
+    )
+    with (
+        patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value={})),
+        patch(
+            "app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=history)
+        ),
+    ):
+        fields = await converge_graph_fields(
+            tenant=TENANT,
+            entity_id=ROW_ID,
+            domain=TENANT,
+            result=_v2(city=_admitted("Austin"), **evidence),
+            request_entity={},
+            domain_spec=SPEC,
+            node_label="Depot",
+            shape=lambda _domain, values: values,
+            include_graph_only=True,
+        )
+    projection = _project(fields)
+    assert "ext_99" in projection.extensions  # the pending key goes out
+    assert "ext_00" in projection.extensions  # a changed captured value is resent
+    # An unchanged captured value gets no extension label, so it never reaches the row.
+    assert "ext_01_provenance" not in fields
+    assert projection.row is not None and "ext_01" not in projection.row
+
+
+@pytest.mark.asyncio
+async def test_a_live_negative_answer_is_never_overturned_by_the_store(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    v1_only = {k: v for k, v in _v11_ack({}).items() if k not in ("ack_extensions", "extensions")}
+    router._note_extension_support(TENANT, v1_only)
+    seen = AsyncMock(return_value=True)
+    with (
+        patch.object(pg_store, "_engine", MagicMock()),
+        patch.object(pg_store, "graph_sync_extension_support_seen", seen),
+    ):
+        assert await router._extensions_supported(TENANT) is False
+    seen.assert_not_awaited()

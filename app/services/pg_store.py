@@ -16,7 +16,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -1576,11 +1576,14 @@ class ExtensionHistory:
     (``{X: value}`` plus ``X_confidence`` when one was sent). ``refused`` names
     the keys last sent on a row CEG refused with ``extension_property_rejected``:
     EIE cannot tell which key broke CEG's bounds, so none of them is sent again
-    until CEG reports it captured.
+    until CEG reports it captured. ``captured`` maps each key CEG last reported
+    captured to the labelled value it captured, so an unchanged value is not
+    sent again and never takes a pending key's place under the 32-key bound.
     """
 
     pending: dict[str, dict[str, Any]]
     refused: frozenset[str]
+    captured: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _extension_names(fields: Mapping[str, Any], declared: frozenset[str]) -> list[str]:
@@ -1632,6 +1635,28 @@ def _ack_extension_verdict(
 ExtensionAttempt = tuple[Mapping[str, Any], Any] | tuple[Mapping[str, Any], Any, str | None]
 
 
+def _extension_entry(fields: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """``{X: value}`` plus the ``X_confidence`` sent beside it, if any."""
+    entry = {name: fields[name]}
+    if f"{name}_confidence" in fields:
+        entry[f"{name}_confidence"] = fields[f"{name}_confidence"]
+    return entry
+
+
+def _refused_on_row(
+    fields: Mapping[str, Any],
+    names: list[str],
+    rejected: bool,
+    sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None,
+) -> frozenset[str]:
+    """The keys a refused row carried: ``sent_keys(fields)`` when given, else all."""
+    if not rejected:
+        return frozenset()
+    if sent_keys is None:
+        return frozenset(names)
+    return frozenset(sent_keys(fields)) & frozenset(names)
+
+
 def extension_history(
     intents: Iterable[ExtensionAttempt],
     declared: frozenset[str],
@@ -1652,24 +1677,23 @@ def extension_history(
     """
     pending: dict[str, dict[str, Any]] = {}
     refused: set[str] = set()
+    captured: dict[str, dict[str, Any]] = {}
     for attempt in intents:
         fields, ack = attempt[0], attempt[1]
         last_error = attempt[2] if len(attempt) > 2 else None
-        captured, rejected = _ack_extension_verdict(ack, entity_id, last_error)
-        on_row = frozenset(sent_keys(fields)) if rejected and sent_keys is not None else None
-        for name in _extension_names(fields, declared):
-            if rejected and (on_row is None or name in on_row):
+        reported, rejected = _ack_extension_verdict(ack, entity_id, last_error)
+        names = _extension_names(fields, declared)
+        on_row = _refused_on_row(fields, names, rejected, sent_keys)
+        for name in names:
+            pending.pop(name, None)
+            if name in on_row:
                 refused.add(name)
-                pending.pop(name, None)
-            elif name in captured:
+            elif name in reported:
                 refused.discard(name)
-                pending.pop(name, None)
+                captured[name] = _extension_entry(fields, name)
             else:
-                entry = {name: fields[name]}
-                if f"{name}_confidence" in fields:
-                    entry[f"{name}_confidence"] = fields[f"{name}_confidence"]
-                pending[name] = entry
-    return ExtensionHistory(pending=pending, refused=frozenset(refused))
+                pending[name] = _extension_entry(fields, name)
+    return ExtensionHistory(pending=pending, refused=frozenset(refused), captured=captured)
 
 
 def pending_extension_values(

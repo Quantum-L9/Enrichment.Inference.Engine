@@ -367,7 +367,9 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   declared value labelled `enriched`. The newest well-formed versioned answer
   decides: one without `ack_extensions` (a CEG rolled back to v1) turns
   extension egress off again, and the keys stay pending. An answer whose
-  extension block is malformed or of an unknown version changes nothing.
+  extension block is malformed or of an unknown version changes nothing. Once
+  a live answer has decided support in a process, the durable record (which
+  holds acknowledged answers only) is not consulted again by it.
 - **Echo guard (G4).** When the guard suppressed every declared enriched value
   of a field set that carries extension keys, the unguarded field set is sent
   instead, so the row stays enriched and the keys can be captured.
@@ -383,7 +385,9 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   is pending until an answer that settles the entity's row lists it (as `X` or
   `xenr_X`) in `extensions.captured` (`pg_store.pending_extension_values`).
   The next sync of the same subject with the toggle ON carries every pending
-  key; the current run's value wins and its confidence moves with it.
+  key; the current run's value wins and its confidence moves with it. A value
+  CEG last captured unchanged (same value, same confidence) is not sent again
+  (A2 *Omission*), so it never takes a pending key's place under the bound.
 
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 
