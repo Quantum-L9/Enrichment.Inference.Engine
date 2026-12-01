@@ -96,5 +96,29 @@ def test_converge_v1_feeds_its_tracked_confidences_to_the_same_labeller() -> Non
     v2 = _label_confidences(
         {"field_evidence": {"band": {"admitted": True, "confidence": 0.7}}}, {"band": 0.5}
     )
-    assert v2 == {"band": 0.7}, "a v2 answer keeps reading its own evidence"
+    assert v2 == {"band": 0.5}, "M-XCONF (L10-c3): v2 reads the captured score, not its evidence"
     assert _label_confidences({"fields": {"band": "B2"}}, None) == {}
+
+
+def test_converge_v2_takes_the_same_consensus_score_source_as_v1() -> None:
+    """Lane L10-c3, ruling M-XCONF: one source on v1 and v2. The v2 graph leg
+    labels the captured consensus field score, never its ``field_evidence``
+    confidence, and keeps a score only for a field whose evidence is admitted."""
+    doc = _doc()
+    assert "One source on both contracts (ruling M-XCONF" in doc
+    assert "On v2 the graph leg does not read the `field_evidence` confidence" in doc
+    pytest.importorskip("perplexity", reason="app.engines.handlers needs the provider runtime")
+    from app.engines.handlers import _label_confidences
+
+    evidence = {
+        "band": {"admitted": True, "confidence": 0.7},
+        "tier": {"admitted": True, "confidence": 0.9},
+        "seen": {"admitted": False, "confidence": 0.9},
+    }
+    v2 = _label_confidences({"field_evidence": evidence}, {"band": 0.5, "seen": 0.4})
+    assert v2 == {"band": 0.5}, "the consensus score, only where the evidence is admitted"
+    assert _label_confidences({"field_evidence": evidence}, None) == {}, "no score, no companion"
+    v1 = _label_confidences({"fields": {"band": "B2"}}, {"band": 0.5})
+    assert v1 == v2, "v1 and v2 send the same value"
+    fields = sync_field_set.label({"band": "B2"}, ENRICHED, SCHEMA, v2)
+    assert fields == {"band": "B2", "band_provenance": "enriched", "band_confidence": 0.5}
