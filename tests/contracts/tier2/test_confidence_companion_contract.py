@@ -79,3 +79,22 @@ def test_the_echo_guard_resends_a_changed_confidence() -> None:
     assert sync_field_set.apply_echo_guard(fields, ENRICHED, held) == fields
     held["band_confidence"] = {"band_confidence": 0.5}
     assert sync_field_set.apply_echo_guard(fields, ENRICHED, held) == {}
+
+
+def test_converge_v1_feeds_its_tracked_confidences_to_the_same_labeller() -> None:
+    """Lane L10-c2: v1 has no ``field_evidence``; the loop's tracked confidences
+    are the labeller's input instead. v2 evidence, when present, still decides."""
+    doc = _doc()
+    assert "**Converge v1 and v2.**" in doc
+    assert "The overall response `confidence` is never used per field" in doc
+    pytest.importorskip("perplexity", reason="app.engines.handlers needs the provider runtime")
+    from app.engines.handlers import _label_confidences
+
+    v1 = _label_confidences({"fields": {"band": "B2"}}, {"band": 0.5})
+    fields = sync_field_set.label({"band": "B2"}, ENRICHED, SCHEMA, v1)
+    assert fields == {"band": "B2", "band_provenance": "enriched", "band_confidence": 0.5}
+    v2 = _label_confidences(
+        {"field_evidence": {"band": {"admitted": True, "confidence": 0.7}}}, {"band": 0.5}
+    )
+    assert v2 == {"band": 0.7}, "a v2 answer keeps reading its own evidence"
+    assert _label_confidences({"fields": {"band": "B2"}}, None) == {}
