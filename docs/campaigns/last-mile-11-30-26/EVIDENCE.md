@@ -23,6 +23,7 @@
 | #448 | L10-a | `336fede984f858a726979e38909628f56656a0f4` | `c6156ac7591c8d71fb9937bcaebbe744768633d7` |
 | #447 | L10-c | `84c3a4f56eb0e5d6af3b760fbf39f4e45a00cb81` | `f661590b5946ba40868cf504db1599217856c06f` |
 | #451 | PACK-4 | `8334d79950d96dcabf8e5ee9e2f06e55e5b7870d` | `3e5022941af375434326f893c78970b475301c86` |
+| #452 | PACK-5 | `5188f6d3e57b1dcbd900b9a6c5380053fecfcd41` | `b5a0f93766f4772de8282f12e16349f010ce48f6` |
 
 ## CI runs on the ready-to-merge heads (GitHub Actions run ids)
 
@@ -65,3 +66,13 @@ CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
 | 2026-12-01 | `main` `a8a35c3` + #441 `4595932` + #443 `d18ff5d` (local merges, not pushed) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3661 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
 | 2026-12-01 | `main` `fb828b3` + #445 `8a477af` + #446 `ca1f8ae` + #449 `5dccf20` + #450 `aed778b` (local merges, not pushed; only `CHANGELOG.md` auto-merged) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3709 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
 | 2026-12-01 | `main` `613104a` + #449 `5dccf20` + #451 `8334d79` + #448 `336fede` + #447 `84c3a4f` (local merges, not pushed; no conflicts) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3784 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`); the two new Tier 2 contract tests ran and passed (13 tests). Earlier heads #448 `f077f5e` / `6cf235f` and #447 `e2d9ef2` gave 3781 and 3784 passed with the same 5 N-1 |
+| 2026-12-01 | `main` `3e50229` + #452 `5188f6d` + #453 `8de7f79` + #454 `fb7ae77` (local merges, not pushed) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3851 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
+| 2026-12-01 | `main` `3e50229` + #452 `5188f6d` + #455 `b69a81f` + #454 `c9550af` (local merges, not pushed) | `296082d` (the L5-C GATE; CEG main after #612 and #611) with `CEG_PYTHON` and `L9_SEAM_CEG_ROOT` | `make check` pass; 3860 passed, 1 skipped (hosted-only), **0 failed**: the five N-1 tests pass (root cause: the EIE/CEG pair mismatch, resolved by EIE 0.6.3 with CEG #612) |
+| 2026-12-01 | `main` `b5a0f93` + #455 `b69a81f` + #453 `666c497` + #454 `4f2d1bb` (local merges, not pushed) | `296082d` with `CEG_PYTHON` and `L9_SEAM_CEG_ROOT` | `make check` pass; 3879 passed, 1 skipped (hosted-only), 0 failed |
+
+## Audit verdicts (independent auditor session, M-AUDITOR-SESSION)
+
+| PR | Head | Auditor | Verdict | Findings / audit PR |
+|---|---|---|---|---|
+| #453 | `8de7f790f0ac6522318ad3f2967648d0cc723ac8` | `session_017xwbxxZDpEKKa4p9v1442i` | FAIL | `_capture_cut` excluded any name withheld in any pass; red test `test_finding_v2_captures_a_value_a_later_pass_admitted_after_an_earlier_withhold` in #456 (`audit/453-8de7f79`, into the lane branch). Builder fix `666c497`; re-audit pending |
+| #455 | `b69a81f2ed15e72d9768e87b9560bc50386645c0` | `session_017xwbxxZDpEKKa4p9v1442i` | PASS | none; 12 decisions CARRIED; pair record reproduced by the tool (exit 2, diagnostic, `release_ready: false`) |
