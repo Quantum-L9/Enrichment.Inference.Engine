@@ -15,7 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or
     be absolute (the tenant-id grammar refuses it), but the legacy loader
     followed a symlink out of the domain root. Every path built from a domain
-    name is now resolved and refused when it leaves the root.
+    name is now resolved and refused when it leaves the root, judged on
+    path components (`a..b` still loads). An in-root symlinked legacy spec
+    keeps its tenant directory as the base of a relative
+    `inference_rules_path`, as before.
   - File modes (#1768): the publication store created directories `0o755`
     and files `0o444`, open to other users, against its own `0o550`
     no-access-for-others contract. Directories are now `0o750`, files

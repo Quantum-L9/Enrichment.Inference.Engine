@@ -327,14 +327,19 @@ class DomainYamlReader:
     def _under_root(self, *parts: str, resolve: bool = True) -> Path:
         """``parts`` under the domain root, refused when the path leaves it.
 
-        With ``resolve`` every symlink is followed first, so a spec file or a
-        domain directory that links out of the root is refused, not read. The
-        published path never needs this: it opens each component O_NOFOLLOW.
+        The path components are judged, never substrings. With ``resolve``
+        every symlink is also followed, so a spec file or a domain directory
+        that links out of the root is refused, not read. The returned path is
+        the normalised one, not the symlink target: an in-root symlinked spec
+        keeps its tenant directory as ``source_dir``, the base a relative
+        ``inference_rules_path`` resolves against. The published path never
+        needs this: it opens each component O_NOFOLLOW.
         """
         root = os.path.realpath(self._root)
-        joined = os.path.join(root, *parts)
-        path = os.path.realpath(joined) if resolve else os.path.normpath(joined)
-        if not path.startswith(root + os.sep):
+        path = os.path.normpath(os.path.join(root, *parts))
+        if not path.startswith(root + os.sep) or (
+            resolve and not os.path.realpath(path).startswith(root + os.sep)
+        ):
             raise ValueError(f"Domain path is outside the domain root: {os.path.join(*parts)}")
         return Path(path)
 
