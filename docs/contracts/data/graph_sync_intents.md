@@ -133,8 +133,11 @@ dispatching, lease expired, attempts spent ──────▶ failed_terminal
    a newer one was sent (rule 5). CEG applies a row only when its `sync_version`
    is greater than or equal to the one it stores for the subject: equal is an
    idempotent replay and changes no value; lower is stale -- refused, logged,
-   and acknowledged as stale, which is neither an error nor retryable: EIE
-   settles a stale acknowledgment of its row `acknowledged`. **Rule 6
+   and acknowledged as stale, which is neither an error nor retryable. Under a
+   versioned result (`ack_schema: l9.ceg.sync-ack/v1`, below) a row CEG lists
+   `stale` is settled `failed_terminal` with `stale:stale_sync_version`: not
+   retried, and never a confirmation, so the echo guard (G4) never counts it as
+   stored. Without `ack_schema` the answer is classified as before. **Rule 6
    alone guarantees that the last applied write of a subject is its newest
    version, whatever the timing**; rule 5 only keeps a newer version from
    being overwritten and then corrected later. `sync_version` is transport
@@ -279,6 +282,49 @@ attaches no intent (fails closed).
 | ACKNOWLEDGED | `acknowledged` | GRAPH_ACKNOWLEDGED: `status == "success"`, `entity_type` is the endpoint, `synced_count == len(batch)`, `rejected_count` absent or 0 (A1 F-A1-01). A node ack carries no created/replayed counts. |
 | REFUSED | `failed_terminal` | `no_contract`, `contract_changed`, `unpinned`, `row_type` (value off its declared type; nothing sent), `all_rejected` naming this endpoint with `synced_count == 0`, `rows_rejected` (a success answer for this endpoint with `rejected_count` > 0, F-A1-01), or a Gate 4xx. |
 | RETRYABLE | `pending` (backoff) | Gate unreachable, timeout or 5xx; a worker `failure` packet; an answer that does not confirm this row. |
+
+### Versioned sync result (`l9.ceg.sync-ack/v1`, CEG two-writer contract v1, FROZEN)
+
+When CEG's answer carries `ack_schema`, `notify_graph_sync` classifies the sent
+row from it (`packet_router.sync_ack_row_outcome`). `status`, `entity_type`,
+`synced_count`, `stale_count` and `rejected_count` keep their meaning; the block
+adds `rows` (one entry per row that is not a plain success, at most 100:
+`id` = the row's `idproperty` value, `outcome` `refused` | `stale`, `reason`,
+`stored_version`, `incoming_version`), `rows_truncated` (bool) and `lines`
+(`upserted`, `removed_stale`, `retained_foreign`, `retained_legacy`,
+`unkeyed_skipped`: informational, logged, never interpreted).
+
+| Answer for the sent row | Outcome | Reason | Settles as |
+|---|---|---|---|
+| block not well formed (another schema, bad `rows`/`rows_truncated`/`lines`, unknown outcome, a reason outside its outcome's vocabulary, non-int version, duplicate id, > 100 rows) | RETRYABLE | `ack_malformed` | `pending` -- never a confirmation |
+| `entity_type` is not the endpoint | RETRYABLE | `unacknowledged` | `pending` |
+| any row refused `writer_node_unmapped` | REFUSED | `refused:writer_node_unmapped` | `failed_terminal`; every row of that sync; logged as error `graph_sync_writer_node_unmapped` naming the CEG deployment-config fix |
+| listed `refused` (`line_provenance_absent`, `line_provenance_invalid`, `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`, `node_provenance_not_observed`, `line_provenance_not_permitted_for_node`) | REFUSED | `refused:<reason>` | `failed_terminal`: the row must be fixed and resent, never retried as-is (`graph_sync_row_refused`) |
+| listed `stale` (`stale_sync_version`) | REFUSED | `stale:stale_sync_version` | `failed_terminal`: a newer own write is stored; dropped, not retried, not confirmed (`graph_sync_row_stale`) |
+| not listed, `rows_truncated: true` | RETRYABLE | `ack_rows_truncated` | `pending`: its outcome is unknown, never assumed confirmed |
+| not listed, list complete, GRAPH_ACKNOWLEDGED with `synced_count` = rows sent - rows listed | ACKNOWLEDGED | `acknowledged` | `acknowledged` |
+| not listed, list complete, counts do not confirm it | RETRYABLE | `unacknowledged` | `pending` |
+
+An answer without `ack_schema` is classified exactly as in the table above it
+(CEG flag `sync_writer_scoped_line_delete_enabled` defaults off).
+
+**Echo guard input.** `pg_store.graph_sync_settled_fields` reads an
+`acknowledged` intent whose recorded versioned answer does not settle the
+entity's row -- it lists the row refused or stale, refuses the sync for
+`writer_node_unmapped`, is truncated or malformed -- as `failed_terminal`
+(`pg_store.settled_intent_state`), so G4 never suppresses a resend of a value
+CEG did not store. Pre-v1 answers read as before.
+
+**Line items without edge identity.** CEG refuses a whole row whose declared
+lines (childsync) field carries an item without its edge identity
+(`line_id_absent`). When the endpoint's childsync entry declares `edgeidentity`
+(the item key that carries it), the projection drops every item whose identity
+is absent, null or blank, logs `graph_sync_unkeyed_line_items_dropped` with the
+count, and omits the field when none remain: `[]` is never sent for that reason,
+because `[]` means "this writer has no lines". A field that was `[]` before the
+drop is sent as `[]`. A declared `edgeidentity` enters the pinned contract
+digest; a contract without one keeps its digest. No shipped spec declares
+`edgeidentity` yet, so this is inert until it does.
 
 ## Operator view
 

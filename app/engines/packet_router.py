@@ -111,6 +111,11 @@ class GraphSyncContract:
     # The ontology node the endpoint writes (``targetnode``); None for the
     # settings fallback. Part of the pinned contract digest (A2).
     target_node: str | None = field(default=None, compare=False)
+    # ``(field, edgeidentity)`` of each childsync entry that declares the key
+    # its line items carry their edge identity in. Empty when none declares it
+    # (every shipped spec today): the projection is then unchanged. In the
+    # pinned contract digest only when non-empty, so existing pins stay valid.
+    child_identities: tuple[tuple[str, str], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +130,8 @@ class GraphSyncRowProjection:
     row: dict[str, Any] | None
     defects: tuple[TypeDefect, ...] = ()
     dropped: tuple[str, ...] = ()
+    unkeyed: tuple[tuple[str, int], ...] = ()
+    """``(field, count)`` of line items dropped for lacking their declared edge identity."""
 
 
 def _ontology_labels(domain_spec: dict[str, Any]) -> set[str]:
@@ -164,6 +171,34 @@ def _usable_sync_endpoints(domain_spec: dict[str, Any]) -> list[tuple[str, str, 
         target = endpoint.get("targetnode")
         usable.append((entity_type, id_property, target if isinstance(target, str) else None))
     return usable
+
+
+def _child_identities(
+    domain_spec: dict[str, Any], entity_type: str, id_property: str, target: str | None
+) -> tuple[tuple[str, str], ...]:
+    """``(field, edgeidentity)`` of the chosen endpoint's childsync entries that declare one."""
+    sync = domain_spec.get("sync")
+    endpoints = sync.get("endpoints") if isinstance(sync, dict) else None
+    for endpoint in endpoints if isinstance(endpoints, list) else []:
+        if not isinstance(endpoint, dict) or endpoint.get("idproperty") != id_property:
+            continue
+        path = endpoint.get("path")
+        if not isinstance(path, str) or path.rstrip("/").rsplit("/", 1)[-1] != entity_type:
+            continue
+        if (
+            endpoint.get("targetnode") if isinstance(endpoint.get("targetnode"), str) else None
+        ) != target:
+            continue
+        children = endpoint.get("childsync")
+        return tuple(
+            (child["field"], child["edgeidentity"])
+            for child in (children if isinstance(children, list) else [])
+            if isinstance(child, dict)
+            and isinstance(child.get("field"), str)
+            and isinstance(child.get("edgeidentity"), str)
+            and child["edgeidentity"].strip()
+        )
+    return ()
 
 
 def resolve_graph_sync_contract(
@@ -213,6 +248,7 @@ def resolve_graph_sync_contract(
         source=GRAPH_SYNC_SOURCE_DOMAIN_SPEC,
         row_schema=row_properties(domain_spec, target) if target else None,
         target_node=target,
+        child_identities=_child_identities(domain_spec, entity_type, id_property, target),
     )
 
 
@@ -295,6 +331,12 @@ def graph_sync_contract_digest(contract: GraphSyncContract) -> str:
             "id_property": contract.id_property,
             "target_node": contract.target_node,
             "row_schema": contract.row_schema,
+            # Only when declared: a contract without line identities keeps its digest.
+            **(
+                {"child_identities": [list(c) for c in contract.child_identities]}
+                if contract.child_identities
+                else {}
+            ),
         },
         sort_keys=True,
         default=str,
@@ -419,6 +461,166 @@ def _rows_rejected(ack: Any, entity_type: str) -> bool:
     )
 
 
+# ── CEG sync result rows (l9.ceg.sync-ack/v1, FROZEN two-writer contract v1) ──
+#
+# With ``ack_schema`` present, CEG's sync result names, per row that is not a
+# plain success, whether it was refused (must be fixed and resent, never a blind
+# retry) or stale (a newer own write already holds the node: drop it). An ack
+# without ``ack_schema`` is classified exactly as before (CEG flag
+# ``sync_writer_scoped_line_delete_enabled`` defaults False).
+
+SYNC_ACK_SCHEMA_V1 = "l9.ceg.sync-ack/v1"
+SYNC_ACK_MAX_ROWS = 100
+SYNC_ACK_REFUSED_REASONS = frozenset(
+    {
+        "line_provenance_absent",
+        "line_provenance_invalid",
+        "line_provenance_mismatch",
+        "item_provenance_absent",
+        "line_id_absent",
+        "node_provenance_not_observed",
+        "line_provenance_not_permitted_for_node",
+        "writer_node_unmapped",
+    }
+)
+SYNC_ACK_STALE_REASON = "stale_sync_version"
+SYNC_ACK_WRITER_NODE_UNMAPPED = "writer_node_unmapped"
+_SYNC_ACK_ROW_KEYS = frozenset({"id", "outcome", "reason", "stored_version", "incoming_version"})
+_WRITER_NODE_UNMAPPED_FIX = (
+    "CEG has no node mapping for this writer: add EIE's writer node to CEG's "
+    "deployment configuration (two-writer contract v1); every row of this sync is refused "
+    "until it is mapped"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SyncAckRow:
+    """One row CEG listed as not a plain success."""
+
+    id: str
+    outcome: str  # "refused" | "stale"
+    reason: str
+    stored_version: int | None
+    incoming_version: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class SyncAckV1:
+    """A well-formed ``l9.ceg.sync-ack/v1`` result block."""
+
+    rows: dict[str, SyncAckRow]
+    rows_truncated: bool
+    lines: dict[str, Any]
+
+    @property
+    def writer_node_unmapped(self) -> bool:
+        return any(r.reason == SYNC_ACK_WRITER_NODE_UNMAPPED for r in self.rows.values())
+
+
+def _optional_version(value: Any) -> bool:
+    return value is None or _is_int(value)
+
+
+def _parse_ack_row(entry: Any) -> SyncAckRow | None:
+    if not isinstance(entry, dict) or not entry.keys() >= _SYNC_ACK_ROW_KEYS:
+        return None
+    row_id, outcome, reason = entry["id"], entry["outcome"], entry["reason"]
+    if not isinstance(row_id, str) or not row_id or not isinstance(reason, str):
+        return None  # a non-string reason (e.g. [] or {}) is malformed, never a TypeError
+    if outcome == "refused":
+        if reason not in SYNC_ACK_REFUSED_REASONS:
+            return None
+    elif outcome == "stale":
+        if reason != SYNC_ACK_STALE_REASON:
+            return None
+    else:
+        return None
+    if not (
+        _optional_version(entry["stored_version"]) and _optional_version(entry["incoming_version"])
+    ):
+        return None
+    return SyncAckRow(row_id, outcome, reason, entry["stored_version"], entry["incoming_version"])
+
+
+def has_sync_ack_schema(ack: Any) -> bool:
+    """Whether ``ack`` claims a versioned result block (``ack_schema`` present at all)."""
+    return isinstance(ack, dict) and "ack_schema" in ack
+
+
+def parse_sync_ack_v1(ack: Any) -> SyncAckV1 | None:
+    """The ``l9.ceg.sync-ack/v1`` block of ``ack``, or None when it is not well formed.
+
+    Fails closed: another schema, ``rows`` not a list of at most 100 well-formed
+    entries (known outcome, a reason of that outcome's vocabulary, int-or-null
+    versions), a duplicated row id, a non-bool ``rows_truncated`` or a
+    non-mapping ``lines`` is malformed, and a malformed block never confirms.
+    """
+    if not isinstance(ack, dict) or ack.get("ack_schema") != SYNC_ACK_SCHEMA_V1:
+        return None
+    entries, truncated, lines = ack.get("rows"), ack.get("rows_truncated"), ack.get("lines")
+    if not isinstance(entries, list) or len(entries) > SYNC_ACK_MAX_ROWS:
+        return None
+    if not isinstance(truncated, bool) or not isinstance(lines, dict):
+        return None
+    rows: dict[str, SyncAckRow] = {}
+    for entry in entries:
+        parsed = _parse_ack_row(entry)
+        if parsed is None or parsed.id in rows:
+            return None
+        rows[parsed.id] = parsed
+    return SyncAckV1(rows=rows, rows_truncated=truncated, lines=dict(lines))
+
+
+def sync_ack_row_outcome(
+    ack: Any, row_id: str, *, entity_type: str, expected_count: int
+) -> tuple[GraphSyncOutcomeKind, str]:
+    """Classify one sent row against a versioned (``ack_schema``) sync result.
+
+    * malformed block, or an answer for another endpoint -> retryable, never confirmed;
+    * any row refused ``writer_node_unmapped`` -> every row refused (CEG config);
+    * row listed ``refused`` -> refused (fix and resend, not a blind retry);
+    * row listed ``stale`` -> refused as ``stale`` (terminal: a newer own write
+      exists; dropped, never retried, never a confirmation);
+    * row not listed and ``rows_truncated`` -> retryable (its outcome is unknown);
+    * row not listed, list complete -> acknowledged only when the ack confirms
+      ``expected_count`` plainly synced rows (:func:`graph_sync_acknowledged`).
+    """
+    block = parse_sync_ack_v1(ack)
+    if block is None:
+        return GraphSyncOutcomeKind.RETRYABLE, "ack_malformed"
+    if ack.get("entity_type") != entity_type:
+        return GraphSyncOutcomeKind.RETRYABLE, "unacknowledged"
+    if block.writer_node_unmapped:
+        return GraphSyncOutcomeKind.REFUSED, f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}"
+    listed = block.rows.get(row_id)
+    if listed is not None:
+        return GraphSyncOutcomeKind.REFUSED, f"{listed.outcome}:{listed.reason}"
+    if block.rows_truncated:
+        return GraphSyncOutcomeKind.RETRYABLE, "ack_rows_truncated"
+    plain = expected_count - len(block.rows)
+    if plain >= 1 and graph_sync_acknowledged(ack, entity_type=entity_type, expected_count=plain):
+        return GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged"
+    return GraphSyncOutcomeKind.RETRYABLE, "unacknowledged"
+
+
+def sync_ack_settles_row(ack: Any, row_id: str) -> bool:
+    """Whether a recorded acknowledgment may count ``row_id`` as stored (echo guard G4).
+
+    An ack without ``ack_schema`` settles as before. A versioned one settles the
+    row only when it is well formed, complete (not truncated), refuses no row
+    for ``writer_node_unmapped`` and does not list the row as refused or stale.
+    """
+    if not has_sync_ack_schema(ack):
+        return True
+    block = parse_sync_ack_v1(ack)
+    return (
+        block is not None
+        and not block.rows_truncated
+        and not block.writer_node_unmapped
+        and row_id not in block.rows
+    )
+
+
 def _retry_allowed(exc: BaseException, *, has_idempotency_key: bool) -> bool:
     """Whether a second attempt cannot duplicate a domain effect.
 
@@ -513,7 +715,42 @@ def project_graph_sync_row(
     if defects:
         return GraphSyncRowProjection(row=None, defects=tuple(defects), dropped=tuple(dropped))
     row[contract.id_property] = encode_value(entity_id, id_decl)
-    return GraphSyncRowProjection(row=row, dropped=tuple(dropped))
+    unkeyed = _drop_unkeyed_items(row, contract.child_identities)
+    return GraphSyncRowProjection(row=row, dropped=tuple(dropped), unkeyed=unkeyed)
+
+
+def _has_identity(item: Any, identity: str) -> bool:
+    value = item.get(identity) if isinstance(item, dict) else None
+    return value is not None and not (isinstance(value, str) and not value.strip())
+
+
+def _drop_unkeyed_items(
+    row: dict[str, Any], child_identities: tuple[tuple[str, str], ...]
+) -> tuple[tuple[str, int], ...]:
+    """Drop, in place, line items lacking their declared edge identity (sync-ack/v1).
+
+    CEG refuses a whole row whose declared lines field carries an item without
+    its edge identity (``line_id_absent``). Such items are dropped from the
+    encoded row; a field left with none is omitted rather than sent as ``[]``,
+    which would tell CEG "this writer has no lines" and remove its stored ones.
+    A field that was ``[]`` before the drop is kept as sent.
+    """
+    counts: list[tuple[str, int]] = []
+    for name, identity in child_identities:
+        value = row.get(name)
+        if isinstance(value, list):
+            kept = [item for item in value if _has_identity(item, identity)]
+            if len(kept) == len(value):
+                continue
+            counts.append((name, len(value) - len(kept)))
+            if kept:
+                row[name] = kept
+            else:
+                del row[name]
+        elif isinstance(value, dict) and not _has_identity(value, identity):
+            counts.append((name, 1))
+            del row[name]
+    return tuple(counts)
 
 
 def _sync_idempotency_key(
@@ -1219,6 +1456,17 @@ class PacketRouter:
                 dropped_count=len(projection.dropped),
                 dropped=list(projection.dropped),
             )
+        if projection.unkeyed:
+            logger.warning(
+                "graph_sync_unkeyed_line_items_dropped",
+                tenant_id=tenant_id,
+                entity_id=entity_id,
+                entity_type=contract.entity_type,
+                dropped_count=sum(n for _, n in projection.unkeyed),
+                fields=dict(projection.unkeyed),
+                fix="line items must carry their declared edge identity (childsync edgeidentity); "
+                "CEG refuses a row with an unkeyed item (line_id_absent)",
+            )
         row = projection.row
         if row is None:
             logger.warning(
@@ -1253,6 +1501,9 @@ class PacketRouter:
         except NodeUnreachableError as exc:
             logger.warning("graph_sync_failed", entity_id=entity_id, error=str(exc))
             return settle(graph_sync_failure_kind(exc), f"route:{type(exc).__name__}")
+        if has_sync_ack_schema(ack):
+            kind, reason = self._versioned_sync_outcome(ack, row, contract, entity_id, tenant_id)
+            return settle(kind, reason, ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None)
         # CEG answers synced_count == len(batch); an acknowledgment for any other
         # count cannot be this request's and does not confirm this row.
         if not graph_sync_acknowledged(
@@ -1268,6 +1519,58 @@ class PacketRouter:
             )
             return settle(*_unconfirmed_outcome(ack, contract.entity_type))
         return settle(GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged", ack)
+
+    @staticmethod
+    def _versioned_sync_outcome(
+        ack: dict[str, Any],
+        row: dict[str, Any],
+        contract: GraphSyncContract,
+        entity_id: str,
+        tenant_id: str,
+    ) -> tuple[GraphSyncOutcomeKind, str]:
+        """Classify and log a ``l9.ceg.sync-ack/v1`` answer for the one sent row."""
+        row_id = str(row[contract.id_property])
+        kind, reason = sync_ack_row_outcome(
+            ack, row_id, entity_type=contract.entity_type, expected_count=1
+        )
+        block = parse_sync_ack_v1(ack)
+        listed = block.rows.get(row_id) if block is not None else None
+        context = {
+            "tenant_id": tenant_id,
+            "entity_id": entity_id,
+            "row_id": row_id,
+            "entity_type": contract.entity_type,
+            "reason": reason,
+        }
+        if reason == f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}":
+            logger.error(
+                "graph_sync_writer_node_unmapped", **context, fix=_WRITER_NODE_UNMAPPED_FIX
+            )
+        elif listed is not None and listed.outcome == "stale":
+            logger.info(
+                "graph_sync_row_stale",
+                **context,
+                stored_version=listed.stored_version,
+                incoming_version=listed.incoming_version,
+                action="dropped: a newer own write is stored; not retried, not confirmed",
+            )
+        elif kind is GraphSyncOutcomeKind.REFUSED:
+            logger.warning(
+                "graph_sync_row_refused",
+                **context,
+                fix="the row must be fixed and resent; the same row is refused again",
+            )
+        elif kind is GraphSyncOutcomeKind.RETRYABLE:
+            logger.warning(
+                "graph_sync_unacknowledged",
+                **context,
+                status=ack.get("status"),
+                synced_count=ack.get("synced_count"),
+                ack_schema=ack.get("ack_schema"),
+            )
+        if block is not None:
+            logger.debug("graph_sync_ack_lines", **context, lines=block.lines)
+        return kind, reason
 
     def graph_sync_pin(
         self, tenant_id: str, *, node_label: str | None = None

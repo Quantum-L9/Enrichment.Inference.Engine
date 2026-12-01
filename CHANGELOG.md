@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **PROCESSES line identity is the Odoo material profile id (2026-11-30).**
+  `app/engines/polymer_capability.py` now keys each `processed_polymers` line
+  on the bare decimal string of `plasticos.material.profile.id` (the profile
+  dict's `id`). `capability_id` is no longer a line key and never reaches the
+  wire. A profile without a usable `id` (missing, `None`, `False`, bool, empty,
+  non-decimal, or a many2one-shaped value) is skipped, never keyed on a guess.
+  A list is treated as Odoo profiles when any member carries `polymer` or
+  `polymer_id`; when every profile in such a list is skipped,
+  `processed_polymers` is omitted from the shaped fields rather than sent as
+  `[]`. An admitted empty list is still sent as `[]`; wire-shaped lists and
+  non-plasticos domains are unchanged. The identity is stated in
+  `docs/contracts/data/graph-schema.yaml` (PROCESSES `line_identity`) and
+  pinned by `tests/contracts/test_processes_line_identity_contract.py`.
+  Campaign LAST-MILE-MATCHING-2026-11-30, slice L5 (D1).
+
 ### Added
 - **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**
   Under CEG's FROZEN two-writer contract v1 (operator decision D1), when an
@@ -40,6 +56,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key is in flight at a time, so a retry never double-syncs. Failed, degraded
   and non-durable converges sync nothing. Flag `converge_graph_sync_enabled`
   (env `CONVERGE_GRAPH_SYNC_ENABLED`), default on.
+- **A non-boolean `syncobserved` is refused at spec publication
+  (2026-11-30).** `domain_spec_schema.validate_spec` now rejects a property
+  declaration whose `syncobserved` is not a JSON boolean (`"false"`, `0`, `null`,
+  a list), with an error naming the property path, beside the existing
+  `evidenceonly` check. An absent key stays valid. The runtime read in
+  `sync_field_set` keeps failing closed as defence in depth. Every published
+  PlasticOS revision and every test cartridge still validates.
 - **D-9 verified label for observed relationships (2026-11-11).** CEG's
   cross-check has merged (Cognitive.Engine.Graphs #422, closing #386): CEG
   refuses an observed row whose `observed_association` its own `observedfrom`
@@ -91,6 +114,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subset of the request `schema`.
 
 ### Fixed
+- **CEG `l9.ceg.sync-ack/v1` sync result classified; a stale or refused row is never
+  recorded as stored (2026-11-30, L5 D1).**
+  With `ack_schema` present, a row CEG lists `refused` is terminal
+  (`refused:<reason>`, fix and resend, never a blind retry); a row listed
+  `stale` is terminal and never a confirmation (`stale:stale_sync_version`); an
+  unlisted row is acknowledged only when `rows_truncated` is false, else it is
+  retryable (unknown); `writer_node_unmapped` refuses every row and logs the CEG
+  deployment-config fix; a malformed block never confirms. The echo guard's
+  settled history excludes refused and stale rows. When a childsync entry
+  declares `edgeidentity`, unkeyed line items are dropped (and the field omitted
+  rather than sent as `[]`). Answers without `ack_schema` classify as before.
+  `docs/contracts/data/graph_sync_intents.md` *Versioned sync result*.
 - **`/score/compare` reads the records it is asked to compare (2026-11-11).**
   It read both sides with `score_store.get_score(entity_id, entity_id)` (the
   second argument is the domain slot) and ignored `before_score_id` /

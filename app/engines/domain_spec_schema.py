@@ -122,6 +122,10 @@ def _properties(value: object, context: str) -> dict[str, dict[str, Any]]:
             raise ValueError(str(exc)) from exc
         if "evidenceonly" in prop and type(prop["evidenceonly"]) is not bool:
             raise ValueError(f"{context}.{name}.evidenceonly must be boolean")
+        # sync_field_set opt-out of the observed fallback (D1): a non-boolean is
+        # refused at publication rather than left to the runtime fail-closed read.
+        if "syncobserved" in prop and type(prop["syncobserved"]) is not bool:
+            raise ValueError(f"{context}.{name}.syncobserved must be boolean")
         declared[name] = prop
     return declared
 

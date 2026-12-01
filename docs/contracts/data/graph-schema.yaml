@@ -106,6 +106,16 @@ tenants:
           CEG childsync on /v1/sync/facilities: one PolymerFamily per
           processed_polymers element (MERGEd by code) and one
           (Facility)-[:PROCESSES]->(PolymerFamily) edge each.
+        line_identity: >-
+          The edge identity line_id is the bare decimal string of the Odoo
+          plasticos.material.profile.id (one material profile is one line).
+          capability_id (plasticos.capability) is not a line key and is never
+          sent. A profile without a usable id is skipped, never keyed on a
+          guess. When every profile of an Odoo profile list is skipped,
+          processed_polymers is omitted from the synced fields, never sent as
+          []; an admitted [] is sent as []. Shaper:
+          app/engines/polymer_capability.py; pinned by
+          tests/contracts/test_processes_line_identity_contract.py.
     asserted_relationships: []   # the EIE plasticos spec declares no targetedge endpoint and no ontology edges
     not_written_by_eie: >-
       CEG's polymerfamilies, materialforms, supply-opportunities and
