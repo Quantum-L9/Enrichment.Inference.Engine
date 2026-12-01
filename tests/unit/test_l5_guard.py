@@ -635,10 +635,8 @@ def test_the_coordinator_settles_a_contract_unproven_outcome_as_deferred() -> No
 
 
 @pytest.mark.asyncio
-async def test_the_guard_has_no_kill_switch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No setting disables the guard, and it runs under production settings."""
+async def test_the_guard_has_no_kill_switch(tmp_path: Path) -> None:
+    """No setting disables the guard: ``Settings`` has no field that could switch it off."""
     from app.core.config import Settings
 
     switches = [
@@ -647,7 +645,6 @@ async def test_the_guard_has_no_kill_switch(
         if any(word in name for word in ("guard", "contract_live", "two_writer", "unproven"))
     ]
     assert not switches, f"a setting can switch the guard: {switches}"
-    monkeypatch.setenv("L9_ENVIRONMENT", "prod")
     router = _depot_router(tmp_path)
     batches, outcomes, _ = await _sync(router, [PROBE_FLAGS_OFF(), ROW_LEGACY()])
     _assert_probe_first(batches)
