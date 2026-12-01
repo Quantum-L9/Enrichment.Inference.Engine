@@ -296,10 +296,17 @@ async def converge_graph_fields(
     # CEG for it (D10-3): an observation never falls back for it, in either mode.
     observed = {name: value for name, value in observed.items() if name not in graph_only}
     if include_graph_only:
+        # A value CEG itself seeded (graph-inference-result) is never echoed back
+        # (G4): the cut dropped it from the answer, and legacy selection does not
+        # check graph origin, so it is excluded here before it can be captured.
+        from_graph = graph_origin_fields(result)
         extra = {
             name: value
             for name, value in (graph_only_extra or {}).items()
-            if name in graph_only and value is not None and name not in admitted
+            if name in graph_only
+            and value is not None
+            and name not in admitted
+            and name not in from_graph
         }
         admitted = {**admitted, **extra}
     else:

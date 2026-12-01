@@ -85,12 +85,13 @@ def _request(toggle: Any = _UNSET) -> dict[str, Any]:
     return body
 
 
-def _loop_result(**fields: Any) -> EnrichResponse:
+def _loop_result(inferences: list[dict[str, Any]] | None = None, **fields: Any) -> EnrichResponse:
     return EnrichResponse(
         fields={**CRM, **GRAPH_ONLY_VALUES, "unrequested": "x", **fields},
         confidence=0.9,
         pass_count=1,
         state="completed",
+        inferences=inferences or [],
     )
 
 
@@ -213,6 +214,30 @@ async def test_on_never_sends_a_graph_only_value_the_loop_did_not_admit(probes):
     )
     _, sent = await _converge(probes, _request(True))
     assert not {"segment_score", "segment_score_provenance", "peer_cluster"} & set(sent)
+
+
+async def test_on_never_echoes_a_graph_only_value_ceg_seeded(probes):
+    """A graph-inference-result seed is graph-origin: never sent back (G4), legacy or full."""
+    probes["loop"].return_value = _loop_result(
+        inferences=[
+            {"pass": 1, "enriched": list(CRM), "graph_seeded": ["peer_cluster", "segment_score"]}
+        ]
+    )
+    _, sent = await _converge(probes, _request(True))
+    assert not {"segment_score", "segment_score_provenance", "peer_cluster"} & set(sent)
+    assert {k: sent[k] for k in CRM} == CRM
+
+
+async def test_on_sends_a_value_the_run_rewrote_after_a_graph_seed(probes):
+    """A later enriched or inferred write supersedes the seed: it is the run's own value."""
+    probes["loop"].return_value = _loop_result(
+        inferences=[
+            {"pass": 1, "graph_seeded": ["peer_cluster"]},
+            {"pass": 2, "inferred": ["peer_cluster"]},
+        ]
+    )
+    _, sent = await _converge(probes, _request(True))
+    assert sent["peer_cluster"] == "c-7"
 
 
 @pytest.mark.parametrize("state", ["unknown", "abstained", "conflicting", "observed"])
