@@ -4,7 +4,7 @@
   ([`../DECISIONS.md`](../DECISIONS.md))
 - PR: not published. Local branch `l5/c-plasticos-0-6-3` at `020216d` in the
   lane agent's container.
-- Gate: received 2026-12-01: `GATE eie-l5-C a39b1b65ffd9ff4a59408880a8cba24ebb957eb8`
+- Gate: received 2026-12-01: `GATE eie-l5-C a39b1b65ffd9`
   (CEG #604 merged; that commit is CEG `main`).
 - Merge method: squash. Merges last.
 
