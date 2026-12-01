@@ -29,6 +29,11 @@ graph-only fields, and sees the cost difference per run.
 - `app/engines/convergence_controller.py` (target selection and token split)
 - `tests/unit/test_converge_graph_only_toggle.py`
 - `docs/contracts/converge/` request and response contract docs for the key
+- `docs/contracts/api/openapi.yaml`, limited to adding `graph_only_targets`
+  (boolean, nullable) to `EnrichRequest`, which
+  `tests/contracts/test_enrich_request_identity.py`
+  `test_openapi_enrich_request_is_in_lockstep_with_the_model` requires
+  (M-L10E-OPENAPI)
 - one `CHANGELOG.md` entry
 
 ## Acceptance criteria and required tests

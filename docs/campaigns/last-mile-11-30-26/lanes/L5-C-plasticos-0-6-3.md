@@ -4,7 +4,7 @@
   ([`../DECISIONS.md`](../DECISIONS.md))
 - PR: not published. Local branch `l5/c-plasticos-0-6-3` at `020216d` in the
   lane agent's container.
-- Gate: received 2026-12-01: `GATE eie-l5-C a39b1b65ffd9ff4a59408880a8cba24ebb957eb8`
+- Gate: received 2026-12-01: `GATE eie-l5-C a39b1b65ffd9`
   (CEG #604 merged; that commit is CEG `main`).
 - Merge method: squash. Merges last.
 
@@ -39,6 +39,8 @@ passes and EIE sends only `enriched` values and lines.
   `tests/unit/test_eie_native_e4_typed_evidence.py` (T13, T14),
   `tests/unit/test_eie_native_e5_generic_projection.py` (S07, S12, G10), and
   any other test pinning 0.6.2, each named in the PR
+- the status block of `docs/contracts/EIE_NATIVE_DOMAIN_SPEC.md` only, which
+  `test_audit_provenance_status.py` forces to change with 0.6.3 (M-L5C-DOC)
 - one `CHANGELOG.md` entry
 
 ## Acceptance criteria and required tests
