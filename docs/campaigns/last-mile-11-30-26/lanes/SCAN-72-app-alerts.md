@@ -68,6 +68,12 @@ decision (OPEN_QUESTIONS SCAN-AUTH), not this lane's.
   `app/services/simulation_bridge.py` (not `app/core/auth.py`). `app/main.py`
   is a C-13 file, so a change to it names every other C-13 file
 - `tests/unit/test_scan72_*.py`
+- one Tier 2 contract test under `tests/contracts/`
+  (`tests/contracts/tier2/test_scan72_domain_path_contract.py`) for the
+  `app/engines/` changes. The Contract-Bound Change Gate requires a contract
+  companion for `app/engines/` changes, as it did for L10-c (M-L10C-SCOPE).
+  If the gate also asks for a contract document, use the existing one that
+  governs domain spec loading, limited to one sentence on path containment.
 - one `CHANGELOG.md` entry
 
 ## Acceptance criteria and required tests
