@@ -269,6 +269,31 @@ Scalar `F_provenance` companions are unchanged: a scalar may still sync
 `observed`. `sync_version` (rule 6) is unchanged. Undeclared, the field set is
 byte-identical to before. The key is read from the declaration only (G6).
 
+**Graph-only fields: `graphonly: true` and `graph_only_targets`.** Lane L10-a
+(campaign LAST-MILE-11-30-26). A property whose declaration carries
+`graphonly: true` is never CRM-mapped, so a v1 request's `schema` does not name
+it and the response cut (`restrict_fields_to_schema`) drops it from the answer.
+When the run's toggle is ON (`EnrichRequest.graph_only_targets_enabled()`), the
+admitted, non-null value the loop produced for such a field is captured before
+that cut and added to the admitted input of the field set, so it is sent
+labelled `enriched` (unlabelled in legacy mode, which means enriched). Only a
+name the resolved endpoint's own `targetnode` declares `graphonly: true` is
+captured: another node's marker never admits a value into this row, and
+nothing is captured unless the label the intent's contract is pinned with
+(`node_label`, else `object_type`) resolves that same endpoint node. The
+answer is unchanged. When the toggle is OFF, or absent, every graph-only name is
+removed from the admitted input and nothing is sent for it. In both modes a
+graph-only name is removed from the observed input: an observed value is never
+sent for a graph-only field, whatever `syncobserved` says. A value that
+originated from a CEG `graph-inference-result` is never captured (G4: no echo).
+Null, unadmitted and abstained values never pass (G5). Capture is v1 only:
+under v2 a graph-only field reaches CEG only when it is itself a target, since
+the v2 answer is cut to its targets before the graph leg. Rule 9 applies
+unchanged: a pinned graph-only value is absent from the stored result's
+committed `fields`, so its replay is a `GraphIntentReplayMismatchError` (fails
+closed). Fields without the marker, and domains without any, are byte-identical
+to before.
+
 Rule 9 (*Verified replay*) is unchanged: a replay is verified against the
 stored result's committed `fields`. The stored result holds admitted values
 only, so a pinned observed field or provenance property is absent from it and

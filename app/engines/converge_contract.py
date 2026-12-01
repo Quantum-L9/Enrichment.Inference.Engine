@@ -23,6 +23,7 @@ from typing import Any
 
 from ..models.schemas import EnrichResponse
 from .convergence_controller import DEADLINE_EXHAUSTED_REASON
+from .convergence_controller import _graph_only_fields as _planned_graph_only_fields
 
 CONVERGE_CONTRACT_VERSION = "v1"
 COMPLETED_STATE = "completed"
@@ -45,6 +46,44 @@ def restrict_fields_to_schema(
     dropped = sorted(name for name in fields if name not in schema)
     result["fields"] = {name: value for name, value in fields.items() if name in schema}
     return dropped
+
+
+def graph_only_fields(
+    domain_spec: Mapping[str, Any] | None, node_label: str | None
+) -> frozenset[str]:
+    """The node's properties declared ``graphonly: true`` (lanes L10-d, L10-a).
+
+    Resolved exactly as the convergence loop resolves them for planning (lane
+    L10-e), so the fields a run plans and the fields it may send never differ.
+    """
+    return _planned_graph_only_fields(domain_spec, node_label)
+
+
+def graph_only_admitted(
+    result: Mapping[str, Any],
+    schema: Mapping[str, object] | None,
+    graph_only: frozenset[str],
+) -> dict[str, Any]:
+    """Admitted graph-only values the request ``schema`` does not name (lane L10-a).
+
+    Call before :func:`restrict_fields_to_schema`, which drops them from the
+    answer. These are values the loop itself admitted into ``fields``: provider
+    evidence that passed admission and its own derivations. Nothing unadmitted
+    reaches ``fields``, and a ``None`` is never returned (no value is no
+    evidence, and it must not clear a graph property). A request with no
+    ``schema`` is never cut, so its graph-only values stay in ``fields`` and
+    nothing is captured here. A v2 answer states admission per field in
+    ``field_evidence`` and is already cut to its targets by the loop, so a field
+    it did not target has no admitted evidence: nothing is captured from it.
+    """
+    if schema is None or not graph_only or result.get("field_evidence") is not None:
+        return {}
+    fields = result.get("fields") or {}
+    return {
+        name: value
+        for name, value in fields.items()
+        if name in graph_only and name not in schema and value is not None
+    }
 
 
 def degraded_response(reason: str) -> dict[str, Any]:
