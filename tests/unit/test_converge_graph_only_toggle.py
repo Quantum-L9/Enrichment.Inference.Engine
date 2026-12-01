@@ -324,3 +324,68 @@ def test_a_pass_splits_its_tokens_by_target_set(
     )
     assert split == expected
     assert split[0] + split[1] == tokens
+
+
+# ── Schema-free requests and no domain ──────────────────────────────────────
+
+
+def _schema_free(entity: dict[str, Any], toggle: Any = _UNSET) -> EnrichRequest:
+    body: dict[str, Any] = {"entity": entity, "object_type": "account", "objective": "probe"}
+    if toggle is not _UNSET:
+        body["graph_only_targets"] = toggle
+    return EnrichRequest.model_validate(body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("toggle", [False, _UNSET], ids=["off", "absent"])
+async def test_off_drops_graph_only_gaps_from_a_schema_free_plan(toggle: Any) -> None:
+    entity = {"id": "acct-1", "city": None, "segment_score": None}
+    response, planned = await _converge(_schema_free(entity, toggle))
+
+    assert planned and all("city" in asked for asked in planned)
+    assert all(not GRAPH_ONLY & set(asked) for asked in planned)
+    assert _attribution(response)["tokens_graph_only_targets"] == 0
+
+
+@pytest.mark.asyncio
+async def test_on_plans_graph_only_gaps_of_a_schema_free_request() -> None:
+    entity = {"id": "acct-1", "city": None, "segment_score": None}
+    response, planned = await _converge(_schema_free(entity, True))
+
+    assert planned and all("segment_score" in asked for asked in planned)
+    assert _attribution(response)["attribution"] == "proportional"
+    assert _attribution(response)["tokens_graph_only_targets"] > 0
+
+
+@pytest.mark.asyncio
+async def test_off_stops_a_schema_free_plan_whose_only_gaps_are_graph_only() -> None:
+    """Never falls back to open discovery once its only targets are excluded."""
+    response, planned = await _converge(_schema_free({"segment_score": None, "peer_cluster": None}))
+
+    assert planned == []
+    assert response.convergence_reason == convergence_controller.NO_TARGETS_PLANNED
+    assert response.tokens_used == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("toggle", [True, False])
+async def test_without_a_domain_spec_the_toggle_changes_nothing_but_is_recorded(
+    toggle: bool,
+) -> None:
+    async def enricher(*_args: Any, **_kwargs: Any) -> EnrichResponse:
+        return EnrichResponse(state="completed", fields={}, confidence=0.5, tokens_used=300)
+
+    response = await convergence_controller.run_convergence_loop(
+        request=_request(["name", "segment_score"], toggle),
+        settings=Settings(l9_environment="test"),
+        kb_resolver=None,
+        enricher=enricher,
+        domain_spec=None,
+        convergence_config=ConvergenceConfig(max_passes=1),
+    )
+    assert _attribution(response) == {
+        "graph_only_targets": toggle,
+        "tokens_crm_targets": 300,
+        "tokens_graph_only_targets": 0,
+        "attribution": "target_set",
+    }
