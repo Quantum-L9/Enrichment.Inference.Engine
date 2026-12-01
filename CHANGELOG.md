@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The id is now read from `entity_health.entity_id` only, with no top-level
   fallback. The unit-test double, which had invented the top-level key, now
   builds CEG's shape. `docs/contracts/enrichment-sweep.md` §3.4 names the key.
+  Deliberate outcome change: an entry whose `entity_health` is absent, not a
+  mapping, or carries no string `entity_id` matches no candidate, so that
+  candidate ends `readiness_absent` unless another entry names it. Under the
+  old top-level reading the same entry gave `readiness_malformed`, but CEG
+  never sends a top-level id. An entry that names a requested id with
+  malformed readiness fields stays `readiness_malformed`.
 
 ### Changed
 - **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**

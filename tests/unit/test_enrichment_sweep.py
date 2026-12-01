@@ -823,3 +823,14 @@ def test_malformed_health_with_a_readable_id_is_readiness_malformed() -> None:
     found, skipped = parse_assessment({"entities": [entry]}, batch, 0)
     assert found == {}
     assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_malformed"}]
+
+
+def test_an_unmatchable_entry_does_not_stop_a_later_entry_naming_the_candidate() -> None:
+    # Deliberate change from the top-level-id reading: an entry whose
+    # entity_health is unreadable no longer makes its candidate
+    # readiness_malformed. It matches nothing, so another entry may still name it.
+    batch = candidates(1)
+    reply = {"entities": [{"entity_health": "nope"}, ceg_entry("rec-0000")]}
+    found, skipped = parse_assessment(reply, batch, 0)
+    assert found["rec-0000"].position == 1
+    assert skipped == []
