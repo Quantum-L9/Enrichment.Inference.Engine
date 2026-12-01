@@ -65,6 +65,7 @@ from app.engines.domain_yaml_reader import DomainPublicationError, DomainYamlRea
 from app.engines.spec_types import (
     TypeDefect,
     encode_value,
+    is_container,
     row_properties,
     value_defects,
 )
@@ -824,7 +825,7 @@ def project_graph_sync_row(
         return GraphSyncRowProjection(row=None, defects=tuple(defects), dropped=tuple(dropped))
     row[contract.id_property] = encode_value(entity_id, id_decl)
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
-    _keep_confidence_companions(row, fields, companions, dropped)
+    _keep_confidence_companions(row, fields, companions, dropped, schema)
     return GraphSyncRowProjection(row=row, dropped=tuple(dropped), unkeyed=unkeyed)
 
 
@@ -833,20 +834,27 @@ def _keep_confidence_companions(
     fields: Mapping[str, Any],
     companions: Mapping[str, Any],
     dropped: list[str],
+    schema: Mapping[str, Mapping[str, Any]],
 ) -> None:
     """Keep ``X_confidence`` in ``row`` only beside an enriched scalar value X (A2 (b)).
 
     CEG addendum A2 defines the companion for every enriched X, declared or not,
     so the projection keeps it whether or not the spec declares it -- but only
-    when X is in the row as a scalar (never a container, checked after the
-    unkeyed-item drop), X is labelled ``enriched`` (``X_provenance``, which only
-    the labeller sets) and the companion is a finite number in [0.0, 1.0].
+    when X is in the row as a non-null scalar (never a container by value or by
+    declaration, checked after the unkeyed-item drop; never a ``None`` clear), X
+    is labelled ``enriched`` (``X_provenance``, which only the labeller sets)
+    and the companion is a finite number in [0.0, 1.0].
     Anything else is dropped (a companion is never clamped or invented).
     """
     for key, value in companions.items():
         base = key[: -len(CONFIDENCE_SUFFIX)]
         enriched = fields.get(provenance_property(base)) == ENRICHED
-        scalar = base in row and not isinstance(row[base], Mapping | list)
+        scalar = (
+            base in row
+            and row[base] is not None
+            and not isinstance(row[base], Mapping | list)
+            and not is_container(schema.get(base, {}))
+        )
         confidence = as_confidence(value)
         if scalar and enriched and confidence is not None:
             row[key] = confidence

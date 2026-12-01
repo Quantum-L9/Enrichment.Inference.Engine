@@ -243,6 +243,7 @@ def test_the_projection_applies_the_rule_to_a_declared_companion_too() -> None:
         ({"city_provenance": "enriched", "city_confidence": 0.8}, "value not in the row"),
         ({"city": "A", "city_provenance": "enriched", "city_confidence": 1.2}, "out of range"),
         ({"city": "A", "city_provenance": "enriched", "city_confidence": math.nan}, "not finite"),
+        ({"city": None, "city_provenance": "enriched", "city_confidence": 0.5}, "null clear"),
         (
             {
                 "handled_items": [{"code": "PP"}],
