@@ -117,8 +117,15 @@ Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
    field_confidences}], max_entities: <batch size>}`. The record goes in
    `data`. `domain` and `tier` are not sent. The call uses the one EIE Gate
    client (`PacketRouter.route`), never a peer URL.
-2. **What is read.** Only `entities[i].entity_health.{critical_gaps,
-   enrichment_targets, readiness_score, grade, gate_completeness}`, in CEG's
+2. **What is read.** Only `entities[i].entity_health.{entity_id,
+   critical_gaps, enrichment_targets, readiness_score, grade,
+   gate_completeness}`. `entity_health.entity_id` is the key that matches an
+   entry to a requested candidate: CEG's EntityHealthResponse
+   (engine/health/health_schemas.py) has no top-level `entity_id`, and none is
+   read. An entry whose `entity_health` is not a mapping, or whose
+   `entity_health.entity_id` is not a string, matches no candidate; a candidate
+   no entry names is skipped as `readiness_absent`. When several entries name the
+   same candidate, the first well-formed one is used. The fields are read in CEG's
    shapes (engine/health/field_health.py): `critical_gaps` is a list of
    field-name strings; `enrichment_targets` is a list of EnrichmentTarget
    objects, of which only `field_name` is read. Any other shape skips the

@@ -309,10 +309,15 @@ def parse_assessment(
     for position, entry in enumerate(entities):
         if not isinstance(entry, Mapping):
             continue
-        entity_id = entry.get("entity_id")
+        # CEG's EntityHealthResponse carries the id only in entity_health
+        # (EntityHealth.entity_id); there is no top-level entity_id to read.
+        health = entry.get("entity_health")
+        if not isinstance(health, Mapping):
+            continue
+        entity_id = health.get("entity_id")
         if not isinstance(entity_id, str) or entity_id not in wanted or entity_id in found:
             continue
-        readiness = _readiness(entry.get("entity_health"), entity_id, batch_index, position)
+        readiness = _readiness(health, entity_id, batch_index, position)
         if readiness is None:
             malformed.add(entity_id)
         else:
