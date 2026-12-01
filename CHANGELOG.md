@@ -26,9 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carve-out); every other failure packet keeps the bounded retry. Deferred
   intents are bounded per tenant by count and age
   (`GRAPH_SYNC_DEFERRED_MAX_COUNT`, `GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS`); at the
-  bound the oldest is dropped with a log line and a counter. Once the tenant is
-  live the recovery pass releases every deferred intent and they replay in
-  their original order. No flag and no kill switch. **Behaviour change:** an
+  bound the oldest is dropped with a log line and a counter. An unproven tenant
+  holding deferred intents is re-probed at process start and then on the
+  recovery cycle with the retry backoff (2 s doubling to 300 s, restarted by a
+  demotion); once it is live every deferred intent is released and replayed in
+  its original order. A promoting answer applies only when the demotion epoch
+  its request recorded at send time is still current, so a late answer never
+  restores live after a refusal. No flag and no kill switch. **Behaviour change:** an
   EIE deployed against a CEG whose two-writer flags are off writes no shared
   field for that tenant until CEG's flags and writer map are set.
   `graph_sync_intents.md` gains a *Two-writer guard* subsection.

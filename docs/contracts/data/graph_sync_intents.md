@@ -556,6 +556,15 @@ the tenant unproven at once. A restart starts every tenant unproven; unknown is
 never live (L9-UNKNOWN-001). Transitions are logged as
 `graph_sync_contract_live` and `graph_sync_contract_unproven`.
 
+**Ordering (pack #472, design 1).** Each tenant carries a demotion epoch
+(`PacketRouter.contract_epoch`) that every demoting answer increments. A
+request (probe or row) records the epoch when it is sent. A demoting answer
+always applies; a promoting answer applies only when its request's recorded
+epoch is still current, else it is logged as
+`graph_sync_contract_promotion_stale` and ignored. So an answer to a request
+sent before a refusal or an unproven state never restores live, even with
+several rows of one tenant in flight.
+
 **Probe.** Before a row that would be sent goes to an unproven tenant,
 `probe_graph_sync_contract` sends one batch `[{}]` (no id, no field, no
 idempotency key) to the tenant's endpoint. A flags-off CEG refuses it as
@@ -618,12 +627,19 @@ with `deferral_bound:age` or `deferral_bound:count`, logged as
 `graph_intent_deferred_dropped` (warning) and counted
 (`eie_graph_sync_deferred_dropped_total`), never silently.
 
-**Replay.** Each recovery pass, before it claims anything, takes every tenant
-holding deferred intents: bounds them, probes the tenant when it is not live
-(at most once per 300 s per tenant, so intents deferred before a restart reach
-a CEG that went live meanwhile), and once it is live releases every deferred
-intent to `pending` (`release_deferred_graph_intents`). The claim then replays
-them in their original order: claimed in `seq` order, a version never claimed
+**Re-probe and replay (pack #472, design 3).** An unproven tenant holding
+deferred intents is probed without waiting for new traffic
+(`SideEffectCoordinator.reprobe_deferred_tenants`): once at process start,
+before the first recovery interval, then on every recovery pass (the
+graph-intent dispatch cycle) once its backoff has elapsed:
+`graph_intent_backoff` after each not-live probe, 2 s doubling to a 300 s cap.
+A demotion (live to unproven, `PacketRouter.contract_demotions`) restarts the
+schedule: probed at once, then after 2 s. A tenant with nothing deferred is not
+probed. Each recovery pass first bounds the deferred intents, then re-probes.
+When the tenant is live (from a probe answer or any other answer), every
+deferred intent is released to `pending` (`release_deferred_graph_intents`)
+and the due intents are dispatched at once, one claim at a time. They replay
+in their original order: claimed in `seq` order, a version never claimed
 while an older one of its subject is outstanding, none collapsed. A deferred
 version older than a version already sent (one that spent an attempt, so its
 request may have landed) is `superseded` by the existing ordering rule, never

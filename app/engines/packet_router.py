@@ -1704,22 +1704,54 @@ class PacketRouter:
         # contract live. Process memory only: a restart starts every tenant
         # unproven, and every answer re-decides (unknown is never live).
         self._contract_live: set[str] = set()
+        # Ordering (pack #472, design 1): every demoting answer bumps the
+        # tenant's epoch; a promoting answer applies only when the epoch its
+        # request recorded at send time is still current.
+        self._demotion_epoch: dict[str, int] = {}
+        # Live -> unproven transitions per tenant; the re-probe backoff restarts
+        # at 2 s whenever this moves (design 3).
+        self._demotions: dict[str, int] = {}
 
     def contract_live(self, tenant_id: str) -> bool:
         """Whether ``tenant_id``'s latest sync answer proved the two-writer contract live."""
         return tenant_id in self._contract_live
 
-    def _note_contract_answer(self, tenant_id: str, live: bool, *, cause: str) -> None:
+    def contract_epoch(self, tenant_id: str) -> int:
+        """``tenant_id``'s demotion epoch: what a request records when it is sent."""
+        return self._demotion_epoch.get(tenant_id, 0)
+
+    def contract_demotions(self, tenant_id: str) -> int:
+        """How many times ``tenant_id`` moved from live to unproven in this process."""
+        return self._demotions.get(tenant_id, 0)
+
+    def _note_contract_answer(self, tenant_id: str, live: bool, *, cause: str, epoch: int) -> None:
         """Record what one answer (or its absence) says about ``tenant_id`` (L5-GUARD).
 
-        ``live`` turns the tenant live; anything else makes it unproven at once.
-        Each transition is logged with its cause.
+        ``epoch`` is :meth:`contract_epoch` as recorded when the request was
+        sent. A demoting answer (anything but ``live``) always applies: the
+        tenant is unproven at once and its epoch moves on. A promoting answer
+        applies only when its request's epoch is still the tenant's current
+        one, so an answer to a request sent before a refusal or an unproven
+        state never restores live, however answers interleave. Each transition
+        is logged with its cause.
         """
         was = tenant_id in self._contract_live
         if live:
+            if epoch != self.contract_epoch(tenant_id):
+                logger.info(
+                    "graph_sync_contract_promotion_stale",
+                    tenant_id=tenant_id,
+                    cause=cause,
+                    sent_epoch=epoch,
+                    current_epoch=self.contract_epoch(tenant_id),
+                )
+                return
             self._contract_live.add(tenant_id)
         else:
+            self._demotion_epoch[tenant_id] = self.contract_epoch(tenant_id) + 1
             self._contract_live.discard(tenant_id)
+            if was:
+                self._demotions[tenant_id] = self.contract_demotions(tenant_id) + 1
         if live and not was:
             logger.info("graph_sync_contract_live", tenant_id=tenant_id, cause=cause)
         elif was and not live:
@@ -1751,8 +1783,9 @@ class PacketRouter:
         """
         if contract is None:
             contract = self.graph_sync_contract(tenant_id, node_label=node_label)
+        epoch = self.contract_epoch(tenant_id)
         if contract is None:
-            self._note_contract_answer(tenant_id, False, cause="no_contract")
+            self._note_contract_answer(tenant_id, False, cause="no_contract", epoch=epoch)
             return False
         try:
             ack = await self.route(
@@ -1770,7 +1803,7 @@ class PacketRouter:
                 live=False,
                 answer=f"route:{type(exc).__name__}",
             )
-            self._note_contract_answer(tenant_id, False, cause="probe_failed")
+            self._note_contract_answer(tenant_id, False, cause="probe_failed", epoch=epoch)
             return False
         live = probe_answer_proves_contract(ack)
         logger.info(
@@ -1780,8 +1813,8 @@ class PacketRouter:
             live=live,
             ack_schema=ack.get("ack_schema") if isinstance(ack, dict) else None,
         )
-        self._note_contract_answer(tenant_id, live, cause="probe")
-        return live
+        self._note_contract_answer(tenant_id, live, cause="probe", epoch=epoch)
+        return self.contract_live(tenant_id)
 
     async def _extensions_supported(self, tenant_id: str) -> bool:
         """Whether EIE has seen CEG's A2 ``ack_extensions`` for ``tenant_id`` (L5-D2).
@@ -2301,6 +2334,7 @@ class PacketRouter:
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "row_type")
         batch = [row]
+        epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:
             ack = await self.route(
                 NodeTarget.GRAPH,
@@ -2314,14 +2348,18 @@ class PacketRouter:
         except NodeUnreachableError as exc:
             logger.warning("graph_sync_failed", entity_id=entity_id, error=str(exc))
             # No v1 answer: the tenant is unproven until one proves it again.
-            self._note_contract_answer(tenant_id, False, cause=f"route:{type(exc).__name__}")
+            self._note_contract_answer(
+                tenant_id, False, cause=f"route:{type(exc).__name__}", epoch=epoch
+            )
             failure = graph_sync_failure_kind(exc)
             if failure is GraphSyncOutcomeKind.DEFERRED:
                 return self._defer_graph_sync(
                     settle, tenant_id, entity_id, contract, "ceg_contract_not_live", projection
                 )
             return settle(failure, f"route:{type(exc).__name__}")
-        self._note_contract_answer(tenant_id, sync_answer_proves_contract(ack), cause="sync_answer")
+        self._note_contract_answer(
+            tenant_id, sync_answer_proves_contract(ack), cause="sync_answer", epoch=epoch
+        )
         captured: tuple[str, ...] = ()
         if has_sync_ack_schema(ack):
             self._note_extension_support(tenant_id, ack)

@@ -18,7 +18,7 @@ L9_META:
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -43,7 +43,6 @@ from app.engines.packet_router import (
 )
 from app.services import pg_store
 from app.services.side_effect_coordinator import (
-    DEFERRED_PROBE_INTERVAL_SECONDS,
     SideEffectCoordinator,
 )
 from tests.unit.test_extension_capture_send import SPEC as DEPOT_SPEC
@@ -217,7 +216,7 @@ def test_the_deferral_bounds_are_values_with_positive_defaults() -> None:
     assert settings.graph_sync_deferred_max_age_days > 0
 
 
-# ── the recovery pass bounds, probes and releases ────────────────────────────
+# ── the recovery pass bounds, re-probes on a backoff and releases ────────────
 
 
 class _Intents:
@@ -237,7 +236,10 @@ class _Intents:
 
     async def release_deferred(self, tenant_id: str) -> int:
         self.calls.append(("release", tenant_id))
-        return 1
+        return 0
+
+    async def claim_due(self, **_: Any) -> list[Any]:
+        return []
 
 
 class _Router:
@@ -245,9 +247,13 @@ class _Router:
         self.live = set(live)
         self.answers = answers
         self.probes: list[str] = []
+        self.demotions = 0
 
     def contract_live(self, tenant_id: str) -> bool:
         return tenant_id in self.live
+
+    def contract_demotions(self, tenant_id: str) -> int:
+        return self.demotions
 
     async def probe_graph_sync_contract(self, tenant_id: str, *, node_label: str | None) -> bool:
         self.probes.append(tenant_id)
@@ -256,32 +262,46 @@ class _Router:
         return tenant_id in self.live
 
 
-def _service(intents: _Intents, router: _Router, coordinator: SideEffectCoordinator) -> None:
-    settings = SimpleNamespace(graph_sync_deferred_max_count=5, graph_sync_deferred_max_age_days=1)
+SETTINGS = SimpleNamespace(graph_sync_deferred_max_count=5, graph_sync_deferred_max_age_days=1)
+T0 = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+def _reprobe(coordinator: SideEffectCoordinator, router: _Router, at: datetime) -> list[str]:
     with patch("app.engines.packet_router.get_router", return_value=router):
-        asyncio.run(coordinator._service_deferred_intents(settings))
+        return asyncio.run(coordinator.reprobe_deferred_tenants(SETTINGS, now=at))
 
 
-def test_the_recovery_pass_bounds_every_tenant_then_releases_only_live_ones() -> None:
+def test_the_recovery_pass_bounds_then_releases_only_live_tenants() -> None:
     intents = _Intents([("live", "Depot"), ("goes-live", "Depot"), ("stays-off", "Depot")])
     router = _Router({"live"}, {"goes-live": True})
-    _service(intents, router, SideEffectCoordinator(intents=intents))
+    with patch("app.engines.packet_router.get_router", return_value=router):
+        asyncio.run(SideEffectCoordinator(intents=intents).recover_graph_intents(SETTINGS))
     assert router.probes == ["goes-live", "stays-off"], "a live tenant is not probed"
     assert intents.calls == [
         ("bound", "live"),
-        ("release", "live"),
         ("bound", "goes-live"),
-        ("release", "goes-live"),
         ("bound", "stays-off"),
+        ("release", "live"),
+        ("release", "goes-live"),
     ]
 
 
-def test_an_unproven_tenant_is_probed_at_most_once_per_interval() -> None:
-    assert DEFERRED_PROBE_INTERVAL_SECONDS >= 60
-    intents = _Intents([("stays-off", "Depot")])
+def test_an_unproven_tenant_is_reprobed_on_the_retry_backoff() -> None:
+    intents = _Intents([("off", "Depot")])
     router = _Router(set(), {})
     coordinator = SideEffectCoordinator(intents=intents)
-    _service(intents, router, coordinator)
-    _service(intents, router, coordinator)
-    assert router.probes == ["stays-off"]
+    assert _reprobe(coordinator, router, T0) == ["off"]
+    assert _reprobe(coordinator, router, T0 + timedelta(seconds=1)) == []
+    assert _reprobe(coordinator, router, T0 + timedelta(seconds=2)) == ["off"]
+    assert _reprobe(coordinator, router, T0 + timedelta(seconds=5)) == []
+    assert _reprobe(coordinator, router, T0 + timedelta(seconds=6)) == ["off"]
+    router.demotions += 1  # a demotion restarts the schedule
+    assert _reprobe(coordinator, router, T0 + timedelta(seconds=7)) == ["off"]
+    assert _reprobe(coordinator, router, T0 + timedelta(seconds=9)) == ["off"]
     assert [c for c in intents.calls if c[0] == "release"] == []
+
+
+def test_a_tenant_with_nothing_deferred_is_not_probed() -> None:
+    router = _Router(set(), {})
+    assert _reprobe(SideEffectCoordinator(intents=_Intents([])), router, T0) == []
+    assert router.probes == []
