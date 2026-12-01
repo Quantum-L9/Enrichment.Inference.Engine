@@ -246,6 +246,17 @@ data. When it is declared:
   named `line` has no row companion. A row whose every value field is
   suppressed sends nothing.
 
+**Cutover order.** `line_provenance` changes what both sides accept, so it is
+rolled out in this order (the campaign master tracks the actual rollout):
+
+1. The CEG pack declaring `line_provenance` is live before any EIE spec revision
+   that declares it is published. Otherwise CEG's declared projection drops or
+   refuses the property.
+2. CEG's `sync_writer_scoped_line_delete_enabled` is switched on only after both
+   writers send `line_provenance`.
+3. EIE rows whose endpoint does not declare `line_provenance` are unchanged
+   throughout.
+
 Scalar `F_provenance` companions are unchanged: a scalar may still sync
 `observed`. `sync_version` (rule 6) is unchanged. Undeclared, the field set is
 byte-identical to before. The key is read from the declaration only (G6).

@@ -277,3 +277,18 @@ def test_echo_guard_returns_an_unsuppressed_row_unchanged() -> None:
     row = {fs.LINE_PROVENANCE: fs.ENRICHED}
     assert fs.apply_echo_guard(row, {"grade": fs.OBSERVED}, {}) == row
     assert fs.apply_echo_guard(row, {}, {}) == row
+
+
+def test_residual_undeclared_legacy_value_alone_after_suppression_is_dropped() -> None:
+    # Accepted residual (coordinator decision on #434): the echo guard has no
+    # schema, so with ``line_provenance`` undeclared a legacy value of that name
+    # equal to ``enriched``, left alone after every full-mode field was
+    # suppressed, is dropped with the row. No shipped spec reaches this:
+    # ``line_provenance`` exists only where a spec declares it as row metadata.
+    # Closing it would widen into handlers.py (C-13 lockstep). Pinned so a
+    # change to this behaviour is deliberate.
+    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
+    _, fields = _fields(
+        BASE, admitted={"grade": "A", fs.LINE_PROVENANCE: fs.ENRICHED}, settled=settled
+    )
+    assert fields == {}
