@@ -846,20 +846,39 @@ def test_an_unmatchable_entry_does_not_stop_a_later_entry_naming_the_candidate()
 
 @pytest.mark.parametrize(
     ("health", "old_outcome"),
-    [("nope", "readiness_malformed"), ({}, "a readiness")],
-    ids=["non-mapping-health", "mapping-without-its-own-id"],
+    [
+        ({}, "a readiness"),
+        ("nope", "readiness_malformed"),
+        ({"critical_gaps": "not-a-list"}, "readiness_malformed"),
+    ],
+    ids=["empty-health", "non-mapping-health", "invalid-readiness-fields"],
 )
-def test_both_outcome_changes_from_the_top_level_reading_are_readiness_absent(
+def test_an_entry_without_a_matchable_nested_id_is_unmatched(
     health: object, old_outcome: str
 ) -> None:
-    """Deliberate changes (spec 8bef8f2), shown with the old double's top-level id.
+    """Deliberate change (spec b955ca0), shown with the old double's top-level id.
 
-    Reading the top-level id, a non-mapping entity_health gave readiness_malformed
-    and a mapping without its own entity_id gave a readiness. Neither names a
-    candidate in CEG's shape, so both now end readiness_absent.
+    Today an entry with no matchable entity_health.entity_id is matched by its
+    top-level id and gets whatever its entity_health yields (``old_outcome``).
+    Under the fix every such entry is unmatched, so its candidate is
+    readiness_absent.
     """
     batch = candidates(1)
     entry = {"entity_id": "rec-0000", "entity_health": health}
     found, skipped = parse_assessment({"entities": [entry]}, batch, 0)
     assert found == {}, old_outcome
     assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_absent"}]
+
+
+@pytest.mark.parametrize("malformed_first", [False, True], ids=["good-first", "malformed-first"])
+def test_a_well_formed_entry_wins_over_a_malformed_one_for_the_same_candidate(
+    malformed_first: bool,
+) -> None:
+    """readiness_malformed applies only when no well-formed entry names the candidate."""
+    batch = candidates(1)
+    good = ceg_entry("rec-0000")
+    bad = ceg_entry("rec-0000", critical_gaps="not-a-list")
+    entries = [bad, good] if malformed_first else [good, bad]
+    found, skipped = parse_assessment({"entities": entries}, batch, 0)
+    assert found["rec-0000"].critical_gaps == ("a",)
+    assert skipped == []

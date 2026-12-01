@@ -126,14 +126,15 @@ Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
    `entity_health.entity_id` is absent or not a string (an empty
    `entity_health` included), matches no candidate; a candidate no entry names
    is skipped as `readiness_absent`. This differs from the earlier top-level
-   reading, under which a non-mapping `entity_health` gave
-   `readiness_malformed` and a mapping without its own `entity_id` gave a
-   readiness. When several entries name the
-   same candidate, the first well-formed one is used. The fields are read in CEG's
+   reading: an entry with no matchable `entity_health.entity_id` was matched by
+   its top-level id and got whatever its `entity_health` yielded (a readiness,
+   or `readiness_malformed`); it is now unmatched. When several entries name
+   the same candidate, the first well-formed one is used. The fields are read in CEG's
    shapes (engine/health/field_health.py): `critical_gaps` is a list of
    field-name strings; `enrichment_targets` is a list of EnrichmentTarget
    objects, of which only `field_name` is read. Any other shape, in an entry
-   that names a requested candidate, skips that candidate as malformed. A successful batch answer carries no `status`
+   that names a requested candidate, skips that candidate as malformed, unless
+   a well-formed entry also names it. A successful batch answer carries no `status`
    (CEG's BatchHealthReport has none); only `{"status": "disabled"}` and other
    non-answer statuses are refusals. Every other field of
    the reply (`enrichment_priority`, `enrichment_dispatch`, `upgrade_prompt`,
@@ -194,7 +195,7 @@ stands in for it: there is no local readiness estimate.
 | Batch reply `{"status": "disabled"}` | `readiness_disabled` |
 | Batch reply with any other status than `success`, `ok`, `completed`, `partial` (an absent status is read from `entities` alone) | `readiness_refused` |
 | Gate or CEG failure (transport error, failure packet) | `readiness_failed` |
-| Reply without an `entities` list, or an entry whose `entity_health.entity_id` names a requested candidate but whose readiness fields are malformed | `readiness_malformed` |
+| Reply without an `entities` list, or every entry whose `entity_health.entity_id` names a requested candidate has malformed readiness fields (no well-formed entry names it) | `readiness_malformed` |
 | Candidate no entry of `entities[]` names (see `total_truncated`, `cost_ceiling_reached`, `total_skipped`); an entry with no `entity_health`, or with no string `entity_health.entity_id`, names no candidate | `readiness_absent` |
 | Cartridge cannot be loaded | `cartridge_unavailable` |
 | Budget ledger cannot be read or written | `budget_ledger_unavailable` — this and every remaining candidate; nothing further is enriched |
