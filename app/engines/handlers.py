@@ -603,6 +603,41 @@ async def _handle_canonical_converge(
     return result
 
 
+def _request_v2_cut(
+    loop_kwargs: dict[str, Any], *, is_v2: bool, enabled: bool
+) -> dict[str, Any] | None:
+    """Ask the loop for what its v2 cut removes, when the graph leg may use it (L10-a2).
+
+    Only a v2 run with the effective graph-only toggle ON asks. The returned
+    mapping is filled by the loop (``convergence_controller._capture_cut``);
+    None means nothing was asked.
+    """
+    if not (is_v2 and enabled):
+        return None
+    v2_cut: dict[str, Any] = {}
+    loop_kwargs["graph_only_capture"] = v2_cut
+    return v2_cut
+
+
+def _graph_only_extra(
+    result: Mapping[str, Any],
+    v2_cut: Mapping[str, Any] | None,
+    schema: Mapping[str, Any] | None,
+    graph_only: frozenset[str],
+    *,
+    enabled: bool,
+) -> dict[str, Any]:
+    """Admitted graph-only values outside the schema, for the graph leg only (L10-a, L10-a2).
+
+    v1 captures from the uncut result; v2 from what the loop's own cut removed.
+    Nothing when the run's toggle is OFF.
+    """
+    if not enabled:
+        return {}
+    uncut = result if v2_cut is None else {"fields": v2_cut}
+    return graph_only_admitted(uncut, schema, graph_only)
+
+
 async def _run_canonical_converge(
     tenant: str,
     payload: dict[str, Any],
@@ -661,9 +696,7 @@ async def _run_canonical_converge(
     # admitted values that cut removes are handed back here, for the graph leg
     # only, and only when the run's toggle is ON (read through its one resolver).
     include_graph_only = request.graph_only_targets_enabled()
-    v2_cut: dict[str, Any] | None = {} if resolved is not None and include_graph_only else None
-    if v2_cut is not None:
-        loop_kwargs["graph_only_capture"] = v2_cut
+    v2_cut = _request_v2_cut(loop_kwargs, is_v2=resolved is not None, enabled=include_graph_only)
 
     # EIE-POST-F001: identity lets each pass consume this entity's
     # graph-inference-result targets from GraphReturnChannel.
@@ -691,10 +724,8 @@ async def _run_canonical_converge(
     # used only by the graph leg, only when the run's toggle is ON (read through
     # its one resolver, never defaulted here).
     graph_only = graph_only_fields(domain_spec, node_label)
-    # v1 captures from the uncut result; v2 from what the loop's own cut removed.
-    uncut = result if v2_cut is None else {"fields": v2_cut}
-    graph_only_extra = (
-        graph_only_admitted(uncut, request.schema_, graph_only) if include_graph_only else {}
+    graph_only_extra = _graph_only_extra(
+        result, v2_cut, request.schema_, graph_only, enabled=include_graph_only
     )
     # Contract v1, applied before persistence so the durable record and the
     # answer are the same object: fields ⊆ request.schema, and a deadline stop
