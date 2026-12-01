@@ -69,6 +69,7 @@ CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
 | 2026-12-01 | `main` `3e50229` + #452 `5188f6d` + #453 `8de7f79` + #454 `fb7ae77` (local merges, not pushed) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3851 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
 | 2026-12-01 | `main` `3e50229` + #452 `5188f6d` + #455 `b69a81f` + #454 `c9550af` (local merges, not pushed) | `296082d` (the L5-C GATE; CEG main after #612 and #611) with `CEG_PYTHON` and `L9_SEAM_CEG_ROOT` | `make check` pass; 3860 passed, 1 skipped (hosted-only), **0 failed**: the five N-1 tests pass (root cause: the EIE/CEG pair mismatch, resolved by EIE 0.6.3 with CEG #612) |
 | 2026-12-01 | `main` `b5a0f93` + #455 `b69a81f` + #453 `666c497` + #454 `4f2d1bb` (local merges, not pushed) | `296082d` with `CEG_PYTHON` and `L9_SEAM_CEG_ROOT` | `make check` pass; 3879 passed, 1 skipped (hosted-only), 0 failed |
+| 2026-12-01 | #455 `704da4e` vs audited `b69a81f` | n/a | EIE CTO (resume): a fresh merge of `main` `0ea87aa` into `b69a81f` gives a tree identical to `704da4e` (only `CHANGELOG.md` auto-merged; `git diff` empty). CEG `main` moved `296082d` → `0643b0f` by docs only (#613, #615: `docs/campaigns/**`). The 3816-passed run at `704da4e` in LANES.md (12:15Z) has no row of its own here; the CTO re-runs the combined proof against CEG `0643b0f` before the #455 ready line |
 
 ## Audit verdicts (independent auditor session, M-AUDITOR-SESSION)
 
