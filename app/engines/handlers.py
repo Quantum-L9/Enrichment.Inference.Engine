@@ -26,6 +26,7 @@ import structlog
 import yaml
 
 if TYPE_CHECKING:
+    from ..services.pg_store import ExtensionHistory
     from .packet_router import GraphSyncContract
 
 from ..core.config import get_settings
@@ -157,6 +158,11 @@ async def _persist_and_sync(
     )
     from app.services.side_effect_coordinator import get_side_effect_coordinator
 
+    node_label = payload.get("node_label") or object_type
+    if graph_fields is None and (graph_sync or defer_graph_sync):
+        graph_fields = _unlabelled_graph_fields(
+            tenant, response_dict.get("fields") or {}, node_label, settings
+        )
     return await get_side_effect_coordinator().commit_after_enrich(
         tenant=tenant,
         entity_id=entity_id,
@@ -169,11 +175,38 @@ async def _persist_and_sync(
         emit_event=True,
         graph_sync=graph_sync,
         require_persistence=require_persistence,
-        node_label=payload.get("node_label") or object_type,
+        node_label=node_label,
         defer_graph_sync=defer_graph_sync,
         graph_fields=graph_fields,
         graph_origin=graph_origin,
     )
+
+
+def _unlabelled_graph_fields(
+    tenant: str, fields: Mapping[str, Any], node_label: str, settings: Any
+) -> dict[str, Any]:
+    """The graph leg's field set for a result no labeller saw: no EIE companion.
+
+    Only ``converge_graph_fields`` labels a field set. A caller passing no
+    ``graph_fields`` (the ``enrich`` action) syncs the provider's raw
+    ``fields``, where a value named ``X_provenance`` or ``X_confidence`` would
+    reach CEG as EIE's own label: ``X_provenance: enriched`` beside an
+    undeclared X even reads as the labeller's extension mark
+    (``packet_router.extension_keys``). The labeller is the only source of
+    both (lane L10-b; M-L10C-SCOPE), so each is dropped here, with
+    ``line_provenance``, by :func:`_without_companion_values` against the
+    contract the router resolves for the same tenant and label. Every other
+    value is unchanged; with no labeller its row carries no provenance.
+    """
+    from app.engines.packet_router import get_router
+
+    try:
+        contract = get_router(settings).graph_sync_contract(tenant, node_label=node_label)
+    except Exception as exc:  # noqa: BLE001 — unresolved: only present names are bases
+        logger.warning("graph_sync_contract_unresolved_for_marks", tenant=tenant, error=str(exc))
+        contract = None
+    declared = (contract.row_schema or {}) if contract is not None else {}
+    return _without_companion_values(fields, bases=frozenset(fields) | frozenset(declared))
 
 
 def admitted_fields(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -313,6 +346,9 @@ async def converge_graph_fields(
         }
     else:
         admitted = {name: value for name, value in admitted.items() if name not in graph_only}
+    bases = frozenset(admitted) | frozenset(observed) | frozenset(row_schema or {})
+    admitted = _without_companion_values(admitted, bases=bases)
+    observed = _without_companion_values(observed, bases=bases)
     selection = sync_field_set.select(
         admitted=admitted,
         observed=observed,
@@ -330,16 +366,246 @@ async def converge_graph_fields(
             fix="the request entity's value does not match the endpoint's declared type; "
             "it is not synced, the other fields are",
         )
+    label_confidences = _label_confidences(result, confidences)
     fields = sync_field_set.label(
         shape(domain, selection.values),
         selection.provenance,
         row_schema,
-        _label_confidences(result, confidences),
+        label_confidences,
     )
+    unguarded = fields
     if selection.provenance and entity_id and contract is not None:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
         fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
+    if include_graph_only and contract is not None and row_schema:
+        fields = await _with_extension_keys(
+            fields,
+            unguarded=unguarded,
+            tenant=tenant,
+            entity_id=entity_id,
+            contract=contract,
+            admitted=admitted,
+            from_graph=graph_origin_fields(result),
+            confidences=label_confidences,
+        )
     return fields
+
+
+def _without_companion_values(
+    values: Mapping[str, Any], *, bases: frozenset[str] | None = None
+) -> dict[str, Any]:
+    """``values`` without a value named like an EIE companion.
+
+    ``X_provenance``, ``X_confidence`` and ``line_provenance`` are written only
+    by the labeller (``sync_field_set.label``): it is the only source of the
+    ``X_provenance: enriched`` mark that makes an undeclared X an extension key
+    (lane L10-b), as it is of ``X_confidence`` (M-L10C-SCOPE). An input value
+    of such a name (a request schema may name it, a provider may fill it, a
+    consumer may send it) would otherwise pass through ``sync_field_set.select``
+    verbatim and forge the label: X would then be sent with the graph-only
+    toggle OFF, with an unreadable extension history, or after CEG refused it.
+    It is dropped instead. A name is a companion when its base X is in
+    ``bases`` (default: the names in ``values``); a property merely ending in
+    one of the suffixes, with no such base, is an ordinary value.
+    """
+    from app.engines.packet_router import EXTENSION_ATTESTATION
+    from app.engines.sync_field_set import (
+        CONFIDENCE_SUFFIX,
+        LINE_PROVENANCE,
+        ROW_PROVENANCE_SUFFIX,
+    )
+
+    present = frozenset(values) if bases is None else bases
+
+    def companion(name: str) -> bool:
+        return name in (LINE_PROVENANCE, EXTENSION_ATTESTATION) or any(
+            name.endswith(suffix) and name[: -len(suffix)] in present
+            for suffix in (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
+        )
+
+    return {name: value for name, value in values.items() if not companion(name)}
+
+
+async def _with_extension_keys(
+    fields: dict[str, Any],
+    *,
+    unguarded: dict[str, Any],
+    tenant: str,
+    entity_id: str | None,
+    contract: GraphSyncContract,
+    admitted: Mapping[str, Any],
+    from_graph: frozenset[str],
+    confidences: Mapping[str, Any],
+) -> dict[str, Any]:
+    """``fields`` plus the run's A2 extension keys, labelled (lane L10-b).
+
+    Called only when the run's graph-only toggle is ON. An extension key is an
+    admitted, non-null value of a name the endpoint does not declare (nor its
+    ``X_provenance`` / ``X_confidence``), never a value CEG seeded (G4). Keys a
+    previous sync of this subject left pending (not yet captured by CEG,
+    ``pg_store.pending_extension_values``) join them; the current run's value
+    wins, and its confidence moves with it. Each is checked against A2's
+    bounds here (``packet_router.extension_key_defect``): one outside them is
+    logged and never recorded. A key CEG refused a row for
+    (``extension_property_rejected``) is not sent again. The labeller marks the
+    rest ``X_provenance: enriched`` and is their only ``X_confidence`` source.
+
+    CEG captures an extension key only on an enriched row (A2 (a)). When the
+    echo guard suppressed every declared enriched value, the row would carry
+    none, so the extension keys would never leave pending: the unguarded field
+    set (``unguarded``) is sent instead, a resend of values the graph already
+    holds. Whether and when the keys are sent is the projection's decision.
+    """
+    from app.engines import sync_field_set
+    from app.engines.packet_router import (
+        EXTENSION_ATTESTATION,
+        enriched_row,
+        extension_key_defect,
+    )
+
+    schema = contract.row_schema or {}
+    declared = frozenset(schema) | {contract.id_property}
+    history = (
+        await _pending_graph_extensions(tenant, entity_id, contract, declared)
+        if entity_id
+        else _no_extension_history()
+    )
+    if history is None:
+        # A key CEG refused could be sent again and refuse the whole row, losing its
+        # declared values. Omission is safe under A2: CEG keeps what it holds.
+        return fields
+    values, evidence = _extension_candidates(history, admitted, confidences, declared | from_graph)
+    kept: dict[str, Any] = {}
+    for name in sorted(values):
+        defect = (
+            "refused_by_ceg"
+            if name in history.refused
+            else extension_key_defect(name, values[name])
+        )
+        if defect is None:
+            kept[name] = values[name]
+            continue
+        logger.info(
+            "graph_sync_extension_key_rejected",
+            tenant=tenant,
+            entity_id=entity_id,
+            field=name,
+            reason=defect,
+            fix="CEG addendum A2 bounds: scalar, at most 4 KiB, a lower snake case "
+            "name, and not on a row CEG refused with extension_property_rejected; "
+            "the value is not sent as an extension key",
+        )
+    if not kept:
+        return fields
+    if not enriched_row(fields, schema) and enriched_row(unguarded, schema):
+        fields = unguarded
+    labelled = sync_field_set.label(
+        kept,
+        dict.fromkeys(kept, sync_field_set.ENRICHED),
+        {},  # no declaration: the labeller's own convention, X_provenance beside X
+        {name: evidence[name] for name in kept if evidence.get(name) is not None},
+    )
+    # The attestation: only marks named here are extension keys, on every path
+    # that projects this field set, live or replayed (packet_router.extension_keys).
+    return {**fields, **labelled, EXTENSION_ATTESTATION: sorted(kept)}
+
+
+def _extension_candidates(
+    history: ExtensionHistory,
+    admitted: Mapping[str, Any],
+    confidences: Mapping[str, Any],
+    excluded: frozenset[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(values, evidence)`` of the run's extension candidates (lane L10-b).
+
+    A candidate's name is not in ``excluded`` (declared names and values CEG
+    seeded), and neither is its ``X_provenance`` or ``X_confidence``. Pending
+    values come first; an admitted non-null value of the same name replaces
+    one, with its own confidence (confidence moves with its value).
+    """
+    from app.engines.sync_field_set import confidence_property, provenance_property
+
+    def eligible(name: str) -> bool:
+        return not ({name, provenance_property(name), confidence_property(name)} & excluded)
+
+    values: dict[str, Any] = {}
+    evidence: dict[str, Any] = {}
+    for name, entry in history.pending.items():
+        if eligible(name) and name not in admitted:
+            values[name] = entry.get(name)
+            evidence[name] = entry.get(confidence_property(name))
+    for name, value in admitted.items():
+        if not eligible(name) or value is None:
+            continue
+        if _already_captured(history.captured.get(name), name, value, confidences.get(name)):
+            # A2 Omission: an unchanged captured value is left as CEG holds it,
+            # so it never takes a pending key's place under the 32-key bound.
+            continue
+        values[name] = value
+        evidence[name] = confidences.get(name)
+    return values, evidence
+
+
+def _already_captured(
+    captured: Mapping[str, Any] | None, name: str, value: Any, confidence: Any
+) -> bool:
+    """Whether CEG last captured exactly this value and confidence for ``name``."""
+    from app.engines.sync_field_set import as_confidence, confidence_property
+
+    if captured is None or name not in captured:
+        return False
+    held = captured[name]
+    # Compare as the wire sees it: True is not 1, and 1 is not 1.0.
+    if type(held) is not type(value) or held != value:
+        return False
+    return as_confidence(captured.get(confidence_property(name))) == as_confidence(confidence)
+
+
+def _no_extension_history() -> ExtensionHistory:
+    from app.services.pg_store import ExtensionHistory
+
+    return ExtensionHistory(pending={}, refused=frozenset())
+
+
+async def _pending_graph_extensions(
+    tenant: str, entity_id: str, contract: GraphSyncContract, declared: frozenset[str]
+) -> ExtensionHistory | None:
+    """Extension keys previous syncs left uncaptured or refused; empty without a store.
+
+    A refused row quarantines only the keys it carried, which the row projection
+    decides (it holds back keys over the 32-key bound), so each refused intent's
+    field set is projected again against ``contract``.
+
+    None when a configured store cannot be read: which keys CEG refused is then
+    unknown, never "none" (L9-UNKNOWN-001), and the caller sends no extension key.
+    """
+    from app.engines.packet_router import project_graph_sync_row
+
+    def sent_keys(fields: Mapping[str, Any]) -> tuple[str, ...]:
+        return project_graph_sync_row(
+            entity_id=entity_id, fields=dict(fields), contract=contract, extensions_supported=True
+        ).extensions
+
+    try:
+        from app.services import pg_store
+
+        if pg_store._engine is None:
+            return _no_extension_history()
+        return await pg_store.graph_sync_extension_history(
+            tenant, entity_id, contract.entity_type, declared, sent_keys
+        )
+    # Unknown refusal history is not an empty one: fail closed (see the caller).
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "handlers.graph_extension_history_unavailable",
+            tenant=tenant,
+            entity_id=entity_id,
+            error=str(exc),
+            fix="no extension key is sent while CEG's refusals cannot be read; the declared "
+            "values are sent. This run's extension values are not stored: they are sent only "
+            "if a later converge admits them again (A2 Omission leaves CEG's values untouched)",
+        )
+        return None
 
 
 def _receiving_graph_only(
@@ -401,10 +667,11 @@ def _label_confidences(
     (``convergence_controller._capture_v1_confidences``), as the pass carried
     it. A v2 answer's ``field_evidence`` confidence is never read here: it is
     the tracker's normalised value, falls back to the pass's overall
-    confidence and is present for inferred values. On v2 a score is kept only
-    for a field whose evidence is admitted. A field with no score has none
-    here, so no companion is sent; the overall ``confidence`` is never used
-    per field.
+    confidence and is present for inferred values. On v2 a score is dropped
+    for a field whose evidence is present and not admitted; an admitted
+    graph-only value the schema cut removed from the evidence (lane L10-a2)
+    keeps its score, as on v1. A field with no score has none here, so no
+    companion is sent; the overall ``confidence`` is never used per field.
     """
     scores = dict(confidences or {})
     evidence = result.get("field_evidence")
@@ -412,7 +679,7 @@ def _label_confidences(
         return {
             name: score
             for name, score in scores.items()
-            if isinstance(evidence.get(name), Mapping) and evidence[name].get("admitted") is True
+            if not isinstance(evidence.get(name), Mapping) or evidence[name].get("admitted") is True
         }
     return scores
 
