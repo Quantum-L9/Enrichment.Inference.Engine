@@ -229,10 +229,10 @@ def label(
 ) -> dict[str, Any]:
     """Attach each full-mode field's provenance by the declared convention (G1).
 
-    When the row schema declares ``line_provenance``, a row that carries at
-    least one declared value also carries ``line_provenance: enriched``. A row
-    with none stays as it is: undeclared keys are dropped at wire projection,
-    and a field set with no values sends no row.
+    When the row schema declares ``line_provenance``, keys the schema does not
+    declare are dropped (wire projection drops them anyway), and a row that
+    still carries a declared value also carries ``line_provenance: enriched``.
+    A field set with no values sends no row.
     """
     fields = dict(values)
     for name, source in provenance.items():
@@ -249,8 +249,12 @@ def label(
         else:
             fields[provenance_property(name)] = source
     if row_schema is not None and declares_line_provenance(row_schema):
-        fields.pop(LINE_PROVENANCE, None)
-        if any(key in row_schema and key != SYNC_VERSION for key in fields):
+        # Keys the endpoint does not declare never reach the wire (the row
+        # projection drops them), so they are dropped here: the echo guard then
+        # sees the row CEG would receive, and a row left with only
+        # ``line_provenance`` is recognised as empty.
+        fields = {k: v for k, v in fields.items() if k in row_schema and k != LINE_PROVENANCE}
+        if any(key != SYNC_VERSION for key in fields):
             fields[LINE_PROVENANCE] = ENRICHED
     return fields
 

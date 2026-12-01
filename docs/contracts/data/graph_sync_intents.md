@@ -229,8 +229,8 @@ data. When it is declared:
 
 - every row EIE sends that carries a declared value carries
   `line_provenance: enriched`, whichever fields it holds, with or without a
-  childsync field. Keys the endpoint does not declare are dropped at wire
-  projection and do not count. CEG attests EIE's node as
+  childsync field. Keys the endpoint does not declare never reach the wire, so
+  EIE drops them before the echo guard; they do not count. CEG attests EIE's node as
   `enriched` and refuses the whole row when it is absent
   (`line_provenance_absent`). A field set with no value field is still empty and
   sends no row: the property alone is not a row.

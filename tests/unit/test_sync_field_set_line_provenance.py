@@ -264,11 +264,14 @@ def test_echo_guard_suppresses_item_field_named_line_settled_without_stamp() -> 
 
 
 def test_row_with_only_undeclared_keys_is_not_stamped() -> None:
-    # Undeclared keys are dropped at wire projection; stamping them would leave
-    # a metadata-only row.
+    # Undeclared keys never reach the wire, so a declared row drops them and a
+    # row left with none is empty, not a metadata-only row.
     _, fields = _fields(DECLARED, admitted={"not_declared": 1})
-    assert fields == {"not_declared": 1}
-    assert fs.label({fs.SYNC_VERSION: 3}, {}, DECLARED) == {fs.SYNC_VERSION: 3}
+    assert fields == {}
+    # Transport metadata alone is not a value: a row with only ``sync_version``
+    # is not stamped.
+    versioned = {**DECLARED, fs.SYNC_VERSION: {"name": fs.SYNC_VERSION, "type": "integer"}}
+    assert fs.label({fs.SYNC_VERSION: 3}, {}, versioned) == {fs.SYNC_VERSION: 3}
 
 
 def test_echo_guard_returns_an_unsuppressed_row_unchanged() -> None:
@@ -292,3 +295,18 @@ def test_residual_undeclared_legacy_value_alone_after_suppression_is_dropped() -
         BASE, admitted={"grade": "A", fs.LINE_PROVENANCE: fs.ENRICHED}, settled=settled
     )
     assert fields == {}
+
+
+def test_undeclared_key_left_after_suppression_sends_no_row() -> None:
+    # The undeclared key would be dropped at wire projection, leaving only the
+    # stamp: the guard must see the projected row and send nothing.
+    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
+    _, fields = _fields(DECLARED, admitted={"grade": "A", "not_declared": 1}, settled=settled)
+    assert fields == {}
+
+
+def test_undeclared_keys_are_dropped_only_when_line_provenance_is_declared() -> None:
+    _, fields = _fields(DECLARED, admitted={"unit": "kg", "not_declared": 1})
+    assert fields == {"unit": "kg", fs.LINE_PROVENANCE: fs.ENRICHED}
+    _, fields = _fields(BASE, admitted={"unit": "kg", "not_declared": 1})
+    assert fields == {"unit": "kg", "not_declared": 1}
