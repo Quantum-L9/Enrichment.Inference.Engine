@@ -7,7 +7,7 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 |---|---|---|---|---|---|---|
 | F17 | [`lanes/F17-waterfall-census.md`](lanes/F17-waterfall-census.md) | none | n/a | census verified by the CTO | none yet | done |
 | L5-A | [`lanes/L5-A-syncobserved-optout.md`](lanes/L5-A-syncobserved-optout.md) | #433 | `8815951ccb23410a9589a9542dc0a66112e2b70b` | combined 2026-11-30; CI green | none yet | superseded by #434 (squash contains it) |
-| L5-A2 | [`lanes/L5-A2-line-provenance.md`](lanes/L5-A2-line-provenance.md) | #434 | `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5` (moving) | re-proof pending on final head | none yet | in review |
+| L5-A2 | [`lanes/L5-A2-line-provenance.md`](lanes/L5-A2-line-provenance.md) | #434 | `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5` | combined 2026-12-01 on this head (contains `main` `2be0d2c` and #433); CI green | none yet | ready-to-merge, method squash (contains #433) |
 | L5-A3 | [`lanes/L5-A3-syncobserved-schema.md`](lanes/L5-A3-syncobserved-schema.md) | #436 | `9797da85f20f5936f871c562e1b8496083598f38` | combined 2026-11-30; CI green | none yet | merged `2be0d2c` |
 | L5-B | [`lanes/L5-B-line-identity.md`](lanes/L5-B-line-identity.md) | #432 | `0d8d7170f08ef9c23b444c06e962370da4c0264c` | combined 2026-11-30; CI green | none yet | merged `040dcee` |
 | L5-D | [`lanes/L5-D-sync-ack.md`](lanes/L5-D-sync-ack.md) | #435 | `3f81dc8c304dc5c7502143f9c64179d935e407ed` | combined 2026-11-30; CI green | none yet | merged `83f5dc3` |

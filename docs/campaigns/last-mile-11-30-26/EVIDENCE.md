@@ -32,5 +32,8 @@ accepted by the master, M-MERGE).
 | 2026-11-30 | `main` `0220872` + #432 `0d8d717` + #434 `c8418a4` (contains #433) + #435 `3f81dc8` + #436 `9797da8` (local merge `b9d0ef6`) | `baf2859` with `CEG_PYTHON` | check pass; 3546 passed, 1 skipped (hosted-only `test_native_yaml_integrity`), 5 failed (N-1, identical on `main`) |
 | 2026-11-30 | unmodified `main` `0220872` | `baf2859` with `CEG_PYTHON` | the same 5 tests fail (baseline for N-1) |
 
-#434 has moved since (review fixes, merge of `main`); its proof is re-run on
-the final head before its `ready-to-merge` line.
+| 2026-12-01 | #434 head `a4e9fe3` (contains `main` `2be0d2c` and #433 `8815951`; fast-forward, no local merge) | `baf2859` with `CEG_PYTHON` | check pass; 3555 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
+
+CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
+46547750177, PR Pipeline (Full Gate) 46547749930, Organization CI (Core)
+46547750153, all success.
