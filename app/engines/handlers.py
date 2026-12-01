@@ -480,7 +480,11 @@ def _already_captured(
     """Whether CEG last captured exactly this value and confidence for ``name``."""
     from app.engines.sync_field_set import as_confidence, confidence_property
 
-    if captured is None or captured.get(name) != value:
+    if captured is None or name not in captured:
+        return False
+    held = captured[name]
+    # Compare as the wire sees it: True is not 1, and 1 is not 1.0.
+    if type(held) is not type(value) or held != value:
         return False
     return as_confidence(captured.get(confidence_property(name))) == as_confidence(confidence)
 

@@ -719,3 +719,22 @@ async def test_a_live_negative_answer_is_never_overturned_by_the_store(tmp_path:
     ):
         assert await router._extensions_supported(TENANT) is False
     seen.assert_not_awaited()
+
+
+# ── CodeRabbit #454 fourth review ───────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("held", "value"), [(1, True), (True, 1), (1, 1.0)])
+def test_a_captured_value_of_another_wire_type_is_not_the_same(held: Any, value: Any) -> None:
+    from app.engines.handlers import _already_captured
+
+    assert _already_captured({"flag": held}, "flag", value, None) is False
+    assert _already_captured({"flag": value}, "flag", value, None) is True
+
+
+def test_a_newer_pending_value_supersedes_the_captured_one() -> None:
+    captured = ({**ENRICHED_ROW, **_ext("fleet_size", 3)}, _v11_ack({"fleet_size": 1}))
+    newer = ({**ENRICHED_ROW, **_ext("fleet_size", 7)}, None)
+    history = pg_store.extension_history([captured, newer], DECLARED, ROW_ID)
+    assert history.pending == {"fleet_size": {"fleet_size": 7}}
+    assert "fleet_size" not in history.captured

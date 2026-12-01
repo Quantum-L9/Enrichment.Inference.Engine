@@ -1692,6 +1692,8 @@ def extension_history(
                 refused.discard(name)
                 captured[name] = _extension_entry(fields, name)
             else:
+                # A newer value waiting to be sent supersedes what CEG captured.
+                captured.pop(name, None)
                 pending[name] = _extension_entry(fields, name)
     return ExtensionHistory(pending=pending, refused=frozenset(refused), captured=captured)
 
