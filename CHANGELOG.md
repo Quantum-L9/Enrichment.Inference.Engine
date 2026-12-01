@@ -36,6 +36,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `e24a5e3`, PR #464).
 
 ### Fixed
+- **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
+  from Core's nightly scan (issue #379), each classified with evidence.
+  - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or
+    be absolute (the tenant-id grammar refuses it), but the legacy loader
+    followed a symlink out of the domain root. Every path built from a domain
+    name is now resolved and refused when it leaves the root, judged on
+    path components (`a..b` still loads). An in-root symlinked legacy spec
+    keeps its tenant directory as the base of a relative
+    `inference_rules_path`, as before.
+  - File modes (#1768): the publication store created directories `0o755`
+    and files `0o444`, open to other users, against its own `0o550`
+    no-access-for-others contract. Directories are now `0o750`, files
+    `0o440`. #1260 matched the `0o550` revision mode itself, now a named
+    constant.
+  - Broad excepts (#1259, #1261, #1262, #1266, #1268, #1269): the Redis
+    loop-state fallback and the Anthropic and OpenAI availability probes
+    swallowed failures silently; each now logs its cause. The other three
+    already re-raised or logged and keep their behaviour.
+  - Bandit: the converge v2 type guard is an explicit refusal instead of an
+    `assert` (#1729). The `"pass"` gate verdict (#1730) and the seeded
+    simulation PRNG (#1731, #1732) are not security-relevant; evidence is in
+    the PR.
 - **The enrichment sweep reads the assessed id where CEG puts it
   (2026-12-01).** `enrichment_sweep.parse_assessment` read each
   `health_batch_assess` reply entry's id from a top-level `entity_id`. CEG's
@@ -104,6 +126,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runtime never had. Documentation and tests only; no runtime change. Refusing
   unknown members is a public-contract change left to the operator.
   Campaign LAST-MILE-MATCHING-2026-11-30, M-OPENAPI-EXTRA.
+
+- **Deep nightly CI test re-pinned to `make test-fast` (2026-12-01).**
+  Every deep `workflow_dispatch` (`mode=apply`) since 2026-11-27 failed on one
+  test, `tests/ci/test_sonar_analysis_truthfulness.py::
+  test_coverage_comes_from_the_single_test_run_and_is_required`. It pinned the
+  Test Suite step `make test PR_FAST_COVERAGE_XML=coverage.xml`, which #403
+  renamed to `make test-fast ...`; `tests/ci/` was not in the pull-request
+  selection, so only the nightly ran it. The test now pins the step `ci.yml`
+  runs; every other assertion (one test run, the fail-closed coverage upload,
+  the Sonar download) is unchanged. `tests/ci/` now joins the pull-request
+  selection (`Repo.mk` `repo-test-fast`, a literal path in place of its one
+  named file there), so a workflow change that breaks a CI-contract test fails
+  its own pull request. The `ci.yml` trigger comment no longer claims the
+  schedule runs the deep plan: it runs the PR selection, and the full catalog
+  runs only on a Core-scheduler dispatch with `mode=apply`. No job, trigger or
+  condition change; the 02:23Z schedule stays.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-NIGHTLY, M-NIGHTLY-2.
 
 ### Added
 - **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**

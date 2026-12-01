@@ -45,6 +45,13 @@ _SEMVER = re.compile(
 )
 _VersionPrecedence = tuple[tuple[tuple[int, str], ...], bool, tuple[tuple[bool, int, str], ...]]
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# Modes of what the publication store creates: nothing for others, and no
+# write bit on what is published. Group keeps read (and traverse), as the
+# installed-revision contract has always granted.
+_STORE_DIRECTORY_MODE = 0o750
+_PUBLISHED_FILE_MODE = 0o440
+_INSTALLED_REVISION_MODE = 0o550  # read/traverse for owner and group; no write
+_STAGING_DIRECTORY_MODE = 0o700
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 _MAX_FILE_BYTES = 2 * 1024 * 1024
 _MAX_SIDECAR_BYTES = 256 * 1024
@@ -135,18 +142,20 @@ def _json_bytes(value: dict[str, Any]) -> bytes:
 
 def _track_descriptor(tracked: list[int], descriptor: int) -> int:
     """Register a descriptor for cleanup before any later call can skip it."""
+    registered = False
     try:
         tracked.append(descriptor)
-    except Exception:
-        os.close(descriptor)
-        raise
+        registered = True
+    finally:
+        if not registered:
+            os.close(descriptor)  # the failure itself propagates unchanged
     return descriptor
 
 
 def _open_directory(parent_fd: int, name: str, *, create: bool) -> int:
     if create:
         try:
-            os.mkdir(name, mode=0o755, dir_fd=parent_fd)
+            os.mkdir(name, mode=_STORE_DIRECTORY_MODE, dir_fd=parent_fd)
             os.fsync(parent_fd)
         except FileExistsError:
             # The following no-follow directory open checks the existing entry.
@@ -307,7 +316,7 @@ def _retained_versions(revisions_fd: int, tenant_id: str) -> dict[str, _VersionP
     return versions
 
 
-def _write_file(parent_fd: int, name: str, value: bytes, mode: int = 0o444) -> None:
+def _write_file(parent_fd: int, name: str, value: bytes, mode: int = _PUBLISHED_FILE_MODE) -> None:
     file_fd = os.open(
         name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=parent_fd
     )
@@ -324,7 +333,7 @@ def _install_revision(
     revisions_fd: int, sha256: str, spec_bytes: bytes, receipt: dict[str, Any]
 ) -> None:
     staging = f".staging-{uuid.uuid4().hex}"
-    os.mkdir(staging, mode=0o700, dir_fd=revisions_fd)
+    os.mkdir(staging, mode=_STAGING_DIRECTORY_MODE, dir_fd=revisions_fd)
     stage_fd = os.open(staging, _DIRECTORY_FLAGS, dir_fd=revisions_fd)
     installed = False
     try:
@@ -332,13 +341,13 @@ def _install_revision(
         _write_file(stage_fd, "receipt.json", _json_bytes(receipt))
         os.fsync(stage_fd)
         # Read/traverse for owner and group only; no write bit, nothing for others.
-        os.fchmod(stage_fd, stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP)
+        os.fchmod(stage_fd, _INSTALLED_REVISION_MODE)
         os.rename(staging, sha256, src_dir_fd=revisions_fd, dst_dir_fd=revisions_fd)
         installed = True
         os.fsync(revisions_fd)
     finally:
         if not installed:
-            os.fchmod(stage_fd, stat.S_IRWXU)
+            os.fchmod(stage_fd, stat.S_IRWXU)  # owner-only while it is torn down
             for name in ("spec.yaml", "receipt.json"):
                 try:
                     os.unlink(name, dir_fd=stage_fd)
