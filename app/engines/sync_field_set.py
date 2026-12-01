@@ -168,11 +168,7 @@ def select(
         if name in meta or name in (id_property, SYNC_VERSION) or not full_mode(name, row_schema):
             continue
         declaration = row_schema[name]
-        # A row declaring line_provenance never carries an observed item: its
-        # items' provenance must equal the row's, which EIE sends as enriched.
-        allow_observed = syncs_observed(declaration) and not (
-            line_declared and _item_properties(declaration) is not None
-        )
+        allow_observed = _allows_observed(declaration, line_declared)
         choice = _choose(
             name, admitted, observed, from_graph, conflicts, declaration, allow_observed
         )
@@ -184,6 +180,18 @@ def select(
 
 
 _REJECTED = ("rejected", None)
+
+
+def _allows_observed(declaration: Mapping[str, Any], line_declared: bool) -> bool:
+    """Whether a full-mode field may fall back to the consumer's observation.
+
+    Not under ``syncobserved: false``, and never for an item-provenance field of
+    a row declaring ``line_provenance``: its items' provenance must equal the
+    row's, which EIE sends as ``enriched``.
+    """
+    if not syncs_observed(declaration):
+        return False
+    return not (line_declared and _item_properties(declaration) is not None)
 
 
 def _choose(
