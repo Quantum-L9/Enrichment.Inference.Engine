@@ -1504,6 +1504,8 @@ def settled_graph_fields(
     for state, attempts, fields in intents:
         acked = state == GRAPH_INTENT_ACKNOWLEDGED
         for name, value in fields.items():
+            if name == "eie:extension_keys":
+                continue  # the labeller's attestation (packet_router), not a value
             if name.endswith("_provenance") and name[: -len("_provenance")] in fields:
                 continue  # a companion travels with its value field
             labelled = {name: value}
@@ -1587,11 +1589,21 @@ class ExtensionHistory:
 
 
 def _extension_names(fields: Mapping[str, Any], declared: frozenset[str]) -> list[str]:
-    """Undeclared names the labeller marked ``X_provenance: enriched`` in ``fields``."""
+    """Undeclared names the labeller marked and attested in ``fields``.
+
+    A mark without the labeller's attestation (``packet_router.
+    EXTENSION_ATTESTATION``: a provider's value in an enrich-origin intent, an
+    intent stored before lane L10-b) is no extension key, so it never becomes a
+    pending value a later converge run would send.
+    """
+    from app.engines.packet_router import attested_extensions
+
+    attested = attested_extensions(fields)
     return [
         name
         for name in fields
-        if name not in declared
+        if name in attested
+        and name not in declared
         and not name.endswith(("_provenance", "_confidence"))
         and f"{name}_provenance" not in declared
         and fields.get(f"{name}_provenance") == "enriched"
