@@ -21,6 +21,7 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 | L10-c | [`lanes/L10-c-confidence.md`](lanes/L10-c-confidence.md) | not yet | n/a | n/a | none yet | held (L5-D2) |
 | L10-b | [`lanes/L10-b-extension-capture.md`](lanes/L10-b-extension-capture.md) | not yet | n/a | n/a | none yet | held (L5-D2, L10-a, L10-e) |
 | L10-a | [`lanes/L10-a-graph-only-field-set.md`](lanes/L10-a-graph-only-field-set.md) | not yet | n/a | n/a | none yet | held (L10-e; L10-d merged) |
+| SWEEP-ID | [`lanes/SWEEP-ID-assessment-entity-id.md`](lanes/SWEEP-ID-assessment-entity-id.md) | not yet | n/a | n/a | none yet | dispatchable (production defect found by Gate's live seam rail b2) |
 | L10-f, g, h, NAMING | [`lanes/L10-held.md`](lanes/L10-held.md) | not yet | n/a | n/a | none yet | held |
 
 Not lanes yet (designs, held): [`designs/l10-beyond-crm-fields.md`](designs/l10-beyond-crm-fields.md),
