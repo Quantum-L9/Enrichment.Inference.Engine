@@ -690,19 +690,23 @@ class _HeldGate:
         self._answers[index].set_result(packet)
 
 
+def _notify(router: PacketRouter, entity_id: str) -> Any:
+    return router.notify_graph_sync(
+        tenant_id=TENANT,
+        entity_id=entity_id,
+        fields=dict(DEPOT_FIELDS),
+        domain=TENANT,
+        node_label="Depot",
+        on_outcome=lambda _outcome: None,
+    )
+
+
 async def _answer_out_of_order(router: PacketRouter, late: Any, early: Any) -> _HeldGate:
     """Send request A (``d-1``), then B (``d-2``); answer B with ``early``, then A with ``late``."""
     gate = _HeldGate()
 
     def notify(entity_id: str) -> Any:
-        return router.notify_graph_sync(
-            tenant_id=TENANT,
-            entity_id=entity_id,
-            fields=dict(DEPOT_FIELDS),
-            domain=TENANT,
-            node_label="Depot",
-            on_outcome=lambda _outcome: None,
-        )
+        return _notify(router, entity_id)
 
     with (
         patch.object(router._client, "execute", new=gate.execute),
@@ -793,3 +797,39 @@ async def test_every_dispatch_cycle_runs_the_reprobe_step() -> None:
         await coordinator.recover_graph_intents(settings)
         await coordinator.recover_graph_intents(settings)
     assert reprobe.await_count == 2, "each recovery pass is a re-probe opportunity"
+
+
+@pytest.mark.asyncio
+async def test_a_demoting_answer_from_an_older_epoch_still_applies(tmp_path: Path) -> None:
+    """A is held; B demotes; a new probe promotes in the new epoch; then A's demotion lands.
+
+    Only promotions are epoch-checked. A demoting answer sent in an older epoch
+    still demotes the tenant, even after it was promoted again.
+    """
+    router = _depot_router(tmp_path)
+    await _make_live(router)
+    gate = _HeldGate()
+    with (
+        patch.object(router._client, "execute", new=gate.execute),
+        patch.object(pg_store, "_engine", None),
+    ):
+        request_a = asyncio.create_task(_notify(router, "d-1"))
+        await gate.in_flight(1)
+        request_b = asyncio.create_task(_notify(router, "d-2"))
+        await gate.in_flight(2)
+        gate.answer(1, _unmapped("d-2"))  # demotion: a new epoch
+        await request_b
+        request_c = asyncio.create_task(_notify(router, "d-3"))
+        await gate.in_flight(3)
+        assert gate.batches[2] == [{}], "after a demotion the next sync probes first"
+        gate.answer(2, PROBE_LIVE())  # promoted in the new epoch
+        await gate.in_flight(4)
+        assert gate.batches[3][0].get("city") == "Austin", "live again in the new epoch"
+        gate.answer(3, ROW_V1())
+        await request_c
+        gate.answer(0, _unmapped("d-1"))  # the old epoch's demotion arrives last
+        await request_a
+    batches, outcomes, _ = await _sync(router, [PROBE_FLAGS_OFF(), ROW_LEGACY()])
+    _assert_probe_first(batches)
+    _assert_reduced(batches[-1][0], SHARED_DEPOT)
+    _assert_deferred(outcomes)
