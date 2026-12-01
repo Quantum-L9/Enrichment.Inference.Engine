@@ -295,6 +295,7 @@ async def _field_set(
     pending: dict[str, dict[str, Any]] | None = None,
     refused: frozenset[str] | None = None,
     settled: dict[str, dict[str, Any]] | None = None,
+    confidences: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from app.engines.handlers import converge_graph_fields
 
@@ -322,13 +323,18 @@ async def _field_set(
             node_label="Depot",
             shape=lambda _domain, values: values,
             include_graph_only=toggle,
+            confidences=confidences,
         )
 
 
 @pytest.mark.asyncio
 async def test_toggle_on_labels_an_admitted_undeclared_scalar_as_an_extension() -> None:
+    # M-XCONF (lane L10-c3): the companion is the captured consensus field score,
+    # on v2 as on v1, never the ``field_evidence`` confidence.
     fields = await _field_set(
-        _v2(city=_admitted("Austin", 0.8), fleet_size=_admitted(12, 0.6)), toggle=True
+        _v2(city=_admitted("Austin"), fleet_size=_admitted(12)),
+        toggle=True,
+        confidences={"city": 0.8, "fleet_size": 0.6},
     )
     assert fields["fleet_size"] == 12
     assert fields["fleet_size_provenance"] == "enriched"

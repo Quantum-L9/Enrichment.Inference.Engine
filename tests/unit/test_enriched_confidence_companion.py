@@ -308,31 +308,42 @@ async def test_the_row_is_sent_with_or_without_its_companion(
 
 @pytest.mark.asyncio
 async def test_converge_graph_fields_sends_the_admitted_evidence_confidence() -> None:
-    """An admitted value with confidence gets ``X_confidence``; an observed one never does."""
+    """An admitted value with a consensus score gets ``X_confidence``; an observed one never does.
+
+    M-XCONF (lane L10-c3): the source is the captured consensus field score
+    (``confidences``), on v2 as on v1; the ``field_evidence`` confidence alone
+    sends no companion.
+    """
     from app.engines.handlers import converge_graph_fields
 
     result = {
         "response_contract": "v2",
         "field_evidence": {
-            "city": {"state": "inferred", "admitted": True, "value": "Austin", "confidence": 0.82},
+            "city": {"state": "inferred", "admitted": True, "value": "Austin", "confidence": 0.9},
             "capacity": {"state": "inferred", "admitted": True, "value": 2.5, "confidence": 0.4},
         },
     }
-    with patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value={})):
-        fields = await converge_graph_fields(
-            tenant=TENANT,
-            entity_id=ROW_ID,
-            domain=TENANT,
-            result=result,
-            request_entity={},
-            domain_spec=SPEC,
-            node_label="Depot",
-            shape=lambda _domain, values: values,
-        )
+
+    async def graph_fields(confidences: dict[str, Any] | None) -> dict[str, Any]:
+        with patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value={})):
+            return await converge_graph_fields(
+                tenant=TENANT,
+                entity_id=ROW_ID,
+                domain=TENANT,
+                result=result,
+                request_entity={},
+                domain_spec=SPEC,
+                node_label="Depot",
+                shape=lambda _domain, values: values,
+                confidences=confidences,
+            )
+
+    fields = await graph_fields({"city": 0.82, "capacity": 0.4})
     assert fields["city"] == "Austin"
     assert fields["city_provenance"] == "enriched"
     assert fields["city_confidence"] == 0.82
     assert "capacity_confidence" not in fields  # legacy (unlabelled): no companion
+    assert "city_confidence" not in await graph_fields(None), "field_evidence alone sends none"
 
     observed_result = {
         "response_contract": "v2",
