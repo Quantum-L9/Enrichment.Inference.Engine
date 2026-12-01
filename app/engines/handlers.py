@@ -400,7 +400,7 @@ async def _with_extension_keys(
     schema = contract.row_schema or {}
     declared = frozenset(schema) | {contract.id_property}
     history = (
-        await _pending_graph_extensions(tenant, entity_id, contract.entity_type, declared)
+        await _pending_graph_extensions(tenant, entity_id, contract, declared)
         if entity_id
         else _no_extension_history()
     )
@@ -476,15 +476,29 @@ def _no_extension_history() -> ExtensionHistory:
 
 
 async def _pending_graph_extensions(
-    tenant: str, entity_id: str, endpoint: str, declared: frozenset[str]
+    tenant: str, entity_id: str, contract: GraphSyncContract, declared: frozenset[str]
 ) -> ExtensionHistory:
-    """Extension keys previous syncs left uncaptured or refused; empty without a store."""
+    """Extension keys previous syncs left uncaptured or refused; empty without a store.
+
+    A refused row quarantines only the keys it carried, which the row projection
+    decides (it holds back keys over the 32-key bound), so each refused intent's
+    field set is projected again against ``contract``.
+    """
+    from app.engines.packet_router import project_graph_sync_row
+
+    def sent_keys(fields: Mapping[str, Any]) -> tuple[str, ...]:
+        return project_graph_sync_row(
+            entity_id=entity_id, fields=dict(fields), contract=contract, extensions_supported=True
+        ).extensions
+
     try:
         from app.services import pg_store
 
         if pg_store._engine is None:
             return _no_extension_history()
-        return await pg_store.graph_sync_extension_history(tenant, entity_id, endpoint, declared)
+        return await pg_store.graph_sync_extension_history(
+            tenant, entity_id, contract.entity_type, declared, sent_keys
+        )
     # An unreadable history adds nothing; the current run's keys are still sent.
     except Exception as exc:  # noqa: BLE001
         logger.warning("handlers.graph_extension_history_unavailable", error=str(exc))

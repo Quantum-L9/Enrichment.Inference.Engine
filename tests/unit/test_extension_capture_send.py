@@ -601,3 +601,62 @@ async def test_a_v1_answer_after_support_turns_extension_egress_off(tmp_path: Pa
     v1_only = {k: v for k, v in _v11_ack({}).items() if k not in ("ack_extensions", "extensions")}
     await _send(router, v1_only)
     assert "fleet_size" not in await _send(router, _v11_ack({}))
+
+
+# ── CodeRabbit #454 second review ───────────────────────────────────────────
+
+
+def test_a_terminal_refusal_recorded_only_in_last_error_quarantines_its_keys() -> None:
+    """A terminal refusal stores no answer, only ``refused:<reason>`` in ``last_error``."""
+    sent = {**ENRICHED_ROW, **_ext("fleet_size", 3)}
+    error = "refused:refused:extension_property_rejected;retried_in_claim"
+    history = pg_store.extension_history([(sent, None, error)], DECLARED, ROW_ID)
+    assert history.refused == frozenset({"fleet_size"}) and history.pending == {}
+    other = pg_store.extension_history([(sent, None, "refused:line_id_absent")], DECLARED, ROW_ID)
+    assert other.refused == frozenset() and "fleet_size" in other.pending
+
+
+def test_a_refusal_quarantines_only_the_keys_the_row_carried() -> None:
+    """Keys the projection held back over the 32-key bound were never sent."""
+    fields: dict[str, Any] = dict(ENRICHED_ROW)
+    names = [f"ext_{i:02d}" for i in range(EXTENSION_MAX_KEYS + 2)]
+    for name in names:
+        fields.update(_ext(name, 1))
+
+    def sent_keys(f: Any) -> tuple[str, ...]:
+        return _project(dict(f)).extensions
+
+    history = pg_store.extension_history(
+        [(fields, None, "refused:refused:extension_property_rejected")],
+        DECLARED,
+        ROW_ID,
+        sent_keys,
+    )
+    assert history.refused == frozenset(names[:EXTENSION_MAX_KEYS])
+    assert set(history.pending) == set(names[EXTENSION_MAX_KEYS:])
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_extension_block_never_turns_support_off(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    await _send(router, _v11_ack({}))
+    unknown = {**_v11_ack({}), "ack_extensions": "l9.ceg.sync-ack/v9"}
+    await _send(router, unknown)
+    assert (await _send(router, _v11_ack({})))["fleet_size"] == 12
+
+
+@pytest.mark.asyncio
+async def test_a_newer_answer_wins_over_a_durable_lookup_in_flight(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    v1_only = {k: v for k, v in _v11_ack({}).items() if k not in ("ack_extensions", "extensions")}
+
+    async def stale_lookup(_tenant: str) -> bool:
+        router._note_extension_support(TENANT, v1_only)  # a rollback answer lands meanwhile
+        return True
+
+    with (
+        patch.object(pg_store, "_engine", MagicMock()),
+        patch.object(pg_store, "graph_sync_extension_support_seen", stale_lookup),
+    ):
+        assert await router._extensions_supported(TENANT) is False
+    assert TENANT not in router._extension_support

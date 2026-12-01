@@ -1475,6 +1475,9 @@ class PacketRouter:
         # Tenants whose CEG answered a sync with A2 ``ack_extensions`` (lane L10-b).
         # Only a positive answer is remembered: support is never assumed.
         self._extension_support: set[str] = set()
+        # Bumped by every answer that decides support, so a durable lookup that
+        # started before a newer answer cannot overwrite it (lane L10-b).
+        self._extension_support_generation: dict[str, int] = {}
 
     async def _extensions_supported(self, tenant_id: str) -> bool:
         """Whether EIE has seen CEG's A2 ``ack_extensions`` for ``tenant_id`` (L5-D2).
@@ -1486,6 +1489,7 @@ class PacketRouter:
         """
         if tenant_id in self._extension_support:
             return True
+        generation = self._extension_support_generation.get(tenant_id, 0)
         try:
             from app.services import pg_store
 
@@ -1498,6 +1502,9 @@ class PacketRouter:
                 "graph_sync_extension_support_unknown", tenant_id=tenant_id, error=str(exc)
             )
             return False
+        if self._extension_support_generation.get(tenant_id, 0) != generation:
+            # A newer answer decided while the store was read: it wins.
+            return tenant_id in self._extension_support
         if seen:
             self._extension_support.add(tenant_id)
         return seen
@@ -1508,11 +1515,15 @@ class PacketRouter:
         A well-formed block with ``ack_extensions`` turns support on; one
         without it turns support off again (a CEG rolled back to v1), so EIE
         stops sending extension keys; they stay pending. A malformed block
-        changes nothing.
+        changes nothing, and so does a well-formed v1 answer whose extension
+        block is malformed or of an unknown version (L5-D2: logged, ignored).
         """
         block = parse_sync_ack_v1(ack)
-        if block is None:
+        if block is None or block.extensions_malformed:
             return
+        self._extension_support_generation[tenant_id] = (
+            self._extension_support_generation.get(tenant_id, 0) + 1
+        )
         if block.extensions is not None:
             self._extension_support.add(tenant_id)
         else:
