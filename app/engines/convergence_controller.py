@@ -1427,7 +1427,7 @@ def _as_response_v2(
                 "fields": {},
             }
         )
-    _capture_cut(graph_only_capture, response, request, withheld, observations)
+    _capture_cut(graph_only_capture, response, request, produced, observations)
     return response.model_copy(
         update={
             "fields": fields,
@@ -1442,15 +1442,17 @@ def _capture_cut(
     capture: dict[str, Any] | None,
     response: EnrichResponse,
     request: EnrichRequest,
-    withheld: Mapping[str, Any],
+    produced: Mapping[str, Any],
     observations: tuple[Mapping[str, Any], ...],
 ) -> None:
     """Hand the caller the admitted, non-null values the v2 cut removes (L10-a2).
 
     Only for a completed answer (a failed one admits nothing) and only when the
-    request names a schema (otherwise nothing is cut). A name the consumer
-    observed, or one the loop withheld, is never included: neither is an
-    admitted value of the run.
+    request names a schema (otherwise nothing is cut). Admission is read from the
+    final state with ``build_field_evidence``'s precedence: a value in the
+    answer's uncut ``fields`` that the run produced is admitted, whatever an
+    earlier pass withheld (a produced record beats a withheld one). A name the
+    consumer observed is never included: it is not the run's own value.
     """
     if capture is None or response.state != "completed" or request.schema_ is None:
         return
@@ -1460,8 +1462,8 @@ def _capture_cut(
             name: value
             for name, value in response.fields.items()
             if name not in request.schema_
+            and name in produced
             and name not in observed
-            and name not in withheld
             and value is not None
         }
     )
