@@ -22,8 +22,19 @@ an ack carrying an unknown member as a valid confirmation.
    `rows`, `rows_truncated` and `lines`:
    - the legacy summary members `status`, `entity_type`, `synced_count`,
      `stale_count`, `undeclared_properties`, `unmatched_count`,
-     `rejected_count`, which are ignored when classifying rows;
-   - under v1.1 (A2) only, `ack_extensions` and `extensions`.
+     `rejected_count`;
+   - `ack_extensions` and `extensions` (A2). These are permitted member names
+     whatever their values; their values keep L5-D2's handling unchanged (an
+     unknown `ack_extensions` version or a malformed `extensions` block is
+     logged and ignored and never changes how a row is classified, as
+     `test_sync_ack_v1_1_classification.py` `unknown_version` pins).
+   This lane changes which members are permitted, nothing else. Row
+   classification is unchanged: `sync_ack_row_outcome` keeps checking
+   `entity_type` against the sent endpoint (endpoint safety) and keeps requiring
+   `status`/`synced_count` evidence before it confirms an unlisted row. Whether
+   A3's "ignore them when classifying rows" asks EIE to stop using those members
+   is an open question with the master and CEG (A3-CLASSIFY); until it is
+   answered, no classification change is made.
 2. Any other top-level member makes the versioned block malformed: it never
    confirms a row, and the row stays retryable with reason `ack_malformed`,
    exactly as a malformed block is treated today.
@@ -50,8 +61,10 @@ an ack carrying an unknown member as a valid confirmation.
   branch.
 - Each of the seven legacy summary members, alone and together, is ignored: the
   block still parses and classifies rows as before.
-- `ack_extensions` and `extensions` are accepted under v1.1 and refused under
-  v1 (`ack_schema` v1 with no `ack_extensions` declaration).
+- `ack_extensions` and `extensions` are permitted member names with any
+  value; an unknown `ack_extensions` version still leaves the row classified as
+  before (the existing `unknown_version` case passes unchanged).
+- No row outcome changes for any ack that carries only permitted members.
 - The all-rejected shape without `ack_schema` is a refused batch.
 - A result without `ack_schema` and `status: success` is classified as today.
 - Existing sync-ack tests (`test_sync_ack_v1_classification.py`,
