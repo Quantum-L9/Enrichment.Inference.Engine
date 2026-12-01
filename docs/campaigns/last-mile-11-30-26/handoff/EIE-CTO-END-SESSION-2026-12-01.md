@@ -2,6 +2,32 @@
 
 **#455 never deploys without L5-GUARD #473; deploy order option A: EIE (#455 + #473) → CEG flags + writer map → Odoo sync shadow then live; CEG guard #639 is merged at 4bbd5bfc.**
 
+## M16 is half delivered (operator-accepted, 2026-12-01)
+
+- **Decision M16 = BOTH guards.** CEG's half is merged: `Cognitive.Engine.Graphs#639` at CEG `main`
+  `4bbd5bfccdae` (flag `sync_unlive_contract_refusal_enabled`, default ON). With
+  `SYNC_PROVENANCE_PRECEDENCE_ENABLED` off, CEG refuses any batch carrying an enriched-marked row, whole and
+  before any write, with `TwoWriterContractNotLiveError`.
+- **EIE's half is not merged.** L5-GUARD #473 (and the auditor's tests #474 into its branch) stopped at a
+  clean stop this session; its exact head, CI, open review threads, the `test_production_wiring`
+  classification so far and "full re-audit NOT done" are under *Final state*.
+- **The operator accepted this** on 2026-12-01 (relayed by the master: "I accept the Consequence: the
+  two-writer guard does not land on EIE tonight ... M16 is only half delivered").
+- **In practice:** until #473 merges, EIE has no client-side guard. Protection against a premature
+  shared-field write rests on CEG's refusal alone, and unmarked pre-#455 EIE rows on a flags-off CEG are
+  still last-write-wins. #455 must not merge or deploy before #473. Deploy order option A is unchanged.
+- **First next actions, in order:**
+  1. Merge Cursor-Governance #1337, so the merge tool can merge EIE at all (today it refuses every EIE
+     merge: EIE answers its branch-protection probe with a 404 "Branch protection has been disabled on this
+     repository.").
+  2. Merge #471 (ready at `9faec330d949c4a63c8a054095c8dd308957d7a0`) with `stack_safe_merge.py`.
+  3. Finish #473: classify the intermittent `test_production_wiring` failure, resolve its review threads,
+     full re-audit at the final head, merge together with #474.
+  4. Only then #455 (its final proof first).
+  5. Gate's four-cell acceptance run (lane 4n, order A) on the master's GATE.
+
+## Session record
+
 - Campaign: LAST-MILE-MATCHING-2026-11-30, repository `Quantum-L9/Enrichment.Inference.Engine` (EIE)
 - EIE CTO: `session_013kCcgMPzvCf8kfAwN9P4Ah`; master CTO: `session_013kCcgLQDJ5e32dDYgTPMLB`
 - Wind-down ordered by the operator 2026-12-01 23:37Z ("No new assignments. Wind down the swarm ...
@@ -11,7 +37,7 @@
   ([`../START_HERE.md`](../START_HERE.md), [`../DECISIONS.md`](../DECISIONS.md),
   [`../LANES.md`](../LANES.md), [`../lanes/`](../lanes/)). This brief adds only what happened after
   pack update 10 (#472) and the state at stand-down.
-- Status at the time of writing: SEE *Final state* (filled in at publication).
+- Final state at halt: see *Final state* below.
 
 ## Session goal
 
@@ -39,11 +65,11 @@ What did not land: see *Open pull requests* and *Lanes not started or stopped*.
 
 | Slot | Session | Last lane | Final state | Archived |
 |---|---|---|---|---|
-| A | `session_013kCcgKu7KbnPUHr8QWkAj8` | L5-C #455 (deploy note) | SEE *Final state* | SEE *Final state* |
-| B | `session_013kCcgL3tR9TEdq8tqHtjQg` | L-SEMGREP-EIE (#471, #475) | SEE *Final state* | SEE *Final state* |
+| A | `session_013kCcgKu7KbnPUHr8QWkAj8` | L5-C #455 (deploy note) | stood-down | yes |
+| B | `session_013kCcgL3tR9TEdq8tqHtjQg` | L-SEMGREP-EIE (#471, #475) | stood-down | yes |
 | C | `session_013kCcgMBGh5QVFUdTdZtPp1` | L10-c2 #459 (merged) | idle | yes (archived earlier) |
-| D | `session_013kCcgMV7FJ2dQs5YzTpwie` | L5-GUARD #473 | SEE *Final state* | SEE *Final state* |
-| Auditor | `session_013kCcgNtpJFHes6HUaTdLPx` | audits #473, #475; red tests #469, #474 | SEE *Final state* | SEE *Final state* |
+| D | `session_013kCcgMV7FJ2dQs5YzTpwie` | L5-GUARD #473 | stood-down | yes |
+| Auditor | `session_013kCcgNtpJFHes6HUaTdLPx` | audits #473, #475; red tests #469, #474 | stood-down | yes |
 
 ## Decisions after pack update 10 (newest last)
 
@@ -60,10 +86,6 @@ All earlier decisions are in [`../DECISIONS.md`](../DECISIONS.md) (through M-SEM
 | M-SEAM-ACCESS | Auditor needs Gate harness and CEG flag names for L5-GUARD seam tests | Granted read-only add_repo for Constellation.Gate and CEG | EIE CTO | 22:46Z |
 | M-475-NARROW | #475: run-time sha256 of test keys trips CodeQL `py/weak-sensitive-data-hashing` (high) | Option (a): marker fix only; the 3 hardcoded-credential findings stay open — the honest fix needs an app-side helper in chassis-owned `app/core/auth.py` (SCAN-AUTH, held) | EIE CTO | 23:45Z |
 | M-WINDDOWN | Operator wind-down | No new lanes or agents; each in-flight lane ends ready (a) or clean-stopped (b); handoff to git | operator via master | 23:37Z |
-
-## Open pull requests
-
-SEE *Final state* for heads, CI and verdicts at publication.
 
 ## Lanes not started or stopped
 
@@ -105,37 +127,195 @@ SEE *Final state* for heads, CI and verdicts at publication.
   #629; enrich guard #634.
 - Gate lanes 4L (converge v2 seam) and 4n (order-A acceptance) depend on EIE heads in this brief.
 
-## CTO-mode state (verbatim)
+## Final state (at halt, 2026-12-01 ~23:58Z)
 
-`.l9/cto-mode/campaign.json` in the EIE workspace (local, not tracked):
+Operator, 23:59Z: "Halt all lanes except Cursor-Governance right now." Every agent reported
+`stood-down` and "no unpushed work". The EIE merge tool refuses every merge until Cursor-Governance
+#1337 lands, so nothing below can merge before then.
+
+### Open pull requests
+
+| PR | Lane | Head (40) | Base | GitHub | CI at head | Audit verdict (audited head) | Threads | Order / next step | Owner |
+|---|---|---|---|---|---|---|---|---|---|
+| #471 | L-SEMGREP-EIE PR 2 (TestClient receivers) | `9faec330d949c4a63c8a054095c8dd308957d7a0` | main | clean | 50 success, 0 failure (one superseded `pr / body` cancelled) | PASS (`6ba3f6f42a68f6ec20c43fc3d6f818c046503c6d`; live head is a pure merge of it with main `717a1a08`) | 0 | **READY.** Merge first after #1337, with `stack_safe_merge.py` | B (stood down) |
+| #473 | L5-GUARD (EIE half of M16) | `8ee0a828ea70423b9a18202bf1b23cc18c88a034` | main | blocked | running at halt (42 success, 10 in progress, 0 failure) | FAIL at `1ff43d18f3362a0de68ce6212047a873bffb0ad5`: a deferred version does not hold back a newer version of the same entity, and the released one is then superseded (red tests in #474); lane lacked #474's seam-test commit `3a29a3b7`. **Full re-audit NOT done.** Earlier FAIL at `c7debdf7` (findings 1–4) remediated by D | 0 (last bot thread, "unused global pytestmark", answered as a false positive and resolved) | Merge #474 into the lane, fix the deferred-version supersession, full re-audit at the final head, then ready line; merges before #455 | D (stood down) |
+| #474 | Auditor red tests for #473 | `c20cb32ec9ce4dbf2defc89418bbf8304939e325` | `l5/guard-two-writer-live` | clean | 25 success | auditor-authored | 0 | Merge into #473's branch (never into main red) | Auditor (stood down) |
+| #475 | L-SEMGREP-EIE PR 1 (credential findings) | `f3b35fea563e6ec80528fe862fc01594e63cc977` | main | blocked | **gitleaks FAILS** (3 hits from the commit restoring the precomputed digests) | FAIL at this head: gitleaks; PR body does not state the 3 digest findings as open. **Audit NOT done** beyond that | 0 | Decide the 3 digest rows (SCAN-AUTH: an app-side digest helper in `app/core/auth.py`); until then keep only the marker fix and do not restore literal digests that gitleaks flags | B (stood down) |
+| #455 | L5-C, PlasticOS 0.6.3 full mode | `e20ee0e8fc9f3f352d0d37769194cd4f09fc5fd1` | main | clean | 51 success | PASS at `b69a81f`, restated at `704da4e`; later heads (main merges, deploy note, thread fix) not re-audited | 0 | **Must not merge or deploy before #473.** Then final proof (suite + N-1 vs current CEG) and re-audit of the delta. Deploy note (CHANGELOG L5-C entry and A's pinned PR comment 7325678942) carries order A and #473's bounds. Open question from A: does L5-C-F1 become a deploy prerequisite? (unanswered) | A (stood down) |
+| #469 | Auditor red tests for L10-c4 | `4155485b7786a49234610dab42b9f894592e0805` | main | blocked | red by design (4 intended failures) | auditor-authored | 0 | Retarget onto the L10-c4 lane branch when a builder opens it; never merge red into main | Auditor (stood down) |
+
+### Pool at halt
+
+| Agent | Session | Last lane | State | Archived |
+|---|---|---|---|---|
+| A | `session_013kCcgKu7KbnPUHr8QWkAj8` | L5-C #455 | stood-down, no unpushed work | yes, by the EIE CTO at halt |
+| B | `session_013kCcgL3tR9TEdq8tqHtjQg` | L-SEMGREP-EIE #471, #475 | stood-down, no unpushed work | yes, by the EIE CTO at halt |
+| C | `session_013kCcgMBGh5QVFUdTdZtPp1` | L10-c2 #459 (merged) | idle | yes (earlier) |
+| D | `session_013kCcgMV7FJ2dQs5YzTpwie` | L5-GUARD #473 | stood-down, no unpushed work | yes, by the EIE CTO at halt |
+| Auditor | `session_013kCcgNtpJFHes6HUaTdLPx` | #469, #474; audits of #473, #475 | stood-down, no unpushed work | yes, by the EIE CTO at halt |
+
+### Scheduled runs after stand-down
+
+None of this CTO's scheduled check-ins remain pending after the halt (one-shot reminders, all fired).
+Other CTOs' check-ins are theirs.
+
+### Ledger mirror
+
+`cto_campaign.py decide` wrote the ledger locally; its registry mirror failed ("campaign
+LAST-MILE-MATCHING-2026-11-30 has no claim on Quantum-L9/Enrichment.Inference.Engine; register a lane
+first"). Next session: register a lane, then `cto_campaign.py decide push`.
+
+## CTO-mode state (verbatim, final)
+
+`.l9/cto-mode/campaign.json` (EIE workspace, local, not tracked):
 
 ```json
 {
   "campaign": "LAST-MILE-MATCHING-2026-11-30",
   "checkin": {
     "cadence_min": 10,
-    "last_digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "last_tick_at": "2026-12-01T21:34:22Z"
+    "last_digest": "sha256:59e83afe3bc054d9a435a8ae210f97f88774654adfb78b1a2c4148094349c698",
+    "last_tick_at": "2026-12-01T23:57:07Z"
   },
   "cto_session": "session_013kCcgMPzvCf8kfAwN9P4Ah",
   "grants_permission": false,
   "pool": [
-    {"agent": "A", "lane": "SCAN-72", "prs": [], "session": "session_013kCcgKu7KbnPUHr8QWkAj8", "state": "unassigned"},
-    {"agent": "B", "lane": "CI-NIGHTLY", "prs": [], "session": "session_013kCcgL3tR9TEdq8tqHtjQg", "state": "unassigned"},
-    {"agent": "C", "lane": "L10-c2", "prs": [], "session": "session_013kCcgMBGh5QVFUdTdZtPp1", "state": "unassigned"},
-    {"agent": "AUD", "lane": "AUDIT", "prs": [], "session": "session_013kCcgNtpJFHes6HUaTdLPx", "state": "unassigned"}
+    {
+      "agent": "A",
+      "lane": "L5-C",
+      "prs": [
+        455
+      ],
+      "session": "session_013kCcgKu7KbnPUHr8QWkAj8",
+      "state": "stood-down"
+    },
+    {
+      "agent": "B",
+      "lane": "L-SEMGREP-EIE",
+      "prs": [
+        471,
+        475
+      ],
+      "session": "session_013kCcgL3tR9TEdq8tqHtjQg",
+      "state": "stood-down"
+    },
+    {
+      "agent": "C",
+      "lane": "L10-c2",
+      "prs": [
+        459
+      ],
+      "session": "session_013kCcgMBGh5QVFUdTdZtPp1",
+      "state": "stood-down"
+    },
+    {
+      "agent": "AUD",
+      "lane": "AUDIT",
+      "prs": [
+        469,
+        474
+      ],
+      "session": "session_013kCcgNtpJFHes6HUaTdLPx",
+      "state": "stood-down"
+    },
+    {
+      "agent": "D",
+      "lane": "L5-GUARD",
+      "prs": [
+        473
+      ],
+      "session": "session_013kCcgMV7FJ2dQs5YzTpwie",
+      "state": "stood-down"
+    }
   ],
-  "repos": ["Quantum-L9/Enrichment.Inference.Engine"],
+  "repos": [
+    "Quantum-L9/Enrichment.Inference.Engine"
+  ],
   "schema": "l9.cto-campaign/v1",
   "train": null,
-  "updated_at": "2026-12-01T21:34:22Z"
+  "updated_at": "2026-12-01T23:58:14Z"
 }
 ```
 
-The file is stale against the pool table above (the tick was last run at 21:34Z; D was launched later).
-`.l9/cto-mode/decisions.json`: **absent** in the workspace; decisions live in
-[`../DECISIONS.md`](../DECISIONS.md) and the table above.
+`.l9/cto-mode/decisions.json` (the tool ledger; the full decision record is
+[`../DECISIONS.md`](../DECISIONS.md) and the table above):
 
-## Scheduled runs after stand-down
-
-SEE *Final state*.
+```json
+{
+  "decisions": [
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T23:57:12Z",
+      "asked_at": "2026-12-01T23:56:24Z",
+      "id": "M16",
+      "note": "operator 2026-12-01 ~21:19Z: yes BOTH, CEG flag on by default; operator 23:58Z accepted M16 half delivered (CEG #639 merged at 4bbd5bfc, EIE #473 not merged)",
+      "options": [
+        {
+          "key": "A",
+          "text": "both guards"
+        },
+        {
+          "key": "B",
+          "text": "EIE guard only"
+        },
+        {
+          "key": "C",
+          "text": "CEG refusal only"
+        },
+        {
+          "key": "D",
+          "text": "deploy ordering only"
+        }
+      ],
+      "question": "L5-GUARD: guard EIE and/or CEG against shared-field writes to a CEG whose two-writer contract is not live?",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T23:57:12Z",
+      "asked_at": "2026-12-01T23:56:25Z",
+      "id": "M-ORDER-A",
+      "note": "master 2026-12-01 22:07Z; operator executes deploys and may choose B at its stated cost",
+      "options": [
+        {
+          "key": "A",
+          "text": "EIE (#455+#473) then CEG flags + writer map then Odoo sync shadow then live"
+        },
+        {
+          "key": "B",
+          "text": "CEG flags first (legacy EIE rows refused once, never re-driven)"
+        }
+      ],
+      "question": "Deploy order for #455",
+      "recommended": "A",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "A",
+      "answered_at": "2026-12-01T23:57:13Z",
+      "asked_at": "2026-12-01T23:56:25Z",
+      "id": "M-WINDDOWN",
+      "note": "operator 23:37Z wind-down; 23:53Z and 23:59Z halt all EIE lanes",
+      "options": [
+        {
+          "key": "A",
+          "text": "wind down and hand off to git"
+        },
+        {
+          "key": "B",
+          "text": "continue"
+        }
+      ],
+      "question": "Continue or wind down the EIE swarm?",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    }
+  ],
+  "grants_permission": false,
+  "schema": "l9.cto-decisions/v1"
+}
+```
