@@ -613,7 +613,11 @@ is retried within the route.
 **State `deferred`** (not terminal). `settle_graph_intent(outcome="deferred",
 error="contract_unproven")` parks the row with its full pinned field set and
 refunds the claim's attempt (a deferral is not a failed attempt and does not
-make the version "sent" for ordering). It is never claimed, survives a
+make the version "sent" for ordering). If an earlier request of the version
+was sent and may still land (a timeout or a retry left `attempts > 0` after the
+refund), the deferral sets `resolved_at` to the settle time, so rule 5's
+max-apply window still holds a newer version of the subject. A deferral of a
+never-sent version holds nothing. It is never claimed, survives a
 restart, and shows in `graph_intent_status_counts` with its reason in
 `last_error`. Each deferral is logged (`graph_sync_deferred`, with the cause:
 `shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`) and

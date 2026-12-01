@@ -1476,6 +1476,13 @@ async def settle_graph_intent(
             # Not "sent" for ordering (claim_graph_intents: attempts > 0), so
             # no deferred version supersedes another on release.
             row.attempts = max(row.attempts - 1, 0)
+            if row.attempts > 0:
+                # An earlier request of this version was sent and may still
+                # land (it timed out or was retried): keep the max-apply window
+                # anchored, so claim_graph_intents holds a newer version of the
+                # subject until it has passed (contract rule 5). The window
+                # starts now, no earlier than that request's last attempt.
+                row.resolved_at = at
         elif outcome == "retry":
             row.last_error = error
             if row.attempts >= row.max_attempts:

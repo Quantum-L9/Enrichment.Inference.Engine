@@ -204,6 +204,24 @@ def test_a_deferral_settles_the_claim_and_refunds_its_attempt() -> None:
     assert row.lease_owner is None and row.resolved_at is None
 
 
+def test_a_deferral_after_an_uncertain_send_anchors_the_apply_window() -> None:
+    """Claim 1 may still land, so the deferred version keeps holding newer ones (#473 review)."""
+    row = _intent(1, created=T0, state="dispatching", attempts=2)
+    get_session, _ = _session(_Result([], one=row))
+    with patch.object(pg_store, "get_session", get_session):
+        state = asyncio.run(
+            pg_store.settle_graph_intent(
+                row.id,
+                owner="w1#token",
+                outcome="deferred",
+                error="contract_unproven",
+                now=T0,
+            )
+        )
+    assert state == "deferred"
+    assert row.attempts == 1 and row.resolved_at == T0
+
+
 # ── the coordinator's store adapter ──────────────────────────────────────────
 
 

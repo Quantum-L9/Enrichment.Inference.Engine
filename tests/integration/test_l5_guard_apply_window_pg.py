@@ -1,0 +1,83 @@
+"""Lane L5-GUARD: a deferred version whose earlier request may still land holds newer versions.
+
+#473 review (CodeRabbit, pg_store deferred settle): claim 1 of v1 times out,
+claim 2 of v1 settles ``deferred``. The timed-out request may still land, so
+v1 stays uncertain and its max-apply window (graph_sync_intents.md, rule 5) must
+hold v2 of the same subject. A deferral of a version never sent before holds
+nothing. Real PostgreSQL (``EIE_TEST_DATABASE_URL``), fixtures shared with
+``tests/integration/test_graph_intent_store_pg.py``.
+
+L9_META:
+  tier: 2
+  domain: graph-sync
+  authority: LAST-MILE-MATCHING-2026-11-30 lane L5-GUARD (#473 review)
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.services import pg_store
+from tests.integration.test_graph_intent_store_pg import TENANT, _save, _spec, db
+
+pytestmark = pytest.mark.integration
+
+__all__ = ["db"]  # the shared PostgreSQL fixture
+
+WINDOW = 120.0
+
+
+async def _claim_one(key: str, now: datetime) -> pg_store.GraphIntentRecord:
+    (claimed,) = await pg_store.claim_graph_intents(
+        owner="w1", lease_seconds=30, tenant_id=TENANT, effect_key=key, now=now
+    )
+    return claimed
+
+
+async def _newer_claimable(now: datetime) -> list[str]:
+    claimed = await pg_store.claim_graph_intents(
+        owner="w2", lease_seconds=30, limit=10, now=now, max_apply_seconds=WINDOW
+    )
+    return [record.effect_key for record in claimed]
+
+
+async def test_a_deferral_after_a_timed_out_send_holds_the_newer_version(db: None) -> None:
+    await _save(_spec("v1", entity_id="e-1"), entity_id="e-1")
+    t0 = datetime.now(UTC) + timedelta(seconds=1)
+    first = await _claim_one("v1", t0)
+    # Claim 1 times out: its request may still land.
+    assert (
+        await pg_store.settle_graph_intent(
+            first.id, owner=first.lease_owner, outcome="retry", error="timeout", now=t0
+        )
+        == "pending"
+    )
+    second = await _claim_one("v1", t0 + timedelta(seconds=5))
+    assert (
+        await pg_store.settle_graph_intent(
+            second.id,
+            owner=second.lease_owner,
+            outcome="deferred",
+            error="contract_unproven",
+            now=t0 + timedelta(seconds=5),
+        )
+        == "deferred"
+    )
+    await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
+    inside = t0 + timedelta(seconds=60)
+    assert await _newer_claimable(inside) == [], "v2 must wait out v1's apply window"
+    after = t0 + timedelta(seconds=5 + WINDOW + 1)
+    assert await _newer_claimable(after) == ["v2"]
+
+
+async def test_a_first_send_deferral_holds_nothing(db: None) -> None:
+    await _save(_spec("v1", entity_id="e-1"), entity_id="e-1")
+    t0 = datetime.now(UTC) + timedelta(seconds=1)
+    first = await _claim_one("v1", t0)
+    await pg_store.settle_graph_intent(
+        first.id, owner=first.lease_owner, outcome="deferred", error="contract_unproven", now=t0
+    )
+    await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
+    assert await _newer_claimable(t0 + timedelta(seconds=1)) == ["v2"]

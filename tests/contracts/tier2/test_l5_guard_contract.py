@@ -547,12 +547,17 @@ def test_a_replay_spends_the_recovery_budget_and_is_counted() -> None:
     ]
 
     class _Releasing(_Intents):
+        released = False
+
         async def release_deferred(self, tenant_id: str) -> int:
             self.calls.append(("release", tenant_id))
+            self.released = True
             return len(records)
 
         async def claim_due(self, **_: Any) -> list[Any]:
-            return [records.pop(0)] if records else []
+            # Deferred until released: only the replay can claim them, so the
+            # count below is the replay's, not the ordinary due pass's.
+            return [records.pop(0)] if self.released and records else []
 
     intents = _Releasing([("live", "Depot")])
     router = _Router({"live"}, {})
@@ -562,6 +567,8 @@ def test_a_replay_spends_the_recovery_budget_and_is_counted() -> None:
         patch.object(SideEffectCoordinator, "_graph_leg", new=AsyncMock()),
     ):
         attempted = asyncio.run(coordinator.recover_graph_intents(SETTINGS, limit=3))
+    assert intents.released and ("release", "live") in intents.calls
+    assert coordinator._replay_dispatched == 3, "the replay spent the whole budget"
     assert attempted == 3, "the replay is part of the pass and never exceeds its limit"
     assert len(records) == 2, "the rest waits for the next pass"
 
