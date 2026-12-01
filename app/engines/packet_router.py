@@ -2353,9 +2353,10 @@ class PacketRouter:
             )
             failure = graph_sync_failure_kind(exc)
             if failure is GraphSyncOutcomeKind.DEFERRED:
-                return self._defer_graph_sync(
+                self._defer_graph_sync(
                     settle, tenant_id, entity_id, contract, "ceg_contract_not_live", projection
                 )
+                return None
             return settle(failure, f"route:{type(exc).__name__}")
         self._note_contract_answer(
             tenant_id, sync_answer_proves_contract(ack), cause="sync_answer", epoch=epoch
@@ -2385,14 +2386,16 @@ class PacketRouter:
             kind, reason = GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged"
         if reason == f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}" or _names_writer_node_unmapped(ack):
             # The writer map is not set: the contract is not live for this tenant.
-            return self._defer_graph_sync(
+            self._defer_graph_sync(
                 settle, tenant_id, entity_id, contract, SYNC_ACK_WRITER_NODE_UNMAPPED, projection
             )
+            return None
         if projection.withheld and kind is GraphSyncOutcomeKind.ACKNOWLEDGED:
             # The non-shared part landed; the shared fields wait in the intent.
-            return self._defer_graph_sync(
+            self._defer_graph_sync(
                 settle, tenant_id, entity_id, contract, "shared_fields_withheld", projection
             )
+            return None
         return settle(
             kind, reason, ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None, captured
         )
