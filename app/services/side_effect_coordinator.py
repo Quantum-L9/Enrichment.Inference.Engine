@@ -202,8 +202,10 @@ GRAPH_RETRIED_IN_CLAIM = "retried_in_claim"
 #: Backoff between durable graph-leg attempts (doubles per attempt, capped).
 GRAPH_RETRY_BASE_SECONDS = 2.0
 GRAPH_RETRY_CAP_SECONDS = 300.0
-#: Lane L5-GUARD: at most this many re-probes of deferred tenants run at once.
+#: Lane L5-GUARD: at most this many re-probes of deferred tenants run at once,
+#: and at most this many are made per recovery cycle (one concurrent wave).
 REPROBE_CONCURRENCY = 8
+REPROBE_PER_CYCLE = REPROBE_CONCURRENCY
 
 
 @dataclass
@@ -683,15 +685,18 @@ class SideEffectCoordinator:
         converge-origin intents are held (neither claimed nor resolved).
         """
         held = frozenset() if _converge_graph_sync_enabled(settings) else frozenset({"converge"})
-        # Lane L5-GUARD: bound the deferred intents, then give every unproven
-        # tenant holding some its re-probe opportunity, before any claim.
+        # Lane L5-GUARD: bound the deferred intents, dispatch what is due, and
+        # only then give every unproven tenant holding deferred intents its
+        # re-probe opportunity, so a slow probe never delays a due intent.
         await self._bound_deferred_intents(settings)
-        # A replay the re-probe starts is part of this pass: it spends this
-        # pass's budget and counts in the result.
+        dispatched = await self._dispatch_due(settings, limit=limit, held=held)
+        # A replay the re-probe starts is part of this pass: it spends what is
+        # left of this pass's budget and counts in the result.
         self._replay_dispatched = 0
-        await self.reprobe_deferred_tenants(settings, now=datetime.now(UTC), dispatch_limit=limit)
-        replayed = min(self._replay_dispatched, limit)
-        return replayed + await self._dispatch_due(settings, limit=limit - replayed, held=held)
+        await self.reprobe_deferred_tenants(
+            settings, now=datetime.now(UTC), dispatch_limit=limit - dispatched
+        )
+        return dispatched + min(self._replay_dispatched, max(limit - dispatched, 0))
 
     async def _dispatch_due(self, settings: Any, *, limit: int, held: frozenset[str]) -> int:
         """Claim and send due intents one at a time, oldest first; returns how many."""
@@ -787,8 +792,10 @@ class SideEffectCoordinator:
         moving from live to unproven, ``PacketRouter.contract_demotions``)
         restarts the schedule: probed at once, then 2 s. A tenant with nothing
         deferred is not probed and its schedule is dropped. Due probes run
-        concurrently, at most ``REPROBE_CONCURRENCY`` at a time, so one slow
-        tenant does not hold the others or the dispatch behind it.
+        concurrently, at most ``REPROBE_CONCURRENCY`` at a time and at most
+        ``REPROBE_PER_CYCLE`` per call (longest-waiting first), so one call
+        waits on one probe round trip at most; the recovery pass dispatches due
+        intents before it re-probes, so no probe delays them.
 
         A probe (or any earlier answer) that leaves the tenant live starts the
         ordered replay: the tenant's deferred intents are first held within the
@@ -825,6 +832,10 @@ class SideEffectCoordinator:
                 state = self._reprobe[tenant] = _ReprobeState(demotions_seen=demotions)
             if state.due_at is None or now >= state.due_at:
                 due.append(tenant)
+        # One wave per cycle, the longest-waiting first: a pass never waits on
+        # more than one probe round trip; the rest are probed next cycle.
+        due.sort(key=lambda t: self._reprobe[t].due_at or datetime.min.replace(tzinfo=UTC))
+        due = due[:REPROBE_PER_CYCLE]
         gate = asyncio.Semaphore(REPROBE_CONCURRENCY)
 
         async def probe(tenant: str) -> None:

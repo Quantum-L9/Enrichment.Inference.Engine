@@ -462,9 +462,9 @@ async def test_a_malformed_row_answer_demotes_a_live_tenant_without_raising(
 
 def test_due_probes_run_concurrently_up_to_the_bound() -> None:
     """A slow tenant does not hold the others: probes overlap, never past the bound."""
-    from app.services.side_effect_coordinator import REPROBE_CONCURRENCY
+    from app.services.side_effect_coordinator import REPROBE_CONCURRENCY, REPROBE_PER_CYCLE
 
-    tenants = [f"t{n}" for n in range(REPROBE_CONCURRENCY + 4)]
+    tenants = [f"t{n}" for n in range(REPROBE_PER_CYCLE + 4)]
     intents = _Intents([(t, "Depot") for t in tenants])
     running = {"now": 0, "peak": 0}
 
@@ -479,8 +479,54 @@ def test_due_probes_run_concurrently_up_to_the_bound() -> None:
             return False
 
     router = _Slow(set(), {})
-    assert sorted(_reprobe(SideEffectCoordinator(intents=intents), router, T0)) == sorted(tenants)
+    coordinator = SideEffectCoordinator(intents=intents)
+    first = _reprobe(coordinator, router, T0)
+    assert len(first) == REPROBE_PER_CYCLE, "one wave per cycle"
     assert 1 < running["peak"] <= REPROBE_CONCURRENCY
+    second = _reprobe(coordinator, router, T0)
+    assert sorted(first + second) == sorted(tenants), "the rest are probed next cycle"
+
+
+def test_due_intents_are_dispatched_before_any_probe_of_the_cycle() -> None:
+    """A slow re-probe never delays an intent that is already due."""
+    order: list[str] = []
+    record = SimpleNamespace(
+        effect_key="op-healthy",
+        tenant_id="healthy",
+        entity_id="d-1",
+        seq=1,
+        last_error=None,
+        fields={},
+        domain="healthy",
+        node_label="Depot",
+        contract_digest="c" * 64,
+        enrichment_result_id=None,
+    )
+    queue = [record]
+
+    class _Due(_Intents):
+        async def claim_due(self, **_: Any) -> list[Any]:
+            return [queue.pop(0)] if queue else []
+
+    class _SlowProbe(_Router):
+        async def probe_graph_sync_contract(
+            self, tenant_id: str, *, node_label: str | None
+        ) -> bool:
+            order.append(f"probe:{tenant_id}")
+            await asyncio.sleep(0.01)
+            return False
+
+    async def leg(*_: Any, **kwargs: Any) -> None:
+        order.append(f"send:{kwargs['key']}")
+
+    intents = _Due([("unproven", "Depot")])
+    with (
+        patch("app.engines.packet_router.get_router", return_value=_SlowProbe(set(), {})),
+        patch.object(SideEffectCoordinator, "_graph_leg", new=leg),
+    ):
+        sent = asyncio.run(SideEffectCoordinator(intents=intents).recover_graph_intents(SETTINGS))
+    assert sent == 1
+    assert order == ["send:op-healthy", "probe:unproven"]
 
 
 def test_a_replay_spends_the_recovery_budget_and_is_counted() -> None:
