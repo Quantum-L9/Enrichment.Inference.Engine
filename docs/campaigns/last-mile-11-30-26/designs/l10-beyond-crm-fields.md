@@ -5,7 +5,7 @@ Status: design delivered to the master 2026-11-30; D10-1..4 with the operator
 
 ## Facts on `main` (2026-11-30)
 
-1. The converge graph leg sends only cartridge-declared fields. Three gates
+1. The converge graph leg sends only domain-declared fields. Three gates
    drop anything else:
    - the request-schema cut, `app/engines/converge_contract.py:33-47`, called
      from `app/engines/handlers.py` before persistence and the graph leg
@@ -26,7 +26,7 @@ Status: design delivered to the master 2026-11-30; D10-1..4 with the operator
    reachability of those routes behind Gate: UNKNOWN.
 3. PlasticOS-specific code on that path: `app/engines/handlers.py` ~625
    imports `shape_graph_fields` from `app/engines/polymer_capability.py`
-   (acts only for domain `plasticos`). Everything else is cartridge data under
+   (acts only for domain `plasticos`). Everything else is domain data under
    `domains/plasticos/`.
 
 ## Smallest change
@@ -34,7 +34,7 @@ Status: design delivered to the master 2026-11-30; D10-1..4 with the operator
 - **L10-a** (`app/engines/converge_contract.py`, `app/engines/handlers.py`,
   input to `sync_field_set.select`): before the request-schema cut, capture the
   admitted, non-null values (no fabrication; abstention preserved) of fields
-  the cartridge row schema declares and marks graph-writable but the request
+  the domain row schema declares and marks graph-writable but the request
   schema does not name; pass them to `converge_graph_fields`. Same facility
   row, labelled `enriched`. Response to Odoo unchanged (no CRM writeback
   change). C-13 applies: name every lockstep file.
@@ -52,5 +52,20 @@ Status: design delivered to the master 2026-11-30; D10-1..4 with the operator
   (recommended) versus reusing subject-type `fields` lists.
 - D10-4: record undeclared inference outputs as `schema_proposals` evidence.
 
-Constraints: FROZEN v1 + A1 unchanged unless D10-1(b) or D10-2 is approved;
-EIE never sends `observed`; EIE core generic.
+Constraints: FROZEN v1 + A1 unchanged unless an addendum is frozen; EIE never
+sends `observed` for PlasticOS (M-F11; the generic engine keeps F11 for domains
+that do not opt out, and graph-only and extension values are always
+`enriched`); EIE core generic.
+
+## Operator decisions (2026-12-01, decision M-L10-GO)
+
+- D10-1 = CAPTURE: admitted discovered or inferred fields beyond the
+  CRM-mapped set are sent as `enriched`; declared ones on the row as today,
+  undeclared ones as extension keys CEG captures (shape frozen by CEG).
+- D10-2 = YES: per-field confidence on the wire (`X_confidence` or CEG's
+  frozen equivalent; addendum A2, frozen by CEG).
+- D10-3 = an explicit `graphonly: true` marker in the domain declaration.
+- D10-4 = YES: undeclared inference outputs are recorded as schema proposals.
+- Interoperability on by default; a per-request user toggle for graph-only
+  enrichment. Design: [`l10-interop-defaults-and-toggle.md`](l10-interop-defaults-and-toggle.md).
+- Lane specs: `lanes/L10-*.md`.

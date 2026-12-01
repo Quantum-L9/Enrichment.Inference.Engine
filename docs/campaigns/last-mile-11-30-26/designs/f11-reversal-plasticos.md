@@ -19,6 +19,6 @@ EIE never sends `observed` for PlasticOS, at facility level as well as lines.
 
 ## Scope
 
-PlasticOS only. The generic engine keeps F11 for cartridges that do not opt
+PlasticOS only. The generic engine keeps F11 for domains that do not opt
 out (synthneutral tests must still show it). PlasticOS-bound F11 pinning tests
 are updated, never deleted, and the PR body states the reversal.

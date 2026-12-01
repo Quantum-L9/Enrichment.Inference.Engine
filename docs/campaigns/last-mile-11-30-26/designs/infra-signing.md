@@ -34,3 +34,21 @@ Set `GATE_REGISTRATION_ENABLED=false` in the staging and prod overlays; switch
 signing to ed25519 under EIE's Gate caller-policy key id. Requires explicit
 operator approval for protected `infra/k8s/**` files, and ed25519 key material
 provisioned by ops, never committed.
+
+## Route that replaces runtime registration
+
+Turning registration off removes EIE's runtime-registered routes, so the
+replacement must exist first. Per the Gate CTO (relayed by the master,
+2026-11-30): EIE's internal URL and actions are carried in Gate's static
+registry, node `enrichment-engine`, owner `eie`, health `/api/v1/health`.
+
+- Owner of the replacement route: the Gate CTO (static registry entry for
+  node `enrichment-engine`, covering at least the `converge` and `enrich`
+  actions EIE registers today, `app/engines/orchestration_layer.py`).
+- Precondition before this lane is approved: the master confirms the static
+  registry entry is deployed in staging and prod with every action EIE
+  registers.
+- Rollout check, per environment, after the overlay change: `/v1/ready`
+  returns 200 (not DEGRADED); one `converge` and one `enrich` call sent
+  through Gate reach EIE (EIE logs the request id; Gate returns the node's
+  answer, not a routing error). On failure, revert the overlay change.

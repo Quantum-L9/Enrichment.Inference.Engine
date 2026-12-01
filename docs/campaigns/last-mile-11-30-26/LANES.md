@@ -13,7 +13,12 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 | L5-D | [`lanes/L5-D-sync-ack.md`](lanes/L5-D-sync-ack.md) | #435 | `3f81dc8c304dc5c7502143f9c64179d935e407ed` | combined 2026-11-30; CI green | none yet | merged `83f5dc3` |
 | L5-C | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | not published | local `020216d` | pending; must resolve N-1 | none yet | waiting for `GATE eie-l5-C` (CEG #604) |
 | PACK | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #437 | see PR | docs only | none yet | in review |
+| L10-d | [`lanes/L10-d-graphonly-marker.md`](lanes/L10-d-graphonly-marker.md) | not yet | n/a | n/a | none yet | dispatchable |
+| L10-e | [`lanes/L10-e-graph-only-toggle.md`](lanes/L10-e-graph-only-toggle.md) | not yet | n/a | n/a | none yet | held (Q-L10-2, Q-L10-3) |
+| L10-a | [`lanes/L10-a-graph-only-field-set.md`](lanes/L10-a-graph-only-field-set.md) | not yet | n/a | n/a | none yet | held (L10-d, Q-L10-2) |
+| L10-b, c, f, g, h, NAMING | [`lanes/L10-held.md`](lanes/L10-held.md) | not yet | n/a | n/a | none yet | held |
 
 Not lanes yet (designs, held): [`designs/l10-beyond-crm-fields.md`](designs/l10-beyond-crm-fields.md),
+[`designs/l10-interop-defaults-and-toggle.md`](designs/l10-interop-defaults-and-toggle.md),
 [`designs/infra-signing.md`](designs/infra-signing.md),
 [`designs/f17-arch004.md`](designs/f17-arch004.md).

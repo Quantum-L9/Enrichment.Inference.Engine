@@ -26,7 +26,7 @@ valid. `sync_field_set.py` is unchanged (defence in depth).
 
 - `true` / `false` accepted; absent accepted; `"false"`, `0`, `null` rejected
   with the path in the message.
-- The published PlasticOS revision and all test cartridges still validate.
+- The published PlasticOS revision and all test domains still validate.
 - `make check` green; CI green.
 
 ## Dependencies

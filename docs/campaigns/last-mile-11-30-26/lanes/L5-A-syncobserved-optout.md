@@ -20,7 +20,7 @@ unchanged. The key is EIE-only and is not part of the typed shape compared by
 `app/engines/domain_spec_compatibility._shape_defects`. Any value other than
 literal `true` disables the fallback (fail closed).
 
-Non-goals: no field, node or cartridge name in core (G6); no change to
+Non-goals: no field, node or domain name in core (G6); no change to
 `handlers.py`, `packet_router.py`, `polymer_capability.py`, `domains/`.
 
 ## Exclusive write paths
