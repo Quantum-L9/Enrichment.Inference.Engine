@@ -34,6 +34,8 @@ report. EIE must classify both correctly.
 
 - `app/engines/packet_router.py`
 - `tests/unit/test_sync_ack_v1_1_classification.py`
+- `tests/unit/test_sync_ack_v1_classification.py`, limited to turning the
+  `unknown_reason` malformed case into an asserted refusal (M-D2-TEST)
 - `docs/contracts/data/graph_sync_intents.md` (ack section)
 - one `CHANGELOG.md` entry
 

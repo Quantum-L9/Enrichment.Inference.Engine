@@ -15,3 +15,8 @@
   questions and evidence pointers.
 - Links the master ledger; does not fork it.
 - No code.
+- CEG commit shas appear abbreviated to 12 characters or fewer, never in full
+  (M-CEG-SHA): `tests/contracts/test_native_yaml_integrity.py`
+  `test_ceg_revision_is_the_single_pin` refuses the pinned CEG sha in any file
+  other than the three pin files, so a full GATE sha here breaks the branch
+  that pins it. EIE shas are unaffected.
