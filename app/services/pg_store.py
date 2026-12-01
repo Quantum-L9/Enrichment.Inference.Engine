@@ -1411,8 +1411,13 @@ async def claim_graph_intents(
 
 
 def graph_intent_backoff(attempts: int, *, base_seconds: float, cap_seconds: float) -> float:
-    """Seconds before the next attempt after `attempts` failed ones."""
-    delay: float = base_seconds * (2 ** max(attempts - 1, 0))
+    """Seconds before the next attempt after `attempts` failed ones.
+
+    The exponent is bounded before it is applied, so a very large attempt
+    count (a re-probe schedule that ran for days) cannot overflow; the cap
+    is reached long before the bound.
+    """
+    delay: float = base_seconds * (2 ** min(max(attempts - 1, 0), 62))
     return min(cap_seconds, delay)
 
 

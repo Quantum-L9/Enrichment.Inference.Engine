@@ -619,8 +619,8 @@ restart, and shows in `graph_intent_status_counts` with its reason in
 `shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`) and
 counted (`eie_graph_sync_deferred_total`, per `tenant_id`, `reason`, `cause`).
 
-**Bound** (`bound_deferred_graph_intents`; `Settings.graph_sync_deferred_max_count`,
-default 10 000, and `graph_sync_deferred_max_age_days`, default 30, per
+**Bound** (`bound_deferred_graph_intents`; `Settings.l9_graph_sync_deferred_max_count`,
+default 10 000, and `l9_graph_sync_deferred_max_age_days`, default 30, per
 tenant). A deferred intent older than the age bound is dropped, then the oldest
 by `seq` until the count bound holds. A dropped intent is `failed_terminal`
 with `deferral_bound:age` or `deferral_bound:count`, logged as

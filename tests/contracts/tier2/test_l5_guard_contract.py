@@ -224,8 +224,8 @@ def test_the_carve_out_matches_the_error_value_exactly(
 
 def test_the_deferral_bounds_are_values_with_positive_defaults() -> None:
     settings = Settings()
-    assert settings.graph_sync_deferred_max_count > 0
-    assert settings.graph_sync_deferred_max_age_days > 0
+    assert settings.l9_graph_sync_deferred_max_count > 0
+    assert settings.l9_graph_sync_deferred_max_age_days > 0
 
 
 # ── the recovery pass bounds, re-probes on a backoff and releases ────────────
@@ -274,7 +274,9 @@ class _Router:
         return tenant_id in self.live
 
 
-SETTINGS = SimpleNamespace(graph_sync_deferred_max_count=5, graph_sync_deferred_max_age_days=1)
+SETTINGS = SimpleNamespace(
+    l9_graph_sync_deferred_max_count=5, l9_graph_sync_deferred_max_age_days=1
+)
 T0 = datetime(2026, 12, 1, tzinfo=UTC)
 
 
@@ -289,11 +291,15 @@ def test_the_recovery_pass_bounds_then_releases_only_live_tenants() -> None:
     with patch("app.engines.packet_router.get_router", return_value=router):
         asyncio.run(SideEffectCoordinator(intents=intents).recover_graph_intents(SETTINGS))
     assert router.probes == ["goes-live", "stays-off"], "a live tenant is not probed"
+    # Every tenant is bounded first; a live tenant is bounded again right
+    # before its release, so nothing past the bound is ever released.
     assert intents.calls == [
         ("bound", "live"),
         ("bound", "goes-live"),
         ("bound", "stays-off"),
+        ("bound", "live"),
         ("release", "live"),
+        ("bound", "goes-live"),
         ("release", "goes-live"),
     ]
 
@@ -452,3 +458,70 @@ async def test_a_malformed_row_answer_demotes_a_live_tenant_without_raising(
     assert outcomes, "an outcome is reported"
     assert outcomes[-1].kind is not GraphSyncOutcomeKind.ACKNOWLEDGED
     assert not router.contract_live(TENANT), "a malformed answer demotes the tenant"
+
+
+def test_due_probes_run_concurrently_up_to_the_bound() -> None:
+    """A slow tenant does not hold the others: probes overlap, never past the bound."""
+    from app.services.side_effect_coordinator import REPROBE_CONCURRENCY
+
+    tenants = [f"t{n}" for n in range(REPROBE_CONCURRENCY + 4)]
+    intents = _Intents([(t, "Depot") for t in tenants])
+    running = {"now": 0, "peak": 0}
+
+    class _Slow(_Router):
+        async def probe_graph_sync_contract(
+            self, tenant_id: str, *, node_label: str | None
+        ) -> bool:
+            running["now"] += 1
+            running["peak"] = max(running["peak"], running["now"])
+            await asyncio.sleep(0.01)
+            running["now"] -= 1
+            return False
+
+    router = _Slow(set(), {})
+    assert sorted(_reprobe(SideEffectCoordinator(intents=intents), router, T0)) == sorted(tenants)
+    assert 1 < running["peak"] <= REPROBE_CONCURRENCY
+
+
+def test_a_replay_spends_the_recovery_budget_and_is_counted() -> None:
+    records = [
+        SimpleNamespace(
+            effect_key=f"op-{n}",
+            tenant_id="live",
+            entity_id=f"d-{n}",
+            seq=n,
+            last_error="contract_unproven",
+            fields={},
+            domain="live",
+            node_label="Depot",
+            contract_digest="c" * 64,
+            enrichment_result_id=None,
+        )
+        for n in range(5)
+    ]
+
+    class _Releasing(_Intents):
+        async def release_deferred(self, tenant_id: str) -> int:
+            self.calls.append(("release", tenant_id))
+            return len(records)
+
+        async def claim_due(self, **_: Any) -> list[Any]:
+            return [records.pop(0)] if records else []
+
+    intents = _Releasing([("live", "Depot")])
+    router = _Router({"live"}, {})
+    coordinator = SideEffectCoordinator(intents=intents)
+    with (
+        patch("app.engines.packet_router.get_router", return_value=router),
+        patch.object(SideEffectCoordinator, "_graph_leg", new=AsyncMock()),
+    ):
+        attempted = asyncio.run(coordinator.recover_graph_intents(SETTINGS, limit=3))
+    assert attempted == 3, "the replay is part of the pass and never exceeds its limit"
+    assert len(records) == 2, "the rest waits for the next pass"
+
+
+def test_the_backoff_never_overflows() -> None:
+    from app.services import pg_store as store
+
+    assert store.graph_intent_backoff(2_000, base_seconds=2.0, cap_seconds=300.0) == 300.0
+    assert store.graph_intent_backoff(1, base_seconds=2.0, cap_seconds=300.0) == 2.0

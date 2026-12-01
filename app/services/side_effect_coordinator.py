@@ -202,6 +202,8 @@ GRAPH_RETRIED_IN_CLAIM = "retried_in_claim"
 #: Backoff between durable graph-leg attempts (doubles per attempt, capped).
 GRAPH_RETRY_BASE_SECONDS = 2.0
 GRAPH_RETRY_CAP_SECONDS = 300.0
+#: Lane L5-GUARD: at most this many re-probes of deferred tenants run at once.
+REPROBE_CONCURRENCY = 8
 
 
 @dataclass
@@ -321,6 +323,8 @@ class SideEffectCoordinator:
         # Lane L5-GUARD: the re-probe schedule of each unproven tenant that
         # holds deferred intents (reprobe_deferred_tenants).
         self._reprobe: dict[str, _ReprobeState] = {}
+        # Intents the last re-probe's replay dispatched (counted by the recovery pass).
+        self._replay_dispatched = 0
         self._completed = _BoundedKeys(max_keys)
         # Keys whose result a store accepted. A key can be completed without
         # it when persistence was not required and failed (F-001).
@@ -682,8 +686,12 @@ class SideEffectCoordinator:
         # Lane L5-GUARD: bound the deferred intents, then give every unproven
         # tenant holding some its re-probe opportunity, before any claim.
         await self._bound_deferred_intents(settings)
-        await self.reprobe_deferred_tenants(settings, now=datetime.now(UTC))
-        return await self._dispatch_due(settings, limit=limit, held=held)
+        # A replay the re-probe starts is part of this pass: it spends this
+        # pass's budget and counts in the result.
+        self._replay_dispatched = 0
+        await self.reprobe_deferred_tenants(settings, now=datetime.now(UTC), dispatch_limit=limit)
+        replayed = min(self._replay_dispatched, limit)
+        return replayed + await self._dispatch_due(settings, limit=limit - replayed, held=held)
 
     async def _dispatch_due(self, settings: Any, *, limit: int, held: frozenset[str]) -> int:
         """Claim and send due intents one at a time, oldest first; returns how many."""
@@ -757,16 +765,17 @@ class SideEffectCoordinator:
         subjects = await self._deferred_subjects()
         if not subjects:
             return
-        max_count, max_age = _deferral_bounds(settings)
         for tenant in dict.fromkeys(tenant for tenant, _ in subjects):
             try:
-                await self._intents.bound_deferred(tenant, max_count=max_count, max_age=max_age)
+                await self._bound_tenant(settings, tenant)
             except Exception as exc:  # noqa: BLE001 — one tenant's failure stays its own
                 logger.warning(
                     "side_effects_graph_deferred_bound_failed", tenant_id=tenant, error=str(exc)
                 )
 
-    async def reprobe_deferred_tenants(self, settings: Any, *, now: datetime) -> list[str]:
+    async def reprobe_deferred_tenants(
+        self, settings: Any, *, now: datetime, dispatch_limit: int = 50
+    ) -> list[str]:
         """Probe each unproven tenant with deferred intents whose backoff is due (L5-GUARD).
 
         A tenant becomes live only through an answer, so one whose intents are
@@ -777,19 +786,24 @@ class SideEffectCoordinator:
         not-live probe, 2 s doubling to the 300 s cap. A demotion (the tenant
         moving from live to unproven, ``PacketRouter.contract_demotions``)
         restarts the schedule: probed at once, then 2 s. A tenant with nothing
-        deferred is not probed and its schedule is dropped.
+        deferred is not probed and its schedule is dropped. Due probes run
+        concurrently, at most ``REPROBE_CONCURRENCY`` at a time, so one slow
+        tenant does not hold the others or the dispatch behind it.
 
         A probe (or any earlier answer) that leaves the tenant live starts the
-        ordered replay: every deferred intent is released to ``pending`` and
-        the due intents are sent one claim at a time, oldest first, so no
-        version of a subject is sent after a newer one. Returns the tenants it
-        probed. Failures are logged and retried on the next cycle.
+        ordered replay: the tenant's deferred intents are first held within the
+        count and age bound, then every one left is released to ``pending``,
+        and the due intents are sent one claim at a time, oldest first, so no
+        version of a subject is sent after a newer one -- at most
+        ``dispatch_limit`` of them; the count is kept for the recovery pass.
+        Returns the tenants it probed. Failures are logged and retried on the
+        next cycle.
         """
+        self._replay_dispatched = 0
         subjects = await self._deferred_subjects()
         if subjects is None:
             return []
         from app.engines.packet_router import get_router
-        from app.services.pg_store import graph_intent_backoff
 
         try:
             router = get_router(settings)
@@ -801,35 +815,30 @@ class SideEffectCoordinator:
             labels.setdefault(tenant, node_label)
         for gone in set(self._reprobe) - set(labels):
             del self._reprobe[gone]  # nothing deferred: no probe
-        probed: list[str] = []
+        due: list[str] = []
+        for tenant in labels:
+            if router.contract_live(tenant):
+                continue
+            demotions = router.contract_demotions(tenant)
+            state = self._reprobe.get(tenant)
+            if state is None or state.demotions_seen != demotions:
+                state = self._reprobe[tenant] = _ReprobeState(demotions_seen=demotions)
+            if state.due_at is None or now >= state.due_at:
+                due.append(tenant)
+        gate = asyncio.Semaphore(REPROBE_CONCURRENCY)
+
+        async def probe(tenant: str) -> None:
+            async with gate:
+                await self._probe_deferred_tenant(router, tenant, labels[tenant], now)
+
+        await asyncio.gather(*(probe(tenant) for tenant in due))
         replay = False
-        for tenant, node_label in labels.items():
+        for tenant in labels:
+            if not router.contract_live(tenant):
+                continue
             try:
-                if not router.contract_live(tenant):
-                    demotions = router.contract_demotions(tenant)
-                    state = self._reprobe.get(tenant)
-                    if state is None or state.demotions_seen != demotions:
-                        state = self._reprobe[tenant] = _ReprobeState(demotions_seen=demotions)
-                    if state.due_at is not None and now < state.due_at:
-                        continue
-                    probed.append(tenant)
-                    if not await router.probe_graph_sync_contract(tenant, node_label=node_label):
-                        state.failed += 1
-                        state.due_at = now + timedelta(
-                            seconds=graph_intent_backoff(
-                                state.failed,
-                                base_seconds=GRAPH_RETRY_BASE_SECONDS,
-                                cap_seconds=GRAPH_RETRY_CAP_SECONDS,
-                            )
-                        )
-                        logger.info(
-                            "side_effects_graph_reprobe_unproven",
-                            tenant_id=tenant,
-                            failed_probes=state.failed,
-                            next_probe_at=state.due_at.isoformat(),
-                        )
-                        continue
                 self._reprobe.pop(tenant, None)
+                await self._bound_tenant(settings, tenant)
                 released = await self._intents.release_deferred(tenant)
                 logger.info(
                     "side_effects_graph_deferred_replay", tenant_id=tenant, released=released
@@ -839,12 +848,51 @@ class SideEffectCoordinator:
                 logger.warning(
                     "side_effects_graph_reprobe_failed", tenant_id=tenant, error=str(exc)
                 )
-        if replay:
+        if replay and dispatch_limit > 0:
             held = (
                 frozenset() if _converge_graph_sync_enabled(settings) else frozenset({"converge"})
             )
-            await self._dispatch_due(settings, limit=50, held=held)
-        return probed
+            self._replay_dispatched = await self._dispatch_due(
+                settings, limit=dispatch_limit, held=held
+            )
+        return due
+
+    async def _probe_deferred_tenant(
+        self, router: Any, tenant: str, node_label: str | None, now: datetime
+    ) -> None:
+        """One re-probe of ``tenant``; a not-live answer moves its backoff on."""
+        from app.services.pg_store import graph_intent_backoff
+
+        state = self._reprobe[tenant]
+        try:
+            live = await router.probe_graph_sync_contract(tenant, node_label=node_label)
+        except Exception as exc:  # noqa: BLE001 — a failed probe is a not-live answer
+            logger.warning("side_effects_graph_reprobe_failed", tenant_id=tenant, error=str(exc))
+            live = False
+        if live:
+            return
+        state.failed += 1
+        state.due_at = now + timedelta(
+            seconds=graph_intent_backoff(
+                state.failed,
+                base_seconds=GRAPH_RETRY_BASE_SECONDS,
+                cap_seconds=GRAPH_RETRY_CAP_SECONDS,
+            )
+        )
+        logger.info(
+            "side_effects_graph_reprobe_unproven",
+            tenant_id=tenant,
+            failed_probes=state.failed,
+            next_probe_at=state.due_at.isoformat(),
+        )
+
+    async def _bound_tenant(self, settings: Any, tenant: str) -> None:
+        """Hold one tenant's deferred intents within the bound before they are released."""
+        bound = getattr(self._intents, "bound_deferred", None)
+        if not callable(bound):
+            return
+        max_count, max_age = _deferral_bounds(settings)
+        await bound(tenant, max_count=max_count, max_age=max_age)
 
     def start_graph_recovery(self, settings: Any, *, interval_seconds: float) -> bool:
         """Run `recover_graph_intents` every `interval_seconds` in this process.
@@ -1313,8 +1361,8 @@ def _leg_resolved(report: SideEffectReport) -> bool:
     return (report.graph_synced or report.graph_terminal) and not report.graph_unsettled
 
 
-#: Lane L5-GUARD defaults (``Settings.graph_sync_deferred_max_count`` /
-#: ``graph_sync_deferred_max_age_days``), used for a settings object without them.
+#: Lane L5-GUARD defaults (``Settings.l9_graph_sync_deferred_max_count`` /
+#: ``l9_graph_sync_deferred_max_age_days``), used for a settings object without them.
 _DEFERRED_MAX_COUNT_DEFAULT = 10_000
 _DEFERRED_MAX_AGE_DAYS_DEFAULT = 30.0
 
@@ -1325,8 +1373,10 @@ def _deferral_bounds(settings: Any) -> tuple[int, timedelta]:
     ``Settings`` validates both (positive), so a fallback here is a logged
     defect of a hand-built settings object, never a way to lift the bound.
     """
-    raw_count = getattr(settings, "graph_sync_deferred_max_count", _DEFERRED_MAX_COUNT_DEFAULT)
-    raw_days = getattr(settings, "graph_sync_deferred_max_age_days", _DEFERRED_MAX_AGE_DAYS_DEFAULT)
+    raw_count = getattr(settings, "l9_graph_sync_deferred_max_count", _DEFERRED_MAX_COUNT_DEFAULT)
+    raw_days = getattr(
+        settings, "l9_graph_sync_deferred_max_age_days", _DEFERRED_MAX_AGE_DAYS_DEFAULT
+    )
     try:
         max_count = int(raw_count)
         max_age_days = float(raw_days)
@@ -1335,7 +1385,7 @@ def _deferral_bounds(settings: Any) -> tuple[int, timedelta]:
             "side_effects_graph_deferral_bounds_invalid",
             max_count=str(raw_count),
             max_age_days=str(raw_days),
-            fix="graph_sync_deferred_max_count and graph_sync_deferred_max_age_days must be "
+            fix="l9_graph_sync_deferred_max_count and l9_graph_sync_deferred_max_age_days must be "
             "positive numbers; the defaults apply",
         )
         return _DEFERRED_MAX_COUNT_DEFAULT, timedelta(days=_DEFERRED_MAX_AGE_DAYS_DEFAULT)

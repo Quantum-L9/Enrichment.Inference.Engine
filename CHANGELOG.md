@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TwoWriterContractNotLiveError` defers instead of retrying (the one GAR A5
   carve-out); every other failure packet keeps the bounded retry. Deferred
   intents are bounded per tenant by count and age
-  (`GRAPH_SYNC_DEFERRED_MAX_COUNT`, `GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS`); at the
+  (`L9_GRAPH_SYNC_DEFERRED_MAX_COUNT`, `L9_GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS`); at the
   bound the oldest is dropped with a log line and a counter. An unproven tenant
   holding deferred intents is re-probed at process start and then on the
   recovery cycle with the retry backoff (2 s doubling to 300 s, restarted by a

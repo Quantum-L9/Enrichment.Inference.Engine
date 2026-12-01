@@ -145,9 +145,9 @@ class Settings(BaseSettings):
     # are kept, none older than this many days. Past either bound the oldest is
     # dropped (`failed_terminal`, `deferral_bound:count|age`), logged as
     # `graph_intent_deferred_dropped` and counted. Env
-    # GRAPH_SYNC_DEFERRED_MAX_COUNT, GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS.
-    graph_sync_deferred_max_count: int = Field(default=10_000, gt=0)
-    graph_sync_deferred_max_age_days: float = Field(default=30.0, gt=0)
+    # L9_GRAPH_SYNC_DEFERRED_MAX_COUNT, L9_GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS.
+    l9_graph_sync_deferred_max_count: int = Field(default=10_000, gt=0)
+    l9_graph_sync_deferred_max_age_days: float = Field(default=30.0, gt=0)
 
     database_url: str = "postgresql+asyncpg://enrich:changeme@localhost:5432/enrich"
 
