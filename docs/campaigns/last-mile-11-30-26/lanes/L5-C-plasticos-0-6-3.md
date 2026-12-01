@@ -26,8 +26,13 @@ passes and EIE sends only `enriched` values and lines.
 - `syncobserved: false` on every governed Facility property (M-F11).
 - Refresh `tests/fixtures/ceg/plasticos.spec.yaml` and its provenance JSON,
   and `tests/contracts/ceg_revision.py`, to the gated CEG `main` commit.
-- New pair record via `scripts/check_domain_compatibility.py` (pass, rule set
-  `eie-ceg-sync/v2`, EIE 0.6.3).
+- New pair record via `scripts/check_domain_compatibility.py`, committed at
+  `tests/fixtures/ceg/plasticos.pair.json`: the compatibility verdict passes
+  (rule set `eie-ceg-sync/v2`, EIE 0.6.3). Here "pass" means the compatibility
+  verdict only. Until CEG ships a reviewed approval receipt for its PlasticOS
+  design pack (an operator act, CEG-REVIEWED-RECEIPT), the script exits 2 with
+  approvals Unknown and the record is diagnostic, not release-ready; the PR
+  says so plainly.
 
 ## Exclusive write paths
 

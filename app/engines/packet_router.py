@@ -46,7 +46,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
@@ -64,8 +65,15 @@ from app.engines.domain_yaml_reader import DomainPublicationError, DomainYamlRea
 from app.engines.spec_types import (
     TypeDefect,
     encode_value,
+    is_container,
     row_properties,
     value_defects,
+)
+from app.engines.sync_field_set import (
+    CONFIDENCE_SUFFIX,
+    ENRICHED,
+    as_confidence,
+    provenance_property,
 )
 
 if TYPE_CHECKING:
@@ -312,6 +320,12 @@ class GraphSyncOutcome:
     ack: dict[str, Any] | None = None
     retried: bool = False
     """True when the transport retried within this attempt: an earlier request may still land."""
+    captured_keys: tuple[str, ...] = ()
+    """Keys CEG reported captured (``l9.ceg.sync-ack/v1.1`` ``extensions.captured``), sorted.
+
+    Exposed as evidence that CEG supports extension capture; nothing in this
+    module acts on them. Empty without a well-formed v1.1 extensions block.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,6 +485,9 @@ def _rows_rejected(ack: Any, entity_type: str) -> bool:
 
 SYNC_ACK_SCHEMA_V1 = "l9.ceg.sync-ack/v1"
 SYNC_ACK_MAX_ROWS = 100
+#: The v1 ``refused`` reasons (FROZEN two-writer contract v1). A refused row
+#: with any other non-empty reason is still refused (A2: "v1 consumers must
+#: treat an unknown reason as a refusal"); these are the reasons EIE names.
 SYNC_ACK_REFUSED_REASONS = frozenset(
     {
         "line_provenance_absent",
@@ -483,9 +500,50 @@ SYNC_ACK_REFUSED_REASONS = frozenset(
         "writer_node_unmapped",
     }
 )
+#: Addendum A2 (``l9.ceg.sync-ack/v1.1``) refusal reasons.
+SYNC_ACK_EXTENSION_PROPERTY_REJECTED = "extension_property_rejected"
+SYNC_ACK_CONFIDENCE_INVALID = "confidence_invalid"
+SYNC_ACK_V1_1_REFUSED_REASONS = frozenset(
+    {SYNC_ACK_EXTENSION_PROPERTY_REJECTED, SYNC_ACK_CONFIDENCE_INVALID}
+)
+#: Every refusal reason EIE knows by name; any other is refused and logged verbatim.
+SYNC_ACK_KNOWN_REFUSED_REASONS = SYNC_ACK_REFUSED_REASONS | SYNC_ACK_V1_1_REFUSED_REASONS
+SYNC_ACK_EXTENSIONS_V1_1 = "l9.ceg.sync-ack/v1.1"
 SYNC_ACK_STALE_REASON = "stale_sync_version"
 SYNC_ACK_WRITER_NODE_UNMAPPED = "writer_node_unmapped"
 _SYNC_ACK_ROW_KEYS = frozenset({"id", "outcome", "reason", "stored_version", "incoming_version"})
+#: Addendum A3 (M-A3): the exact top-level member set of a v1 / v1.1 ack. These
+#: sets decide only which members are permitted; row classification is unchanged.
+#: The v1 block members.
+SYNC_ACK_CORE_MEMBERS = frozenset({"ack_schema", "rows", "rows_truncated", "lines"})
+#: Legacy summary members an ack may also carry; the parser permits them. Row
+#: classification is unchanged: ``sync_ack_row_outcome`` still reads
+#: ``entity_type`` and, for a row the ack does not list, the success summary
+#: (``status``, ``synced_count``, ``rejected_count``) exactly as before.
+SYNC_ACK_LEGACY_SUMMARY_MEMBERS = frozenset(
+    {
+        "status",
+        "entity_type",
+        "synced_count",
+        "stale_count",
+        "undeclared_properties",
+        "unmatched_count",
+        "rejected_count",
+    }
+)
+#: A2 member names, permitted whatever their values: an unknown ``ack_extensions``
+#: version or a malformed ``extensions`` block is logged and ignored (L5-D2).
+SYNC_ACK_EXTENSION_MEMBERS = frozenset({"ack_extensions", "extensions"})
+#: Not a CEG member: :meth:`PacketRouter.route` annotates every answer with the
+#: transport header's ``packet_id`` (overwriting any member of that name), so
+#: the A3 check never sees a CEG-sent ``packet_id`` and must not refuse EIE's own.
+_SYNC_ACK_LOCAL_ANNOTATIONS = frozenset({"packet_id"})
+_SYNC_ACK_PERMITTED_MEMBERS = (
+    SYNC_ACK_CORE_MEMBERS
+    | SYNC_ACK_LEGACY_SUMMARY_MEMBERS
+    | SYNC_ACK_EXTENSION_MEMBERS
+    | _SYNC_ACK_LOCAL_ANNOTATIONS
+)
 _WRITER_NODE_UNMAPPED_FIX = (
     "CEG has no node mapping for this writer: add EIE's writer node to CEG's "
     "deployment configuration (two-writer contract v1); every row of this sync is refused "
@@ -505,12 +563,24 @@ class SyncAckRow:
 
 
 @dataclass(frozen=True, slots=True)
+class SyncAckExtensions:
+    """Addendum A2 ``extensions`` block: per-key capture counts and refused-row count."""
+
+    captured: dict[str, int]
+    rejected_rows: int
+
+
+@dataclass(frozen=True, slots=True)
 class SyncAckV1:
     """A well-formed ``l9.ceg.sync-ack/v1`` result block."""
 
     rows: dict[str, SyncAckRow]
     rows_truncated: bool
     lines: dict[str, Any]
+    extensions: SyncAckExtensions | None = None
+    """The well-formed ``l9.ceg.sync-ack/v1.1`` extensions block, if any."""
+    extensions_malformed: bool = False
+    """``ack_extensions`` was present but its block was not well formed (logged, not acted on)."""
 
     @property
     def writer_node_unmapped(self) -> bool:
@@ -528,8 +598,8 @@ def _parse_ack_row(entry: Any) -> SyncAckRow | None:
     if not isinstance(row_id, str) or not row_id or not isinstance(reason, str):
         return None  # a non-string reason (e.g. [] or {}) is malformed, never a TypeError
     if outcome == "refused":
-        if reason not in SYNC_ACK_REFUSED_REASONS:
-            return None
+        if not reason:
+            return None  # a refusal must say why; an empty reason is malformed
     elif outcome == "stale":
         if reason != SYNC_ACK_STALE_REASON:
             return None
@@ -542,20 +612,83 @@ def _parse_ack_row(entry: Any) -> SyncAckRow | None:
     return SyncAckRow(row_id, outcome, reason, entry["stored_version"], entry["incoming_version"])
 
 
+def escape_ack_reason(reason: str) -> str:
+    """``reason`` with every control character written as ``\\uXXXX`` (deterministic).
+
+    A2 makes a refusal reason free text from CEG. It reaches the outcome string,
+    the durable ``last_error`` (PostgreSQL ``text`` rejects NUL) and the logs,
+    so a control character -- NUL above all -- is escaped before it gets there.
+    A backslash is escaped too, so the escaped form is unambiguous. Known v1 and
+    A2 reasons contain neither and pass through unchanged.
+    """
+    return "".join(
+        f"\\u{ord(ch):04x}" if ch == "\\" or unicodedata.category(ch) == "Cc" else ch
+        for ch in reason
+    )
+
+
 def has_sync_ack_schema(ack: Any) -> bool:
     """Whether ``ack`` claims a versioned result block (``ack_schema`` present at all)."""
     return isinstance(ack, dict) and "ack_schema" in ack
+
+
+def _parse_ack_extensions(ack: dict[str, Any]) -> tuple[SyncAckExtensions | None, bool]:
+    """``(extensions, malformed)`` for the optional A2 ``ack_extensions`` block.
+
+    Absent -> ``(None, False)``. Present and well formed (``ack_extensions`` is
+    ``l9.ceg.sync-ack/v1.1``; ``extensions.captured`` maps non-empty string keys
+    to non-negative ints; ``extensions.rejected_rows`` is a non-negative int)
+    -> ``(block, False)``. Anything else -> ``(None, True)``: the caller logs it,
+    and it never changes the v1 row classification.
+    """
+    if "ack_extensions" not in ack:
+        return None, False
+    body = ack.get("extensions")
+    if ack.get("ack_extensions") != SYNC_ACK_EXTENSIONS_V1_1 or not isinstance(body, dict):
+        return None, True
+    captured, rejected = body.get("captured"), body.get("rejected_rows")
+    if (
+        not isinstance(captured, dict)
+        or not isinstance(rejected, int)
+        or isinstance(rejected, bool)
+    ):
+        return None, True
+    if rejected < 0:
+        return None, True
+    if not all(
+        isinstance(key, str) and key and _is_int(count) and count >= 0
+        for key, count in captured.items()
+    ):
+        return None, True
+    return SyncAckExtensions(captured=dict(captured), rejected_rows=rejected), False
+
+
+def _ack_members_permitted(ack: dict[str, Any]) -> bool:
+    """Whether every top-level member of a versioned ack is one A3 permits.
+
+    The core, legacy summary and A2 extension member names, whatever their
+    values. Any other member makes the block malformed. ``packet_id`` is EIE's
+    own transport annotation (:data:`_SYNC_ACK_LOCAL_ANNOTATIONS`), not a CEG
+    member.
+    """
+    return ack.keys() <= _SYNC_ACK_PERMITTED_MEMBERS
 
 
 def parse_sync_ack_v1(ack: Any) -> SyncAckV1 | None:
     """The ``l9.ceg.sync-ack/v1`` block of ``ack``, or None when it is not well formed.
 
     Fails closed: another schema, ``rows`` not a list of at most 100 well-formed
-    entries (known outcome, a reason of that outcome's vocabulary, int-or-null
-    versions), a duplicated row id, a non-bool ``rows_truncated`` or a
-    non-mapping ``lines`` is malformed, and a malformed block never confirms.
+    entries (outcome ``refused`` with a non-empty string reason, or ``stale``
+    with ``stale_sync_version``; int-or-null versions), a duplicated row id, a
+    non-bool ``rows_truncated``, a non-mapping ``lines`` or a top-level member A3
+    does not permit (:func:`_ack_members_permitted`) is malformed, and a
+    malformed block never confirms. A refused reason EIE does not know is still
+    a refusal (A2). The optional A2 extensions block is parsed separately: a
+    malformed one is flagged, never a reason to reject the rows.
     """
     if not isinstance(ack, dict) or ack.get("ack_schema") != SYNC_ACK_SCHEMA_V1:
+        return None
+    if not _ack_members_permitted(ack):
         return None
     entries, truncated, lines = ack.get("rows"), ack.get("rows_truncated"), ack.get("lines")
     if not isinstance(entries, list) or len(entries) > SYNC_ACK_MAX_ROWS:
@@ -568,7 +701,22 @@ def parse_sync_ack_v1(ack: Any) -> SyncAckV1 | None:
         if parsed is None or parsed.id in rows:
             return None
         rows[parsed.id] = parsed
-    return SyncAckV1(rows=rows, rows_truncated=truncated, lines=dict(lines))
+    extensions, extensions_malformed = _parse_ack_extensions(ack)
+    return SyncAckV1(
+        rows=rows,
+        rows_truncated=truncated,
+        lines=dict(lines),
+        extensions=extensions,
+        extensions_malformed=extensions_malformed,
+    )
+
+
+def sync_ack_captured_keys(ack: Any) -> tuple[str, ...]:
+    """Sorted keys CEG reported captured in a well-formed v1.1 extensions block, else ``()``."""
+    block = parse_sync_ack_v1(ack)
+    if block is None or block.extensions is None:
+        return ()
+    return tuple(sorted(block.extensions.captured))
 
 
 def sync_ack_row_outcome(
@@ -578,7 +726,8 @@ def sync_ack_row_outcome(
 
     * malformed block, or an answer for another endpoint -> retryable, never confirmed;
     * any row refused ``writer_node_unmapped`` -> every row refused (CEG config);
-    * row listed ``refused`` -> refused (fix and resend, not a blind retry);
+    * row listed ``refused`` -> refused (fix and resend, not a blind retry),
+      whatever the reason, known or not (A2);
     * row listed ``stale`` -> refused as ``stale`` (terminal: a newer own write
       exists; dropped, never retried, never a confirmation);
     * row not listed and ``rows_truncated`` -> retryable (its outcome is unknown);
@@ -594,7 +743,7 @@ def sync_ack_row_outcome(
         return GraphSyncOutcomeKind.REFUSED, f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}"
     listed = block.rows.get(row_id)
     if listed is not None:
-        return GraphSyncOutcomeKind.REFUSED, f"{listed.outcome}:{listed.reason}"
+        return GraphSyncOutcomeKind.REFUSED, f"{listed.outcome}:{escape_ack_reason(listed.reason)}"
     if block.rows_truncated:
         return GraphSyncOutcomeKind.RETRYABLE, "ack_rows_truncated"
     plain = expected_count - len(block.rows)
@@ -700,10 +849,16 @@ def project_graph_sync_row(
     defects.extend(value_defects(entity_id, id_decl, contract.id_property))
     row: dict[str, Any] = {contract.id_property: entity_id}
     dropped: list[str] = []
+    companions: dict[str, Any] = {}
     for key, value in fields.items():
         if key == contract.id_property:
             continue
         decl = schema.get(key)
+        if key.endswith(CONFIDENCE_SUFFIX) and key[: -len(CONFIDENCE_SUFFIX)] in schema:
+            # A companion of a declared value, declared itself or not: decided
+            # once the row's values are known (A2 (b), lane L10-c).
+            companions[key] = value
+            continue
         if decl is None:
             dropped.append(key)
             continue
@@ -716,7 +871,41 @@ def project_graph_sync_row(
         return GraphSyncRowProjection(row=None, defects=tuple(defects), dropped=tuple(dropped))
     row[contract.id_property] = encode_value(entity_id, id_decl)
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
+    _keep_confidence_companions(row, fields, companions, dropped, schema)
     return GraphSyncRowProjection(row=row, dropped=tuple(dropped), unkeyed=unkeyed)
+
+
+def _keep_confidence_companions(
+    row: dict[str, Any],
+    fields: Mapping[str, Any],
+    companions: Mapping[str, Any],
+    dropped: list[str],
+    schema: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Keep ``X_confidence`` in ``row`` only beside an enriched scalar value X (A2 (b)).
+
+    CEG addendum A2 defines the companion for every enriched X, declared or not,
+    so the projection keeps it whether or not the spec declares it -- but only
+    when X is in the row as a non-null scalar (never a container by value or by
+    declaration, checked after the unkeyed-item drop; never a ``None`` clear), X
+    is labelled ``enriched`` (``X_provenance``, which only the labeller sets)
+    and the companion is a finite number in [0.0, 1.0].
+    Anything else is dropped (a companion is never clamped or invented).
+    """
+    for key, value in companions.items():
+        base = key[: -len(CONFIDENCE_SUFFIX)]
+        enriched = fields.get(provenance_property(base)) == ENRICHED
+        scalar = (
+            base in row
+            and row[base] is not None
+            and not isinstance(row[base], Mapping | list)
+            and not is_container(schema.get(base, {}))
+        )
+        confidence = as_confidence(value)
+        if scalar and enriched and confidence is not None:
+            row[key] = confidence
+        else:
+            dropped.append(key)
 
 
 def _has_identity(item: Any, identity: str) -> bool:
@@ -1406,11 +1595,20 @@ class PacketRouter:
         retried: list[bool] = []
 
         def settle(
-            kind: GraphSyncOutcomeKind, reason: str, ack: dict[str, Any] | None = None
+            kind: GraphSyncOutcomeKind,
+            reason: str,
+            ack: dict[str, Any] | None = None,
+            captured_keys: tuple[str, ...] = (),
         ) -> dict[str, Any] | None:
             if on_outcome is not None:
                 on_outcome(
-                    GraphSyncOutcome(kind=kind, reason=reason, ack=ack, retried=bool(retried))
+                    GraphSyncOutcome(
+                        kind=kind,
+                        reason=reason,
+                        ack=ack,
+                        retried=bool(retried),
+                        captured_keys=captured_keys,
+                    )
                 )
             return ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None
 
@@ -1503,7 +1701,12 @@ class PacketRouter:
             return settle(graph_sync_failure_kind(exc), f"route:{type(exc).__name__}")
         if has_sync_ack_schema(ack):
             kind, reason = self._versioned_sync_outcome(ack, row, contract, entity_id, tenant_id)
-            return settle(kind, reason, ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None)
+            return settle(
+                kind,
+                reason,
+                ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None,
+                sync_ack_captured_keys(ack),
+            )
         # CEG answers synced_count == len(batch); an acknowledgment for any other
         # count cannot be this request's and does not confirm this row.
         if not graph_sync_acknowledged(
@@ -1555,9 +1758,12 @@ class PacketRouter:
                 action="dropped: a newer own write is stored; not retried, not confirmed",
             )
         elif kind is GraphSyncOutcomeKind.REFUSED:
+            known = listed is None or listed.reason in SYNC_ACK_KNOWN_REFUSED_REASONS
             logger.warning(
                 "graph_sync_row_refused",
                 **context,
+                ceg_reason=escape_ack_reason(listed.reason) if listed is not None else None,
+                reason_known=known,
                 fix="the row must be fixed and resent; the same row is refused again",
             )
         elif kind is GraphSyncOutcomeKind.RETRYABLE:
@@ -1570,6 +1776,20 @@ class PacketRouter:
             )
         if block is not None:
             logger.debug("graph_sync_ack_lines", **context, lines=block.lines)
+            if block.extensions_malformed:
+                logger.warning(
+                    "graph_sync_ack_extensions_malformed",
+                    **context,
+                    ack_extensions=ack.get("ack_extensions"),
+                    note="row classification is unaffected; captured keys are not reported",
+                )
+            elif block.extensions is not None:
+                logger.info(
+                    "graph_sync_ack_extensions",
+                    **context,
+                    captured=dict(block.extensions.captured),
+                    rejected_rows=block.extensions.rejected_rows,
+                )
         return kind, reason
 
     def graph_sync_pin(

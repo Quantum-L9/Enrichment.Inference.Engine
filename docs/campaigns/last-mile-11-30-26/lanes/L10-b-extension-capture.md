@@ -2,7 +2,7 @@
 
 - Implements: M-L10-GO D10-1 (capture), M-A2 ([`../DECISIONS.md`](../DECISIONS.md));
   CEG addendum A2 (CEG PR #609, `contracts/two-writer-contract-v1-A2.md`)
-- Status: held until L5-D2 and L10-a merge (shared files)
+- Status: held until L10-a and L10-c merge (shared files); L5-D2 and L10-e merged
 - C-13: touches `app/engines/packet_router.py` and `app/engines/handlers.py`;
   the PR names every other C-13 file
 - Merge method: squash, off `main`, not stacked

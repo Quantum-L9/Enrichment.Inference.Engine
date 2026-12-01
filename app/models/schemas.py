@@ -23,9 +23,11 @@ from pydantic import (
     BaseModel,
     Field,
     SerializerFunctionWrapHandler,
+    StrictBool,
     field_validator,
     model_serializer,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from app.engines.domain_yaml_reader import TENANT_ID_PATTERN, TENANT_ID_RESERVED_PREFIX
 
@@ -215,6 +217,41 @@ class EnrichRequest(BaseModel):
         default=None,
         description="Caller-supplied UUID for dedup.",
     )
+
+    # Per-request graph-only toggle (M-L10-GO requirement (2), lane L10-e).
+    # True plans targets declared `graphonly: true`; False or absent excludes
+    # them. Strictly a JSON boolean: any other value is a field error. Read it
+    # only through `graph_only_targets_enabled()`, the one place absence
+    # resolves. None marks absence only: the JSON Schema advertises a plain
+    # boolean (SkipJsonSchema), an explicit null is refused, and an absent
+    # toggle is left out of model_dump so a request without it fingerprints
+    # exactly as before (idempotency replay across versions).
+    graph_only_targets: StrictBool | SkipJsonSchema[None] = Field(
+        default=None,
+        description="Plan graph-only targets (true) or exclude them (false or absent).",
+    )
+
+    @field_validator("graph_only_targets", mode="before")
+    @classmethod
+    def graph_only_targets_is_boolean(cls, value: Any) -> Any:
+        """An explicit null is a value, not an absence: refuse it like any non-boolean."""
+        if value is None:
+            msg = "graph_only_targets must be a boolean"
+            raise ValueError(msg)
+        return value
+
+    def graph_only_targets_enabled(self) -> bool:
+        """The effective graph-only toggle. Absent means OFF (Q-L10-3)."""
+        return self.graph_only_targets is True
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_graph_only_toggle(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.graph_only_targets is None:
+            data.pop("graph_only_targets", None)
+        return data
 
     @field_validator("schema_", mode="before")
     @classmethod

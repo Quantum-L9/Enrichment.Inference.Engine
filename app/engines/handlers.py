@@ -19,16 +19,21 @@ Integration fixes applied (PR#21/PR#22 merge pass):
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiofiles
 import structlog
 import yaml
 
+if TYPE_CHECKING:
+    from .packet_router import GraphSyncContract
+
 from ..core.config import get_settings
 from ..engines.converge_contract import (
     COMPLETED_STATE,
     degraded_response,
+    graph_only_admitted,
+    graph_only_fields,
     mark_deadline_degraded,
     restrict_fields_to_schema,
 )
@@ -257,6 +262,10 @@ async def converge_graph_fields(
     domain_spec: Mapping[str, Any] | None,
     node_label: str | None,
     shape: Callable[[str, dict[str, Any]], dict[str, Any]],
+    graph_only: frozenset[str] = frozenset(),
+    include_graph_only: bool = False,
+    graph_only_extra: Mapping[str, Any] | None = None,
+    delivery_node_label: str | None = None,
 ) -> dict[str, Any]:
     """The converge graph leg's field set (graph_sync_intents.md *Field set and provenance*).
 
@@ -264,6 +273,20 @@ async def converge_graph_fields(
     as before. Full-mode fields carry observed or enriched values, labelled. The
     one single writer ``shape`` runs once over the selected values, before
     labelling, so a childsync collection is one list per sync.
+
+    Lane L10-a: ``graph_only`` names the node's ``graphonly: true`` properties
+    and ``include_graph_only`` is the run's effective toggle
+    (``EnrichRequest.graph_only_targets_enabled``). ON adds
+    ``graph_only_extra`` (admitted values the answer's schema cut dropped,
+    ``converge_contract.graph_only_admitted``) to the admitted input, so they
+    are selected and labelled like any admitted value; only names the resolved
+    endpoint's own target node marks graph-only qualify, and only when the
+    label delivery pins the intent with (``delivery_node_label``) resolves the
+    same target node: otherwise nothing is captured. OFF removes every
+    graph-only name from the admitted input. In both modes a graph-only name is
+    removed from the observed input: only an admitted value may be sent for it,
+    never an observation. With no graph-only property the field set is exactly
+    as before.
     """
     from app.engines import sync_field_set
     from app.engines.packet_router import resolve_graph_sync_contract
@@ -275,8 +298,22 @@ async def converge_graph_fields(
     )
     row_schema = contract.row_schema if contract is not None else None
     observed, conflicting = observed_values(request_entity, result)
+    admitted = admitted_fields(result)
+    # A graph-only field is never CRM-mapped and only an admitted value may reach
+    # CEG for it (D10-3): an observation never falls back for it, in either mode.
+    observed = {name: value for name, value in observed.items() if name not in graph_only}
+    if include_graph_only:
+        receiving = _receiving_graph_only(domain_spec, contract, delivery_node_label)
+        admitted = {
+            **admitted,
+            **_graph_only_capture(
+                graph_only_extra, graph_only & receiving, admitted, graph_origin_fields(result)
+            ),
+        }
+    else:
+        admitted = {name: value for name, value in admitted.items() if name not in graph_only}
     selection = sync_field_set.select(
-        admitted=admitted_fields(result),
+        admitted=admitted,
         observed=observed,
         graph_origin=graph_origin_fields(result),
         conflicting=conflicting,
@@ -292,11 +329,74 @@ async def converge_graph_fields(
             fix="the request entity's value does not match the endpoint's declared type; "
             "it is not synced, the other fields are",
         )
-    fields = sync_field_set.label(shape(domain, selection.values), selection.provenance, row_schema)
+    # CEG addendum A2 (b), lane L10-c: each admitted field's evidence confidence
+    # (v2 ``field_evidence``), the only source of ``X_confidence``. A field with
+    # no admitted evidence confidence has none here, so no companion is sent.
+    evidence = result.get("field_evidence")
+    confidences = (
+        {
+            name: entry.get("confidence")
+            for name, entry in evidence.items()
+            if isinstance(entry, Mapping) and entry.get("admitted") is True
+        }
+        if isinstance(evidence, Mapping)
+        else {}
+    )
+    fields = sync_field_set.label(
+        shape(domain, selection.values), selection.provenance, row_schema, confidences
+    )
     if selection.provenance and entity_id and contract is not None:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
         fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
     return fields
+
+
+def _receiving_graph_only(
+    domain_spec: Mapping[str, Any] | None,
+    contract: GraphSyncContract | None,
+    delivery_node_label: str | None,
+) -> frozenset[str]:
+    """The ``graphonly`` names of the node this row is delivered to (lane L10-a).
+
+    Only the receiving endpoint's own node counts: with no resolved node the
+    caller's set is every node's union, and another node's marker must not admit
+    a value into this row. Delivery pins the intent's contract from the request's
+    label (``delivery_node_label``), which may differ from the bundle's, so both
+    must resolve the same target node; otherwise nothing qualifies.
+    """
+    from app.engines.packet_router import resolve_graph_sync_contract
+
+    target = contract.target_node if contract is not None else None
+    if not target or not domain_spec:
+        return frozenset()
+    if delivery_node_label is not None:
+        delivery = resolve_graph_sync_contract(dict(domain_spec), node_label=delivery_node_label)
+        if delivery is None or delivery.target_node != target:
+            return frozenset()
+    return graph_only_fields(domain_spec, target)
+
+
+def _graph_only_capture(
+    extra: Mapping[str, Any] | None,
+    eligible: frozenset[str],
+    admitted: Mapping[str, Any],
+    from_graph: frozenset[str],
+) -> dict[str, Any]:
+    """The captured graph-only values that may join the admitted input (lane L10-a).
+
+    A value CEG itself seeded (graph-inference-result) is never echoed back (G4):
+    the cut dropped it from the answer and legacy selection does not check graph
+    origin, so it is excluded here. Null values and names already admitted are
+    skipped.
+    """
+    return {
+        name: value
+        for name, value in (extra or {}).items()
+        if name in eligible
+        and value is not None
+        and name not in admitted
+        and name not in from_graph
+    }
 
 
 async def _settled_graph_fields(
@@ -579,6 +679,15 @@ async def _run_canonical_converge(
         **loop_kwargs,
     )
     result = response.model_dump()
+    # Lane L10-a: admitted graph-only values the request schema does not name
+    # reach CEG, never the answer. Captured before the cut below drops them, and
+    # used only by the graph leg, only when the run's toggle is ON (read through
+    # its one resolver, never defaulted here).
+    graph_only = graph_only_fields(domain_spec, node_label)
+    include_graph_only = request.graph_only_targets_enabled()
+    graph_only_extra = (
+        graph_only_admitted(result, request.schema_, graph_only) if include_graph_only else {}
+    )
     # Contract v1, applied before persistence so the durable record and the
     # answer are the same object: fields ⊆ request.schema, and a deadline stop
     # is `degraded`, never `completed`.
@@ -635,6 +744,11 @@ async def _run_canonical_converge(
                 domain_spec=domain_spec,
                 node_label=node_label,
                 shape=shape_graph_fields,
+                graph_only=graph_only,
+                include_graph_only=include_graph_only,
+                graph_only_extra=graph_only_extra,
+                # The label `_persist_and_sync` pins the intent's contract with.
+                delivery_node_label=persist_payload.get("node_label") or request.object_type,
             )
         try:
             report = await _persist_and_sync(

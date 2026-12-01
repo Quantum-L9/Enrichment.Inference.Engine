@@ -194,10 +194,13 @@ def target(name: str, priority: float = 50.0) -> dict[str, Any]:
 
 
 def healthy(entity_id: str, *, gaps: list[str], targets: list[str], score: float) -> dict[str, Any]:
-    """One EntityHealthResponse in CEG's real shape: gaps are names, targets objects."""
+    """One EntityHealthResponse in CEG's real shape: gaps are names, targets objects.
+
+    CEG has no top-level ``entity_id``; the id is ``entity_health.entity_id``.
+    """
     return {
-        "entity_id": entity_id,
         "entity_health": {
+            "entity_id": entity_id,
             "critical_gaps": gaps,
             "enrichment_targets": [target(name) for name in targets],
             "readiness_score": score,
@@ -738,3 +741,144 @@ def test_ceg_shapes_parse_and_a_wrong_target_shape_is_malformed() -> None:
     assert found["rec-0000"].enrichment_targets == ("b", "c")
     assert "rec-0001" not in found
     assert [s["entity_id"] for s in skipped] == ["rec-0001"]
+
+
+def ceg_entry(entity_id: object, **health: Any) -> dict[str, Any]:
+    """One health_batch_assess entry in CEG's real EntityHealthResponse shape.
+
+    CEG has no top-level ``entity_id``: the only id is ``entity_health.entity_id``.
+    """
+    body: dict[str, Any] = {
+        "critical_gaps": ["a"],
+        "enrichment_targets": [target("b")],
+        "readiness_score": 0.4,
+        "grade": "C",
+        "gate_completeness": 0.5,
+    }
+    if entity_id is not None:
+        body["entity_id"] = entity_id
+    body.update(health)
+    return {"entity_health": body, "upgrade_prompt": "ignored"}
+
+
+def test_real_ceg_shape_yields_a_readiness_for_every_requested_candidate() -> None:
+    """Gate live seam rail b2: the id is read from ``entity_health.entity_id``."""
+    batch = candidates(3)
+    reply = {"status": "success", "entities": [ceg_entry(c["entity_id"]) for c in batch]}
+    for entry in reply["entities"]:
+        assert "entity_id" not in entry
+    found, skipped = parse_assessment(reply, batch, 0)
+    assert sorted(found) == [c["entity_id"] for c in batch]
+    assert skipped == []
+    assert found["rec-0000"].critical_gaps == ("a",)
+    assert found["rec-0000"].enrichment_targets == ("b",)
+
+
+def test_duplicate_id_keeps_the_first_readiness() -> None:
+    batch = candidates(1)
+    reply = {"entities": [ceg_entry("rec-0000"), ceg_entry("rec-0000", critical_gaps=["z"])]}
+    found, skipped = parse_assessment(reply, batch, 0)
+    assert found["rec-0000"].critical_gaps == ("a",)
+    assert found["rec-0000"].position == 0
+    assert skipped == []
+
+
+def test_unknown_id_is_ignored_and_the_requested_one_is_absent() -> None:
+    batch = candidates(1)
+    found, skipped = parse_assessment({"entities": [ceg_entry("not-requested")]}, batch, 0)
+    assert found == {}
+    assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_absent"}]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        ceg_entry(None),
+        ceg_entry(7),
+        {"entity_health": "nope"},
+        {"entity_health": None},
+        {"entity_health": {}},
+        {"upgrade_prompt": "no entity_health at all"},
+    ],
+    ids=[
+        "missing-id",
+        "non-string-id",
+        "health-not-a-mapping",
+        "health-null",
+        "health-empty-mapping",
+        "no-health",
+    ],
+)
+def test_an_entry_without_a_readable_id_matches_no_candidate(entry: dict[str, Any]) -> None:
+    batch = candidates(1)
+    found, skipped = parse_assessment({"entities": [entry]}, batch, 0)
+    assert found == {}
+    assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_absent"}]
+
+
+def test_a_top_level_entity_id_is_not_ceg_contract_and_is_not_read() -> None:
+    batch = candidates(1)
+    entry = ceg_entry(None)
+    entry["entity_id"] = "rec-0000"
+    found, skipped = parse_assessment({"entities": [entry]}, batch, 0)
+    assert found == {}
+    assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_absent"}]
+
+
+def test_malformed_health_with_a_readable_id_is_readiness_malformed() -> None:
+    batch = candidates(1)
+    entry = ceg_entry("rec-0000", critical_gaps="not-a-list")
+    found, skipped = parse_assessment({"entities": [entry]}, batch, 0)
+    assert found == {}
+    assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_malformed"}]
+
+
+def test_an_unmatchable_entry_does_not_stop_a_later_entry_naming_the_candidate() -> None:
+    # Deliberate change from the top-level-id reading: an entry whose
+    # entity_health is unreadable no longer makes its candidate
+    # readiness_malformed. It matches nothing, so another entry may still name it.
+    batch = candidates(1)
+    reply = {"entities": [{"entity_health": "nope"}, ceg_entry("rec-0000")]}
+    found, skipped = parse_assessment(reply, batch, 0)
+    assert found["rec-0000"].position == 1
+    assert skipped == []
+
+
+@pytest.mark.parametrize(
+    ("health", "old_outcome"),
+    [
+        ({}, "a readiness"),
+        ("nope", "readiness_malformed"),
+        ({"critical_gaps": "not-a-list"}, "readiness_malformed"),
+    ],
+    ids=["empty-health", "non-mapping-health", "invalid-readiness-fields"],
+)
+def test_an_entry_without_a_matchable_nested_id_is_unmatched(
+    health: object, old_outcome: str
+) -> None:
+    """Deliberate change (spec b955ca0), shown with the old double's top-level id.
+
+    Today an entry with no matchable entity_health.entity_id is matched by its
+    top-level id and gets whatever its entity_health yields (``old_outcome``).
+    Under the fix every such entry is unmatched, so its candidate is
+    readiness_absent.
+    """
+    batch = candidates(1)
+    entry = {"entity_id": "rec-0000", "entity_health": health}
+    found, skipped = parse_assessment({"entities": [entry]}, batch, 0)
+    assert found == {}, old_outcome
+    assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_absent"}]
+
+
+@pytest.mark.parametrize("malformed_first", [False, True], ids=["good-first", "malformed-first"])
+def test_a_well_formed_entry_wins_over_a_malformed_one_for_the_same_candidate(
+    malformed_first: bool,
+) -> None:
+    """readiness_malformed applies only when no well-formed entry names the candidate."""
+    batch = candidates(1)
+    good = ceg_entry("rec-0000")
+    bad = ceg_entry("rec-0000", critical_gaps="not-a-list")
+    entries = [bad, good] if malformed_first else [good, bad]
+    found, skipped = parse_assessment({"entities": entries}, batch, 0)
+    assert found["rec-0000"].critical_gaps == ("a",)
+    assert skipped == []

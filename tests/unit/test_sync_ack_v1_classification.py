@@ -296,7 +296,6 @@ MALFORMED: list[tuple[str, dict[str, Any]]] = [
     ("truncated_missing", {k: v for k, v in _v1().items() if k != "rows_truncated"}),
     ("lines_not_mapping", _mutated(lines=[])),
     ("unknown_outcome", _mutated(rows=[_row("ignored", "line_id_absent", "other")])),
-    ("unknown_reason", _mutated(rows=[_row("refused", "made_up", "other")])),
     ("stale_wrong_reason", _mutated(rows=[_row("stale", "line_id_absent", "other")])),
     ("empty_id", _mutated(rows=[_row("refused", "line_id_absent", "")])),
     ("unhashable_reason_list", _mutated(rows=[_row("refused", [], "other")])),  # type: ignore[arg-type]
@@ -330,6 +329,28 @@ async def test_a_malformed_versioned_block_is_never_a_confirmation(
     assert [(o.kind, o.reason) for o in outcomes] == [
         (GraphSyncOutcomeKind.RETRYABLE, "ack_malformed")
     ]
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_refused_reason_is_a_refusal_not_a_malformed_block(
+    tmp_path: Path,
+) -> None:
+    """Addendum A2: a v1 consumer treats an unknown refused reason as a refusal.
+
+    This case was ``unknown_reason`` in MALFORMED (L5-D); A2 (Cognitive.Engine.Graphs
+    ``two-writer-contract-v1-A2.md``) superseded that rule.
+    """
+    ack = _mutated(rows=[_row("refused", "made_up")], status="all_rejected", synced_count=0)
+    assert parse_sync_ack_v1(ack) is not None
+    with patch("app.engines.packet_router.logger") as log:
+        result, outcomes, _ = await _sync(_router(tmp_path), ack)
+    assert result is None
+    assert [(o.kind, o.reason) for o in outcomes] == [
+        (GraphSyncOutcomeKind.REFUSED, "refused:made_up")
+    ]
+    (call,) = [c for c in log.warning.call_args_list if c.args[0] == "graph_sync_row_refused"]
+    assert call.kwargs["ceg_reason"] == "made_up"
+    assert call.kwargs["reason_known"] is False
 
 
 @pytest.mark.asyncio

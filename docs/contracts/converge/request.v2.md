@@ -146,7 +146,9 @@ eight allowlisted partner fields the producer sends in `schema` (`name`,
 `website`, `city`, `zip`, `street`, `street2`, `email`, `phone`), not eight
 top-level members. v2 carries over `entity`, `entity_id`, `object_type`,
 `objective`, `consensus_threshold`, `max_variations`, `max_passes`,
-`idempotency_key`, and producer context blocks such as `odoo`. `schema` is not
+`idempotency_key`, `graph_only_targets` (lane L10-e, see `v1.md` *Graph-only
+toggle*), and producer context blocks such as `odoo`. A `graph_only_targets`
+that is not a JSON boolean is `invalid_request`. `schema` is not
 carried over: `targets` replaces it (section 3.4). In v2, `object_type` is a source-system label only and never
 selects a cartridge. `domain`, `domain_id`, `node_label` and `kb_context` do not
 select a cartridge or node in v2; if present they must agree with `cartridge.id`

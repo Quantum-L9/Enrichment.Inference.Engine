@@ -83,8 +83,13 @@ async def _assess(tenant: str, payload: dict[str, Any], key: str) -> dict[str, A
     return {
         "entities": [
             {
-                "entity_id": e["entity_id"],
-                "entity_health": {"critical_gaps": ["capacity"], "readiness_score": 0.3},
+                # CEG's EntityHealthResponse: the id is entity_health.entity_id,
+                # never a top-level key.
+                "entity_health": {
+                    "entity_id": e["entity_id"],
+                    "critical_gaps": ["capacity"],
+                    "readiness_score": 0.3,
+                },
             }
             for e in payload["entities"]
         ]

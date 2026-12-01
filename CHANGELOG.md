@@ -9,7 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The enrichment sweep reads the assessed id where CEG puts it
+  (2026-12-01).** `enrichment_sweep.parse_assessment` read each
+  `health_batch_assess` reply entry's id from a top-level `entity_id`. CEG's
+  `EntityHealthResponse` has no such key; the id is only
+  `entity_health.entity_id`. So every candidate ended `readiness_absent`, and
+  the sweep never selected an entity (found by Gate's live seam rail, test b2).
+  The id is now read from `entity_health.entity_id` only, with no top-level
+  fallback. The unit-test double, which had invented the top-level key, now
+  builds CEG's shape. `docs/contracts/enrichment-sweep.md` §3.4 names the key.
+  Deliberate outcome change: an entry with no matchable
+  `entity_health.entity_id` used to be matched by its top-level id and got
+  whatever its `entity_health` yielded (a readiness, or `readiness_malformed`).
+  It is now unmatched, so its candidate ends `readiness_absent` unless another
+  entry names it. CEG never sends a top-level id. An entry that names a requested id with
+  malformed readiness fields stays `readiness_malformed`.
+
 ### Changed
+- **Enriched values carry `X_confidence` (2026-12-01, L10-c).** Under CEG
+  addendum A2 (b), `handlers.converge_graph_fields` passes each admitted
+  field's `field_evidence` confidence to `sync_field_set.label`, which adds
+  `X_confidence` (a finite float in [0.0, 1.0]) beside each scalar value
+  labelled `enriched`. The labeller is its only source: an incoming
+  `X_confidence` is replaced or dropped. None is sent without evidence (never
+  fabricated), for an observed or legacy value, or for a childsync container;
+  an invalid confidence is omitted and logged
+  (`sync_confidence_companion_omitted`), never clamped, and the row is still
+  sent. `project_graph_sync_row` keeps a companion, declared or not, only
+  beside a scalar labelled `enriched`; the echo guard resends a field whose
+  confidence the graph does not hold. Contract:
+  `docs/contracts/data/graph_sync_intents.md` *Confidence companions*.
 - **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**
   The settings comment in `app/core/config.py` said an unset binding in
   staging/prod is "logged at error level". It now matches
@@ -36,6 +66,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/contracts/data/graph-schema.yaml` (PROCESSES `line_identity`) and
   pinned by `tests/contracts/test_processes_line_identity_contract.py`.
   Campaign LAST-MILE-MATCHING-2026-11-30, slice L5 (D1).
+- **OpenAPI `EnrichRequest` states that unknown members are accepted and ignored (2026-12-01).**
+  `docs/contracts/api/openapi.yaml` declared `EnrichRequest` with
+  `additionalProperties: false`, but the model (`app/models/schemas.py`) sets
+  no `extra` policy, so the runtime accepts unknown members and drops them. The
+  document now matches the runtime: `additionalProperties: true`, the rule
+  stated in the schema description, and the `x-source-file` line corrected to
+  the class. `tests/contracts/test_enrich_request_extra_policy.py` pins the
+  model policy and the document to each other, and
+  `test_enrich_request_identity.py` no longer asserts the closed schema the
+  runtime never had. Documentation and tests only; no runtime change. Refusing
+  unknown members is a public-contract change left to the operator.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-OPENAPI-EXTRA.
 
 ### Added
 - **PlasticOS 0.6.3: buyer lines in full mode under CEG's two-writer contract
@@ -109,6 +151,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a non-boolean `graphonly` with the property path; absence means `false`. The
   generic helper `spec_types.graph_only_properties` returns a node's graph-only
   properties. The key is EIE-only and not part of the CEG-compared typed shape.
+- **Per-request graph-only toggle and cost attribution (2026-12-01).** Converge v1
+  and v2 accept `graph_only_targets: bool` (lane L10-e, M-L10-GO (2)). When it is
+  OFF, or absent, the loop plans no target that its domain node declares
+  `graphonly: true`. When it is ON, those targets are planned as usual. A
+  non-boolean value is refused. Each run records the effective toggle,
+  `tokens_crm_targets`, `tokens_graph_only_targets` and `attribution` in
+  `feature_vector.cost_attribution`, which the durable result persists. A pass
+  carrying both target sets is split in proportion and marked `proportional`.
+  CRM-mapped fields and the v1 answer contract are unchanged.
+- **Admitted graph-only fields reach CEG (2026-12-01).** Lane L10-a
+  (M-L10-GO D10-1, D10-3). When a converge's `graph_only_targets` toggle is ON,
+  any value the loop admitted for a field its domain declares `graphonly: true`,
+  and that the request schema does not name, is captured before the v1 schema
+  cut and sent to CEG on the same row as `enriched`. It goes through the
+  existing full-mode path, so `line_provenance` stamping applies. When the
+  toggle is OFF or absent, no graph-only value reaches the field set, including
+  one a schema-free answer or the request entity carries. Null and unadmitted
+  values never pass, and a v2 answer captures nothing outside its targets. The
+  CRM answer, fields without the marker and domains without it are unchanged.
 - **Contract gaps TODO-01, TODO-04, TODO-05 closed (2026-11-11).**
   - `docs/contracts/api/openapi.yaml` 2.4.0: the ten `/score/*` routes of
     `app/score/score_api.py` (router prefix `/score`, no `/v1`), with request
@@ -147,6 +208,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subset of the request `schema`.
 
 ### Fixed
+- **A two-writer sync ack refuses unknown top-level members (2026-12-01).**
+  `parse_sync_ack_v1` (`app/engines/packet_router.py`) now enforces CEG
+  addendum A3's member set: a versioned ack may carry only `ack_schema`,
+  `rows`, `rows_truncated`, `lines`, the legacy summary members (`status`,
+  `entity_type`, `synced_count`, `stale_count`, `undeclared_properties`,
+  `unmatched_count`, `rejected_count`) and the A2 member names
+  `ack_extensions` and `extensions` (any value; an unknown version or a
+  malformed block is still logged and ignored). Any other member makes the
+  block malformed: it never confirms a row, which stays retryable as
+  `ack_malformed`. Previously an ack with an unknown member confirmed. Row
+  classification is otherwise unchanged: it still reads `entity_type` and, for
+  a row the ack does not list, `status`, `synced_count` and `rejected_count`. The sets are the named constants
+  `SYNC_ACK_CORE_MEMBERS`, `SYNC_ACK_LEGACY_SUMMARY_MEMBERS` and
+  `SYNC_ACK_EXTENSION_MEMBERS`; `packet_id`, EIE's own transport annotation
+  from `PacketRouter.route`, is exempt. Results without `ack_schema` are
+  classified by `status` as before. Campaign LAST-MILE-MATCHING-2026-11-30,
+  M-A3.
+- **An unknown CEG refusal reason is a refusal; `l9.ceg.sync-ack/v1.1`
+  extensions are read (2026-12-01, L5-D2).** Under CEG addendum A2, a row
+  listed `refused` with any non-empty string reason is refused (fix and
+  resend) and the reason is logged verbatim; lane L5-D had read an unknown
+  reason as a malformed block (retryable). `extension_property_rejected` and
+  `confidence_invalid` are named. The optional `ack_extensions` block is parsed
+  and its captured key names are exposed on `GraphSyncOutcome.captured_keys`;
+  a malformed block is logged and never changes the row classification.
+  Unknown outcomes and `stale` rules are unchanged; v1-only and
+  no-`ack_schema` answers classify as before.
 - **CEG `l9.ceg.sync-ack/v1` sync result classified; a stale or refused row is never
   recorded as stored (2026-11-30, L5 D1).**
   With `ack_schema` present, a row CEG lists `refused` is terminal

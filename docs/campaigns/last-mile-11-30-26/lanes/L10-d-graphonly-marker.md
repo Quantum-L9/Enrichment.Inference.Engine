@@ -1,7 +1,7 @@
 # Lane L10-d — `graphonly: true` declaration key
 
 - Implements: M-L10-GO D10-3 ([`../DECISIONS.md`](../DECISIONS.md))
-- Status: dispatchable (no open question)
+- Status: merged `1415571` (#438)
 - Merge method: squash, off `main`, not stacked
 
 ## Objective
