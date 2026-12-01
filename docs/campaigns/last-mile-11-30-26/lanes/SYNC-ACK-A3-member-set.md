@@ -1,7 +1,7 @@
 # Lane SYNC-ACK-A3 — the exact top-level member set of a two-writer ack
 
 - Implements: M-A3 ([`../DECISIONS.md`](../DECISIONS.md)), contract addendum A3
-- Status: dispatchable
+- Status: in review as #449; see [`../LANES.md`](../LANES.md)
 - C-13: touches `app/engines/packet_router.py`; the PR names every other C-13
   file and states it needs no change
 - Merge method: squash, off `main`, not stacked
@@ -31,10 +31,10 @@ an ack carrying an unknown member as a valid confirmation.
    This lane changes which members are permitted, nothing else. Row
    classification is unchanged: `sync_ack_row_outcome` keeps checking
    `entity_type` against the sent endpoint (endpoint safety) and keeps requiring
-   `status`/`synced_count` evidence before it confirms an unlisted row. Whether
-   A3's "ignore them when classifying rows" asks EIE to stop using those members
-   is an open question with the master and CEG (A3-CLASSIFY); until it is
-   answered, no classification change is made.
+   `status`/`synced_count` evidence before it confirms an unlisted row. The
+   master answered A3-CLASSIFY with (a) (M-A3-CLASSIFY): A3 forbids refusing an
+   ack for carrying these members; it does not remove the endpoint check, so no
+   classification change is made.
 2. Any other top-level member makes the versioned block malformed: it never
    confirms a row, and the row stays retryable with reason `ack_malformed`,
    exactly as a malformed block is treated today.

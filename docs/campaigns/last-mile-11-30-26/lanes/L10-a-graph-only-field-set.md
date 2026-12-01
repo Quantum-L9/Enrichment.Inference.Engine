@@ -1,7 +1,7 @@
 # Lane L10-a — send admitted graph-only fields to CEG
 
 - Implements: M-L10-GO D10-1 (declared part), D10-3 ([`../DECISIONS.md`](../DECISIONS.md))
-- Status: dispatched 2026-12-01 ~05:47Z (dependencies merged); see [`../LANES.md`](../LANES.md)
+- Status: in review as #448; scope answers M-L10A-SCOPE; see [`../LANES.md`](../LANES.md)
 - C-13: touches `app/engines/handlers.py`; the PR names every other C-13 file
   and states it needs no change
 - Merge method: squash, off `main`, not stacked
@@ -28,7 +28,13 @@ to the CRM stays exactly as today.
 - `app/engines/converge_contract.py`
 - `app/engines/handlers.py`
 - `tests/unit/test_converge_graph_only_field_set.py`
+- `docs/contracts/data/graph_sync_intents.md`, one paragraph in *Field set
+  and provenance*, and one Tier 2 contract test under `tests/contracts/`
+  (M-L10A-SCOPE)
 - one `CHANGELOG.md` entry
+
+Capture is v1 only (M-L10A-SCOPE); v2 is lane
+[L10-a2](L10-a2-graph-only-v2.md).
 
 ## Acceptance criteria and required tests
 

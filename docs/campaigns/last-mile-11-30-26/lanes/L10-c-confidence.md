@@ -2,7 +2,7 @@
 
 - Implements: M-L10-GO D10-2, M-A2 ([`../DECISIONS.md`](../DECISIONS.md));
   CEG addendum A2 (b)
-- Status: dispatched 2026-12-01 ~05:47Z (dependencies merged); see [`../LANES.md`](../LANES.md)
+- Status: in review as #447; scope answers M-L10C-SCOPE; see [`../LANES.md`](../LANES.md)
 - C-13: touches `app/engines/packet_router.py`; the PR names every other C-13
   file
 - Merge method: squash, off `main`, not stacked
@@ -29,6 +29,11 @@ the value.
 - `app/engines/sync_field_set.py` (labelling)
 - `app/engines/packet_router.py` (projection keeps companions)
 - `tests/unit/test_enriched_confidence_companion.py`
+- `app/engines/handlers.py`, limited to `converge_graph_fields` passing the
+  admitted evidence confidences into `label` and the echo guard (M-L10C-SCOPE)
+- `docs/contracts/data/graph_sync_intents.md`, one confidence-companion
+  subsection, and one Tier 2 contract test under `tests/contracts/`
+  (M-L10C-SCOPE)
 - one `CHANGELOG.md` entry
 
 ## Acceptance criteria and required tests
