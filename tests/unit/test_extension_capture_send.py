@@ -49,6 +49,7 @@ from app.engines.packet_router import (
     resolve_graph_sync_contract,
 )
 from app.services import pg_store
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -535,7 +536,10 @@ def _router(tmp_path: Path) -> PacketRouter:
     root = tmp_path / "domains"
     (root / TENANT).mkdir(parents=True, exist_ok=True)
     (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(SPEC), encoding="utf-8")
-    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root)), TENANT
+    )
 
 
 def _answer(payload: dict[str, Any]) -> Any:
@@ -601,6 +605,7 @@ async def test_support_recorded_durably_is_read_once_per_tenant(tmp_path: Path) 
     fields = {**ENRICHED_ROW, **_ext("fleet_size", 12)}
     ok = {"status": "success", "entity_type": "depots", "synced_count": 1}
     for _ in range(2):
+        make_contract_live(router, TENANT)  # L5-GUARD: ok (no ack_schema) demotes
         with (
             patch.object(
                 router._client, "execute", new_callable=AsyncMock, return_value=_answer(ok)

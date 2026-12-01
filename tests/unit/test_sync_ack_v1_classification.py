@@ -41,6 +41,7 @@ from app.engines.packet_router import (
     sync_ack_row_outcome,
     sync_ack_settles_row,
 )
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -105,7 +106,10 @@ def _router(tmp_path: Path, spec: dict[str, Any] = SYNTH_SPEC) -> PacketRouter:
     root = tmp_path / "domains"
     (root / TENANT).mkdir(parents=True, exist_ok=True)
     (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(spec), encoding="utf-8")
-    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root)), TENANT
+    )
 
 
 def _answer(payload: dict[str, Any]) -> Any:
@@ -186,9 +190,14 @@ async def test_every_refused_reason_is_refused_and_never_confirmed(
         _router(tmp_path), _v1(_row("refused", reason), status="all_rejected")
     )
     assert ack is None
-    assert [(o.kind, o.reason, o.ack) for o in outcomes] == [
-        (GraphSyncOutcomeKind.REFUSED, f"refused:{reason}", None)
-    ]
+    # L5-GUARD: an unmapped writer means the two-writer contract is not live for
+    # the tenant, so the row is deferred (contract_unproven), not refused.
+    expected = (
+        (GraphSyncOutcomeKind.DEFERRED, "contract_unproven", None)
+        if reason == "writer_node_unmapped"
+        else (GraphSyncOutcomeKind.REFUSED, f"refused:{reason}", None)
+    )
+    assert [(o.kind, o.reason, o.ack) for o in outcomes] == [expected]
 
 
 @pytest.mark.asyncio
@@ -260,8 +269,10 @@ async def test_writer_node_unmapped_refuses_every_row_and_names_the_fix(
     with patch("app.engines.packet_router.logger") as log:
         ack, outcomes, _ = await _sync(_router(tmp_path), _v1(other, synced=0))
     assert ack is None
+    # L5-GUARD: the sync is deferred as contract_unproven (not refused) and the
+    # tenant is no longer live; the classifier below still refuses every row.
     assert [(o.kind, o.reason) for o in outcomes] == [
-        (GraphSyncOutcomeKind.REFUSED, "refused:writer_node_unmapped")
+        (GraphSyncOutcomeKind.DEFERRED, "contract_unproven")
     ]
     (call,) = [
         c for c in log.error.call_args_list if c.args[0] == "graph_sync_writer_node_unmapped"
