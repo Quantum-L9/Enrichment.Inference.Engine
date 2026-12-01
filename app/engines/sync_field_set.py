@@ -361,7 +361,9 @@ def apply_echo_guard(
     ``settled`` maps a field to the labelled values (``F`` and, for a row field,
     ``F_provenance``) the store may suppress against -- only fields whose every
     sent intent ended acknowledged (``pg_store.graph_sync_settled_fields``).
-    Legacy fields are never suppressed. ``line_provenance`` is row metadata and
+    Legacy fields are never suppressed. A field carrying ``X_confidence`` is
+    suppressed only when the settled history holds that same confidence (A2 (b)).
+    ``line_provenance`` is row metadata and
     is never suppressed while the row still carries a value; a row left with no
     value field is empty and sends nothing.
     """
@@ -378,6 +380,14 @@ def apply_echo_guard(
         if companion in kept and companion != LINE_PROVENANCE:
             current[companion] = kept[companion]
         settled_value = {k: v for k, v in known.items() if k != LINE_PROVENANCE}
+        # A2 (b): a new confidence the graph does not hold yet is new information,
+        # so the field is resent with it. The settled history keeps ``X_confidence``
+        # as its own entry; an absent or different settled confidence resends.
+        confidence = confidence_property(name)
+        if confidence in kept:
+            held = settled.get(confidence, {}).get(confidence)
+            if held != kept[confidence]:
+                continue
         if settled_value == current:
             kept.pop(name, None)
             if companion != LINE_PROVENANCE:

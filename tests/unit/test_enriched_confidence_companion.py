@@ -150,9 +150,32 @@ def test_a_container_value_has_no_row_level_companion() -> None:
     assert "handled_items_confidence" not in fields
 
 
+@pytest.mark.parametrize(
+    ("settled_confidence", "resent"),
+    [(0.9, False), (0.5, True), (None, True)],
+    ids=["same", "changed", "never_sent"],
+)
+def test_the_echo_guard_resends_a_value_whose_confidence_the_graph_does_not_hold(
+    settled_confidence: float | None, resent: bool
+) -> None:
+    """Codex P1: an unchanged value with a new or first confidence is resent with it."""
+    fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 0.9})
+    settled: dict[str, dict[str, Any]] = {"city": {"city": "Austin", "city_provenance": "enriched"}}
+    if settled_confidence is not None:
+        settled["city_confidence"] = {"city_confidence": settled_confidence}
+    kept = sync_field_set.apply_echo_guard(fields, {"city": "enriched"}, settled)
+    if resent:
+        assert kept == fields
+    else:
+        assert kept == {}
+
+
 def test_the_echo_guard_drops_the_companion_with_its_value() -> None:
     fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 0.9})
-    settled = {"city": {"city": "Austin", "city_provenance": "enriched"}}
+    settled = {
+        "city": {"city": "Austin", "city_provenance": "enriched"},
+        "city_confidence": {"city_confidence": 0.9},
+    }
     assert sync_field_set.apply_echo_guard(fields, {"city": "enriched"}, settled) == {}
 
 
