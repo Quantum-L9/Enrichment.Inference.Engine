@@ -505,6 +505,38 @@ SYNC_ACK_EXTENSIONS_V1_1 = "l9.ceg.sync-ack/v1.1"
 SYNC_ACK_STALE_REASON = "stale_sync_version"
 SYNC_ACK_WRITER_NODE_UNMAPPED = "writer_node_unmapped"
 _SYNC_ACK_ROW_KEYS = frozenset({"id", "outcome", "reason", "stored_version", "incoming_version"})
+#: Addendum A3 (M-A3): the exact top-level member set of a v1 / v1.1 ack. These
+#: sets decide only which members are permitted; row classification is unchanged.
+#: The v1 block members.
+SYNC_ACK_CORE_MEMBERS = frozenset({"ack_schema", "rows", "rows_truncated", "lines"})
+#: Legacy summary members an ack may also carry; the parser permits them. Row
+#: classification is unchanged: ``sync_ack_row_outcome`` still reads
+#: ``entity_type`` and, for a row the ack does not list, the success summary
+#: (``status``, ``synced_count``, ``rejected_count``) exactly as before.
+SYNC_ACK_LEGACY_SUMMARY_MEMBERS = frozenset(
+    {
+        "status",
+        "entity_type",
+        "synced_count",
+        "stale_count",
+        "undeclared_properties",
+        "unmatched_count",
+        "rejected_count",
+    }
+)
+#: A2 member names, permitted whatever their values: an unknown ``ack_extensions``
+#: version or a malformed ``extensions`` block is logged and ignored (L5-D2).
+SYNC_ACK_EXTENSION_MEMBERS = frozenset({"ack_extensions", "extensions"})
+#: Not a CEG member: :meth:`PacketRouter.route` annotates every answer with the
+#: transport header's ``packet_id`` (overwriting any member of that name), so
+#: the A3 check never sees a CEG-sent ``packet_id`` and must not refuse EIE's own.
+_SYNC_ACK_LOCAL_ANNOTATIONS = frozenset({"packet_id"})
+_SYNC_ACK_PERMITTED_MEMBERS = (
+    SYNC_ACK_CORE_MEMBERS
+    | SYNC_ACK_LEGACY_SUMMARY_MEMBERS
+    | SYNC_ACK_EXTENSION_MEMBERS
+    | _SYNC_ACK_LOCAL_ANNOTATIONS
+)
 _WRITER_NODE_UNMAPPED_FIX = (
     "CEG has no node mapping for this writer: add EIE's writer node to CEG's "
     "deployment configuration (two-writer contract v1); every row of this sync is refused "
@@ -624,18 +656,32 @@ def _parse_ack_extensions(ack: dict[str, Any]) -> tuple[SyncAckExtensions | None
     return SyncAckExtensions(captured=dict(captured), rejected_rows=rejected), False
 
 
+def _ack_members_permitted(ack: dict[str, Any]) -> bool:
+    """Whether every top-level member of a versioned ack is one A3 permits.
+
+    The core, legacy summary and A2 extension member names, whatever their
+    values. Any other member makes the block malformed. ``packet_id`` is EIE's
+    own transport annotation (:data:`_SYNC_ACK_LOCAL_ANNOTATIONS`), not a CEG
+    member.
+    """
+    return ack.keys() <= _SYNC_ACK_PERMITTED_MEMBERS
+
+
 def parse_sync_ack_v1(ack: Any) -> SyncAckV1 | None:
     """The ``l9.ceg.sync-ack/v1`` block of ``ack``, or None when it is not well formed.
 
     Fails closed: another schema, ``rows`` not a list of at most 100 well-formed
     entries (outcome ``refused`` with a non-empty string reason, or ``stale``
     with ``stale_sync_version``; int-or-null versions), a duplicated row id, a
-    non-bool ``rows_truncated`` or a non-mapping ``lines`` is malformed, and a
+    non-bool ``rows_truncated``, a non-mapping ``lines`` or a top-level member A3
+    does not permit (:func:`_ack_members_permitted`) is malformed, and a
     malformed block never confirms. A refused reason EIE does not know is still
     a refusal (A2). The optional A2 extensions block is parsed separately: a
     malformed one is flagged, never a reason to reject the rows.
     """
     if not isinstance(ack, dict) or ack.get("ack_schema") != SYNC_ACK_SCHEMA_V1:
+        return None
+    if not _ack_members_permitted(ack):
         return None
     entries, truncated, lines = ack.get("rows"), ack.get("rows_truncated"), ack.get("lines")
     if not isinstance(entries, list) or len(entries) > SYNC_ACK_MAX_ROWS:

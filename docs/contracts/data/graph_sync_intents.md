@@ -296,7 +296,7 @@ adds `rows` (one entry per row that is not a plain success, at most 100:
 
 | Answer for the sent row | Outcome | Reason | Settles as |
 |---|---|---|---|
-| block not well formed (another schema, bad `rows`/`rows_truncated`/`lines`, unknown outcome, a `refused` reason that is not a non-empty string, a `stale` reason other than `stale_sync_version`, non-int version, duplicate id, > 100 rows) | RETRYABLE | `ack_malformed` | `pending` -- never a confirmation |
+| block not well formed (another schema, a top-level member A3 does not permit (below), bad `rows`/`rows_truncated`/`lines`, unknown outcome, a `refused` reason that is not a non-empty string, a `stale` reason other than `stale_sync_version`, non-int version, duplicate id, > 100 rows) | RETRYABLE | `ack_malformed` | `pending` -- never a confirmation |
 | `entity_type` is not the endpoint | RETRYABLE | `unacknowledged` | `pending` |
 | any row refused `writer_node_unmapped` | REFUSED | `refused:writer_node_unmapped` | `failed_terminal`; every row of that sync; logged as error `graph_sync_writer_node_unmapped` naming the CEG deployment-config fix |
 | listed `refused` with any non-empty string reason: the v1 reasons (`line_provenance_absent`, `line_provenance_invalid`, `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`, `node_provenance_not_observed`, `line_provenance_not_permitted_for_node`), the A2 reasons (`extension_property_rejected`, `confidence_invalid`), or a reason EIE does not know (A2: an unknown reason is a refusal; logged verbatim as `ceg_reason` with `reason_known: false`) | REFUSED | `refused:<reason>` | `failed_terminal`: the row must be fixed and resent, never retried as-is (`graph_sync_row_refused`) |
@@ -317,6 +317,24 @@ value, `extensions` or `captured` not a mapping, an empty key, a count or
 `rejected_rows` that is not a non-negative int) is logged
 (`graph_sync_ack_extensions_malformed`), exposes no keys and never changes the
 row classification above. Without `ack_extensions` the result is the v1 one.
+
+**Top-level members (CEG addendum A3).** A versioned answer may carry only
+`ack_schema`, `rows`, `rows_truncated` and `lines` (`SYNC_ACK_CORE_MEMBERS`);
+the legacy summary members `status`, `entity_type`, `synced_count`,
+`stale_count`, `undeclared_properties`, `unmatched_count` and `rejected_count`
+(`SYNC_ACK_LEGACY_SUMMARY_MEMBERS`); and the A2 member names `ack_extensions`
+and `extensions` (`SYNC_ACK_EXTENSION_MEMBERS`), whatever their values (their
+values keep the handling above: an unknown version or a malformed block is
+logged and ignored). Any other top-level member makes the block malformed: it
+never confirms a row, and the row stays RETRYABLE `ack_malformed`. This
+decides only which members are permitted; row classification is unchanged
+(the table above still reads `entity_type` and, for a row the ack does not
+list, the success summary `status`, `synced_count` and `rejected_count`).
+`packet_id` is not a CEG member: `PacketRouter.route` annotates every routed
+answer with the transport header's `packet_id`, so it is exempt. A result
+without `ack_schema` is not a two-writer ack and is classified by `status`,
+including the refused batch `{status: "all_rejected", entity_type,
+synced_count: 0, rejected_count}` (`all_rejected`).
 
 An answer without `ack_schema` is classified exactly as in the table above it
 (CEG flag `sync_writer_scoped_line_delete_enabled` defaults off).

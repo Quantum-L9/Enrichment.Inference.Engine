@@ -170,6 +170,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subset of the request `schema`.
 
 ### Fixed
+- **A two-writer sync ack refuses unknown top-level members (2026-12-01).**
+  `parse_sync_ack_v1` (`app/engines/packet_router.py`) now enforces CEG
+  addendum A3's member set: a versioned ack may carry only `ack_schema`,
+  `rows`, `rows_truncated`, `lines`, the legacy summary members (`status`,
+  `entity_type`, `synced_count`, `stale_count`, `undeclared_properties`,
+  `unmatched_count`, `rejected_count`) and the A2 member names
+  `ack_extensions` and `extensions` (any value; an unknown version or a
+  malformed block is still logged and ignored). Any other member makes the
+  block malformed: it never confirms a row, which stays retryable as
+  `ack_malformed`. Previously an ack with an unknown member confirmed. Row
+  classification is otherwise unchanged: it still reads `entity_type` and, for
+  a row the ack does not list, `status`, `synced_count` and `rejected_count`. The sets are the named constants
+  `SYNC_ACK_CORE_MEMBERS`, `SYNC_ACK_LEGACY_SUMMARY_MEMBERS` and
+  `SYNC_ACK_EXTENSION_MEMBERS`; `packet_id`, EIE's own transport annotation
+  from `PacketRouter.route`, is exempt. Results without `ack_schema` are
+  classified by `status` as before. Campaign LAST-MILE-MATCHING-2026-11-30,
+  M-A3.
 - **An unknown CEG refusal reason is a refusal; `l9.ceg.sync-ack/v1.1`
   extensions are read (2026-12-01, L5-D2).** Under CEG addendum A2, a row
   listed `refused` with any non-empty string reason is refused (fix and
