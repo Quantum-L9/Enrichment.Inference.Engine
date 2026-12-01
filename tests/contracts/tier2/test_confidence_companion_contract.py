@@ -96,7 +96,7 @@ def test_converge_v1_feeds_its_tracked_confidences_to_the_same_labeller() -> Non
     v2 = _label_confidences(
         {"field_evidence": {"band": {"admitted": True, "confidence": 0.7}}}, {"band": 0.5}
     )
-    assert v2 == {"band": 0.7}, "a v2 answer keeps reading its own evidence"
+    assert v2 == {"band": 0.5}, "M-XCONF (L10-c3): v2 reads the captured score, not its evidence"
     assert _label_confidences({"fields": {"band": "B2"}}, None) == {}
 
 
