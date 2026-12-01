@@ -58,6 +58,8 @@ _CARRIED = frozenset(
         "max_variations",
         "max_passes",
         "idempotency_key",
+        # Graph-only toggle (lane L10-e): checked here, resolved by EnrichRequest.
+        "graph_only_targets",
     }
 )
 # v1 selectors: never select in v2, and must agree when present.
@@ -118,6 +120,10 @@ def resolve_converge_request_v2(
         raise ConvergeRequestRefusedError(
             "conflicting_members", f"{replaced} are replaced by targets"
         )
+
+    toggle = payload.get("graph_only_targets")
+    if "graph_only_targets" in payload and not isinstance(toggle, bool):
+        raise ConvergeRequestRefusedError("invalid_request", "graph_only_targets must be a boolean")
 
     cartridge_id, version, digest = _cartridge(payload.get("cartridge"))
     if cartridge_id != tenant:
