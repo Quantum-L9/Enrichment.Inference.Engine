@@ -295,3 +295,66 @@ def test_the_graph_only_set_comes_from_the_declarations():
     assert graph_only_fields(SPEC, "Account") == frozenset({"segment_score", "peer_cluster"})
     assert graph_only_fields(_spec_without_graphonly(), "Account") == frozenset()
     assert graph_only_fields(None, None) == frozenset()
+
+
+# ── Receiving-node binding ──────────────────────────────────────────────────
+
+
+async def test_another_nodes_marker_does_not_admit_a_value_into_this_row():
+    """With no resolved node, eligibility is still the receiving node's own marker.
+
+    ``Peer`` marks ``segment_score`` graph-only; the endpoint's ``Account`` declares
+    it without the marker. A capture made under the union must not reach the row.
+    """
+    from app.engines.handlers import converge_graph_fields
+
+    spec = copy.deepcopy(_spec_without_graphonly())
+    spec["ontology"]["nodes"].append(
+        {
+            "label": "Peer",
+            "properties": [
+                {"name": "peer_id", "type": "string", "required": True},
+                {"name": "segment_score", "type": "float", "graphonly": True},
+            ],
+        }
+    )
+    union = graph_only_fields(spec, None)
+    assert union == frozenset({"segment_score"})
+    result = {"fields": {"website": "https://a.test"}, "inferences": []}
+    sent = await converge_graph_fields(
+        tenant=TENANT,
+        entity_id=None,
+        domain="generic",
+        result=result,
+        request_entity=None,
+        domain_spec=spec,
+        node_label=None,
+        shape=lambda _domain, fields: dict(fields),
+        graph_only=union,
+        include_graph_only=True,
+        graph_only_extra={"segment_score": 0.42},
+    )
+    assert "segment_score" not in sent
+    assert sent["website"] == "https://a.test"
+
+
+async def test_receiving_node_marker_admits_with_unresolved_node_label():
+    from app.engines.handlers import converge_graph_fields
+
+    union = graph_only_fields(SPEC, None)
+    result = {"fields": {"website": "https://a.test"}, "inferences": []}
+    sent = await converge_graph_fields(
+        tenant=TENANT,
+        entity_id=None,
+        domain="generic",
+        result=result,
+        request_entity=None,
+        domain_spec=SPEC,
+        node_label=None,
+        shape=lambda _domain, fields: dict(fields),
+        graph_only=union,
+        include_graph_only=True,
+        graph_only_extra={"segment_score": 0.42},
+    )
+    assert sent["segment_score"] == 0.42
+    assert sent["segment_score_provenance"] == "enriched"

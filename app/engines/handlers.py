@@ -275,7 +275,8 @@ async def converge_graph_fields(
     (``EnrichRequest.graph_only_targets_enabled``). ON adds
     ``graph_only_extra`` (admitted values the answer's schema cut dropped,
     ``converge_contract.graph_only_admitted``) to the admitted input, so they
-    are selected and labelled like any admitted value. OFF removes every
+    are selected and labelled like any admitted value; only names the resolved
+    endpoint's own target node marks graph-only qualify. OFF removes every
     graph-only name from the admitted input. In both modes a graph-only name is
     removed from the observed input: only an admitted value may be sent for it,
     never an observation. With no graph-only property the field set is exactly
@@ -300,10 +301,18 @@ async def converge_graph_fields(
         # (G4): the cut dropped it from the answer, and legacy selection does not
         # check graph origin, so it is excluded here before it can be captured.
         from_graph = graph_origin_fields(result)
+        # Only a name the receiving endpoint's own node marks graph-only may be
+        # added: with no resolved node, ``graph_only`` is every node's union, and
+        # another node's marker must not admit a value into this row.
+        target = contract.target_node if contract is not None else None
+        receiving = (
+            graph_only_fields(domain_spec, target) if target and domain_spec else frozenset()
+        )
         extra = {
             name: value
             for name, value in (graph_only_extra or {}).items()
             if name in graph_only
+            and name in receiving
             and value is not None
             and name not in admitted
             and name not in from_graph
