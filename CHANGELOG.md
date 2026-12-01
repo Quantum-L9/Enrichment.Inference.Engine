@@ -163,10 +163,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **PlasticOS 0.6.3: buyer lines in full mode under CEG's two-writer contract
-  (2026-11-30, L5).** **DO NOT DEPLOY until L5-GUARD has merged and CEG's
-  two-writer flags are on for the tenant (sync_provenance_precedence_enabled,
-  sync_writer_scoped_line_delete_enabled, sync_enriched_extension_capture_enabled,
-  writer map SYNC_WRITER_NODE_PROVENANCE).** Operator decision D1: Odoo and EIE both write buyer lines
+  (2026-11-30, L5).** **Deploy status: requires L5-GUARD in the same deploy;
+  requires CEG's unlive-contract refusal on the target CEG; CEG flags may
+  follow.** This change is not safe without L5-GUARD: against a CEG whose
+  two-writer flags are off, EIE's enriched values overwrite Odoo's observed
+  values and the legacy keyed delete removes Odoo's PROCESSES lines.
+  With both guards merged, Odoo's data is protected in any order: L5-GUARD
+  sends no shared field to a CEG that has not proven the contract live, and
+  CEG's default-on refusal rejects any enriched batch while precedence is off.
+  The orders differ only in what enrichment is lost. Recommended order (A):
+  EIE with this change and L5-GUARD, then CEG's flags and writer map, then
+  Odoo-to-graph sync; nothing is lost within L5-GUARD's deferral bound.
+  Alternative (B), CEG flags first: each legacy (0.6.2) row is refused once
+  (`line_provenance_absent`), and its intent becomes `failed_terminal` after
+  that one attempt and is never re-driven (`packet_router.py`,
+  `side_effect_coordinator.py`, `pg_store.py`). The bound: TODO-BOUND (count
+  and age at which the oldest deferred intent is dropped, and the metric and
+  log event the operator reads; values from L5-GUARD). Not covered: intents
+  already `failed_terminal` before the upgrade are not replayed. The supported
+  re-drive is a new converge per affected entity; no bulk re-drive exists
+  (`POST /v1/converge/batch` runs the convergence loop only and does not reach
+  the graph-sync leg). Operator decision D1: Odoo and EIE both write buyer lines
   to CEG. Revision `55e337c9` (published through `scripts.domain_spec_operator`)
   declares on the Facility row `sync_version: int` and `line_provenance:
   enum[observed, enriched]` (EIE always sends `enriched`); on
