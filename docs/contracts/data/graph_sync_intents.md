@@ -296,14 +296,27 @@ adds `rows` (one entry per row that is not a plain success, at most 100:
 
 | Answer for the sent row | Outcome | Reason | Settles as |
 |---|---|---|---|
-| block not well formed (another schema, bad `rows`/`rows_truncated`/`lines`, unknown outcome, a reason outside its outcome's vocabulary, non-int version, duplicate id, > 100 rows) | RETRYABLE | `ack_malformed` | `pending` -- never a confirmation |
+| block not well formed (another schema, bad `rows`/`rows_truncated`/`lines`, unknown outcome, a `refused` reason that is not a non-empty string, a `stale` reason other than `stale_sync_version`, non-int version, duplicate id, > 100 rows) | RETRYABLE | `ack_malformed` | `pending` -- never a confirmation |
 | `entity_type` is not the endpoint | RETRYABLE | `unacknowledged` | `pending` |
 | any row refused `writer_node_unmapped` | REFUSED | `refused:writer_node_unmapped` | `failed_terminal`; every row of that sync; logged as error `graph_sync_writer_node_unmapped` naming the CEG deployment-config fix |
-| listed `refused` (`line_provenance_absent`, `line_provenance_invalid`, `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`, `node_provenance_not_observed`, `line_provenance_not_permitted_for_node`) | REFUSED | `refused:<reason>` | `failed_terminal`: the row must be fixed and resent, never retried as-is (`graph_sync_row_refused`) |
+| listed `refused` with any non-empty string reason: the v1 reasons (`line_provenance_absent`, `line_provenance_invalid`, `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`, `node_provenance_not_observed`, `line_provenance_not_permitted_for_node`), the A2 reasons (`extension_property_rejected`, `confidence_invalid`), or a reason EIE does not know (A2: an unknown reason is a refusal; logged verbatim as `ceg_reason` with `reason_known: false`) | REFUSED | `refused:<reason>` | `failed_terminal`: the row must be fixed and resent, never retried as-is (`graph_sync_row_refused`) |
 | listed `stale` (`stale_sync_version`) | REFUSED | `stale:stale_sync_version` | `failed_terminal`: a newer own write is stored; dropped, not retried, not confirmed (`graph_sync_row_stale`) |
 | not listed, `rows_truncated: true` | RETRYABLE | `ack_rows_truncated` | `pending`: its outcome is unknown, never assumed confirmed |
 | not listed, list complete, GRAPH_ACKNOWLEDGED with `synced_count` = rows sent - rows listed | ACKNOWLEDGED | `acknowledged` | `acknowledged` |
 | not listed, list complete, counts do not confirm it | RETRYABLE | `unacknowledged` | `pending` |
+
+**Extensions (`l9.ceg.sync-ack/v1.1`, CEG addendum A2).** `ack_schema` stays
+`l9.ceg.sync-ack/v1`; A2 adds `ack_extensions: "l9.ceg.sync-ack/v1.1"` and
+`extensions: {captured: {<key>: <count>}, rejected_rows: <int>}`
+(`packet_router.parse_sync_ack_v1`, `SyncAckExtensions`). A well-formed block
+is logged (`graph_sync_ack_extensions`) and its captured key names are exposed
+to the caller as `GraphSyncOutcome.captured_keys` (sorted;
+`sync_ack_captured_keys`): evidence that CEG supports extension capture for
+the domain, not acted on here. A malformed block (another `ack_extensions`
+value, `extensions` or `captured` not a mapping, an empty key, a count or
+`rejected_rows` that is not a non-negative int) is logged
+(`graph_sync_ack_extensions_malformed`), exposes no keys and never changes the
+row classification above. Without `ack_extensions` the result is the v1 one.
 
 An answer without `ack_schema` is classified exactly as in the table above it
 (CEG flag `sync_writer_scoped_line_delete_enabled` defaults off).
