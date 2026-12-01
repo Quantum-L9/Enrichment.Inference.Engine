@@ -60,6 +60,12 @@ components:
       description: |
         Single entity enrichment request. Callers: Salesforce EnrichmentCalloutService,
         Odoo async_executor, Clay webhooks.
+
+        Unknown members are accepted and ignored: a member this schema does not
+        name is not refused, and it is dropped before the request is processed
+        (the model sets no `extra` policy, so Pydantic's default `ignore`
+        applies). An older EIE therefore ignores a member a newer caller sends.
+        Converge v2 differs: its request refuses unknown members.
       type: object
       required:
         - entity
@@ -154,8 +160,8 @@ components:
             domain declares `graphonly: true`; false or absent excludes them.
             Only a JSON boolean is accepted (an explicit null is refused). See
             docs/contracts/converge/v1.md "Graph-only toggle".
-      x-source-file: app/models/schemas.py:106
-      additionalProperties: false
+      x-source-file: app/models/schemas.py:152
+      additionalProperties: true
 
     EnrichResponse:
       title: EnrichResponse

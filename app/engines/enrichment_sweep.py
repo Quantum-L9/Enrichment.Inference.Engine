@@ -307,12 +307,13 @@ def parse_assessment(
     found: dict[str, Readiness] = {}
     malformed: set[str] = set()
     for position, entry in enumerate(entities):
-        if not isinstance(entry, Mapping):
+        assessed = _assessed_health(entry)
+        if assessed is None:
             continue
-        entity_id = entry.get("entity_id")
-        if not isinstance(entity_id, str) or entity_id not in wanted or entity_id in found:
+        entity_id, health = assessed
+        if entity_id not in wanted or entity_id in found:
             continue
-        readiness = _readiness(entry.get("entity_health"), entity_id, batch_index, position)
+        readiness = _readiness(health, entity_id, batch_index, position)
         if readiness is None:
             malformed.add(entity_id)
         else:
@@ -326,6 +327,23 @@ def parse_assessment(
         if eid not in found
     ]
     return found, skipped
+
+
+def _assessed_health(entry: object) -> tuple[str, Mapping[str, Any]] | None:
+    """The id and health of one reply entry, or None when it names no entity.
+
+    CEG's EntityHealthResponse carries the id only in entity_health
+    (EntityHealth.entity_id); there is no top-level entity_id to read.
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    health = entry.get("entity_health")
+    if not isinstance(health, Mapping):
+        return None
+    entity_id = health.get("entity_id")
+    if not isinstance(entity_id, str):
+        return None
+    return entity_id, health
 
 
 def _readiness(health: object, entity_id: str, batch: int, position: int) -> Readiness | None:

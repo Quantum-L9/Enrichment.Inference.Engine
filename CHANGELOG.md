@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The enrichment sweep reads the assessed id where CEG puts it
+  (2026-12-01).** `enrichment_sweep.parse_assessment` read each
+  `health_batch_assess` reply entry's id from a top-level `entity_id`. CEG's
+  `EntityHealthResponse` has no such key; the id is only
+  `entity_health.entity_id`. So every candidate ended `readiness_absent`, and
+  the sweep never selected an entity (found by Gate's live seam rail, test b2).
+  The id is now read from `entity_health.entity_id` only, with no top-level
+  fallback. The unit-test double, which had invented the top-level key, now
+  builds CEG's shape. `docs/contracts/enrichment-sweep.md` §3.4 names the key.
+  Deliberate outcome change: an entry with no matchable
+  `entity_health.entity_id` used to be matched by its top-level id and got
+  whatever its `entity_health` yielded (a readiness, or `readiness_malformed`).
+  It is now unmatched, so its candidate ends `readiness_absent` unless another
+  entry names it. CEG never sends a top-level id. An entry that names a requested id with
+  malformed readiness fields stays `readiness_malformed`.
+
 ### Changed
 - **Enriched values carry `X_confidence` (2026-12-01, L10-c).** Under CEG
   addendum A2 (b), `handlers.converge_graph_fields` passes each admitted
@@ -49,6 +66,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/contracts/data/graph-schema.yaml` (PROCESSES `line_identity`) and
   pinned by `tests/contracts/test_processes_line_identity_contract.py`.
   Campaign LAST-MILE-MATCHING-2026-11-30, slice L5 (D1).
+- **OpenAPI `EnrichRequest` states that unknown members are accepted and ignored (2026-12-01).**
+  `docs/contracts/api/openapi.yaml` declared `EnrichRequest` with
+  `additionalProperties: false`, but the model (`app/models/schemas.py`) sets
+  no `extra` policy, so the runtime accepts unknown members and drops them. The
+  document now matches the runtime: `additionalProperties: true`, the rule
+  stated in the schema description, and the `x-source-file` line corrected to
+  the class. `tests/contracts/test_enrich_request_extra_policy.py` pins the
+  model policy and the document to each other, and
+  `test_enrich_request_identity.py` no longer asserts the closed schema the
+  runtime never had. Documentation and tests only; no runtime change. Refusing
+  unknown members is a public-contract change left to the operator.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-OPENAPI-EXTRA.
 
 ### Added
 - **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**

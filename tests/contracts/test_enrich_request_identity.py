@@ -398,15 +398,17 @@ def _wire_name(field_name: str) -> str:
 
 
 def test_openapi_enrich_request_is_in_lockstep_with_the_model() -> None:
-    """docs/contracts/api/openapi.yaml#EnrichRequest admits exactly the model's fields.
+    """docs/contracts/api/openapi.yaml#EnrichRequest names exactly the model's fields.
 
-    The schema is closed (`additionalProperties: false`), so a model field the
-    document does not name is a body the published contract rejects — including
-    the SEAM-02 `entity_id` / `domain` envelope this fixture pins.
+    The schema accepts and ignores unknown members (`additionalProperties: true`,
+    matching the model's default `extra` policy; pinned in
+    test_enrich_request_extra_policy.py), so a model field the document does not
+    name is undocumented rather than refused — including the SEAM-02
+    `entity_id` / `domain` envelope this fixture pins.
     """
     spec = load_yaml(API_DIR / "openapi.yaml")
     documented = spec["components"]["schemas"]["EnrichRequest"]
-    assert documented.get("additionalProperties") is False
+    assert documented.get("additionalProperties") is True
 
     documented_fields = set(documented["properties"])
     model_fields = {_wire_name(name) for name in EnrichRequest.model_fields}

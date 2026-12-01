@@ -1,6 +1,6 @@
 # Lane matrix
 
-Updated 2026-12-01 ~03:50Z. Proof details: [`EVIDENCE.md`](EVIDENCE.md).
+Updated 2026-12-01 ~05:50Z. Proof details: [`EVIDENCE.md`](EVIDENCE.md).
 Decisions: [`DECISIONS.md`](DECISIONS.md).
 
 | Lane | Spec | PR | Full head | Proof | Auditor verdict | Status |
@@ -16,12 +16,14 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 | L10-d | [`lanes/L10-d-graphonly-marker.md`](lanes/L10-d-graphonly-marker.md) | #438 | `939210c70f1c52abed8a52ffc955c7b31b9e7300` | combined 2026-12-01 on `main` `b30c6ce`; CI green | none yet | merged `1415571` (squash) |
 | PACK-1 | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #439 | `45ab9a5b4aefec878f6d09a66ee5ba46a4ac3c1e` | docs only; CI green | none yet | merged `aa5b766` (squash) |
 | DOC-gate-key | [`lanes/DOC-gate-key-comment.md`](lanes/DOC-gate-key-comment.md) | #440 | `b81c935b2af8b66e919bb733aa7f26f14f926897` | comment only, checked against `gate_ingress.py`; CI green | none yet | merged `e79f12b` (squash) |
-| L10-e | [`lanes/L10-e-graph-only-toggle.md`](lanes/L10-e-graph-only-toggle.md) | not yet | n/a | n/a | none yet | dispatched 2026-12-01 ~03:45Z |
-| L5-D2 | [`lanes/L5-D2-sync-ack-v1-1.md`](lanes/L5-D2-sync-ack-v1-1.md) | not yet | n/a | n/a | none yet | in progress; write paths extended to `tests/unit/test_sync_ack_v1_classification.py` (M-D2-TEST) |
-| L10-c | [`lanes/L10-c-confidence.md`](lanes/L10-c-confidence.md) | not yet | n/a | n/a | none yet | held (L5-D2) |
-| L10-b | [`lanes/L10-b-extension-capture.md`](lanes/L10-b-extension-capture.md) | not yet | n/a | n/a | none yet | held (L5-D2, L10-a, L10-e) |
-| L10-a | [`lanes/L10-a-graph-only-field-set.md`](lanes/L10-a-graph-only-field-set.md) | not yet | n/a | n/a | none yet | held (L10-e; L10-d merged) |
-| SWEEP-ID | [`lanes/SWEEP-ID-assessment-entity-id.md`](lanes/SWEEP-ID-assessment-entity-id.md) | not yet | n/a | n/a | none yet | dispatchable (production defect found by Gate's live seam rail b2) |
+| L10-e | [`lanes/L10-e-graph-only-toggle.md`](lanes/L10-e-graph-only-toggle.md) | #443 | `d18ff5ddff4ce3243a3271dacecef8b0b585062e` | combined 2026-12-01 with #441 on `main` `a8a35c3`; CI green | none yet | merged `fb828b3` (squash) |
+| L5-D2 | [`lanes/L5-D2-sync-ack-v1-1.md`](lanes/L5-D2-sync-ack-v1-1.md) | #441 | `45959324361245169f80a13e4159197b629f0e2f` | combined 2026-12-01 with #443 on `main` `a8a35c3`; CI green | none yet | merged `268c7e8` (squash) |
+| L10-c | [`lanes/L10-c-confidence.md`](lanes/L10-c-confidence.md) | not yet | n/a | n/a | none yet | dispatched 2026-12-01 ~05:47Z (L5-D2 merged) |
+| L10-b | [`lanes/L10-b-extension-capture.md`](lanes/L10-b-extension-capture.md) | not yet | n/a | n/a | none yet | held (L10-a, L10-c; L5-D2 and L10-e merged) |
+| L10-a | [`lanes/L10-a-graph-only-field-set.md`](lanes/L10-a-graph-only-field-set.md) | not yet | n/a | n/a | none yet | dispatched 2026-12-01 ~05:47Z (L10-d, L10-e merged) |
+| SWEEP-ID | [`lanes/SWEEP-ID-assessment-entity-id.md`](lanes/SWEEP-ID-assessment-entity-id.md) | #445 | in review | pending | none yet | dispatched 2026-12-01 ~04:52Z; spec merged via #444 (`74e7350`) |
+| SYNC-ACK-A3 | [`lanes/SYNC-ACK-A3-member-set.md`](lanes/SYNC-ACK-A3-member-set.md) | not yet | n/a | n/a | none yet | dispatchable (M-A3) |
+| OPENAPI-EXTRA | [`lanes/OPENAPI-EXTRA-enrich-request.md`](lanes/OPENAPI-EXTRA-enrich-request.md) | not yet | n/a | n/a | none yet | dispatchable (M-OPENAPI-EXTRA) |
 | L10-f, g, h, NAMING | [`lanes/L10-held.md`](lanes/L10-held.md) | not yet | n/a | n/a | none yet | held |
 
 Not lanes yet (designs, held): [`designs/l10-beyond-crm-fields.md`](designs/l10-beyond-crm-fields.md),
