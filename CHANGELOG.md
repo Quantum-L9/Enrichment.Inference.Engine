@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intent, and the next sync of the subject carries it
   (`pg_store.pending_extension_values`). `graph_sync_intents.md` gains an
   *Extension keys* subsection.
+  As built, with three limits that lane L10-b2 removes: extension keys go on
+  rows only, never on line items; undeclared values the request schema drops
+  in `_run_canonical_converge` are not sent; and when the extension history
+  cannot be read, no extension key is sent, the declared values still go, and
+  that run's extension values are not kept.
 
 ### Fixed
 - **The enrichment sweep reads the assessed id where CEG puts it

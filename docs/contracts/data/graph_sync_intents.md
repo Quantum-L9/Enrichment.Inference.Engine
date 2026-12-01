@@ -396,6 +396,25 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   so the run sends no extension key (its declared values still go) and logs
   `handlers.graph_extension_history_unavailable`.
 
+**EIE sender-side rules, stricter than A2 (not changes to it).** A2 publishes
+no name pattern and does not say whether `X_confidence` companions count toward
+its 32-key bound. EIE sends only names in lower snake case of at most 64
+characters, and counts every `X_confidence` companion (of a declared value or
+of an extension key) toward the 32-key bound. Both rules can only withhold a
+key; neither lets EIE send a row CEG would refuse whole.
+
+**As built (L10-b); removed by L10-b2.** Each limit fails closed: nothing
+half-formed is sent, and CEG never receives a row it would refuse whole.
+
+- Extension keys go on rows only, never on line items. Undeclared keys inside
+  a line item are dropped by the row projection, as before.
+- Undeclared values that the request schema drops in `_run_canonical_converge`
+  are not sent: they never reach the graph field set.
+- When the extension history (`_pending_graph_extensions`) cannot be read, no
+  extension key is sent, the declared values still go, and that run's
+  extension values are not kept: they are sent only if a later converge admits
+  them again.
+
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 
 | Outcome | Settles as | Cause |
