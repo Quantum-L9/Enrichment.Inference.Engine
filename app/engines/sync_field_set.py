@@ -278,8 +278,13 @@ def apply_echo_guard(
             kept.pop(name, None)
             if companion != LINE_PROVENANCE:
                 kept.pop(companion, None)
-    # Row metadata alone is not a row: once every value is suppressed, nothing
-    # is sent. The loop above never removes ``line_provenance``.
-    if set(kept) == {LINE_PROVENANCE} and kept[LINE_PROVENANCE] == ENRICHED:
+    # Row metadata alone is not a row: once the guard has suppressed every value,
+    # nothing is sent. The loop above never removes ``line_provenance``; a row
+    # the guard suppressed nothing from is returned as it came.
+    if (
+        len(kept) < len(fields)
+        and set(kept) == {LINE_PROVENANCE}
+        and kept[LINE_PROVENANCE] == ENRICHED
+    ):
         return {}
     return kept

@@ -269,3 +269,11 @@ def test_row_with_only_undeclared_keys_is_not_stamped() -> None:
     _, fields = _fields(DECLARED, admitted={"not_declared": 1})
     assert fields == {"not_declared": 1}
     assert fs.label({fs.SYNC_VERSION: 3}, {}, DECLARED) == {fs.SYNC_VERSION: 3}
+
+
+def test_echo_guard_returns_an_unsuppressed_row_unchanged() -> None:
+    # Nothing suppressed: the guard never empties a row, so an undeclared legacy
+    # value of that name passes through exactly as before.
+    row = {fs.LINE_PROVENANCE: fs.ENRICHED}
+    assert fs.apply_echo_guard(row, {"grade": fs.OBSERVED}, {}) == row
+    assert fs.apply_echo_guard(row, {}, {}) == row
