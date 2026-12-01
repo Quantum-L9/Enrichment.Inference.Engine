@@ -74,7 +74,7 @@ SEE *Final state* for heads, CI and verdicts at publication.
 | L5-C-F1 (echo admission) | [`../lanes/L5-C-F1-echo-admission.md`](../lanes/L5-C-F1-echo-admission.md) | Not started | After #455 merges |
 | L-SEMGREP-EIE, 7 refused rows | [`../lanes/L-SEMGREP-EIE.md`](../lanes/L-SEMGREP-EIE.md) | Blocking; l9-ci-core refused narrowing for `gate_loop_driver.py:180` (×2), `rail.py:1701/1717/1729`, `test_gate_registration.py:73/141` | Per-row proposal of an honest code fix (no renames, no nosemgrep); rows with no honest fix stay blocking and are reported |
 | L-SEMGREP-EIE, 3 digest rows | same | Open (M-475-NARROW) | Needs an app-side digest helper in `app/core/auth.py`: a SCAN-AUTH decision for the operator |
-| L-SEMGREP-EIE, 13 narrowable rows | same | l9-ci-core SDK routing-rule PR (tests first), then re-scan at EIE head | Owned by l9-ci-core; #471 makes the 12 `test_gate_ingress.py` receivers provable |
+| L-SEMGREP-EIE, 13 narrowable rows | same | Done in the rule: l9-ci-sdk#153 merged at SDK `main` `e9407b71`; l9-ci-core's read-only re-scan at EIE `717a1a08` (Core `af950848`, semgrep 1.186.0, no baseline or waivers) went 24 → 11 blocking: the 4 TRUE rows plus the 7 refused rows | EIE's nightly scan sees it only after Core's SDK pin advances to `e9407b71` (first next action in the Core handoff) |
 | Held without dispatch (M-RESUME) | — | INFRA, GATE-KEY-IDS, Q-L10-4, F17-FOLLOW, OPENAPI-EXTRA `extra=forbid`, L10-f/g/h/NAMING, CEG-REVIEWED-RECEIPT, Q-L10-3-CONFIRM, SCAN-AUTH | Operator decision each |
 
 ## Pending operator items
