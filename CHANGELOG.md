@@ -103,6 +103,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `feature_vector.cost_attribution`, which the durable result persists. A pass
   carrying both target sets is split in proportion and marked `proportional`.
   CRM-mapped fields and the v1 answer contract are unchanged.
+- **Admitted graph-only fields reach CEG (2026-12-01).** Lane L10-a
+  (M-L10-GO D10-1, D10-3). When a converge's `graph_only_targets` toggle is ON,
+  any value the loop admitted for a field its domain declares `graphonly: true`,
+  and that the request schema does not name, is captured before the v1 schema
+  cut and sent to CEG on the same row as `enriched`. It goes through the
+  existing full-mode path, so `line_provenance` stamping applies. When the
+  toggle is OFF or absent, no graph-only value reaches the field set, including
+  one a schema-free answer or the request entity carries. Null and unadmitted
+  values never pass, and a v2 answer captures nothing outside its targets. The
+  CRM answer, fields without the marker and domains without it are unchanged.
 - **Contract gaps TODO-01, TODO-04, TODO-05 closed (2026-11-11).**
   - `docs/contracts/api/openapi.yaml` 2.4.0: the ten `/score/*` routes of
     `app/score/score_api.py` (router prefix `/score`, no `/v1`), with request

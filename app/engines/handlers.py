@@ -29,6 +29,8 @@ from ..core.config import get_settings
 from ..engines.converge_contract import (
     COMPLETED_STATE,
     degraded_response,
+    graph_only_admitted,
+    graph_only_fields,
     mark_deadline_degraded,
     restrict_fields_to_schema,
 )
@@ -257,6 +259,9 @@ async def converge_graph_fields(
     domain_spec: Mapping[str, Any] | None,
     node_label: str | None,
     shape: Callable[[str, dict[str, Any]], dict[str, Any]],
+    graph_only: frozenset[str] = frozenset(),
+    include_graph_only: bool = False,
+    graph_only_extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The converge graph leg's field set (graph_sync_intents.md *Field set and provenance*).
 
@@ -264,6 +269,15 @@ async def converge_graph_fields(
     as before. Full-mode fields carry observed or enriched values, labelled. The
     one single writer ``shape`` runs once over the selected values, before
     labelling, so a childsync collection is one list per sync.
+
+    Lane L10-a: ``graph_only`` names the node's ``graphonly: true`` properties
+    and ``include_graph_only`` is the run's effective toggle
+    (``EnrichRequest.graph_only_targets_enabled``). ON adds
+    ``graph_only_extra`` (admitted values the answer's schema cut dropped,
+    ``converge_contract.graph_only_admitted``) to the admitted input, so they
+    are selected and labelled like any admitted value. OFF removes every
+    graph-only name from the admitted and the observed input. With no
+    graph-only property the field set is exactly as before.
     """
     from app.engines import sync_field_set
     from app.engines.packet_router import resolve_graph_sync_contract
@@ -275,8 +289,19 @@ async def converge_graph_fields(
     )
     row_schema = contract.row_schema if contract is not None else None
     observed, conflicting = observed_values(request_entity, result)
+    admitted = admitted_fields(result)
+    if include_graph_only:
+        extra = {
+            name: value
+            for name, value in (graph_only_extra or {}).items()
+            if name in graph_only and value is not None and name not in admitted
+        }
+        admitted = {**admitted, **extra}
+    elif graph_only:
+        admitted = {name: value for name, value in admitted.items() if name not in graph_only}
+        observed = {name: value for name, value in observed.items() if name not in graph_only}
     selection = sync_field_set.select(
-        admitted=admitted_fields(result),
+        admitted=admitted,
         observed=observed,
         graph_origin=graph_origin_fields(result),
         conflicting=conflicting,
@@ -579,6 +604,15 @@ async def _run_canonical_converge(
         **loop_kwargs,
     )
     result = response.model_dump()
+    # Lane L10-a: admitted graph-only values the request schema does not name
+    # reach CEG, never the answer. Captured before the cut below drops them, and
+    # used only by the graph leg, only when the run's toggle is ON (read through
+    # its one resolver, never defaulted here).
+    graph_only = graph_only_fields(domain_spec, node_label)
+    include_graph_only = request.graph_only_targets_enabled()
+    graph_only_extra = (
+        graph_only_admitted(result, request.schema_, graph_only) if include_graph_only else {}
+    )
     # Contract v1, applied before persistence so the durable record and the
     # answer are the same object: fields ⊆ request.schema, and a deadline stop
     # is `degraded`, never `completed`.
@@ -635,6 +669,9 @@ async def _run_canonical_converge(
                 domain_spec=domain_spec,
                 node_label=node_label,
                 shape=shape_graph_fields,
+                graph_only=graph_only,
+                include_graph_only=include_graph_only,
+                graph_only_extra=graph_only_extra,
             )
         try:
             report = await _persist_and_sync(
