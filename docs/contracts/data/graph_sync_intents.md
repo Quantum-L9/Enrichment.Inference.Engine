@@ -319,19 +319,21 @@ value, `extensions` or `captured` not a mapping, an empty key, a count or
 row classification above. Without `ack_extensions` the result is the v1 one.
 
 **Top-level members (CEG addendum A3).** A versioned answer may carry only
-`ack_schema`, `rows`, `rows_truncated` and `lines`
-(`SYNC_ACK_CORE_MEMBERS`); the legacy summary members `status`, `entity_type`,
-`synced_count`, `stale_count`, `undeclared_properties`, `unmatched_count` and
-`rejected_count` (`SYNC_ACK_LEGACY_SUMMARY_MEMBERS`), which are ignored when
-classifying rows; and, only when it declares v1.1 (`ack_extensions` present),
-`ack_extensions` and `extensions` (`SYNC_ACK_V1_1_MEMBERS`). Any other
-top-level member, or `extensions` without `ack_extensions`, makes the block
-malformed: it never confirms a row, and the row stays RETRYABLE
-`ack_malformed`. `packet_id` is not a CEG member: `PacketRouter.route`
-annotates every routed answer with the transport header's `packet_id`, so it
-is exempt. A result without `ack_schema` is not a two-writer ack and is
-classified by `status`, including the refused batch `{status: "all_rejected",
-entity_type, synced_count: 0, rejected_count}` (`all_rejected`).
+`ack_schema`, `rows`, `rows_truncated` and `lines` (`SYNC_ACK_CORE_MEMBERS`);
+the legacy summary members `status`, `entity_type`, `synced_count`,
+`stale_count`, `undeclared_properties`, `unmatched_count` and `rejected_count`
+(`SYNC_ACK_LEGACY_SUMMARY_MEMBERS`); and the A2 member names `ack_extensions`
+and `extensions` (`SYNC_ACK_EXTENSION_MEMBERS`), whatever their values (their
+values keep the handling above: an unknown version or a malformed block is
+logged and ignored). Any other top-level member makes the block malformed: it
+never confirms a row, and the row stays RETRYABLE `ack_malformed`. This
+decides only which members are permitted; row classification is unchanged
+(the table above still reads `entity_type`, `status` and `synced_count`).
+`packet_id` is not a CEG member: `PacketRouter.route` annotates every routed
+answer with the transport header's `packet_id`, so it is exempt. A result
+without `ack_schema` is not a two-writer ack and is classified by `status`,
+including the refused batch `{status: "all_rejected", entity_type,
+synced_count: 0, rejected_count}` (`all_rejected`).
 
 An answer without `ack_schema` is classified exactly as in the table above it
 (CEG flag `sync_writer_scoped_line_delete_enabled` defaults off).

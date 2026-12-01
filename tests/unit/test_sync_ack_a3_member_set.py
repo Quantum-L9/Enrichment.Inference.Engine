@@ -8,8 +8,12 @@ ignore them when classifying rows. Under A2 (v1.1) it also carries
 result without ``ack_schema`` is not a two-writer ack and is classified by
 ``status``."
 
-An ack whose versioned block carries any other top-level member is malformed:
-it never confirms a row, and the row stays retryable as ``ack_malformed``.
+Lane scope (spec ``ca1f8ae``): this changes only which top-level members are
+permitted. ``ack_extensions`` and ``extensions`` are permitted names whatever
+their values (L5-D2 handling of their values is unchanged), and row
+classification is unchanged (A3-CLASSIFY is open). An ack whose versioned block
+carries any other top-level member is malformed: it never confirms a row, and
+the row stays retryable as ``ack_malformed``.
 
 L9_META:
   tier: 2
@@ -30,8 +34,8 @@ from constellation_node_sdk.transport import create_transport_packet
 from app.engines.domain_yaml_reader import DomainYamlReader
 from app.engines.packet_router import (
     SYNC_ACK_CORE_MEMBERS,
+    SYNC_ACK_EXTENSION_MEMBERS,
     SYNC_ACK_LEGACY_SUMMARY_MEMBERS,
-    SYNC_ACK_V1_1_MEMBERS,
     GraphSyncOutcome,
     GraphSyncOutcomeKind,
     PacketRouter,
@@ -109,7 +113,7 @@ def _outcome(ack: dict[str, Any]) -> tuple[GraphSyncOutcomeKind, str]:
 def test_member_sets_are_the_contract_sets() -> None:
     assert {"ack_schema", "rows", "rows_truncated", "lines"} == SYNC_ACK_CORE_MEMBERS
     assert set(LEGACY_VALUES) == SYNC_ACK_LEGACY_SUMMARY_MEMBERS
-    assert {"ack_extensions", "extensions"} == SYNC_ACK_V1_1_MEMBERS
+    assert {"ack_extensions", "extensions"} == SYNC_ACK_EXTENSION_MEMBERS
 
 
 # --- an unknown member is refused (failing first on main) ------------------------
@@ -137,7 +141,7 @@ def test_an_unknown_member_is_refused_under_v1_1_too() -> None:
     assert _outcome(_v1_1(surprise=1)) == (GraphSyncOutcomeKind.RETRYABLE, "ack_malformed")
 
 
-# --- the legacy summary members are ignored when classifying rows -----------------
+# --- the legacy summary members are permitted; classification is unchanged -------
 
 
 @pytest.mark.parametrize("member", sorted(LEGACY_VALUES))
@@ -148,6 +152,7 @@ def test_each_legacy_summary_member_alone_is_accepted(member: str) -> None:
 
 
 def test_all_legacy_summary_members_together_classify_as_before() -> None:
+    """Classification still reads entity_type and status/synced_count (unchanged)."""
     block = parse_sync_ack_v1(_ack())
     assert block is not None
     assert block.rows == {}
@@ -166,7 +171,7 @@ def test_legacy_members_do_not_change_a_listed_row() -> None:
     assert _outcome(ack) == (GraphSyncOutcomeKind.REFUSED, "refused:line_id_absent")
 
 
-# --- ack_extensions / extensions: v1.1 only --------------------------------------
+# --- ack_extensions / extensions: permitted names, any value ----------------------
 
 
 def test_extensions_members_are_accepted_under_v1_1() -> None:
@@ -177,10 +182,25 @@ def test_extensions_members_are_accepted_under_v1_1() -> None:
     assert _outcome(_v1_1()) == (GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged")
 
 
-def test_extensions_without_the_v1_1_declaration_is_refused() -> None:
-    ack = _ack(extensions={"captured": {"capacity": 1}, "rejected_rows": 0})
-    assert parse_sync_ack_v1(ack) is None
-    assert _outcome(ack) == (GraphSyncOutcomeKind.RETRYABLE, "ack_malformed")
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"extensions": {"captured": {"capacity": 1}, "rejected_rows": 0}},
+        {"extensions": "not-a-block"},
+        {"ack_extensions": "l9.ceg.sync-ack/v9"},
+        {"ack_extensions": "l9.ceg.sync-ack/v9", "extensions": None},
+        {"ack_extensions": None},
+    ],
+    ids=["extensions_alone", "extensions_malformed", "unknown_version", "unknown_and_null", "null"],
+)
+def test_extension_member_names_are_permitted_whatever_their_values(
+    members: dict[str, Any],
+) -> None:
+    ack = _ack(**members)
+    block = parse_sync_ack_v1(ack)
+    assert block is not None
+    assert block.extensions is None
+    assert _outcome(ack) == _outcome(_ack())
 
 
 # --- results without ack_schema are classified by status, as today ----------------
