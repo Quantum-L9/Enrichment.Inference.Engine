@@ -93,5 +93,5 @@ Pool sized 3 + 1 under the 4 + 1 cap (M-POOL-4-1): L5-C-F1, L10-b2 and L10-c3 ar
 | L10-c4 | [`lanes/L10-c4-echo-guard-companion-resync.md`](lanes/L10-c4-echo-guard-companion-resync.md) | every second-writer row witnessed (CEG #629, #634, #635); builds after L5-GUARD |
 | L-SEMGREP-EIE | [`lanes/L-SEMGREP-EIE.md`](lanes/L-SEMGREP-EIE.md) | triage final (4 TRUE / 20 FP); TRUE fixes in progress; 7 FP rows refused by l9-ci-core |
 | L5-C (#455) | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | requires L5-GUARD and CEG flags; merges last; final proof then |
-| L10-b2 | [`lanes/L10-b2-extension-completeness.md`](lanes/L10-b2-extension-completeness.md) | unblocked by #466; not yet dispatched |
+| L10-b2 | [`lanes/L10-b2-extension-completeness.md`](lanes/L10-b2-extension-completeness.md) | held until L5-GUARD merges (shares `handlers.py`, `packet_router.py`, `pg_store.py`); then sequenced with L10-c4 (both touch `pg_store.py`) |
 | L5-C-F1 | [`lanes/L5-C-F1-echo-admission.md`](lanes/L5-C-F1-echo-admission.md) | held until #455 merges |
