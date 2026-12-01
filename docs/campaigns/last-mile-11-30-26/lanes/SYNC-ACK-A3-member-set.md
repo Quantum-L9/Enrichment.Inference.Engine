@@ -31,10 +31,10 @@ an ack carrying an unknown member as a valid confirmation.
    This lane changes which members are permitted, nothing else. Row
    classification is unchanged: `sync_ack_row_outcome` keeps checking
    `entity_type` against the sent endpoint (endpoint safety) and keeps requiring
-   `status`/`synced_count` evidence before it confirms an unlisted row. Whether
-   A3's "ignore them when classifying rows" asks EIE to stop using those members
-   is an open question with the master and CEG (A3-CLASSIFY); until it is
-   answered, no classification change is made.
+   `status`/`synced_count` evidence before it confirms an unlisted row. The
+   master answered A3-CLASSIFY with (a) (M-A3-CLASSIFY): A3 forbids refusing an
+   ack for carrying these members; it does not remove the endpoint check, so no
+   classification change is made.
 2. Any other top-level member makes the versioned block malformed: it never
    confirms a row, and the row stays retryable with reason `ack_malformed`,
    exactly as a malformed block is treated today.
