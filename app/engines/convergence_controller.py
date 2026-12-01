@@ -128,8 +128,8 @@ INFERENCE_SOURCE = "inference"
 DEADLINE_EXHAUSTED_REASON = "deadline_exhausted"
 # Stop reason when the planner authorized no provider variation for a pass.
 NO_VARIATIONS_AUTHORIZED = "no_variations_authorized"
-# Stop reason when the graph-only toggle is OFF and every target the request or
-# the plan named is graph-only (lane L10-e): nothing is left to spend budget on.
+# Stop reason when the graph-only toggle is OFF and every field the request named
+# is graph-only (lane L10-e): nothing can be served, and no pass runs.
 NO_TARGETS_PLANNED = "no_targets_planned"
 # Cost attribution (lane L10-e). A pass's tokens go to the target set it was
 # planned for; a pass carrying both sets splits in proportion to its targets.
@@ -305,7 +305,15 @@ async def run_convergence_loop(
         rule_registry=rule_registry,
         unlock_index=build_unlock_index(rule_registry) if rule_registry is not None else None,
         confidence_threshold=config.confidence_threshold,
-        priority_fields=config.priority_fields or (domain_hints or {}).get("priority_fields"),
+        # Lane L10-e: excluded graph-only names never reach the planner, so they
+        # cannot take places in its ten-target list (hints, gaps, required).
+        priority_fields=[
+            name
+            for name in (
+                config.priority_fields or (domain_hints or {}).get("priority_fields") or []
+            )
+            if name not in excluded
+        ],
         uncertainty_threshold=config.uncertainty_threshold,
     )
     # The tracker owns the one required-field population and per-field bars
@@ -399,7 +407,11 @@ async def run_convergence_loop(
         search_plan: PromptPlan = planner.plan_pass(
             # The request's null fields stay visible as gaps (F-016); known_fields
             # drops None values on seeding.
-            entity_state={**operational.entity, **state.known_fields},
+            entity_state={
+                name: value
+                for name, value in {**operational.entity, **state.known_fields}.items()
+                if name not in excluded
+            },
             pass_context=pass_context,
             field_confidences=confidence_tracker.get_all_confidences(),
             uncertainty_score=state.action_uncertainty,
@@ -428,15 +440,12 @@ async def run_convergence_loop(
             )
 
         # ── Graph-only exclusion (lane L10-e) ──────────────
-        # OFF: no graph-only field is a planned target. When the request named no
-        # fields and the plan's only targets were graph-only, nothing is planned.
+        # The planner never sees an excluded name (its inputs are filtered above);
+        # this keeps the invariant for anything that reorders the plan afterwards.
         if excluded and search_plan.priority_fields:
-            planned = [n for n in search_plan.priority_fields if n not in excluded]
-            if not planned and not planning.schema_:
-                logger.info("no_targets_planned", excluded_graph_only=sorted(excluded))
-                state.convergence_reason = NO_TARGETS_PLANNED
-                break
-            search_plan.priority_fields = planned
+            search_plan.priority_fields = [
+                n for n in search_plan.priority_fields if n not in excluded
+            ]
 
         # ── Variation authority (post-#320 F2) ────────────
         # The planner's pass budget, capped by the caller, is the only count.
@@ -1205,6 +1214,12 @@ def _assemble_convergence_response(
     if state.convergence_reason == DEADLINE_EXHAUSTED_REASON:
         response_state = "failed"
         failure_reason: str | None = DEADLINE_EXHAUSTED_REASON
+    elif state.convergence_reason == NO_TARGETS_PLANNED:
+        # Lane L10-e: every requested field is graph-only and the request's own
+        # toggle excludes them. Nothing can be served: a bounded failure, never
+        # "completed" with nothing enriched, and nothing is persisted.
+        response_state = "failed"
+        failure_reason = NO_TARGETS_PLANNED
     elif state.convergence_reason == NO_VARIATIONS_AUTHORIZED:
         # No provider call was authorized for a pass: a bounded failure,
         # never "completed" with nothing enriched.

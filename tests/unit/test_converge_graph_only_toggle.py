@@ -91,7 +91,10 @@ def _request(schema: list[str] | None, toggle: Any = _UNSET) -> EnrichRequest:
 
 
 async def _converge(
-    request: EnrichRequest, spec: dict[str, Any] | None = None, max_passes: int = 2
+    request: EnrichRequest,
+    spec: dict[str, Any] | None = None,
+    max_passes: int = 2,
+    domain_hints: dict[str, Any] | None = None,
 ) -> tuple[EnrichResponse, list[list[str]]]:
     """Run the loop with a provider that answers every field it is asked for."""
     planned: list[list[str]] = []
@@ -112,6 +115,7 @@ async def _converge(
         kb_resolver=None,
         enricher=enricher,
         domain_spec=SPEC if spec is None else spec,
+        domain_hints=domain_hints,
         node_label="Account",
         convergence_config=ConvergenceConfig(max_passes=max_passes),
     )
@@ -144,7 +148,8 @@ def test_an_absent_toggle_resolves_off() -> None:
 def test_a_non_boolean_toggle_is_a_field_error(value: Any) -> None:
     with pytest.raises(ValidationError) as excinfo:
         _request(["name"], value)
-    assert [error["loc"] for error in excinfo.value.errors()] == [("graph_only_targets",)]
+    errors = excinfo.value.errors()
+    assert errors and all(error["loc"][0] == "graph_only_targets" for error in errors)
 
 
 # ── Request key: v2 ─────────────────────────────────────────────────────────
@@ -255,10 +260,13 @@ async def test_on_with_only_graph_only_targets_attributes_all_tokens_to_them() -
 @pytest.mark.asyncio
 @pytest.mark.parametrize("toggle", [False, _UNSET], ids=["off", "absent"])
 async def test_off_with_only_graph_only_targets_plans_and_spends_nothing(toggle: Any) -> None:
+    """Nothing the request named can be served under its own toggle: a bounded failure."""
     response, planned = await _converge(_request(["segment_score", "peer_cluster"], toggle))
 
     assert planned == []
     assert response.convergence_reason == convergence_controller.NO_TARGETS_PLANNED
+    assert response.state == "failed"
+    assert response.failure_reason == convergence_controller.NO_TARGETS_PLANNED
     assert response.tokens_used == 0
     assert response.fields == {}
     assert _attribution(response)["tokens_graph_only_targets"] == 0
@@ -358,13 +366,76 @@ async def test_on_plans_graph_only_gaps_of_a_schema_free_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_off_stops_a_schema_free_plan_whose_only_gaps_are_graph_only() -> None:
-    """Never falls back to open discovery once its only targets are excluded."""
+async def test_off_never_targets_graph_only_gaps_of_a_schema_free_request() -> None:
+    """The planner never sees them, so no pass stops after leasing graph returns."""
     response, planned = await _converge(_schema_free({"segment_score": None, "peer_cluster": None}))
 
-    assert planned == []
-    assert response.convergence_reason == convergence_controller.NO_TARGETS_PLANNED
-    assert response.tokens_used == 0
+    assert all(not GRAPH_ONLY & set(asked) for asked in planned)
+    assert response.convergence_reason != convergence_controller.NO_TARGETS_PLANNED
+    assert _attribution(response)["tokens_graph_only_targets"] == 0
+
+
+# Eleven graph-only properties hinted first: more than the planner's ten targets.
+CROWD = [f"g{i}" for i in range(11)]
+CROWD_SPEC: dict[str, Any] = {
+    "ontology": {
+        "nodes": [
+            {
+                "label": "Account",
+                "properties": [
+                    {"name": "city", "type": "string"},
+                    *({"name": name, "type": "string", "graphonly": True} for name in CROWD),
+                ],
+            }
+        ]
+    }
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("toggle", [False, _UNSET], ids=["off", "absent"])
+async def test_graph_only_hints_cannot_crowd_eligible_gaps_out_of_the_plan(toggle: Any) -> None:
+    response, planned = await _converge(
+        _schema_free({"id": "acct-1", "city": None}, toggle),
+        spec=CROWD_SPEC,
+        domain_hints={"priority_fields": CROWD},
+    )
+
+    assert planned and all("city" in asked for asked in planned)
+    assert all(not set(CROWD) & set(asked) for asked in planned)
+    assert _attribution(response)["tokens_graph_only_targets"] == 0
+
+
+@pytest.mark.asyncio
+async def test_on_plans_hinted_graph_only_targets() -> None:
+    _, planned = await _converge(
+        _schema_free({"id": "acct-1", "city": None}, True),
+        spec=CROWD_SPEC,
+        domain_hints={"priority_fields": CROWD},
+    )
+    assert planned and set(CROWD) & set(planned[0])
+
+
+# ── Wire shape ──────────────────────────────────────────────────────────────
+
+
+def test_an_absent_toggle_leaves_the_request_dump_and_fingerprint_unchanged() -> None:
+    """Keyed /enrich replay fingerprints model_dump: absence must add nothing to it."""
+    from app.services.idempotency import request_fingerprint
+
+    request = _request(["name"])
+    dump = request.model_dump(mode="json", exclude={"idempotency_key"})
+    assert "graph_only_targets" not in dump
+    assert set(request.model_dump()) == set(EnrichRequest.model_fields) - {"graph_only_targets"}
+    explicit = _request(["name"], False).model_dump(mode="json", exclude={"idempotency_key"})
+    assert explicit["graph_only_targets"] is False
+    assert request_fingerprint(dump) != request_fingerprint(explicit)
+
+
+def test_the_generated_json_schema_is_a_plain_boolean() -> None:
+    prop = EnrichRequest.model_json_schema()["properties"]["graph_only_targets"]
+    assert prop["type"] == "boolean"
+    assert "anyOf" not in prop and prop.get("nullable") is not True
 
 
 @pytest.mark.asyncio
