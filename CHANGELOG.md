@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The enrichment sweep reads the assessed id where CEG puts it
+  (2026-12-01).** `enrichment_sweep.parse_assessment` read each
+  `health_batch_assess` reply entry's id from a top-level `entity_id`. CEG's
+  `EntityHealthResponse` has no such key; the id is only
+  `entity_health.entity_id`. So every candidate ended `readiness_absent`, and
+  the sweep never selected an entity (found by Gate's live seam rail, test b2).
+  The id is now read from `entity_health.entity_id` only, with no top-level
+  fallback. The unit-test double, which had invented the top-level key, now
+  builds CEG's shape. `docs/contracts/enrichment-sweep.md` §3.4 names the key.
+  Deliberate outcome change: an entry with no matchable
+  `entity_health.entity_id` used to be matched by its top-level id and got
+  whatever its `entity_health` yielded (a readiness, or `readiness_malformed`).
+  It is now unmatched, so its candidate ends `readiness_absent` unless another
+  entry names it. CEG never sends a top-level id. An entry that names a requested id with
+  malformed readiness fields stays `readiness_malformed`.
+
 ### Changed
 - **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**
   The settings comment in `app/core/config.py` said an unset binding in

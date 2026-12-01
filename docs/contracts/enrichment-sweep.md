@@ -117,12 +117,24 @@ Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
    field_confidences}], max_entities: <batch size>}`. The record goes in
    `data`. `domain` and `tier` are not sent. The call uses the one EIE Gate
    client (`PacketRouter.route`), never a peer URL.
-2. **What is read.** Only `entities[i].entity_health.{critical_gaps,
-   enrichment_targets, readiness_score, grade, gate_completeness}`, in CEG's
+2. **What is read.** Only `entities[i].entity_health.{entity_id,
+   critical_gaps, enrichment_targets, readiness_score, grade,
+   gate_completeness}`. `entity_health.entity_id` is the key that matches an
+   entry to a requested candidate: CEG's EntityHealthResponse
+   (engine/health/health_schemas.py) has no top-level `entity_id`, and none is
+   read. An entry whose `entity_health` is absent or not a mapping, or whose
+   `entity_health.entity_id` is absent or not a string (an empty
+   `entity_health` included), matches no candidate; a candidate no entry names
+   is skipped as `readiness_absent`. This differs from the earlier top-level
+   reading: an entry with no matchable `entity_health.entity_id` was matched by
+   its top-level id and got whatever its `entity_health` yielded (a readiness,
+   or `readiness_malformed`); it is now unmatched. When several entries name
+   the same candidate, the first well-formed one is used. The fields are read in CEG's
    shapes (engine/health/field_health.py): `critical_gaps` is a list of
    field-name strings; `enrichment_targets` is a list of EnrichmentTarget
-   objects, of which only `field_name` is read. Any other shape skips the
-   candidate as malformed. A successful batch answer carries no `status`
+   objects, of which only `field_name` is read. Any other shape, in an entry
+   that names a requested candidate, skips that candidate as malformed, unless
+   a well-formed entry also names it. A successful batch answer carries no `status`
    (CEG's BatchHealthReport has none); only `{"status": "disabled"}` and other
    non-answer statuses are refusals. Every other field of
    the reply (`enrichment_priority`, `enrichment_dispatch`, `upgrade_prompt`,
@@ -183,8 +195,8 @@ stands in for it: there is no local readiness estimate.
 | Batch reply `{"status": "disabled"}` | `readiness_disabled` |
 | Batch reply with any other status than `success`, `ok`, `completed`, `partial` (an absent status is read from `entities` alone) | `readiness_refused` |
 | Gate or CEG failure (transport error, failure packet) | `readiness_failed` |
-| Reply without an `entities` list, or an entry whose `entity_health` is malformed | `readiness_malformed` |
-| Candidate absent from `entities[]` (see `total_truncated`, `cost_ceiling_reached`, `total_skipped`) | `readiness_absent` |
+| Reply without an `entities` list, or every entry whose `entity_health.entity_id` names a requested candidate has malformed readiness fields (no well-formed entry names it) | `readiness_malformed` |
+| Candidate no entry of `entities[]` names (see `total_truncated`, `cost_ceiling_reached`, `total_skipped`); an entry with no `entity_health`, or with no string `entity_health.entity_id`, names no candidate | `readiness_absent` |
 | Cartridge cannot be loaded | `cartridge_unavailable` |
 | Budget ledger cannot be read or written | `budget_ledger_unavailable` — this and every remaining candidate; nothing further is enriched |
 | Converge raised | `converge_failed` (charged the full reservation) |
