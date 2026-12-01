@@ -32,6 +32,13 @@ Odoo-to-graph sync has never been on in production, so there is no live defect
    `ack_schema`, a malformed v1 ack, or a `writer_node_unmapped` refusal makes
    the tenant *unproven* at once. A process restart starts every tenant
    unproven. Unknown is never live (L9-UNKNOWN-001).
+   **Ordering (send-time check).** Each tenant carries a demotion epoch that
+   every demotion increments. A request records the tenant's epoch when it is
+   sent. A demoting answer always applies. A promoting answer applies only if
+   its request's recorded epoch equals the tenant's current epoch, so an answer
+   to a request sent before a refusal or an unproven state can never restore
+   live. Two rows of one tenant can have answers in flight at once (the
+   per-subject lock in `graph_sync_intents.md` serialises one row only).
 2. **Shared fields held while unproven.** The wire row for an unproven tenant
    carries identity plus non-shared declared fields only. Shared fields are the
    two-writer line field (`processed_polymers` on PlasticOS) and the governed
@@ -49,6 +56,13 @@ Odoo-to-graph sync has never been on in production, so there is no live defect
    with the reason. Once live, every deferred intent is replayed in original
    order per entity, never an older one after a newer one; no collapse (an
    older intent may carry fields a newer one lacks).
+   **Re-probe trigger.** A tenant can become live only through an answer, so an
+   unproven tenant with deferred intents is re-probed without waiting for new
+   traffic: once at process start, then on the existing graph-intent dispatch
+   cycle with the same backoff as a retry (`graph_intent_backoff`, 2 s doubling
+   to a 300 s cap), reset to 2 s by any demotion. Probing stops when the tenant
+   has no deferred intents. A probe answer that makes the tenant live starts the
+   replay above.
 4. **Probe (master condition 1, M-L5GUARD-PROBE).** One batch `[{}]`: one row,
    no `facility_id`, no field. It writes nothing in either configuration (CEG
    CTO at CEG `8e90ef0d`):
