@@ -46,6 +46,18 @@ from app.services.side_effect_coordinator import (
     SideEffectCoordinator,
 )
 from tests.unit.test_extension_capture_send import SPEC as DEPOT_SPEC
+from tests.unit.test_l5_guard import (
+    ROW_LEGACY,
+    SHARED_DEPOT,
+    TENANT,
+    _assert_deferred,
+    _assert_probe_first,
+    _assert_reduced,
+    _depot_router,
+    _make_live,
+    _packet,
+    _sync,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -342,3 +354,101 @@ def test_each_replayed_intent_is_logged_with_its_seq_and_sync_version() -> None:
         "seq": 42,
         "sync_version": 42,
     }
+
+
+# ── malformed, unexpected-type and partial acks never raise and are never live ─
+
+
+def _v1_base() -> dict[str, Any]:
+    return {
+        "status": "success",
+        "entity_type": "depots",
+        "synced_count": 1,
+        "ack_schema": SYNC_ACK_SCHEMA_V1,
+        "rows": [],
+        "rows_truncated": False,
+        "lines": {},
+    }
+
+
+def _with(**changes: Any) -> dict[str, Any]:
+    answer = _v1_base()
+    for key, value in changes.items():
+        if value is _DROP:
+            answer.pop(key)
+        else:
+            answer[key] = value
+    return answer
+
+
+_DROP = object()
+_ENTRY = {"id": "", "outcome": "refused", "reason": "line_provenance_absent"}
+MALFORMED_ACKS: dict[str, dict[str, Any]] = {
+    "rows-missing": _with(rows=_DROP),
+    "rows-null": _with(rows=None),
+    "rows-map": _with(rows={"0": _ENTRY}),
+    "rows-string": _with(rows="refused"),
+    "row-not-a-map": _with(rows=["refused"]),
+    "row-null": _with(rows=[None]),
+    "row-id-int": _with(rows=[{**_ENTRY, "id": 7}]),
+    "row-id-missing": _with(rows=[{"outcome": "refused", "reason": "x"}]),
+    "row-reason-list": _with(rows=[{**_ENTRY, "reason": ["writer_node_unmapped"]}]),
+    "row-reason-map": _with(rows=[{**_ENTRY, "reason": {"r": 1}}]),
+    "row-reason-empty": _with(rows=[{**_ENTRY, "reason": ""}]),
+    "row-outcome-map": _with(rows=[{**_ENTRY, "outcome": {"refused": True}}]),
+    "row-outcome-list": _with(rows=[{**_ENTRY, "outcome": ["stale"]}]),
+    "row-outcome-null": _with(rows=[{**_ENTRY, "outcome": None}]),
+    "row-outcome-unknown": _with(rows=[{**_ENTRY, "outcome": "created"}]),
+    "too-many-rows": _with(rows=[dict(_ENTRY) for _ in range(101)]),
+    "truncated-missing": _with(rows_truncated=_DROP),
+    "truncated-string": _with(rows_truncated="false"),
+    "truncated-int": _with(rows_truncated=0),
+    "lines-missing": _with(lines=_DROP),
+    "lines-list": _with(lines=[]),
+    "lines-null": _with(lines=None),
+    "schema-list": _with(ack_schema=[SYNC_ACK_SCHEMA_V1]),
+    "schema-map": _with(ack_schema={"v": 1}),
+    "schema-other": _with(ack_schema="l9.ceg.sync-ack/v9"),
+    "schema-null": _with(ack_schema=None),
+    "extra-member": _with(unexpected={"a": [1]}),
+    "status-list": _with(status=["success"], rows=[{**_ENTRY, "outcome": []}]),
+    "synced-count-map": _with(synced_count={"n": 1}, lines=[]),
+    "entity-type-list": _with(entity_type=["depots"], rows=None),
+    "extensions-list": _with(ack_extensions=["v1.1"], extensions=[1], rows="x"),
+    "only-schema": {"ack_schema": SYNC_ACK_SCHEMA_V1},
+    "empty": {},
+}
+
+
+@pytest.mark.parametrize("shape", sorted(MALFORMED_ACKS))
+def test_a_malformed_ack_is_never_live_and_never_raises(shape: str) -> None:
+    answer = MALFORMED_ACKS[shape]
+    assert probe_answer_proves_contract(answer) is False
+    assert sync_answer_proves_contract(answer) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", sorted(MALFORMED_ACKS))
+async def test_a_malformed_probe_answer_keeps_the_tenant_unproven(
+    tmp_path: Path, shape: str
+) -> None:
+    router = _depot_router(tmp_path)
+    batches, outcomes, _ = await _sync(router, [_packet(MALFORMED_ACKS[shape]), ROW_LEGACY()])
+    _assert_probe_first(batches)
+    _assert_reduced(batches[-1][0], SHARED_DEPOT)
+    _assert_deferred(outcomes)
+    assert not router.contract_live(TENANT)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", sorted(MALFORMED_ACKS))
+async def test_a_malformed_row_answer_demotes_a_live_tenant_without_raising(
+    tmp_path: Path, shape: str
+) -> None:
+    router = _depot_router(tmp_path)
+    await _make_live(router)
+    assert router.contract_live(TENANT)
+    _, outcomes, _ = await _sync(router, [_packet(MALFORMED_ACKS[shape])])
+    assert outcomes, "an outcome is reported"
+    assert outcomes[-1].kind is not GraphSyncOutcomeKind.ACKNOWLEDGED
+    assert not router.contract_live(TENANT), "a malformed answer demotes the tenant"
