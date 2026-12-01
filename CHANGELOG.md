@@ -33,7 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The labeller is the only source of the `X_provenance: enriched` mark: an
   admitted value named `X_provenance` or `X_confidence` beside an admitted X
   is dropped before selection and never forges one (audit of #454 at
-  `e24a5e3`, PR #464).
+  `e24a5e3`, PR #464). The `enrich` action, which syncs the provider's raw
+  `fields` past the labeller, drops each such mark of an undeclared X before
+  the graph leg, so only a labelled converge field set yields an extension
+  key on any egress path (re-audit at `8e260b8`).
 
 ### Fixed
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts

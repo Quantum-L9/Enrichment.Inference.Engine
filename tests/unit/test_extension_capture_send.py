@@ -761,3 +761,35 @@ def test_an_admitted_companion_named_value_never_passes_through_as_one() -> None
         "fleet_size": 12,
         "orphan_provenance": "enriched",
     }
+
+
+def _unlabelled(fields: dict[str, Any], contract: Any) -> dict[str, Any]:
+    from app.engines.handlers import _unlabelled_graph_fields
+
+    router = MagicMock()
+    router.graph_sync_contract.return_value = contract
+    with patch("app.engines.packet_router.get_router", return_value=router):
+        return _unlabelled_graph_fields(TENANT, fields, "Depot", MagicMock())
+
+
+def test_a_field_set_no_labeller_saw_carries_no_extension_mark() -> None:
+    """The enrich action's raw fields never produce an extension key (audit #464, F2).
+
+    The mark and confidence of an undeclared X are dropped, so X is an unmarked
+    undeclared value the projection drops; declared values and their declared
+    companions are unchanged.
+    """
+    raw = {**ENRICHED_ROW, **_ext("fleet_size", 12, 0.9)}
+    fields = _unlabelled(raw, _contract())
+    assert fields == {**ENRICHED_ROW, "fleet_size": 12}
+    assert _project(fields, supported=True).extensions == ()
+
+
+def test_with_no_contract_every_companion_beside_its_value_is_dropped() -> None:
+    """No contract: no mark can be shown not to be an extension key, so none is kept."""
+    raw = {**ENRICHED_ROW, **_ext("fleet_size", 12, 0.9), "orphan_provenance": "enriched"}
+    assert _unlabelled(raw, None) == {
+        "city": "Austin",
+        "fleet_size": 12,
+        "orphan_provenance": "enriched",
+    }

@@ -361,6 +361,11 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   (`handlers._without_companion_values`), so it can never mark X as an
   extension key with the toggle OFF, with an unreadable history, or after CEG
   refused X.
+  A field set no labeller saw (the `enrich` action syncs the provider's raw
+  `fields`, `handlers._unlabelled_graph_fields`) carries no mark at all: each
+  `X_provenance` / `X_confidence` of an undeclared X is dropped against the
+  contract the router resolves, and every companion beside its value when none
+  resolves, so only a labelled converge field set yields an extension key.
 - **Bounds before sending.** A value or name outside A2's bounds
   (`packet_router.extension_key_defect`: `non_scalar`, `value_too_large`,
   `bad_name`) is logged (`graph_sync_extension_key_rejected`) and never sent,

@@ -158,6 +158,11 @@ async def _persist_and_sync(
     )
     from app.services.side_effect_coordinator import get_side_effect_coordinator
 
+    node_label = payload.get("node_label") or object_type
+    if graph_fields is None and (graph_sync or defer_graph_sync):
+        graph_fields = _unlabelled_graph_fields(
+            tenant, response_dict.get("fields") or {}, node_label, settings
+        )
     return await get_side_effect_coordinator().commit_after_enrich(
         tenant=tenant,
         entity_id=entity_id,
@@ -170,11 +175,57 @@ async def _persist_and_sync(
         emit_event=True,
         graph_sync=graph_sync,
         require_persistence=require_persistence,
-        node_label=payload.get("node_label") or object_type,
+        node_label=node_label,
         defer_graph_sync=defer_graph_sync,
         graph_fields=graph_fields,
         graph_origin=graph_origin,
     )
+
+
+def _unlabelled_graph_fields(
+    tenant: str, fields: Mapping[str, Any], node_label: str, settings: Any
+) -> dict[str, Any]:
+    """The graph leg's field set for a result no labeller saw: no extension key.
+
+    Only ``converge_graph_fields`` labels a field set, and only its labelled set
+    may carry an A2 extension key (lane L10-b). A caller passing no
+    ``graph_fields`` (the ``enrich`` action) syncs the provider's raw
+    ``fields``, where a value named ``X_provenance`` with value ``enriched``
+    beside an undeclared X would read as the labeller's mark
+    (``packet_router.extension_keys``) and send X with no graph-only toggle,
+    no history check and no bounds. Each such mark and its ``X_confidence`` are
+    dropped here, against the contract the router resolves for the same tenant
+    and label, so X stays an unmarked undeclared value the projection drops as
+    before. Declared values and their declared companions are unchanged. When
+    no contract resolves, every ``X_provenance`` / ``X_confidence`` beside its
+    X is dropped: no mark can then be shown not to be an extension key.
+    """
+    from app.engines.packet_router import extension_keys, get_router
+    from app.engines.sync_field_set import (
+        CONFIDENCE_SUFFIX,
+        ROW_PROVENANCE_SUFFIX,
+        confidence_property,
+        provenance_property,
+    )
+
+    try:
+        contract = get_router(settings).graph_sync_contract(tenant, node_label=node_label)
+    except Exception as exc:  # noqa: BLE001 — unresolved means fail closed, below
+        logger.warning("graph_sync_contract_unresolved_for_marks", tenant=tenant, error=str(exc))
+        contract = None
+    if contract is None:
+        forged = {
+            name
+            for name in fields
+            for suffix in (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
+            if name.endswith(suffix) and name[: -len(suffix)] in fields
+        }
+    else:
+        marked = extension_keys(fields, contract.row_schema or {})
+        forged = {provenance_property(name) for name in marked} | {
+            confidence_property(name) for name in marked
+        }
+    return {name: value for name, value in fields.items() if name not in forged}
 
 
 def admitted_fields(result: Mapping[str, Any]) -> dict[str, Any]:
