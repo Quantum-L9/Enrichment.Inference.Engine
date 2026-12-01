@@ -383,11 +383,12 @@ async def converge_graph_fields(
             fix="the request entity's value does not match the endpoint's declared type; "
             "it is not synced, the other fields are",
         )
+    label_confidences = _label_confidences(result, confidences)
     fields = sync_field_set.label(
         shape(domain, selection.values),
         selection.provenance,
         row_schema,
-        _label_confidences(result, confidences),
+        label_confidences,
     )
     unguarded = fields
     if selection.provenance and entity_id and contract is not None:
@@ -402,7 +403,7 @@ async def converge_graph_fields(
             contract=contract,
             admitted=admitted,
             from_graph=graph_origin_fields(result),
-            confidences=confidences,
+            confidences=label_confidences,
         )
     return fields
 
