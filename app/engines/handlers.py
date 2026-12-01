@@ -266,6 +266,7 @@ async def converge_graph_fields(
     include_graph_only: bool = False,
     graph_only_extra: Mapping[str, Any] | None = None,
     delivery_node_label: str | None = None,
+    confidences: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The converge graph leg's field set (graph_sync_intents.md *Field set and provenance*).
 
@@ -329,21 +330,11 @@ async def converge_graph_fields(
             fix="the request entity's value does not match the endpoint's declared type; "
             "it is not synced, the other fields are",
         )
-    # CEG addendum A2 (b), lane L10-c: each admitted field's evidence confidence
-    # (v2 ``field_evidence``), the only source of ``X_confidence``. A field with
-    # no admitted evidence confidence has none here, so no companion is sent.
-    evidence = result.get("field_evidence")
-    confidences = (
-        {
-            name: entry.get("confidence")
-            for name, entry in evidence.items()
-            if isinstance(entry, Mapping) and entry.get("admitted") is True
-        }
-        if isinstance(evidence, Mapping)
-        else {}
-    )
     fields = sync_field_set.label(
-        shape(domain, selection.values), selection.provenance, row_schema, confidences
+        shape(domain, selection.values),
+        selection.provenance,
+        row_schema,
+        _label_confidences(result, confidences),
     )
     if selection.provenance and entity_id and contract is not None:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
@@ -397,6 +388,29 @@ def _graph_only_capture(
         and name not in admitted
         and name not in from_graph
     }
+
+
+def _label_confidences(
+    result: Mapping[str, Any], v1_confidences: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The per-field confidences the labeller may turn into ``X_confidence``.
+
+    CEG addendum A2 (b). v2 (lane L10-c): each admitted ``field_evidence``
+    entry's confidence. v1 (lane L10-c2, ruling M-XCONF): EIE's consensus field
+    score (bounded 0-1, uncalibrated) of each admitted provider field whose
+    tracked value is the admitted value
+    (``convergence_controller._capture_v1_confidences``). A field with neither
+    has none here, so no companion is sent; the overall ``confidence`` is never
+    used per field.
+    """
+    evidence = result.get("field_evidence")
+    if isinstance(evidence, Mapping):
+        return {
+            name: entry.get("confidence")
+            for name, entry in evidence.items()
+            if isinstance(entry, Mapping) and entry.get("admitted") is True
+        }
+    return dict(v1_confidences or {})
 
 
 async def _settled_graph_fields(
@@ -638,6 +652,31 @@ def _graph_only_extra(
     return graph_only_admitted(uncut, schema, graph_only)
 
 
+def _request_v1_confidences(loop_kwargs: dict[str, Any], *, is_v1: bool) -> dict[str, Any] | None:
+    """Ask the loop for each admitted field's consensus field score on v1 (L10-c2, M-XCONF).
+
+    v2 states per-field confidence in its own ``field_evidence``, so only v1
+    asks. The mapping is filled by ``convergence_controller._capture_v1_confidences``.
+    """
+    if not is_v1:
+        return None
+    v1_confidences: dict[str, Any] = {}
+    loop_kwargs["field_confidence_capture"] = v1_confidences
+    return v1_confidences
+
+
+def _admitted_confidences(
+    result: Mapping[str, Any], v1_confidences: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The v1 confidences, only for an answer that is still ``completed`` (L10-c2).
+
+    A failed or deadline-degraded answer admits nothing, so nothing is passed.
+    """
+    if result.get("state") != _COMPLETED_STATE:
+        return {}
+    return dict(v1_confidences or {})
+
+
 async def _run_canonical_converge(
     tenant: str,
     payload: dict[str, Any],
@@ -697,6 +736,9 @@ async def _run_canonical_converge(
     # only, and only when the run's toggle is ON (read through its one resolver).
     include_graph_only = request.graph_only_targets_enabled()
     v2_cut = _request_v2_cut(loop_kwargs, is_v2=resolved is not None, enabled=include_graph_only)
+    # Lane L10-c2: a v1 answer carries only its overall confidence, so the loop
+    # hands back each admitted field's consensus field score for the graph leg.
+    v1_confidences = _request_v1_confidences(loop_kwargs, is_v1=resolved is None)
 
     # EIE-POST-F001: identity lets each pass consume this entity's
     # graph-inference-result targets from GraphReturnChannel.
@@ -788,6 +830,7 @@ async def _run_canonical_converge(
                 graph_only_extra=graph_only_extra,
                 # The label `_persist_and_sync` pins the intent's contract with.
                 delivery_node_label=persist_payload.get("node_label") or request.object_type,
+                confidences=_admitted_confidences(result, v1_confidences),
             )
         try:
             report = await _persist_and_sync(
