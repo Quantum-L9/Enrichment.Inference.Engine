@@ -2,8 +2,8 @@
 
 - Implements: M-L10-GO requirement (2) ([`../DECISIONS.md`](../DECISIONS.md)),
   design [`../designs/l10-interop-defaults-and-toggle.md`](../designs/l10-interop-defaults-and-toggle.md)
-- Status: held on Q-L10-2 (key name, aligned with the Odoo CTO) and Q-L10-3
-  (default when absent)
+- Status: dispatchable. Key `graph_only_targets: bool` (Q-L10-2, accepted);
+  absent = OFF (Q-L10-3: build OFF; operator confirmation still owed)
 - Merge method: squash, off `main`, not stacked
 
 ## Objective
@@ -13,8 +13,9 @@ graph-only fields, and sees the cost difference per run.
 
 ## Scope
 
-- Request key (proposed `graph_only_targets: bool`) on converge v1 and v2,
-  validated as boolean; absent = the operator-confirmed default.
+- Request key `graph_only_targets: bool` on converge v1 and v2, validated as
+  boolean; absent = OFF, resolved in one place so L10-a reads the effective
+  value.
 - When OFF: the planner excludes targets whose declaration is `graphonly: true`
   (L10-d helper); when ON: included.
 - Cost attribution: record the toggle and `tokens_crm_targets` /
@@ -34,7 +35,7 @@ graph-only fields, and sees the cost difference per run.
 
 - OFF: no planned target is graph-only; no tokens attributed to graph-only.
 - ON: graph-only targets planned; tokens split and recorded.
-- Absent: behaves as the confirmed default.
+- Absent: behaves as OFF.
 - Non-boolean value refused with a field error.
 - CRM-mapped fields enriched and synced exactly as before in both modes.
 - `make check` green; CI green.
