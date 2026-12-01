@@ -1,0 +1,33 @@
+# Decisions EIE acts on
+
+Every decision below was delivered to the EIE CTO by the master CTO
+(`session_017xwbxvaCHZNqUUPmnzzuNf`) on 2026-11-30 or 2026-12-01, as a
+cross-session message with the prefix shown. Operator decisions are recorded
+canonically in the master ledger
+([Cursor-Governance `MASTER_LEDGER.md`](https://github.com/Quantum-L9/Cursor-Governance/blob/main/docs/campaigns/last-mile-11-30-26/MASTER_LEDGER.md));
+the ids here are this pack's, and each row names the ledger concept it cites.
+
+| Id | Decision | Source | Used by |
+|---|---|---|---|
+| D1 | Both Odoo and EIE write buyer lines to CEG (operator, 2026-11-30) | CTO ASSIGN eie-l5-01 | all L5 lanes |
+| M-CTX-1 | PlasticOS runs legacy mode on `main`; the lost 0.6.3 candidate is redone through the reviewed-revision workflow | CTO DIRECTIVE eie-l5-01 item 1 | L5-C |
+| M-CTX-2 | F11 pinning tests (e4 T13/T14; e5 S07/S12/G10) are updated, never deleted | CTO DIRECTIVE eie-l5-01 item 2 | L5-C |
+| M-CTX-3 | "Single writer of `processed_polymers`" is superseded by D1 | CTO DIRECTIVE eie-l5-01 item 3 | all L5 lanes |
+| M-CTX-4 | `polymer_capability.py` is frozen (retired in slice L9); `test_eie_native_e5_shape_characterization.py` is a frozen baseline; the generic enriched `list<map>` → childsync path is the direction | CTO DIRECTIVE eie-l5-01 item 4 | L5-B (exception Q1) |
+| M-CTX-5 | CEG treats an absent value or item provenance as `enriched` | CTO DIRECTIVE eie-l5-01 item 5 | L5-A2 |
+| M-CTX-6 | F06 runtime wiring, L2-PB4, F17 census are unowned items to report | CTO DIRECTIVE eie-l5-01 item 6 | later lanes |
+| Q1 | (c): the shaper's line key becomes the bare decimal Odoo material profile id; `capability_id` is not a key; a profile without `id` is skipped; the characterization test is updated, not deleted (operator) | CTO ANSWER eie-l5-01 | L5-B |
+| Q2 | EIE CTO owns F06 wiring, L2-PB4 and the F17 census as lanes after L5; F17 may run now | CTO ANSWER eie-l5-01 | F17 |
+| M-APPROVE | L5 design of record approved: lanes A, B, D, C; merge order A and B, then D, then C (operator "approve all") | CTO ANSWER eie, ~22:22Z and ~23:00Z | all L5 lanes |
+| Q-L5-1 | When every profile of an admitted Odoo-shaped list is skipped, omit the field; `[]` only when the evidence itself is `[]` | CTO ANSWER eie ~22:22Z | L5-B |
+| Q-L5-2 | `line_provenance` is a row property declared in the domain spec, not a TransportPacket field | CTO ANSWER eie ~22:22Z | L5-A2, L5-C |
+| M-FROZEN-V1 | CEG FROZEN two-writer contract v1 with addendum A1 (writer attested by `provenance.original_source_node`; `enrichment-engine` → `enriched`) | FROZEN, ~23:00Z | L5-A2, L5-D, L5-C |
+| M-A1.1 | Addendum A1.1: CEG default writer map `{}`, set by deployment; an `enriched` row with any `X_provenance: "observed"` is refused whole (`line_provenance_mismatch`); `sync_version_enriched` starts absent | CTO-DIRECTIVE ~23:51Z | L5-C |
+| M-F11 | EIE never sends `observed` for PlasticOS: `syncobserved: false` on every governed Facility property; the generic engine keeps F11 for cartridges that do not opt out | CTO ANSWER eie ~23:20Z; operator confirmation via CTO-DIRECTIVE ~23:23Z | L5-C |
+| M-MERGE | Merges are performed by the master on a `ready-to-merge` line; the full local `make test` is not required (NOT_RUN), scoped combined run with `CEG_REPO` plus each PR's CI is the accepted proof | CTO ANSWER eie ~22:45Z and ~23:20Z | all lanes |
+| M-NOSTACK | No stacked PRs in this repository; #434 is squash-merged containing #433 and #433 is closed as superseded | CTO-DIRECTIVE ~23:51Z and ~00:32Z | L5-A, L5-A2 |
+| M-CLEANUP | Legacy `capability_id` PROCESSES lines are a rollout prerequisite tracked by the master (Odoo publisher plus CEG flag) | CTO ANSWER eie ~23:20Z | L5-B |
+| M-F17-FOLLOW | ARCH-004 / F17 cleanup: one EIE lane after L5, design first, no dispatch before approval | CTO ANSWER eie (master) | designs/f17-arch004.md |
+| M-HOLD-INFRA | Infra/signing lane touches protected `infra/k8s/**`: held for explicit operator approval | CTO-DIRECTIVE ~23:51Z | designs/infra-signing.md |
+| M-L10 | Slice L10 `beyond-crm-fields-01`: design only, held; D10-1..4 with the operator | CTO-DIRECTIVE ~23:41Z and ~23:51Z | designs/l10-beyond-crm-fields.md |
+| M-PACK | Every CTO publishes and maintains this campaign pack; no lane is dispatched without its spec here (operator ruling) | CTO-DIRECTIVE ~00:44Z | this pack |
