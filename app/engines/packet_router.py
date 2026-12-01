@@ -71,8 +71,8 @@ from app.engines.spec_types import (
 from app.engines.sync_field_set import (
     CONFIDENCE_SUFFIX,
     OBSERVED,
+    as_confidence,
     provenance_property,
-    valid_confidence,
 )
 
 if TYPE_CHECKING:
@@ -843,8 +843,9 @@ def _keep_confidence_companions(
     for key, value in companions.items():
         base = key[: -len(CONFIDENCE_SUFFIX)]
         enriched = fields.get(provenance_property(base)) != OBSERVED
-        if base in row and enriched and valid_confidence(value):
-            row[key] = float(value)
+        confidence = as_confidence(value)
+        if base in row and enriched and confidence is not None:
+            row[key] = confidence
         else:
             dropped.append(key)
 

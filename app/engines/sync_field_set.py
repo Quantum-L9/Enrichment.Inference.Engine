@@ -72,11 +72,24 @@ def confidence_property(name: str) -> str:
     return f"{name}{CONFIDENCE_SUFFIX}"
 
 
+def as_confidence(value: Any) -> float | None:
+    """``value`` as an A2 (b) confidence: a finite float in [0.0, 1.0], else None.
+
+    Only an int or float (never a bool, never a string) is accepted; nothing is
+    clamped. A conversion that fails is None, never an exception.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        confidence = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None  # e.g. an int too large for a float
+    return confidence if math.isfinite(confidence) and 0.0 <= confidence <= 1.0 else None
+
+
 def valid_confidence(value: Any) -> bool:
     """A2 (b): a finite number (never a bool) with ``0.0 <= v <= 1.0``."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return False
-    return math.isfinite(value) and 0.0 <= value <= 1.0
+    return as_confidence(value) is not None
 
 
 def provenance_property(name: str) -> str:
@@ -270,19 +283,20 @@ def _confidence_companions(
         declaration = row_schema.get(name, {}) if row_schema is not None else {}
         if isinstance(value, Mapping | list) or _item_properties(declaration) is not None:
             continue
-        confidence = confidences[name]
-        if confidence is None:
+        raw = confidences[name]
+        if raw is None:
             continue
-        if not valid_confidence(confidence):
+        confidence = as_confidence(raw)
+        if confidence is None:
             logger.warning(
                 "sync_confidence_companion_omitted",
                 field=name,
-                confidence=repr(confidence),
+                confidence=repr(raw),
                 reason="not a finite number in [0.0, 1.0] (CEG A2 confidence_invalid); "
                 "the value is sent without a companion, never clamped",
             )
             continue
-        companions[confidence_property(name)] = float(confidence)
+        companions[confidence_property(name)] = confidence
     return companions
 
 
