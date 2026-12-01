@@ -94,6 +94,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a non-boolean `graphonly` with the property path; absence means `false`. The
   generic helper `spec_types.graph_only_properties` returns a node's graph-only
   properties. The key is EIE-only and not part of the CEG-compared typed shape.
+- **Per-request graph-only toggle and cost attribution (2026-12-01).** Converge v1
+  and v2 accept `graph_only_targets: bool` (lane L10-e, M-L10-GO (2)). When it is
+  OFF, or absent, the loop plans no target that its domain node declares
+  `graphonly: true`. When it is ON, those targets are planned as usual. A
+  non-boolean value is refused. Each run records the effective toggle,
+  `tokens_crm_targets`, `tokens_graph_only_targets` and `attribution` in
+  `feature_vector.cost_attribution`, which the durable result persists. A pass
+  carrying both target sets is split in proportion and marked `proportional`.
+  CRM-mapped fields and the v1 answer contract are unchanged.
 - **Contract gaps TODO-01, TODO-04, TODO-05 closed (2026-11-11).**
   - `docs/contracts/api/openapi.yaml` 2.4.0: the ten `/score/*` routes of
     `app/score/score_api.py` (router prefix `/score`, no `/v1`), with request

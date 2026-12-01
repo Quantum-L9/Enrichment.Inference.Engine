@@ -75,7 +75,7 @@ from .search_optimizer import (
     cap_variations,
     resolve_from_classification,
 )
-from .spec_types import SCALAR_ALIASES, SCALAR_TYPES, value_defects
+from .spec_types import SCALAR_ALIASES, SCALAR_TYPES, graph_only_properties, value_defects
 
 logger = structlog.get_logger("convergence_controller")
 
@@ -128,6 +128,13 @@ INFERENCE_SOURCE = "inference"
 DEADLINE_EXHAUSTED_REASON = "deadline_exhausted"
 # Stop reason when the planner authorized no provider variation for a pass.
 NO_VARIATIONS_AUTHORIZED = "no_variations_authorized"
+# Stop reason when the graph-only toggle is OFF and every target the request or
+# the plan named is graph-only (lane L10-e): nothing is left to spend budget on.
+NO_TARGETS_PLANNED = "no_targets_planned"
+# Cost attribution (lane L10-e). A pass's tokens go to the target set it was
+# planned for; a pass carrying both sets splits in proportion to its targets.
+ATTRIBUTION_BY_TARGET_SET = "target_set"
+ATTRIBUTION_PROPORTIONAL = "proportional"
 
 
 @dataclass
@@ -157,6 +164,10 @@ class PassResult:
     # Operational U_action after this pass (D-9 v2). Internal: it drives the
     # next pass's plan and is logged, never serialized into the response.
     action_uncertainty: float | None = None
+    # Lane L10-e: this pass's tokens by the target set it was planned for.
+    tokens_crm_targets: int = 0
+    tokens_graph_only_targets: int = 0
+    attribution: str = ATTRIBUTION_BY_TARGET_SET
 
 
 @dataclass
@@ -265,7 +276,18 @@ async def run_convergence_loop(
     # for evidence and identity; everything operational -- state, the planner,
     # each pass request -- reads only its admitted facts. An off-type value is
     # held as None: an unknown the loop may still find, never a fact.
-    operational = request.model_copy(
+    # Lane L10-e: the request's graph-only toggle, resolved in one place
+    # (EnrichRequest.graph_only_targets_enabled). OFF excludes every target the
+    # node declares `graphonly: true` from planning; ON plans them as usual.
+    # `planning` is the request the loop plans from; `request` stays the answer's
+    # contract (response fields remain a subset of the request's schema).
+    include_graph_only = request.graph_only_targets_enabled()
+    graph_only = _graph_only_fields(domain_spec, node_label)
+    excluded = frozenset() if include_graph_only else graph_only
+    planning = _without_targets(request, excluded)
+    # A request that named fields, every one of them excluded, plans nothing.
+    nothing_to_plan = bool(request.schema_) and not planning.schema_
+    operational = planning.model_copy(
         update={"entity": _admitted_entity(request.entity, declarations)}
     )
 
@@ -277,7 +299,7 @@ async def run_convergence_loop(
     # #237: the strict registry of the domain's condition rules and its unlock
     # index inform the planner's ranking; ordering only, never new targets.
     rule_registry = bridge.rule_registry
-    required_fields = _required_fields(request)
+    required_fields = _required_fields(planning)
     planner = MetaPromptPlanner(
         domain_spec=domain_spec,
         rule_registry=rule_registry,
@@ -292,7 +314,7 @@ async def run_convergence_loop(
         confidence_threshold=config.confidence_threshold,
         exclude_sources=frozenset({INFERENCE_SOURCE}),
         required_fields=required_fields,
-        field_thresholds=request.field_thresholds,
+        field_thresholds=planning.field_thresholds,
     )
 
     # ── Domain classification (cached per domain) ──────────
@@ -322,6 +344,10 @@ async def run_convergence_loop(
     graph_ledger = GraphConsumption()
 
     for pass_num in range(1, config.max_passes + 1):
+        if nothing_to_plan:
+            logger.info("no_targets_planned", excluded_graph_only=sorted(excluded))
+            state.convergence_reason = NO_TARGETS_PLANNED
+            break
         confidence_tracker.begin_pass(pass_num)
         logger.info(
             "pass_started",
@@ -378,7 +404,7 @@ async def run_convergence_loop(
             field_confidences=confidence_tracker.get_all_confidences(),
             uncertainty_score=state.action_uncertainty,
             required_fields=required_fields,
-            field_thresholds=request.field_thresholds,
+            field_thresholds=planning.field_thresholds,
             deciding_fields=confidence_tracker.deciding_fields(),
             # Tie-break only: what earlier passes' replies said and withheld.
             withheld_fields=latest_withheld(pr.withheld_fields for pr in state.pass_results),
@@ -400,6 +426,17 @@ async def run_convergence_loop(
                 pass_number=pass_num,
                 top_targets=search_plan.priority_fields[:3],
             )
+
+        # ── Graph-only exclusion (lane L10-e) ──────────────
+        # OFF: no graph-only field is a planned target. When the request named no
+        # fields and the plan's only targets were graph-only, nothing is planned.
+        if excluded and search_plan.priority_fields:
+            planned = [n for n in search_plan.priority_fields if n not in excluded]
+            if not planned and not planning.schema_:
+                logger.info("no_targets_planned", excluded_graph_only=sorted(excluded))
+                state.convergence_reason = NO_TARGETS_PLANNED
+                break
+            search_plan.priority_fields = planned
 
         # ── Variation authority (post-#320 F2) ────────────
         # The planner's pass budget, capped by the caller, is the only count.
@@ -516,6 +553,11 @@ async def run_convergence_loop(
             state=pass_response.state,
             failure_reason=pass_response.failure_reason,
         )
+        (
+            pass_result.tokens_crm_targets,
+            pass_result.tokens_graph_only_targets,
+            pass_result.attribution,
+        ) = _attribute_tokens(pass_response.tokens_used, pass_request, graph_only)
 
         # NEW: Extract per-field confidence from consensus engine
         per_field_conf = {}
@@ -666,6 +708,7 @@ async def run_convergence_loop(
         cost_tracker,
         confidence_tracker,
         inference_context=bridge.describe(),
+        graph_only_targets=include_graph_only,
         response_contract=response_contract,
         subject=subject,
         entity_id=entity_id,
@@ -682,6 +725,70 @@ def _required_fields(request: EnrichRequest) -> list[str] | None:
     """
     names = [name for name in (request.schema_ or {}) if name != "confidence"]
     return names or None
+
+
+def _graph_only_fields(spec: Mapping[str, Any] | None, node: str | None) -> frozenset[str]:
+    """The node's properties declared ``graphonly: true`` (lane L10-e).
+
+    Resolved over the same declarations admission uses: the bound node's, else
+    every node's. Read through ``spec_types.graph_only_properties`` (L10-d); no
+    field, node or domain name is known here.
+    """
+    if not isinstance(spec, Mapping):
+        return frozenset()
+    found: set[str] = set()
+    for props in _declaration_groups(spec, node):
+        found |= graph_only_properties(props)
+    return frozenset(found)
+
+
+def _without_targets(request: EnrichRequest, excluded: frozenset[str]) -> EnrichRequest:
+    """The request the loop plans from: ``excluded`` names dropped from its targets.
+
+    Only the planning inputs change (``schema`` and ``field_thresholds``). The
+    original request still defines the answer's contract.
+    """
+    if not excluded:
+        return request
+    update: dict[str, Any] = {}
+    if request.schema_:
+        update["schema_"] = {k: v for k, v in request.schema_.items() if k not in excluded}
+    if request.field_thresholds:
+        update["field_thresholds"] = {
+            k: v for k, v in request.field_thresholds.items() if k not in excluded
+        }
+    return request.model_copy(update=update) if update else request
+
+
+def _attribute_tokens(
+    tokens: int, pass_request: EnrichRequest, graph_only: frozenset[str]
+) -> tuple[int, int, str]:
+    """Split one pass's tokens by the target set it was planned for.
+
+    A pass's targets are the fields its request asked for. All CRM targets, or
+    none named, go to the CRM set; all graph-only to the graph-only set. A pass
+    carrying both splits in proportion to its targets (``proportional``); the
+    graph-only share is rounded down, so the two shares always sum to ``tokens``.
+    """
+    targets = [name for name in (pass_request.schema_ or {}) if name != "confidence"]
+    graph = sum(1 for name in targets if name in graph_only)
+    if graph == 0:
+        return tokens, 0, ATTRIBUTION_BY_TARGET_SET
+    if graph == len(targets):
+        return 0, tokens, ATTRIBUTION_BY_TARGET_SET
+    graph_tokens = tokens * graph // len(targets)
+    return tokens - graph_tokens, graph_tokens, ATTRIBUTION_PROPORTIONAL
+
+
+def _cost_attribution(state: ConvergenceState, graph_only_targets: bool) -> dict[str, Any]:
+    """The run's effective toggle and its tokens by target set (lane L10-e)."""
+    proportional = any(pr.attribution == ATTRIBUTION_PROPORTIONAL for pr in state.pass_results)
+    return {
+        "graph_only_targets": graph_only_targets,
+        "tokens_crm_targets": sum(pr.tokens_crm_targets for pr in state.pass_results),
+        "tokens_graph_only_targets": sum(pr.tokens_graph_only_targets for pr in state.pass_results),
+        "attribution": ATTRIBUTION_PROPORTIONAL if proportional else ATTRIBUTION_BY_TARGET_SET,
+    }
 
 
 def _convergence_reason(request: EnrichRequest, config: ConvergenceConfig) -> str:
@@ -1033,6 +1140,7 @@ def _assemble_convergence_response(
     subject: Mapping[str, str] | None = None,
     entity_id: str | None = None,
     observations: tuple[Mapping[str, Any], ...] = (),
+    graph_only_targets: bool = False,
 ) -> EnrichResponse:
     """Build the final EnrichResponse from accumulated convergence state."""
     enriched_or_inferred: set[str] = set()
@@ -1083,6 +1191,10 @@ def _assemble_convergence_response(
         # Which inference context this run executed — or why it executed none.
         # A refused rule set must not read like a run where no rule happened to fire.
         feature_vector["inference"] = inference_context
+    # Lane L10-e: the effective toggle and the run's tokens by target set. Per-field
+    # attribution is not available from the provider calls, so a pass that carried
+    # both sets is split in proportion to its targets and the run says so.
+    feature_vector["cost_attribution"] = _cost_attribution(state, graph_only_targets)
 
     # A loop that stopped because the shared request deadline ran out has not
     # converged, however many fields it managed to accumulate first. Reporting

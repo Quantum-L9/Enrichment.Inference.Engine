@@ -23,6 +23,7 @@ from pydantic import (
     BaseModel,
     Field,
     SerializerFunctionWrapHandler,
+    StrictBool,
     field_validator,
     model_serializer,
 )
@@ -215,6 +216,29 @@ class EnrichRequest(BaseModel):
         default=None,
         description="Caller-supplied UUID for dedup.",
     )
+
+    # Per-request graph-only toggle (M-L10-GO requirement (2), lane L10-e).
+    # True plans targets declared `graphonly: true`; False or absent excludes
+    # them. Strictly a JSON boolean: any other value is a field error. Read it
+    # only through `graph_only_targets_enabled()`, the one place absence
+    # resolves.
+    graph_only_targets: StrictBool | None = Field(
+        default=None,
+        description="Plan graph-only targets (true) or exclude them (false or absent).",
+    )
+
+    @field_validator("graph_only_targets", mode="before")
+    @classmethod
+    def graph_only_targets_is_boolean(cls, value: Any) -> Any:
+        """An explicit null is a value, not an absence: refuse it like any non-boolean."""
+        if value is None:
+            msg = "graph_only_targets must be a boolean"
+            raise ValueError(msg)
+        return value
+
+    def graph_only_targets_enabled(self) -> bool:
+        """The effective graph-only toggle. Absent means OFF (Q-L10-3)."""
+        return self.graph_only_targets is True
 
     @field_validator("schema_", mode="before")
     @classmethod

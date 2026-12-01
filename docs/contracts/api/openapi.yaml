@@ -147,6 +147,13 @@ components:
           nullable: true
           description: Caller-supplied UUID for duplicate prevention.
           example: "550e8400-e29b-41d4-a716-446655440000"
+        graph_only_targets:
+          type: boolean
+          description: |
+            Per-request graph-only toggle (lane L10-e). true plans targets the
+            domain declares `graphonly: true`; false or absent excludes them.
+            Only a JSON boolean is accepted (an explicit null is refused). See
+            docs/contracts/converge/v1.md "Graph-only toggle".
       x-source-file: app/models/schemas.py:106
       additionalProperties: false
 
