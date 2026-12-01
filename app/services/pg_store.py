@@ -22,6 +22,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 import structlog
+from opentelemetry import metrics
 from sqlalchemy import (
     BigInteger,
     DateTime,
@@ -825,8 +826,17 @@ async def approve_schema_proposal(
 # subject (tenant, entity, node label) are sent in `seq` order: a newer one is
 # never claimed while an older one is outstanding, so an old retry cannot land
 # after -- and overwrite -- a newer graph state.
+#
+# Lane L5-GUARD adds `deferred`: the tenant's CEG two-writer contract was not
+# proven live, so the row's shared fields were held back (reason in
+# `last_error`, `contract_unproven`). A deferred row is never claimed, spends no
+# attempt, keeps its full pinned field set, is bounded per tenant by count and
+# age (`bound_deferred_graph_intents`), and returns to `pending` -- in `seq`
+# order, every one of them -- once the tenant is live
+# (`release_deferred_graph_intents`).
 
 GRAPH_INTENT_PENDING = "pending"
+GRAPH_INTENT_DEFERRED = "deferred"
 GRAPH_INTENT_DISPATCHING = "dispatching"
 GRAPH_INTENT_ACKNOWLEDGED = "acknowledged"
 GRAPH_INTENT_FAILED_TERMINAL = "failed_terminal"
@@ -1420,7 +1430,9 @@ async def settle_graph_intent(
     """Record one attempt's outcome; returns the new state, None if the lease was lost.
 
     `owner` is the claim's fencing token (the claimed record's `lease_owner`).
-    `outcome` is `acknowledged`, `retry` or `terminal`. Only that claim settles:
+    `outcome` is `acknowledged`, `retry`, `terminal` or `deferred`. A `deferred`
+    outcome (lane L5-GUARD) parks the row `deferred` with `error` as its reason
+    and refunds the claim's attempt: a deferral is not a failed attempt. Only that claim settles:
     one whose lease expired and was re-claimed -- by another worker or by this
     one -- settles nothing (the newer claim owns the attempt now). A `retry` past
     `max_attempts` becomes `failed_terminal` with `retry_exhausted`.
@@ -1453,6 +1465,12 @@ async def settle_graph_intent(
             row.state = GRAPH_INTENT_FAILED_TERMINAL
             row.last_error = error
             row.resolved_at = at
+        elif outcome == GRAPH_INTENT_DEFERRED:
+            row.state = GRAPH_INTENT_DEFERRED
+            row.last_error = error
+            # Not "sent" for ordering (claim_graph_intents: attempts > 0), so
+            # no deferred version supersedes another on release.
+            row.attempts = max(row.attempts - 1, 0)
         elif outcome == "retry":
             row.last_error = error
             if row.attempts >= row.max_attempts:
@@ -1485,6 +1503,115 @@ async def graph_intent_status_counts(tenant_id: str | None = None) -> dict[str, 
     async with get_session() as session:
         rows = (await session.execute(stmt)).all()
     return {state: int(count) for state, count in rows}
+
+
+#: Lane L5-GUARD: deferred intents dropped at the per-tenant bound (count or
+#: age), per tenant and reason (no-op without a meter provider).
+_GRAPH_DEFERRED_DROPPED = metrics.get_meter("eie.graph_sync").create_counter(
+    "eie_graph_sync_deferred_dropped_total",
+    unit="1",
+    description="Deferred graph-sync intents dropped at the per-tenant bound, per reason",
+)
+
+
+async def deferred_graph_intent_subjects() -> list[tuple[str, str | None]]:
+    """Distinct ``(tenant_id, node_label)`` pairs that hold deferred intents (L5-GUARD)."""
+    stmt = (
+        select(GraphSyncIntent.tenant_id, GraphSyncIntent.node_label)
+        .where(GraphSyncIntent.state == GRAPH_INTENT_DEFERRED)
+        .distinct()
+        .order_by(GraphSyncIntent.tenant_id, GraphSyncIntent.node_label)
+    )
+    async with get_session() as session:
+        rows = (await session.execute(stmt)).all()
+    return [(tenant, label) for tenant, label in rows]
+
+
+async def release_deferred_graph_intents(tenant_id: str, *, now: datetime | None = None) -> int:
+    """Return every deferred intent of ``tenant_id`` to ``pending``; how many (L5-GUARD).
+
+    Called once the tenant's two-writer contract is live. Every deferred intent
+    is released -- none is collapsed into a newer one -- and each is due now.
+    The claim keeps their original order: a version is never claimed while an
+    older one of its subject is outstanding, and they are claimed in ``seq``
+    order. ``last_error`` keeps the deferral reason until the next settlement.
+    """
+    at = now or datetime.now(UTC)
+    stmt = (
+        update(GraphSyncIntent)
+        .where(
+            GraphSyncIntent.tenant_id == tenant_id,
+            GraphSyncIntent.state == GRAPH_INTENT_DEFERRED,
+        )
+        .values(state=GRAPH_INTENT_PENDING, next_attempt_at=at, updated_at=at)
+        .returning(GraphSyncIntent.id)
+        .execution_options(synchronize_session=False)
+    )
+    async with get_session() as session:
+        released = len((await session.execute(stmt)).all())
+    if released:
+        logger.info("graph_intents_deferred_released", tenant_id=tenant_id, count=released)
+    return released
+
+
+async def bound_deferred_graph_intents(
+    tenant_id: str,
+    *,
+    max_count: int,
+    max_age: timedelta,
+    now: datetime | None = None,
+) -> list[GraphIntentRecord]:
+    """Hold ``tenant_id``'s deferred intents within a count and an age bound (L5-GUARD).
+
+    A deferred intent older than ``max_age`` (from its creation) is dropped, and
+    then the oldest (lowest ``seq``) are dropped until at most ``max_count``
+    remain. A dropped intent ends ``failed_terminal`` with ``last_error``
+    ``deferral_bound:age`` or ``deferral_bound:count``; each drop is logged
+    (``graph_intent_deferred_dropped``, warning) and counted, never silent.
+    Returns the dropped intents, oldest first.
+    """
+    at = now or datetime.now(UTC)
+    horizon = at - max_age
+    dropped: list[GraphIntentRecord] = []
+    async with get_session() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(GraphSyncIntent)
+                    .where(
+                        GraphSyncIntent.tenant_id == tenant_id,
+                        GraphSyncIntent.state == GRAPH_INTENT_DEFERRED,
+                    )
+                    .order_by(GraphSyncIntent.seq)
+                    .with_for_update(skip_locked=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        aged = [row for row in rows if row.created_at <= horizon]
+        kept = [row for row in rows if row.created_at > horizon]
+        over = kept[: max(len(kept) - max(max_count, 0), 0)]
+        for row, reason in [(r, "age") for r in aged] + [(r, "count") for r in over]:
+            row.state = GRAPH_INTENT_FAILED_TERMINAL
+            row.last_error = f"deferral_bound:{reason}"
+            row.resolved_at = at
+            row.updated_at = at
+            dropped.append(_orm_intent_record(row))
+    for record in dropped:
+        reason = (record.last_error or "").removeprefix("deferral_bound:")
+        logger.warning(
+            "graph_intent_deferred_dropped",
+            tenant_id=tenant_id,
+            effect_key=record.effect_key,
+            entity_id=record.entity_id,
+            seq=record.seq,
+            reason=record.last_error,
+            fix="the tenant's two-writer contract stayed unproven past the deferral bound; "
+            "set CEG's two-writer flags and writer map, then re-run the enrichment",
+        )
+        _GRAPH_DEFERRED_DROPPED.add(1, {"tenant_id": tenant_id, "reason": reason})
+    return dropped
 
 
 def settled_graph_fields(

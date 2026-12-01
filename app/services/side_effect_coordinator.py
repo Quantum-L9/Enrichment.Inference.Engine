@@ -39,6 +39,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 import structlog
@@ -200,6 +201,9 @@ GRAPH_RETRIED_IN_CLAIM = "retried_in_claim"
 #: Backoff between durable graph-leg attempts (doubles per attempt, capped).
 GRAPH_RETRY_BASE_SECONDS = 2.0
 GRAPH_RETRY_CAP_SECONDS = 300.0
+#: Lane L5-GUARD: the least time between two liveness probes of one unproven
+#: tenant made by the recovery pass for its deferred intents (the retry cap).
+DEFERRED_PROBE_INTERVAL_SECONDS = GRAPH_RETRY_CAP_SECONDS
 
 
 class PgGraphIntents:
@@ -228,6 +232,24 @@ class PgGraphIntents:
         return await pg_store.claim_graph_intents(
             owner=owner, lease_seconds=GRAPH_LEASE_SECONDS, limit=limit, held_origins=held_origins
         )
+
+    async def deferred_subjects(self) -> list[tuple[str, str | None]]:
+        from app.services import pg_store
+
+        return await pg_store.deferred_graph_intent_subjects()
+
+    async def bound_deferred(self, tenant_id: str, *, max_count: int, max_age: timedelta) -> int:
+        from app.services import pg_store
+
+        dropped = await pg_store.bound_deferred_graph_intents(
+            tenant_id, max_count=max_count, max_age=max_age
+        )
+        return len(dropped)
+
+    async def release_deferred(self, tenant_id: str) -> int:
+        from app.services import pg_store
+
+        return await pg_store.release_deferred_graph_intents(tenant_id)
 
     def configured(self) -> bool:
         """Whether a durable store backs this process (its engine is initialised)."""
@@ -289,6 +311,10 @@ class SideEffectCoordinator:
         self._intents = intents if intents is not None else PgGraphIntents()
         self._owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"[:128]
         self._recovery_task: asyncio.Task[None] | None = None
+        # Lane L5-GUARD: when each unproven tenant holding deferred intents was
+        # last probed (event-loop time), so a recovery pass probes it at most
+        # once per DEFERRED_PROBE_INTERVAL_SECONDS.
+        self._deferred_probed_at: dict[str, float] = {}
         self._completed = _BoundedKeys(max_keys)
         # Keys whose result a store accepted. A key can be completed without
         # it when persistence was not required and failed (F-001).
@@ -315,6 +341,7 @@ class SideEffectCoordinator:
         self._persisted.clear()
         self._graph_pending.clear()
         self._in_flight.clear()
+        self._deferred_probed_at.clear()
 
     def schedule_graph_leg(self, key: str, *, settings: Any) -> bool:
         """Start the pending graph leg of `key` detached from the caller.
@@ -556,6 +583,18 @@ class SideEffectCoordinator:
         if not raised and graph_sync_acknowledged(ack):
             report.graph_synced = True
             return "acknowledged", None
+        if outcome is not None and outcome.kind is GraphSyncOutcomeKind.DEFERRED:
+            # Lane L5-GUARD: the tenant's two-writer contract is not proven live.
+            # Neither a failed attempt (no backoff, no attempt spent) nor
+            # terminal: the intent is kept deferred and replayed once live.
+            report.errors.append(f"graph_sync:deferred:{outcome.reason}")
+            logger.info(
+                "side_effect_graph_sync_held",
+                key=key,
+                entity_id=entity_id,
+                reason=outcome.reason,
+            )
+            return "deferred", outcome.reason
         if outcome is not None and outcome.kind is GraphSyncOutcomeKind.REFUSED:
             report.graph_terminal = True
             report.errors.append(f"graph_sync:refused:{outcome.reason}")
@@ -634,6 +673,7 @@ class SideEffectCoordinator:
         converge-origin intents are held (neither claimed nor resolved).
         """
         held = frozenset() if _converge_graph_sync_enabled(settings) else frozenset({"converge"})
+        await self._service_deferred_intents(settings)
         attempted = 0
         while attempted < limit:
             claimed = await self._intents.claim_due(owner=self._owner, limit=1, held_origins=held)
@@ -669,6 +709,57 @@ class SideEffectCoordinator:
         if attempted:
             logger.info("side_effects_graph_recovered", attempted=attempted)
         return attempted
+
+    async def _service_deferred_intents(self, settings: Any) -> None:
+        """Bound, probe and release the deferred intents of every tenant (lane L5-GUARD).
+
+        Per tenant holding deferred intents, before any claim of this pass:
+
+        1. bound them by count and age (the oldest dropped first, each logged
+           and counted: ``pg_store.bound_deferred_graph_intents``);
+        2. when the router has not seen the tenant's contract live, probe it,
+           at most once per ``DEFERRED_PROBE_INTERVAL_SECONDS`` (a restarted
+           process starts every tenant unproven, so this is what lets intents
+           deferred before a restart reach a CEG that went live meanwhile);
+        3. once live, release every deferred intent to ``pending``; the claims
+           below then replay them in their original order.
+
+        A store or probe failure is logged and leaves the intents deferred for
+        the next pass. Without a durable store nothing is deferred.
+        """
+        subjects_of = getattr(self._intents, "deferred_subjects", None)
+        if not callable(subjects_of) or not self._store_configured():
+            return
+        from app.engines.packet_router import get_router
+
+        try:
+            subjects = await subjects_of()
+            router = get_router(settings)
+        except Exception as exc:  # noqa: BLE001 — the next pass retries
+            logger.warning("side_effects_graph_deferred_scan_failed", error=str(exc))
+            return
+        max_count = int(getattr(settings, "graph_sync_deferred_max_count", 10_000))
+        max_age = timedelta(days=float(getattr(settings, "graph_sync_deferred_max_age_days", 30)))
+        loop_now = asyncio.get_running_loop().time()
+        done: set[str] = set()
+        for tenant, node_label in subjects:
+            try:
+                if tenant not in done:
+                    await self._intents.bound_deferred(tenant, max_count=max_count, max_age=max_age)
+                if not router.contract_live(tenant):
+                    last = self._deferred_probed_at.get(tenant)
+                    if last is not None and loop_now - last < DEFERRED_PROBE_INTERVAL_SECONDS:
+                        continue
+                    self._deferred_probed_at[tenant] = loop_now
+                    await router.probe_graph_sync_contract(tenant, node_label=node_label)
+                if router.contract_live(tenant) and tenant not in done:
+                    await self._intents.release_deferred(tenant)
+            except Exception as exc:  # noqa: BLE001 — one tenant's failure stays its own
+                logger.warning(
+                    "side_effects_graph_deferred_service_failed", tenant_id=tenant, error=str(exc)
+                )
+            finally:
+                done.add(tenant)
 
     def start_graph_recovery(self, settings: Any, *, interval_seconds: float) -> bool:
         """Run `recover_graph_intents` every `interval_seconds` in this process.
