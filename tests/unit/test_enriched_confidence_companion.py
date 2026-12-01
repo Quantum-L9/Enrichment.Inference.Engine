@@ -1,0 +1,235 @@
+"""Enriched values carry ``X_confidence`` (lane L10-c, CEG addendum A2 (b)).
+
+A2 (b): an optional companion ``X_confidence`` -- a finite float with
+``0.0 <= v <= 1.0`` -- for any enriched value X, declared or not; an invalid one
+makes CEG refuse the whole row with ``confidence_invalid``. EIE therefore sends
+it only for an enriched value whose admitted evidence states a valid confidence:
+never for an observed value, never fabricated, never clamped (an invalid one is
+omitted and logged, and the row is still sent). The row projection keeps the
+companion although the domain spec does not declare it.
+
+L9_META:
+  tier: 2
+  domain: graph-sync
+  authority: LAST-MILE-MATCHING-2026-11-30 lane L10-c (eie-l10-c)
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+import yaml
+from constellation_node_sdk.transport import create_transport_packet
+
+from app.engines import sync_field_set
+from app.engines.domain_yaml_reader import DomainYamlReader
+from app.engines.packet_router import (
+    GraphSyncContract,
+    GraphSyncOutcome,
+    GraphSyncOutcomeKind,
+    PacketRouter,
+    project_graph_sync_row,
+    resolve_graph_sync_contract,
+)
+
+pytestmark = pytest.mark.unit
+
+GATE = "https://gate-node:8080"
+TENANT = "synthco"
+ROW_ID = "d-1"
+
+SPEC: dict[str, Any] = {
+    "name": TENANT,
+    "version": "1.0.0",
+    "ontology": {
+        "nodes": [
+            {
+                "label": "Depot",
+                "properties": [
+                    {"name": "depot_id", "type": "string"},
+                    {"name": "capacity", "type": "float"},  # legacy (no provenance)
+                    {"name": "city", "type": "string"},  # full mode
+                    {"name": "city_provenance", "type": "string"},
+                    {
+                        "name": "handled_items",
+                        "type": "list",
+                        "items": {
+                            "type": "map",
+                            "properties": [
+                                {"name": "code", "type": "string", "required": True},
+                                {"name": "provenance", "type": "string"},
+                            ],
+                        },
+                    },
+                ],
+            },
+            {"label": "Item", "properties": [{"name": "code", "type": "string"}]},
+        ]
+    },
+    "sync": {
+        "endpoints": [
+            {
+                "path": "/v1/sync/depots",
+                "targetnode": "Depot",
+                "idproperty": "depot_id",
+                "childsync": [
+                    {
+                        "field": "handled_items",
+                        "targetnode": "Item",
+                        "targetid": "code",
+                        "edgetype": "HANDLES",
+                        "edgedirection": "parenttochild",
+                    }
+                ],
+            }
+        ]
+    },
+}
+
+
+def _contract() -> GraphSyncContract:
+    contract = resolve_graph_sync_contract(SPEC, node_label="Depot")
+    assert contract is not None and contract.row_schema is not None
+    return contract
+
+
+def _label(
+    values: dict[str, Any], provenance: dict[str, str], confidences: dict[str, Any] | None
+) -> dict[str, Any]:
+    return sync_field_set.label(values, provenance, _contract().row_schema, confidences)
+
+
+# ── labelling (sync_field_set) ──────────────────────────────────────────────
+
+
+def test_an_admitted_value_with_confidence_carries_its_companion_in_range() -> None:
+    fields = _label(
+        {"capacity": 2.5, "city": "Austin"},
+        {"city": "enriched"},
+        {"capacity": 0.8, "city": 1},
+    )
+    assert fields["capacity_confidence"] == 0.8
+    assert fields["city_confidence"] == 1.0
+    assert isinstance(fields["city_confidence"], float)
+    assert fields["city_provenance"] == "enriched"
+    for key in ("capacity_confidence", "city_confidence"):
+        assert sync_field_set.valid_confidence(fields[key])
+
+
+def test_no_confidence_evidence_sends_no_companion() -> None:
+    assert _label({"capacity": 2.5}, {}, None) == {"capacity": 2.5}
+    assert _label({"capacity": 2.5}, {}, {}) == {"capacity": 2.5}
+    assert _label({"capacity": 2.5}, {}, {"capacity": None}) == {"capacity": 2.5}
+    # A confidence for a field that is not sent invents nothing.
+    assert _label({"capacity": 2.5}, {}, {"city": 0.9}) == {"capacity": 2.5}
+
+
+@pytest.mark.parametrize("bad", [1.5, -0.1, math.nan, math.inf, -math.inf, True, "0.9"])
+def test_an_invalid_confidence_is_omitted_and_logged_never_clamped(bad: Any) -> None:
+    with patch.object(sync_field_set, "logger") as log:
+        fields = _label({"capacity": 2.5, "city": "Austin"}, {"city": "enriched"}, {"city": bad})
+    assert fields == {"capacity": 2.5, "city": "Austin", "city_provenance": "enriched"}
+    (call,) = log.warning.call_args_list
+    assert call.args[0] == "sync_confidence_companion_omitted"
+    assert call.kwargs["field"] == "city"
+
+
+def test_an_observed_value_never_carries_a_companion() -> None:
+    fields = _label({"city": "Austin"}, {"city": "observed"}, {"city": 0.9})
+    assert fields == {"city": "Austin", "city_provenance": "observed"}
+
+
+def test_a_container_value_has_no_row_level_companion() -> None:
+    fields = _label(
+        {"handled_items": [{"code": "PP"}]}, {"handled_items": "enriched"}, {"handled_items": 0.7}
+    )
+    assert "handled_items_confidence" not in fields
+
+
+def test_the_echo_guard_drops_the_companion_with_its_value() -> None:
+    fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 0.9})
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched"}}
+    assert sync_field_set.apply_echo_guard(fields, {"city": "enriched"}, settled) == {}
+
+
+# ── row projection (packet_router) ───────────────────────────────────────────
+
+
+def test_the_projection_keeps_an_undeclared_companion_of_an_enriched_value() -> None:
+    projection = project_graph_sync_row(
+        entity_id=ROW_ID,
+        fields={
+            "capacity": 2.5,
+            "capacity_confidence": 0.8,
+            "city": "Austin",
+            "city_provenance": "enriched",
+            "city_confidence": 0.6,
+        },
+        contract=_contract(),
+    )
+    assert projection.row is not None
+    assert projection.row["capacity_confidence"] == 0.8
+    assert projection.row["city_confidence"] == 0.6
+    assert "capacity_confidence" not in projection.dropped
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        ({"city": "Austin", "city_provenance": "observed", "city_confidence": 0.6}, "observed"),
+        ({"capacity_confidence": 0.8}, "value not in the row"),
+        ({"capacity": 2.5, "capacity_confidence": 1.2}, "out of range"),
+        ({"capacity": 2.5, "capacity_confidence": math.nan}, "not finite"),
+        ({"undeclared": 1, "undeclared_confidence": 0.5}, "value undeclared"),
+    ],
+)
+def test_the_projection_drops_any_other_confidence_key(fields: dict[str, Any], reason: str) -> None:
+    projection = project_graph_sync_row(entity_id=ROW_ID, fields=fields, contract=_contract())
+    assert projection.row is not None, reason
+    assert not [k for k in projection.row if k.endswith("_confidence")], reason
+    assert [k for k in projection.dropped if k.endswith("_confidence")], reason
+
+
+# ── end to end: the row is still sent ────────────────────────────────────────
+
+
+def _router(tmp_path: Path) -> PacketRouter:
+    root = tmp_path / "domains"
+    (root / TENANT).mkdir(parents=True, exist_ok=True)
+    (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(SPEC), encoding="utf-8")
+    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("confidence", "expected"), [(0.75, 0.75), (2.0, None), (math.inf, None)])
+async def test_the_row_is_sent_with_or_without_its_companion(
+    tmp_path: Path, confidence: float, expected: float | None
+) -> None:
+    fields = _label({"capacity": 2.5}, {}, {"capacity": confidence})
+    router = _router(tmp_path)
+    outcomes: list[GraphSyncOutcome] = []
+    answer = create_transport_packet(
+        action="sync",
+        payload={"status": "success", "entity_type": "depots", "synced_count": 1},
+        tenant=TENANT,
+        source_node="gate",
+        destination_node="enrichment-engine",
+        reply_to="gate",
+    )
+    with patch.object(router._client, "execute", new_callable=AsyncMock, return_value=answer) as ex:
+        await router.notify_graph_sync(
+            tenant_id=TENANT,
+            entity_id=ROW_ID,
+            fields=fields,
+            domain=TENANT,
+            node_label="Depot",
+            on_outcome=outcomes.append,
+        )
+    assert outcomes[0].kind is GraphSyncOutcomeKind.ACKNOWLEDGED
+    (row,) = ex.await_args.kwargs["payload"]["batch"]
+    assert row["capacity"] == 2.5
+    assert row.get("capacity_confidence") == expected

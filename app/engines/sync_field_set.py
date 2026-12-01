@@ -36,11 +36,16 @@ existing single writer, then labels (:func:`label`) and applies the echo guard
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+import structlog
+
 from app.engines.spec_types import value_defects
+
+logger = structlog.get_logger("sync_field_set")
 
 OBSERVED = "observed"
 ENRICHED = "enriched"
@@ -55,6 +60,23 @@ SYNC_OBSERVED = "syncobserved"
 # Row metadata (FROZEN two-writer contract v1): the provenance of the row's line
 # items. Sent only when the row schema declares it, always as ``enriched``.
 LINE_PROVENANCE = "line_provenance"
+# CEG addendum A2 (b): the optional confidence companion of an enriched value X,
+# ``X_confidence``, a finite float in [0.0, 1.0]. Sent only for an enriched
+# scalar value whose admitted evidence states one; never for an observed value,
+# never fabricated, never clamped (lane L10-c).
+CONFIDENCE_SUFFIX = "_confidence"
+
+
+def confidence_property(name: str) -> str:
+    """The A2 confidence companion of field ``name``."""
+    return f"{name}{CONFIDENCE_SUFFIX}"
+
+
+def valid_confidence(value: Any) -> bool:
+    """A2 (b): a finite number (never a bool) with ``0.0 <= v <= 1.0``."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return math.isfinite(value) and 0.0 <= value <= 1.0
 
 
 def provenance_property(name: str) -> str:
@@ -224,8 +246,51 @@ def _labelled_item(item: Any, provenance: str) -> Any:
     return {**item, ITEM_PROVENANCE: provenance} if isinstance(item, Mapping) else item
 
 
+def _confidence_companions(
+    fields: Mapping[str, Any],
+    provenance: Mapping[str, str],
+    row_schema: Mapping[str, Any] | None,
+    confidences: Mapping[str, Any],
+) -> dict[str, float]:
+    """``X_confidence`` for each enriched scalar value X with a valid evidence confidence.
+
+    Enriched means admitted: a full-mode field labelled ``enriched``, or a legacy
+    field (unlabelled means enriched). An observed value never carries one. A
+    container value (a childsync ``map`` / ``list<map>``) has no row-level
+    companion. A confidence that is absent sends none; one that is out of range,
+    non-finite or not a number is omitted and logged, never clamped, and the
+    value itself is still sent.
+    """
+    companions: dict[str, float] = {}
+    for name, value in fields.items():
+        if name in (SYNC_VERSION, LINE_PROVENANCE) or provenance.get(name) == OBSERVED:
+            continue
+        if name.endswith((ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)) or name not in confidences:
+            continue
+        declaration = row_schema.get(name, {}) if row_schema is not None else {}
+        if isinstance(value, Mapping | list) or _item_properties(declaration) is not None:
+            continue
+        confidence = confidences[name]
+        if confidence is None:
+            continue
+        if not valid_confidence(confidence):
+            logger.warning(
+                "sync_confidence_companion_omitted",
+                field=name,
+                confidence=repr(confidence),
+                reason="not a finite number in [0.0, 1.0] (CEG A2 confidence_invalid); "
+                "the value is sent without a companion, never clamped",
+            )
+            continue
+        companions[confidence_property(name)] = float(confidence)
+    return companions
+
+
 def label(
-    values: Mapping[str, Any], provenance: Mapping[str, str], row_schema: Mapping[str, Any] | None
+    values: Mapping[str, Any],
+    provenance: Mapping[str, str],
+    row_schema: Mapping[str, Any] | None,
+    confidences: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Attach each full-mode field's provenance by the declared convention (G1).
 
@@ -233,8 +298,16 @@ def label(
     declare are dropped (wire projection drops them anyway), and a row that
     still carries a declared value also carries ``line_provenance: enriched``.
     A field set with no values sends no row.
+
+    ``confidences`` maps a field to its admitted evidence confidence. Each
+    enriched scalar value with a valid one gains ``X_confidence`` (CEG addendum
+    A2 (b)), kept even when the row schema does not declare it; see
+    :func:`_confidence_companions`. Without ``confidences`` nothing changes.
     """
     fields = dict(values)
+    companions = (
+        _confidence_companions(fields, provenance, row_schema, confidences) if confidences else {}
+    )
     for name, source in provenance.items():
         if name not in fields or row_schema is None:
             continue
@@ -256,6 +329,11 @@ def label(
         fields = {k: v for k, v in fields.items() if k in row_schema and k != LINE_PROVENANCE}
         if any(key != SYNC_VERSION for key in fields):
             fields[LINE_PROVENANCE] = ENRICHED
+    # A companion travels only with its value: one whose value did not survive
+    # the filter above is not sent.
+    for companion, confidence in companions.items():
+        if companion[: -len(CONFIDENCE_SUFFIX)] in fields:
+            fields[companion] = confidence
     return fields
 
 
@@ -290,6 +368,8 @@ def apply_echo_guard(
             kept.pop(name, None)
             if companion != LINE_PROVENANCE:
                 kept.pop(companion, None)
+            # A2 (b): confidence moves with its value, never sent without it.
+            kept.pop(confidence_property(name), None)
     # Row metadata alone is not a row: once the guard has suppressed every value,
     # nothing is sent. The loop above never removes ``line_provenance``; a row
     # the guard suppressed nothing from is returned as it came.

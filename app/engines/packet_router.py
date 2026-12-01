@@ -47,7 +47,7 @@ import asyncio
 import hashlib
 import json
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
@@ -67,6 +67,12 @@ from app.engines.spec_types import (
     encode_value,
     row_properties,
     value_defects,
+)
+from app.engines.sync_field_set import (
+    CONFIDENCE_SUFFIX,
+    OBSERVED,
+    provenance_property,
+    valid_confidence,
 )
 
 if TYPE_CHECKING:
@@ -796,10 +802,14 @@ def project_graph_sync_row(
     defects.extend(value_defects(entity_id, id_decl, contract.id_property))
     row: dict[str, Any] = {contract.id_property: entity_id}
     dropped: list[str] = []
+    companions: dict[str, Any] = {}
     for key, value in fields.items():
         if key == contract.id_property:
             continue
         decl = schema.get(key)
+        if decl is None and key.endswith(CONFIDENCE_SUFFIX):
+            companions[key] = value  # decided once the row's values are known
+            continue
         if decl is None:
             dropped.append(key)
             continue
@@ -811,8 +821,32 @@ def project_graph_sync_row(
     if defects:
         return GraphSyncRowProjection(row=None, defects=tuple(defects), dropped=tuple(dropped))
     row[contract.id_property] = encode_value(entity_id, id_decl)
+    _keep_confidence_companions(row, fields, companions, dropped)
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
     return GraphSyncRowProjection(row=row, dropped=tuple(dropped), unkeyed=unkeyed)
+
+
+def _keep_confidence_companions(
+    row: dict[str, Any],
+    fields: Mapping[str, Any],
+    companions: Mapping[str, Any],
+    dropped: list[str],
+) -> None:
+    """Keep each undeclared ``X_confidence`` of an enriched value X in ``row`` (A2 (b)).
+
+    CEG addendum A2 defines the companion for every enriched X, declared or not,
+    so the projection keeps it even when the spec does not declare it, when X is
+    in the row, X is not labelled ``observed`` and the companion is a finite
+    number in [0.0, 1.0]. Any other undeclared ``*_confidence`` key is dropped
+    like every undeclared field (a companion is never clamped or invented).
+    """
+    for key, value in companions.items():
+        base = key[: -len(CONFIDENCE_SUFFIX)]
+        enriched = fields.get(provenance_property(base)) != OBSERVED
+        if base in row and enriched and valid_confidence(value):
+            row[key] = float(value)
+        else:
+            dropped.append(key)
 
 
 def _has_identity(item: Any, identity: str) -> bool:

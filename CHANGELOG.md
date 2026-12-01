@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Enriched values carry `X_confidence` (2026-12-01, L10-c).** Under CEG
+  addendum A2 (b), `sync_field_set.label` adds `X_confidence` beside each
+  enriched scalar value X (a full-mode value labelled `enriched`, or a legacy
+  value) whose admitted evidence states a confidence: a finite float in
+  [0.0, 1.0]. None is sent without evidence (never fabricated), never for an
+  observed value or a childsync container, and an out-of-range or non-finite
+  confidence is omitted and logged (`sync_confidence_companion_omitted`),
+  never clamped, with the row still sent. `project_graph_sync_row` keeps the
+  companion although the domain spec does not declare it; the echo guard drops
+  it with its value.
 - **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**
   The settings comment in `app/core/config.py` said an unset binding in
   staging/prod is "logged at error level". It now matches
