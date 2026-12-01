@@ -2160,6 +2160,15 @@ class PacketRouter:
         the row property ``sync_version`` when the endpoint declares it, which
         replaces any value of that name in ``fields``; otherwise not sent
         (graph_sync_intents.md rule 6).
+
+        Lane L5-GUARD (graph_sync_intents.md *Two-writer guard*): a row bound
+        for a tenant whose two-writer contract is not proven live is preceded
+        by one probe (:meth:`probe_graph_sync_contract`); while the tenant stays
+        unproven the row omits its shared fields, and the outcome is DEFERRED
+        (``contract_unproven``) whenever the shared fields did not reach the
+        graph: withheld and acknowledged, refused ``writer_node_unmapped``, or
+        refused by CEG as ``TwoWriterContractNotLiveError``. Every answer
+        re-decides the tenant's liveness.
         """
 
         retried: list[bool] = []

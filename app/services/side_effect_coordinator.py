@@ -191,7 +191,8 @@ class SideEffectReport:
 
 
 #: How long one graph-leg attempt holds its durable claim. Longer than the
-#: worst-case awaited `notify_graph_sync` (two 10 s attempts plus 1 s backoff),
+#: worst-case awaited `notify_graph_sync` -- for an unproven tenant the L5-GUARD
+#: probe and then the row, each two 10 s attempts plus 1 s backoff (42 s) --
 #: so a live attempt is never re-claimed under it; a holder that died releases
 #: the intent when the lease expires.
 GRAPH_LEASE_SECONDS = 60.0
@@ -824,7 +825,8 @@ class SideEffectCoordinator:
         A caller that is itself answering a latency-bounded request uses it:
         `notify_graph_sync` awaits up to two Gate attempts at 10 s each with a
         1 s backoff between (packet_router._MAX_ATTEMPTS / _ROUTE_TIMEOUT) --
-        21 s worst case, which a 30 s synchronous caller budget cannot absorb
+        21 s worst case, 42 s when an unproven tenant is probed first (lane
+        L5-GUARD) -- which a 30 s synchronous caller budget cannot absorb
         on top of the enrichment itself.
 
         The flag is named `graph_sync` rather than `side_effects` because it

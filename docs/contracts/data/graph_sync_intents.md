@@ -537,6 +537,102 @@ drop is sent as `[]`. A declared `edgeidentity` enters the pinned contract
 digest; a contract without one keeps its digest. No shipped spec declares
 `edgeidentity` yet, so this is inert until it does.
 
+### Two-writer guard (lane L5-GUARD, M16, addendum A1.1)
+
+Odoo writes `observed`, EIE writes `enriched`. Until a CEG proves for a tenant
+that its two-writer contract is live, EIE sends that tenant **no shared field**.
+With CEG's two-writer flags off, the last write wins and a present
+`processed_polymers` list deletes every `PROCESSES` line not in it, so an EIE
+row carrying a shared field would overwrite or delete Odoo's observed data.
+There is no flag and no kill switch.
+
+**Live, per tenant** (`PacketRouter.contract_live`, process memory only). A
+tenant is live once a sync answer is a well-formed `l9.ceg.sync-ack/v1` block
+(v1.1 extensions included) that refuses no row `writer_node_unmapped`
+(`packet_router.sync_answer_proves_contract`). Every answer re-decides: an
+answer without `ack_schema` (a legacy ack), a malformed v1 block, a
+`writer_node_unmapped` refusal, a failure packet or a transport failure makes
+the tenant unproven at once. A restart starts every tenant unproven; unknown is
+never live (L9-UNKNOWN-001). Transitions are logged as
+`graph_sync_contract_live` and `graph_sync_contract_unproven`.
+
+**Probe.** Before a row that would be sent goes to an unproven tenant,
+`probe_graph_sync_contract` sends one batch `[{}]` (no id, no field, no
+idempotency key) to the tenant's endpoint. A flags-off CEG refuses it as
+`SyncRowRejectedError` ("row 0 facility_id: expected string (required id), got
+missing") before any Cypher: unproven. A writer-scoped CEG refuses it at
+admission with a v1 ack: live, unless the refusal is `writer_node_unmapped`
+(`probe_answer_proves_contract`; the probe's refusal entry has an empty `id`
+and no versions). CEG writes nothing either way. The identity-only row
+`{<id property>}` is never a probe: on a flags-off CEG it creates a stub node.
+Accepted residuals: the packet-audit pair and its logs. A row refused locally
+(type defects, no declared row) sends nothing and probes nothing.
+
+**Shared fields** (`packet_router.shared_fields(domain_spec, node_label=…)`),
+read from the domain spec the app loads, never a literal list: on an endpoint
+that declares provenance (`X_provenance`, an item `provenance`, or
+`line_provenance`), the provenance-declared value fields; on a legacy endpoint,
+which declares none, every declared value field, because CEG cannot tell the
+writers apart (PlasticOS 0.6.2: `processed_polymers` and the Facility scalars).
+Never the id property, a provenance or confidence companion, `line_provenance`
+or `sync_version`.
+
+**Unproven row.** `project_graph_sync_row(withhold_shared=True)`, the single
+wire-row choke point, cuts every shared field `X` with `X_provenance`,
+`X_confidence` and `line_provenance` before projecting: the row carries the
+identity and the non-shared declared fields only. A cut field is absent, never
+`null` or `[]`. Logged as `graph_sync_shared_fields_withheld`. When CEG
+acknowledges such a row, the outcome is DEFERRED, not ACKNOWLEDGED: the shared
+fields have not reached the graph.
+
+**Outcomes added or changed.**
+
+| Answer | Outcome | Reason | Settles as |
+|---|---|---|---|
+| a row with withheld shared fields, acknowledged | DEFERRED | `contract_unproven` | `deferred` |
+| any row refused `writer_node_unmapped` (well formed or not); supersedes the REFUSED row of the table above | DEFERRED | `contract_unproven` | `deferred` |
+| a failure packet whose payload `error` is exactly `"TwoWriterContractNotLiveError"` | DEFERRED | `contract_unproven` | `deferred` |
+| any other failure packet | RETRYABLE (unchanged) | `route:NodeOperationFailedError` | `pending` (backoff 2 s doubling to 300 s, 8 attempts) |
+
+The `TwoWriterContractNotLiveError` match is by equality on `error` only, never
+a substring of `message` or the detail. It is the one worker class name entity
+sync reads, a narrow exception to GAR A5 documented in
+`graph_sync_failure_kind`, after the precedent of
+`CEG_OBSERVED_ASSOCIATION_REJECTED` on the relationship path. No failure packet
+is retried within the route.
+
+**State `deferred`** (not terminal). `settle_graph_intent(outcome="deferred",
+error="contract_unproven")` parks the row with its full pinned field set and
+refunds the claim's attempt (a deferral is not a failed attempt and does not
+make the version "sent" for ordering). It is never claimed, survives a
+restart, and shows in `graph_intent_status_counts` with its reason in
+`last_error`. Each deferral is logged (`graph_sync_deferred`, with the cause:
+`shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`) and
+counted (`eie_graph_sync_deferred_total`, per `tenant_id`, `reason`, `cause`).
+
+**Bound** (`bound_deferred_graph_intents`; `Settings.graph_sync_deferred_max_count`,
+default 10 000, and `graph_sync_deferred_max_age_days`, default 30, per
+tenant). A deferred intent older than the age bound is dropped, then the oldest
+by `seq` until the count bound holds. A dropped intent is `failed_terminal`
+with `deferral_bound:age` or `deferral_bound:count`, logged as
+`graph_intent_deferred_dropped` (warning) and counted
+(`eie_graph_sync_deferred_dropped_total`), never silently.
+
+**Replay.** Each recovery pass, before it claims anything, takes every tenant
+holding deferred intents: bounds them, probes the tenant when it is not live
+(at most once per 300 s per tenant, so intents deferred before a restart reach
+a CEG that went live meanwhile), and once it is live releases every deferred
+intent to `pending` (`release_deferred_graph_intents`). The claim then replays
+them in their original order: claimed in `seq` order, a version never claimed
+while an older one of its subject is outstanding, none collapsed. A deferred
+version older than a version already sent (one that spent an attempt, so its
+request may have landed) is `superseded` by the existing ordering rule, never
+replayed after it.
+
+**Seam proof.** The seam tests that pin the CEG node count after a probe (flags
+off, writer unmapped, live; Gate two-writer and default configurations) need a
+Neo4j and the pinned peers and run only in the deep plan.
+
 ## Operator view
 
 `pg_store.graph_intent_status_counts(tenant_id=None)` returns the count per

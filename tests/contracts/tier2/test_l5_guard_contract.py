@@ -1,0 +1,287 @@
+"""Lane L5-GUARD contract: no shared field reaches a CEG whose two-writer contract is not live.
+
+Contract: ``docs/contracts/data/graph_sync_intents.md`` *Two-writer guard*.
+The builder's contract tests, beside the auditor's red tests
+(``tests/unit/test_l5_guard.py``, ``test_l5_guard_carve_out_contract.py``,
+``tests/integration/test_l5_guard_deferral_pg.py``). They pin what those do
+not: the shared-field set derived from the shipped PlasticOS spec, the exact
+cut ``project_graph_sync_row`` makes, the liveness reading of each answer
+shape, the outcome-to-state mapping, and the recovery pass that bounds,
+probes and releases deferred intents.
+
+L9_META:
+  tier: 2
+  domain: graph-sync
+  authority: LAST-MILE-MATCHING-2026-11-30 lane L5-GUARD (M16, addendum A1.1)
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from app.core.config import Settings
+from app.engines.domain_yaml_reader import DomainYamlReader
+from app.engines.packet_router import (
+    GRAPH_SYNC_CONTRACT_UNPROVEN,
+    SYNC_ACK_SCHEMA_V1,
+    TWO_WRITER_CONTRACT_NOT_LIVE,
+    GraphSyncOutcomeKind,
+    NodeOperationFailedError,
+    graph_sync_failure_kind,
+    probe_answer_proves_contract,
+    project_graph_sync_row,
+    resolve_graph_sync_contract,
+    shared_fields,
+    sync_answer_proves_contract,
+)
+from app.services import pg_store
+from app.services.side_effect_coordinator import (
+    DEFERRED_PROBE_INTERVAL_SECONDS,
+    SideEffectCoordinator,
+)
+from tests.unit.test_extension_capture_send import SPEC as DEPOT_SPEC
+
+pytestmark = pytest.mark.unit
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def _plasticos_raw_spec() -> dict[str, Any]:
+    return DomainYamlReader(REPO / "domains").load("plasticos").raw_spec
+
+
+def _v1(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "status": "all_rejected" if rows else "success",
+        "entity_type": "depots",
+        "synced_count": 0 if rows else 1,
+        "ack_schema": SYNC_ACK_SCHEMA_V1,
+        "rows": rows,
+        "rows_truncated": False,
+        "lines": {},
+    }
+
+
+def _row(row_id: str, reason: str) -> dict[str, Any]:
+    return {
+        "id": row_id,
+        "outcome": "refused",
+        "reason": reason,
+        "stored_version": None,
+        "incoming_version": None,
+    }
+
+
+# ── shared fields come from the spec the app loads ───────────────────────────
+
+
+def test_plasticos_shared_fields_are_every_facility_value_field_of_the_legacy_endpoint() -> None:
+    """PlasticOS 0.6.2 declares no provenance: every declared Facility value field is shared."""
+    spec = _plasticos_raw_spec()
+    contract = resolve_graph_sync_contract(spec, node_label="Facility")
+    assert contract is not None and contract.row_schema is not None
+    shared = shared_fields(spec, node_label="Facility")
+    assert shared == frozenset(contract.row_schema) - {contract.id_property}
+    assert "processed_polymers" in shared
+    assert {"name", "min_density", "capacity_tons_month", "tier"} <= shared
+    assert "facility_id" not in shared
+
+
+def test_a_full_mode_endpoint_shares_only_its_provenance_declared_fields() -> None:
+    assert shared_fields(DEPOT_SPEC, node_label="Depot") == frozenset({"city"})
+
+
+def test_no_endpoint_shares_nothing() -> None:
+    assert shared_fields({"name": "x"}, node_label="Depot") == frozenset()
+
+
+# ── the cut ──────────────────────────────────────────────────────────────────
+
+
+def test_the_cut_removes_each_shared_field_with_its_companions_and_line_provenance() -> None:
+    contract = resolve_graph_sync_contract(DEPOT_SPEC, node_label="Depot")
+    assert contract is not None
+    fields = {
+        "capacity": 2.5,
+        "city": "Austin",
+        "city_provenance": "enriched",
+        "city_confidence": 0.8,
+        "line_provenance": "enriched",
+    }
+    full = project_graph_sync_row(entity_id="d-1", fields=dict(fields), contract=contract)
+    cut = project_graph_sync_row(
+        entity_id="d-1", fields=dict(fields), contract=contract, withhold_shared=True
+    )
+    assert full.row is not None and full.row["city"] == "Austin"
+    assert cut.row == {"depot_id": "d-1", "capacity": 2.5}
+    assert set(cut.withheld) == {
+        "city",
+        "city_provenance",
+        "city_confidence",
+        "line_provenance",
+    }
+    assert full.withheld == ()
+
+
+@pytest.mark.parametrize("polymers", [[{"code": "HDPE"}], [], None])
+def test_an_unproven_plasticos_row_is_its_identity_only(polymers: Any) -> None:
+    spec = _plasticos_raw_spec()
+    contract = resolve_graph_sync_contract(spec, node_label="Facility")
+    assert contract is not None
+    projection = project_graph_sync_row(
+        entity_id="fac-1",
+        fields={"name": "Acme", "tier": "A", "processed_polymers": polymers},
+        contract=contract,
+        withhold_shared=True,
+    )
+    assert projection.row == {"facility_id": "fac-1"}
+
+
+# ── what each answer says about liveness ─────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("answer", "live"),
+    [
+        (_v1([]), True),
+        (_v1([_row("d-1", "line_provenance_absent")]), True),
+        (_v1([_row("d-1", "writer_node_unmapped")]), False),
+        ({"status": "success", "entity_type": "depots", "synced_count": 1}, False),
+        ({"ack_schema": SYNC_ACK_SCHEMA_V1, "rows": "not-a-list"}, False),
+        ({**_v1([]), "unexpected": 1}, False),
+        (None, False),
+    ],
+    ids=["v1", "v1-refused", "unmapped", "legacy", "malformed", "a3-member", "none"],
+)
+def test_a_sync_answer_proves_the_contract_only_as_a_clean_v1_block(
+    answer: Any, live: bool
+) -> None:
+    assert sync_answer_proves_contract(answer) is live
+
+
+@pytest.mark.parametrize(
+    ("answer", "live"),
+    [
+        (_v1([{"id": "", "outcome": "refused", "reason": "line_provenance_absent"}]), True),
+        (_v1([{"id": "", "outcome": "refused", "reason": "writer_node_unmapped"}]), False),
+        (_v1([{"id": "", "outcome": "refused", "reason": ""}]), False),
+        (_v1([{"id": "", "outcome": "created", "reason": "x"}]), False),
+        (_v1([{"outcome": "refused", "reason": "line_provenance_absent"}]), False),
+        ({**_v1([]), "ack_schema": "l9.ceg.sync-ack/v2"}, False),
+        ({"status": "success", "entity_type": "depots", "synced_count": 1}, False),
+    ],
+    ids=["refused", "unmapped", "empty-reason", "bad-outcome", "no-id", "other-schema", "legacy"],
+)
+def test_a_probe_answer_proves_the_contract_only_without_an_unmapped_writer(
+    answer: Any, live: bool
+) -> None:
+    assert probe_answer_proves_contract(answer) is live
+
+
+# ── outcome and state names ──────────────────────────────────────────────────
+
+
+def test_the_deferred_outcome_settles_as_the_deferred_state() -> None:
+    assert GraphSyncOutcomeKind.DEFERRED.value == pg_store.GRAPH_INTENT_DEFERRED == "deferred"
+    assert pg_store.GRAPH_INTENT_DEFERRED not in pg_store.GRAPH_INTENT_TERMINAL_STATES
+    assert GRAPH_SYNC_CONTRACT_UNPROVEN == "contract_unproven"
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (TWO_WRITER_CONTRACT_NOT_LIVE, GraphSyncOutcomeKind.DEFERRED),
+        (None, GraphSyncOutcomeKind.RETRYABLE),
+        ([TWO_WRITER_CONTRACT_NOT_LIVE], GraphSyncOutcomeKind.RETRYABLE),
+        (TWO_WRITER_CONTRACT_NOT_LIVE + " ", GraphSyncOutcomeKind.RETRYABLE),
+    ],
+    ids=["exact", "absent", "non-string", "trailing-space"],
+)
+def test_the_carve_out_matches_the_error_value_exactly(
+    error: Any, kind: GraphSyncOutcomeKind
+) -> None:
+    exc = NodeOperationFailedError(f"failure packet: {TWO_WRITER_CONTRACT_NOT_LIVE}", error=error)
+    assert graph_sync_failure_kind(exc) is kind
+
+
+def test_the_deferral_bounds_are_values_with_positive_defaults() -> None:
+    settings = Settings()
+    assert settings.graph_sync_deferred_max_count > 0
+    assert settings.graph_sync_deferred_max_age_days > 0
+
+
+# ── the recovery pass bounds, probes and releases ────────────────────────────
+
+
+class _Intents:
+    def __init__(self, subjects: list[tuple[str, str | None]]) -> None:
+        self.subjects = subjects
+        self.calls: list[tuple[str, str]] = []
+
+    def configured(self) -> bool:
+        return True
+
+    async def deferred_subjects(self) -> list[tuple[str, str | None]]:
+        return list(self.subjects)
+
+    async def bound_deferred(self, tenant_id: str, *, max_count: int, max_age: timedelta) -> int:
+        self.calls.append(("bound", tenant_id))
+        return 0
+
+    async def release_deferred(self, tenant_id: str) -> int:
+        self.calls.append(("release", tenant_id))
+        return 1
+
+
+class _Router:
+    def __init__(self, live: set[str], answers: dict[str, bool]) -> None:
+        self.live = set(live)
+        self.answers = answers
+        self.probes: list[str] = []
+
+    def contract_live(self, tenant_id: str) -> bool:
+        return tenant_id in self.live
+
+    async def probe_graph_sync_contract(self, tenant_id: str, *, node_label: str | None) -> bool:
+        self.probes.append(tenant_id)
+        if self.answers.get(tenant_id):
+            self.live.add(tenant_id)
+        return tenant_id in self.live
+
+
+def _service(intents: _Intents, router: _Router, coordinator: SideEffectCoordinator) -> None:
+    settings = SimpleNamespace(graph_sync_deferred_max_count=5, graph_sync_deferred_max_age_days=1)
+    with patch("app.engines.packet_router.get_router", return_value=router):
+        asyncio.run(coordinator._service_deferred_intents(settings))
+
+
+def test_the_recovery_pass_bounds_every_tenant_then_releases_only_live_ones() -> None:
+    intents = _Intents([("live", "Depot"), ("goes-live", "Depot"), ("stays-off", "Depot")])
+    router = _Router({"live"}, {"goes-live": True})
+    _service(intents, router, SideEffectCoordinator(intents=intents))
+    assert router.probes == ["goes-live", "stays-off"], "a live tenant is not probed"
+    assert intents.calls == [
+        ("bound", "live"),
+        ("release", "live"),
+        ("bound", "goes-live"),
+        ("release", "goes-live"),
+        ("bound", "stays-off"),
+    ]
+
+
+def test_an_unproven_tenant_is_probed_at_most_once_per_interval() -> None:
+    assert DEFERRED_PROBE_INTERVAL_SECONDS >= 60
+    intents = _Intents([("stays-off", "Depot")])
+    router = _Router(set(), {})
+    coordinator = SideEffectCoordinator(intents=intents)
+    _service(intents, router, coordinator)
+    _service(intents, router, coordinator)
+    assert router.probes == ["stays-off"]
+    assert [c for c in intents.calls if c[0] == "release"] == []
