@@ -1,7 +1,7 @@
 # --- EIE TEST SNAPSHOT of a Cognitive.Engine.Graphs tenant spec ---
 # source:   Quantum-L9/Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
-# commit:   a39b1b65ffd9ff4a59408880a8cba24ebb957eb8 (CEG main, CEG #604 two-writer engine slice)
-# source sha256: 2177f4edb5d873a164e334d427f0da62d89c775dd4332da83003eefbfa842d31
+# commit:   296082d69f7cda1f633a9f1d11b6366bbc976be4 (CEG main, CEG #612 PlasticOS Facility.line_provenance)
+# source sha256: 94f6f11db73f3e092a24472bb05153d57c64cf2a508fcc7134b57045e8c0341f
 # overlay:  none -- the bytes below this header are the source commit's, unmodified.
 # REFRESH REQUIRED whenever the pinned CEG revision moves: replace the bytes below
 # with that commit's, keep this header, and update plasticos.spec.provenance.json,
@@ -49,6 +49,7 @@ ontology:
       required: true
       description: Unique facility identifier
     - {name: sync_version, type: int}  # stale-write guard (#351, EIE #419 rule 6)
+    - {name: line_provenance, type: enum, values: [observed, enriched]}  # row writer marker (two-writer contract v1, D9/D14)
     - name: entity_ref
       type: string
       required: false
