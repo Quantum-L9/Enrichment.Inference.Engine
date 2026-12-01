@@ -132,6 +132,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subset of the request `schema`.
 
 ### Fixed
+- **An unknown CEG refusal reason is a refusal; `l9.ceg.sync-ack/v1.1`
+  extensions are read (2026-12-01, L5-D2).** Under CEG addendum A2, a row
+  listed `refused` with any non-empty string reason is refused (fix and
+  resend) and the reason is logged verbatim; lane L5-D had read an unknown
+  reason as a malformed block (retryable). `extension_property_rejected` and
+  `confidence_invalid` are named. The optional `ack_extensions` block is parsed
+  and its captured key names are exposed on `GraphSyncOutcome.captured_keys`;
+  a malformed block is logged and never changes the row classification.
+  Unknown outcomes and `stale` rules are unchanged; v1-only and
+  no-`ack_schema` answers classify as before.
 - **CEG `l9.ceg.sync-ack/v1` sync result classified; a stale or refused row is never
   recorded as stored (2026-11-30, L5 D1).**
   With `ack_schema` present, a row CEG lists `refused` is terminal
