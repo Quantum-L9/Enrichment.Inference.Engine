@@ -32,9 +32,12 @@ to the CRM stays exactly as today.
 
 ## Acceptance criteria and required tests
 
-- Toggle ON: an admitted graph-only value reaches the graph field set as
+- Effective toggle ON (the request value, or L10-e's confirmed default when
+  absent): an admitted graph-only value reaches the graph field set as
   `enriched`; the response `fields` are unchanged (⊆ request schema).
-- Toggle OFF or absent: no graph-only value reaches the field set.
+- Effective toggle OFF (the request value, or L10-e's confirmed default when
+  absent): no graph-only value reaches the field set. L10-a reads the
+  effective value L10-e resolves; it never applies its own default.
 - Unadmitted, null or abstained graph-only values never sent.
 - Non-graph-only fields unchanged; a domain without `graphonly` unchanged.
 - `make check` green; CI green.

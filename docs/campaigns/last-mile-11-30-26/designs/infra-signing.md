@@ -41,6 +41,11 @@ Turning registration off removes EIE's runtime-registered routes, so the
 replacement must exist first. Per the Gate CTO (relayed by the master,
 2026-11-30): EIE's internal URL and actions are carried in Gate's static
 registry, node `enrichment-engine`, owner `eie`, health `/api/v1/health`.
+Source: CTO-DIRECTIVE from the master, 2026-11-30 ~23:20Z, relaying the Gate
+CTO. The canonical record belongs in the Cursor-Governance
+[`MASTER_LEDGER.md`](https://github.com/Quantum-L9/Cursor-Governance/blob/main/docs/campaigns/last-mile-11-30-26/MASTER_LEDGER.md);
+its decision id is not yet known to EIE (open question LEDGER-GATE-ROUTE). Verify
+the ledger entry and the route's action scope there before approving this lane.
 
 - Owner of the replacement route: the Gate CTO (static registry entry for
   node `enrichment-engine`, covering at least the `converge` and `enrich`
