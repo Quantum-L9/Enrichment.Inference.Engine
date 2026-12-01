@@ -39,6 +39,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tests pinning 0.6.2 now pin the full-mode behaviour;
   `tests/unit/test_plasticos_full_mode_two_writer.py` witnesses the row EIE
   hands the Gate SDK.
+- **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**
+  Under CEG's FROZEN two-writer contract v1 (operator decision D1), when an
+  endpoint's row schema declares the row property `line_provenance`,
+  `sync_field_set` stamps `line_provenance: enriched` on every row it sends. The
+  echo guard never drops it from a row that still has a value. It also disables
+  the observed fallback of every item-provenance (`map` / `list<map>`) field of
+  that row, so each item's `provenance` equals the row's. The property is row
+  metadata, never selected as a value field. A row with no value field still
+  sends nothing. Scalar `F_provenance` companions and `sync_version` are
+  unchanged. Undeclared, the field set is byte-identical to before.
+- **`syncobserved: false` opts a full-mode sync field out of the observed
+  fallback (2026-11-30).** Under operator decision D1, the consumer and EIE both
+  write some fields to CEG. For a full-mode field whose declaration carries
+  `syncobserved: false`, `sync_field_set` sends only an admitted, non-graph-origin
+  value (`enriched`). Otherwise it sends nothing and never re-emits the
+  consumer's observation. The default stays `true`. Legacy fields and syncs
+  without a row schema are unchanged. The key is EIE-only and is not part of
+  the CEG-compared typed shape.
 - **Converge results reach CEG, detached from the answer (2026-11-15).** A
   `completed` canonical converge now syncs its admitted `fields` (v2: exactly
   the `field_evidence` entries with `admitted: true`; v1: `fields` after the

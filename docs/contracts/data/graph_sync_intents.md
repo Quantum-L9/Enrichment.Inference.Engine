@@ -204,6 +204,71 @@ in this order:
 | **G5 No clears** | A `null` or missing observed value is never sent, so it never deletes a graph property; the same holds for admitted values. |
 | **G6 Domain-agnostic** | The field set is keyed only on the endpoint's declared row properties and its `childsync` entries. No field name, node label or cartridge is known to the code that builds it. |
 
+**Opt-out of the observed fallback: `syncobserved: false`.** Operator decision
+D1 (campaign LAST-MILE-MATCHING-2026-11-30): some fields have two writers,
+because both the consumer and EIE write them to CEG (PlasticOS buyer lines, for
+example). For such a field, EIE sending the consumer's observed value back would
+only echo the consumer's own write. A full-mode field whose property declaration
+carries `syncobserved: false` therefore has no observed fallback in G2. If an
+admitted value exists and is not graph-origin, it is sent as `enriched`.
+Otherwise nothing is sent for `F`: no value and no provenance. G1, G4, G5 and
+the graph-origin and conflict exclusions are unchanged. The default is `true`
+when the key is absent. The check fails closed: only an absent key or a literal
+boolean `true` keeps the observed fallback, and any other value, including a
+malformed `"false"` or `0`, opts the field out. The key
+affects only full-mode fields. A legacy field is byte-identical either way,
+since it never carries an observed value. With no row schema at all, the
+selection is still exactly the admitted fields. The key is read from the
+declaration only (G6). It is EIE-only: it is not part of the typed shape that
+the compatibility contract compares with CEG (`spec_types.shape`).
+
+**Row line provenance: `line_provenance`.** CEG's FROZEN two-writer contract v1
+(operator decision D1, campaign LAST-MILE-MATCHING-2026-11-30: the consumer and
+EIE both write buyer lines to CEG). An endpoint may declare the row property
+`line_provenance` (`enum` `[observed, enriched]`): the provenance of the row's
+line items as a whole. It is row metadata, never a value field, like
+`sync_version`: a value of that name is never selected, admitted or observed, as
+data. When it is declared:
+
+- every row EIE sends that carries a declared value carries
+  `line_provenance: enriched`, whichever fields it holds, with or without a
+  childsync field. Keys the endpoint does not declare never reach the wire, so
+  EIE drops them before the echo guard; they do not count. CEG attests EIE's node as
+  `enriched` and refuses the whole row when it is absent
+  (`line_provenance_absent`). A field set with no value field is still empty and
+  sends no row: the property alone is not a row.
+- every item-provenance full-mode field (a `map` or `list<map>` declaring item
+  `provenance`) has no observed fallback in G2, exactly as under
+  `syncobserved: false`: only an admitted, non-graph-origin value is sent, as
+  `enriched`. Every item's `provenance` therefore equals the row's
+  `line_provenance`. CEG refuses the whole row when they differ
+  (`line_provenance_mismatch`).
+- G4 never suppresses `line_provenance` while the row still carries a value,
+  and never treats it as a field's companion: a declared scalar whose companion
+  would be `line_provenance` syncs in legacy mode, and an item-provenance field
+  named `line` has no row companion. A row whose every value field is
+  suppressed sends nothing.
+
+**Cutover order.** `line_provenance` changes what both sides accept, so it is
+rolled out in this order (the campaign master tracks the actual rollout):
+
+1. The CEG pack declaring `line_provenance` is live before any EIE spec revision
+   that declares it is published. Otherwise CEG's declared projection drops or
+   refuses the property.
+   Before that EIE revision publishes, drain the affected endpoints'
+   outstanding intents (`pending` or `dispatching`). The revision changes the
+   typed row schema, so an intent still pinned to the old contract settles as
+   `failed_terminal` (`refused:contract_changed`, rule 3) and is not resent
+   until a later converge of that subject records a new one.
+2. CEG's `sync_writer_scoped_line_delete_enabled` is switched on only after both
+   writers send `line_provenance`.
+3. EIE rows whose endpoint does not declare `line_provenance` are unchanged
+   throughout.
+
+Scalar `F_provenance` companions are unchanged: a scalar may still sync
+`observed`. `sync_version` (rule 6) is unchanged. Undeclared, the field set is
+byte-identical to before. The key is read from the declaration only (G6).
+
 Rule 9 (*Verified replay*) is unchanged: a replay is verified against the
 stored result's committed `fields`. The stored result holds admitted values
 only, so a pinned observed field or provenance property is absent from it and
