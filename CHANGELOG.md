@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `_run_canonical_converge` are not sent; and when the extension history
   cannot be read, no extension key is sent, the declared values still go, and
   that run's extension values are not kept.
+  The labeller is the only source of the `X_provenance: enriched` mark: an
+  admitted value named `X_provenance` or `X_confidence` beside an admitted X
+  is dropped before selection and never forges one (audit of #454 at
+  `e24a5e3`, PR #464).
 
 ### Fixed
 - **The enrichment sweep reads the assessed id where CEG puts it

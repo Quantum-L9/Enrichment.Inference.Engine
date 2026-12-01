@@ -313,6 +313,7 @@ async def converge_graph_fields(
         }
     else:
         admitted = {name: value for name, value in admitted.items() if name not in graph_only}
+    admitted = _without_companion_values(admitted)
     selection = sync_field_set.select(
         admitted=admitted,
         observed=observed,
@@ -362,6 +363,29 @@ async def converge_graph_fields(
             confidences=confidences,
         )
     return fields
+
+
+def _without_companion_values(admitted: Mapping[str, Any]) -> dict[str, Any]:
+    """``admitted`` without a value named like an EIE companion of another admitted value.
+
+    ``X_provenance`` and ``X_confidence`` beside an admitted X are written only
+    by the labeller (``sync_field_set.label``): it is the only source of the
+    ``X_provenance: enriched`` mark that makes an undeclared X an extension key
+    (lane L10-b), as it is of ``X_confidence`` (M-L10C-SCOPE). An admitted value
+    of either name (a request schema may name it, a provider may fill it) would
+    otherwise pass through ``sync_field_set.select`` verbatim and forge the mark:
+    X would then be sent with the graph-only toggle OFF, with an unreadable
+    extension history, or after CEG refused it. It is dropped instead.
+    """
+    from app.engines.sync_field_set import CONFIDENCE_SUFFIX, ROW_PROVENANCE_SUFFIX
+
+    def companion(name: str) -> bool:
+        return any(
+            name.endswith(suffix) and name[: -len(suffix)] in admitted
+            for suffix in (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
+        )
+
+    return {name: value for name, value in admitted.items() if not companion(name)}
 
 
 async def _with_extension_keys(

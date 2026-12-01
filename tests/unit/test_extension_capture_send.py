@@ -738,3 +738,26 @@ def test_a_newer_pending_value_supersedes_the_captured_one() -> None:
     history = pg_store.extension_history([captured, newer], DECLARED, ROW_ID)
     assert history.pending == {"fleet_size": {"fleet_size": 7}}
     assert "fleet_size" not in history.captured
+
+
+def test_an_admitted_companion_named_value_never_passes_through_as_one() -> None:
+    """The labeller is the only source of ``X_provenance`` / ``X_confidence`` (audit #464).
+
+    An admitted value named like a companion of another admitted value is dropped
+    before selection; one with no admitted base value, and every other value, is
+    kept unchanged.
+    """
+    from app.engines.handlers import _without_companion_values
+
+    admitted = {
+        "city": "Austin",
+        "fleet_size": 12,
+        "fleet_size_provenance": "enriched",
+        "fleet_size_confidence": 0.9,
+        "orphan_provenance": "enriched",
+    }
+    assert _without_companion_values(admitted) == {
+        "city": "Austin",
+        "fleet_size": 12,
+        "orphan_provenance": "enriched",
+    }
