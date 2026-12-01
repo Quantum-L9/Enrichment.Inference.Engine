@@ -399,30 +399,12 @@ async def _with_extension_keys(
 
     schema = contract.row_schema or {}
     declared = frozenset(schema) | {contract.id_property}
-
-    def undeclared(name: str) -> bool:
-        return (
-            name not in declared
-            and sync_field_set.provenance_property(name) not in declared
-            and sync_field_set.confidence_property(name) not in declared
-            and name not in from_graph
-        )
-
-    values: dict[str, Any] = {}
-    evidence: dict[str, Any] = {}
     history = (
         await _pending_graph_extensions(tenant, entity_id, contract.entity_type, declared)
         if entity_id
         else _no_extension_history()
     )
-    for name, entry in history.pending.items():
-        if undeclared(name) and name not in admitted:
-            values[name] = entry.get(name)
-            evidence[name] = entry.get(sync_field_set.confidence_property(name))
-    for name, value in admitted.items():
-        if undeclared(name) and value is not None:
-            values[name] = value
-            evidence[name] = confidences.get(name)
+    values, evidence = _extension_candidates(history, admitted, confidences, declared | from_graph)
     kept: dict[str, Any] = {}
     for name in sorted(values):
         defect = (
@@ -430,19 +412,19 @@ async def _with_extension_keys(
             if name in history.refused
             else extension_key_defect(name, values[name])
         )
-        if defect is not None:
-            logger.info(
-                "graph_sync_extension_key_rejected",
-                tenant=tenant,
-                entity_id=entity_id,
-                field=name,
-                reason=defect,
-                fix="CEG addendum A2 bounds: scalar, at most 4 KiB, a lower snake case "
-                "name, and not on a row CEG refused with extension_property_rejected; "
-                "the value is not sent as an extension key",
-            )
+        if defect is None:
+            kept[name] = values[name]
             continue
-        kept[name] = values[name]
+        logger.info(
+            "graph_sync_extension_key_rejected",
+            tenant=tenant,
+            entity_id=entity_id,
+            field=name,
+            reason=defect,
+            fix="CEG addendum A2 bounds: scalar, at most 4 KiB, a lower snake case "
+            "name, and not on a row CEG refused with extension_property_rejected; "
+            "the value is not sent as an extension key",
+        )
     if not kept:
         return fields
     if not enriched_row(fields, schema) and enriched_row(unguarded, schema):
@@ -454,6 +436,37 @@ async def _with_extension_keys(
         {name: evidence[name] for name in kept if evidence.get(name) is not None},
     )
     return {**fields, **labelled}
+
+
+def _extension_candidates(
+    history: ExtensionHistory,
+    admitted: Mapping[str, Any],
+    confidences: Mapping[str, Any],
+    excluded: frozenset[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(values, evidence)`` of the run's extension candidates (lane L10-b).
+
+    A candidate's name is not in ``excluded`` (declared names and values CEG
+    seeded), and neither is its ``X_provenance`` or ``X_confidence``. Pending
+    values come first; an admitted non-null value of the same name replaces
+    one, with its own confidence (confidence moves with its value).
+    """
+    from app.engines.sync_field_set import confidence_property, provenance_property
+
+    def eligible(name: str) -> bool:
+        return not ({name, provenance_property(name), confidence_property(name)} & excluded)
+
+    values: dict[str, Any] = {}
+    evidence: dict[str, Any] = {}
+    for name, entry in history.pending.items():
+        if eligible(name) and name not in admitted:
+            values[name] = entry.get(name)
+            evidence[name] = entry.get(confidence_property(name))
+    for name, value in admitted.items():
+        if eligible(name) and value is not None:
+            values[name] = value
+            evidence[name] = confidences.get(name)
+    return values, evidence
 
 
 def _no_extension_history() -> ExtensionHistory:
