@@ -84,14 +84,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test, `tests/ci/test_sonar_analysis_truthfulness.py::
   test_coverage_comes_from_the_single_test_run_and_is_required`. It pinned the
   Test Suite step `make test PR_FAST_COVERAGE_XML=coverage.xml`, which #403
-  renamed to `make test-fast ...`; `tests/ci/` is not in the pull-request
+  renamed to `make test-fast ...`; `tests/ci/` was not in the pull-request
   selection, so only the nightly ran it. The test now pins the step `ci.yml`
   runs; every other assertion (one test run, the fail-closed coverage upload,
-  the Sonar download) is unchanged. The `ci.yml` trigger comment no longer
-  claims the schedule runs the deep plan: it runs the PR selection, and the
-  full catalog runs only on a Core-scheduler dispatch with `mode=apply`. Test
-  and comment only; no job, trigger or condition change.
-  Campaign LAST-MILE-MATCHING-2026-11-30, M-NIGHTLY.
+  the Sonar download) is unchanged. `tests/ci/` now joins the pull-request
+  selection (`Repo.mk` `repo-test-fast`, a literal path in place of its one
+  named file there), so a workflow change that breaks a CI-contract test fails
+  its own pull request. The `ci.yml` trigger comment no longer claims the
+  schedule runs the deep plan: it runs the PR selection, and the full catalog
+  runs only on a Core-scheduler dispatch with `mode=apply`. No job, trigger or
+  condition change; the 02:23Z schedule stays.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-NIGHTLY, M-NIGHTLY-2.
 
 ### Added
 - **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**

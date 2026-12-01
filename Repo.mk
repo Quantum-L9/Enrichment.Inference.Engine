@@ -116,13 +116,16 @@ repo-check:  ## Non-mutating static gate: ruff check, no print() in service code
 #     tests/architecture/test_no_bespoke_gate_transport.py
 #   # lane: eie-ceg-gate/eie-w
 #     tests/test_pr21_packet_router.py
+#   # M-NIGHTLY-2: every CI-contract test, so a workflow change that breaks one
+#   # fails its own pull request rather than the deep nightly
+#     tests/ci/
 # tests/integration needs Neo4j, Redis, Postgres and pinned peers: it is not
 # PR-safe and runs with the full suite (repo-test, test-deep), not here.
 # Quarantine deselections must be literal too: the
 # ledger is empty today, and a non-empty ledger fails here until its entries
 # are written below as `--deselect <nodeid>`, never hidden behind an expansion.
 # An empty or all-skipped selection fails.
-repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts and four named files
+repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci and three named files
 	@quarantined="$$($(PYTHON) tools/pytest_quarantine_deselects.py)"; \
 	if [ -n "$${quarantined}" ]; then \
 	  echo "PR-fast: the quarantine ledger is not empty; list each entry in repo-test-fast as a literal --deselect" >&2; \
@@ -137,7 +140,7 @@ repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts and four n
 	  tests/services/test_gate_registration.py \
 	  tests/architecture/test_no_bespoke_gate_transport.py \
 	  tests/test_pr21_packet_router.py \
-	  tests/ci/test_gitleaks_config_contract.py \
+	  tests/ci/ \
 	  -p no:xdist \
 	  --timeout=120 \
 	  --tb=short -q \
