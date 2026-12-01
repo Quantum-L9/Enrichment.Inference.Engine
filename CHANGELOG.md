@@ -92,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   governed field declares `syncobserved: false`: for PlasticOS only, EIE never
   sends an observed value (decision M-F11 reverses the observed fallback of
   2026-11-24; other domains keep it), so a row never carries `observed`.
+  Pinned to CEG `296082d69f7c` (#612, `Facility.line_provenance`); the pair
+  check passes, and `tests/fixtures/ceg/plasticos.pair.json` records it as a
+  diagnostic compatibility verdict only (exit 2, CEG approval Unknown, not
+  release-ready until CEG's reviewed receipt exists).
   Tests pinning 0.6.2 now pin the full-mode behaviour;
   `tests/unit/test_plasticos_full_mode_two_writer.py` witnesses the row EIE
   hands the Gate SDK.
