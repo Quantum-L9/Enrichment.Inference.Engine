@@ -9,6 +9,9 @@
 - Gate update 2026-12-01 ~08:05Z: `GATE eie-l5-C 296082d69f7c` (CEG main after
   #612, which declares `Facility.line_provenance`, and #611); the lane re-pins
   to it and owns N-1 (M-GATE-C2, M-N1-OWNED).
+- Write-path addition (M-L5C-PIN): one line in
+  `tests/contracts/test_native_yaml_integrity.py` adds the pair record to the
+  allowed set of `test_ceg_revision_is_the_single_pin`.
 - Merge method: squash. Merges last.
 
 ## Objective
