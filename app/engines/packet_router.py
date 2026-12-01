@@ -46,6 +46,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -572,6 +573,21 @@ def _parse_ack_row(entry: Any) -> SyncAckRow | None:
     return SyncAckRow(row_id, outcome, reason, entry["stored_version"], entry["incoming_version"])
 
 
+def escape_ack_reason(reason: str) -> str:
+    """``reason`` with every control character written as ``\\uXXXX`` (deterministic).
+
+    A2 makes a refusal reason free text from CEG. It reaches the outcome string,
+    the durable ``last_error`` (PostgreSQL ``text`` rejects NUL) and the logs,
+    so a control character -- NUL above all -- is escaped before it gets there.
+    A backslash is escaped too, so the escaped form is unambiguous. Known v1 and
+    A2 reasons contain neither and pass through unchanged.
+    """
+    return "".join(
+        f"\\u{ord(ch):04x}" if ch == "\\" or unicodedata.category(ch) == "Cc" else ch
+        for ch in reason
+    )
+
+
 def has_sync_ack_schema(ack: Any) -> bool:
     """Whether ``ack`` claims a versioned result block (``ack_schema`` present at all)."""
     return isinstance(ack, dict) and "ack_schema" in ack
@@ -674,7 +690,7 @@ def sync_ack_row_outcome(
         return GraphSyncOutcomeKind.REFUSED, f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}"
     listed = block.rows.get(row_id)
     if listed is not None:
-        return GraphSyncOutcomeKind.REFUSED, f"{listed.outcome}:{listed.reason}"
+        return GraphSyncOutcomeKind.REFUSED, f"{listed.outcome}:{escape_ack_reason(listed.reason)}"
     if block.rows_truncated:
         return GraphSyncOutcomeKind.RETRYABLE, "ack_rows_truncated"
     plain = expected_count - len(block.rows)
@@ -1653,7 +1669,7 @@ class PacketRouter:
             logger.warning(
                 "graph_sync_row_refused",
                 **context,
-                ceg_reason=listed.reason if listed is not None else None,
+                ceg_reason=escape_ack_reason(listed.reason) if listed is not None else None,
                 reason_known=known,
                 fix="the row must be fixed and resent; the same row is refused again",
             )

@@ -36,6 +36,7 @@ from app.engines.packet_router import (
     GraphSyncOutcome,
     GraphSyncOutcomeKind,
     PacketRouter,
+    escape_ack_reason,
     parse_sync_ack_v1,
     sync_ack_captured_keys,
     sync_ack_row_outcome,
@@ -355,3 +356,47 @@ async def test_without_ack_schema_extensions_are_not_read(tmp_path: Path) -> Non
         (GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged", ())
     ]
     assert sync_ack_captured_keys(legacy) == ()
+
+
+# ── control characters in a free-text reason (M-D2-NUL) ─────────────────────
+
+
+@pytest.mark.parametrize(
+    ("raw", "escaped"),
+    [
+        ("line_id_absent", "line_id_absent"),
+        ("bad\x00reason", "bad\\u0000reason"),
+        ("tab\there\nnew", "tab\\u0009here\\u000anew"),
+        ("del\x7fc1\x85", "del\\u007fc1\\u0085"),
+        ("back\\slash", "back\\u005cslash"),
+        ("ünïcode ok", "ünïcode ok"),
+    ],
+)
+def test_escape_ack_reason_is_deterministic_and_unambiguous(raw: str, escaped: str) -> None:
+    assert escape_ack_reason(raw) == escaped
+    assert escape_ack_reason(raw) == escape_ack_reason(raw)
+    assert not any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in escape_ack_reason(raw))
+
+
+@pytest.mark.asyncio
+async def test_a_nul_in_the_reason_stays_refused_and_never_reaches_storage(tmp_path: Path) -> None:
+    """A reason with NUL is refused; the outcome string (stored as ``last_error``) holds no NUL."""
+    raw = "bad\x00reason"
+    with patch("app.engines.packet_router.logger") as log:
+        ack, outcomes = await _sync(_router(tmp_path), _ack(_row("refused", raw)))
+    assert ack is None
+    (outcome,) = outcomes
+    assert outcome.kind is GraphSyncOutcomeKind.REFUSED
+    assert outcome.reason == "refused:bad\\u0000reason"
+    # What the side-effect coordinator persists for a refusal (``refused:<reason>``).
+    stored = f"refused:{outcome.reason}"
+    assert "\x00" not in stored
+    stored.encode("utf-8").decode("utf-8")  # a plain text value
+    (call,) = _refused_calls(log)
+    assert call.kwargs["ceg_reason"] == "bad\\u0000reason"
+    assert "\x00" not in call.kwargs["reason"]
+    assert call.kwargs["reason_known"] is False
+    # Classification and settled history use the raw reason, unchanged.
+    block = parse_sync_ack_v1(_ack(_row("refused", raw)))
+    assert block is not None and block.rows[ROW_ID].reason == raw
+    assert sync_ack_settles_row(_ack(_row("refused", raw)), ROW_ID) is False
