@@ -376,6 +376,16 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   `enrich` row carries no provenance or confidence. None can then mark X as an
   extension key with the toggle OFF, with an unreadable history, or after CEG
   refused X.
+- **Attestation.** The labeller also records the extension names it marked in
+  the durable field set under `eie:extension_keys`
+  (`packet_router.EXTENSION_ATTESTATION`), a name no A2 key or declared value
+  can have; every input value of that name is dropped as above, and it is
+  never sent. Wherever a wire row is built from a field set, live or replayed
+  by the durable recovery loop, and wherever the extension history is read
+  (`pg_store.pending_extension_values`), a mark counts only for an attested
+  name (`packet_router.extension_keys`). A stored intent no labeller wrote (an
+  `enrich` intent, or any intent stored before this lane) therefore yields no
+  extension key and no pending value.
 - **Bounds before sending.** A value or name outside A2's bounds
   (`packet_router.extension_key_defect`: `non_scalar`, `value_too_large`,
   `bad_name`) is logged (`graph_sync_extension_key_rejected`) and never sent,

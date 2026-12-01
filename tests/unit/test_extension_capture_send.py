@@ -38,6 +38,7 @@ from constellation_node_sdk.transport import create_transport_packet
 
 from app.engines.domain_yaml_reader import DomainYamlReader
 from app.engines.packet_router import (
+    EXTENSION_ATTESTATION,
     EXTENSION_MAX_KEYS,
     EXTENSION_MAX_VALUE_BYTES,
     GraphSyncContract,
@@ -90,11 +91,27 @@ ENRICHED_ROW = {"city": "Austin", "city_provenance": "enriched"}
 
 
 def _ext(name: str, value: Any, confidence: float | None = None) -> dict[str, Any]:
-    """An extension key as the labeller writes it into the durable field set."""
-    out = {name: value, f"{name}_provenance": "enriched"}
+    """An extension key as the labeller writes it into the durable field set.
+
+    With its attestation (``EXTENSION_ATTESTATION``); a field set merging
+    several is attested once with :func:`_attest`.
+    """
+    out: dict[str, Any] = {name: value, f"{name}_provenance": "enriched"}
     if confidence is not None:
         out[f"{name}_confidence"] = confidence
+    out[EXTENSION_ATTESTATION] = [name]
     return out
+
+
+def _attest(fields: dict[str, Any]) -> dict[str, Any]:
+    """``fields`` attested for every key the labeller marked in it (several ``_ext``)."""
+    marked = [
+        name
+        for name in fields
+        if fields.get(f"{name}_provenance") == "enriched"
+        and not name.endswith(("_provenance", "_confidence"))
+    ]
+    return {**fields, EXTENSION_ATTESTATION: sorted(marked)}
 
 
 def _project(fields: dict[str, Any], *, supported: bool = True) -> Any:
@@ -198,7 +215,7 @@ def test_more_than_32_candidates_sends_32_in_name_order_and_reports_the_rest() -
     names = [f"ext_{i:02d}" for i in range(EXTENSION_MAX_KEYS + 3)]
     for name in names:
         fields.update(_ext(name, 1))
-    projection = _project(fields)
+    projection = _project(_attest(fields))
     assert projection.extensions == tuple(names[:EXTENSION_MAX_KEYS])
     assert projection.extensions_overflow == tuple(names[EXTENSION_MAX_KEYS:])
     assert all(name not in projection.row for name in names[EXTENSION_MAX_KEYS:])
@@ -209,7 +226,7 @@ def test_undeclared_companions_count_against_the_32_key_budget() -> None:
     fields: dict[str, Any] = {**ENRICHED_ROW, "city_confidence": 0.9}  # undeclared companion
     for i in range(EXTENSION_MAX_KEYS):
         fields.update(_ext(f"ext_{i:02d}", 1, 0.5))
-    projection = _project(fields)
+    projection = _project(_attest(fields))
     assert projection.row is not None
     schema = _contract().row_schema or {}
     undeclared = [key for key in projection.row if key not in schema]
@@ -225,7 +242,7 @@ def test_a_value_outside_the_bounds_is_never_sent_and_never_refuses_the_row() ->
         **_ext("note", "x" * (EXTENSION_MAX_VALUE_BYTES + 1)),
         **_ext("fleet_size", 12),
     }
-    projection = _project(fields)
+    projection = _project(_attest(fields))
     assert projection.row is not None
     assert projection.row["fleet_size"] == 12
     assert "tags" not in projection.row and "note" not in projection.row
@@ -622,6 +639,7 @@ def test_a_refusal_quarantines_only_the_keys_the_row_carried() -> None:
     names = [f"ext_{i:02d}" for i in range(EXTENSION_MAX_KEYS + 2)]
     for name in names:
         fields.update(_ext(name, 1))
+    fields = _attest(fields)
 
     def sent_keys(f: Any) -> tuple[str, ...]:
         return _project(dict(f)).extensions
@@ -869,3 +887,37 @@ def test_path_enrich_with_no_contract_drops_every_companion_beside_its_value() -
         "fleet_size": 12,
         "orphan_provenance": "enriched",
     }
+
+
+def test_path_replayed_or_stored_field_set_needs_the_labellers_attestation() -> None:
+    """Replay and recovery (audit #464, F3): the router reads only attested marks.
+
+    A stored field set with a provider-written mark (enrich-origin, or written
+    before lane L10-b) projects no extension key and leaves none pending; the
+    same field set as the labeller attests it does. The attestation never
+    reaches the wire.
+    """
+    forged = {**ENRICHED_ROW, "fleet_size": 12, "fleet_size_provenance": "enriched"}
+    assert _project(forged, supported=True).extensions == ()
+    assert "fleet_size" not in (_project(forged, supported=True).row or {})
+    schema = frozenset(_contract().row_schema or {})
+    assert pg_store.pending_extension_values([(forged, None)], schema, ROW_ID) == {}
+    attested = {**forged, EXTENSION_ATTESTATION: ["fleet_size"]}
+    projection = _project(attested, supported=True)
+    assert projection.extensions == ("fleet_size",)
+    assert EXTENSION_ATTESTATION not in (projection.row or {})
+    assert EXTENSION_ATTESTATION not in projection.dropped
+
+
+@pytest.mark.asyncio
+async def test_path_input_cannot_supply_the_attestation() -> None:
+    """An admitted or observed value named like the attestation is dropped before selection."""
+    result = _v2(
+        city=_admitted("Austin"),
+        fleet_size=_admitted(12),
+        fleet_size_provenance=_admitted("enriched"),
+        **{EXTENSION_ATTESTATION: _admitted(["fleet_size"])},
+    )
+    fields = await _field_set(result, toggle=False, request_entity={EXTENSION_ATTESTATION: ["x"]})
+    assert EXTENSION_ATTESTATION not in fields
+    assert _project(fields, supported=True).extensions == ()

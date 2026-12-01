@@ -408,6 +408,7 @@ def _without_companion_values(
     ``bases`` (default: the names in ``values``); a property merely ending in
     one of the suffixes, with no such base, is an ordinary value.
     """
+    from app.engines.packet_router import EXTENSION_ATTESTATION
     from app.engines.sync_field_set import (
         CONFIDENCE_SUFFIX,
         LINE_PROVENANCE,
@@ -417,7 +418,7 @@ def _without_companion_values(
     present = frozenset(values) if bases is None else bases
 
     def companion(name: str) -> bool:
-        return name == LINE_PROVENANCE or any(
+        return name in (LINE_PROVENANCE, EXTENSION_ATTESTATION) or any(
             name.endswith(suffix) and name[: -len(suffix)] in present
             for suffix in (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
         )
@@ -456,7 +457,11 @@ async def _with_extension_keys(
     holds. Whether and when the keys are sent is the projection's decision.
     """
     from app.engines import sync_field_set
-    from app.engines.packet_router import enriched_row, extension_key_defect
+    from app.engines.packet_router import (
+        EXTENSION_ATTESTATION,
+        enriched_row,
+        extension_key_defect,
+    )
 
     schema = contract.row_schema or {}
     declared = frozenset(schema) | {contract.id_property}
@@ -500,7 +505,9 @@ async def _with_extension_keys(
         {},  # no declaration: the labeller's own convention, X_provenance beside X
         {name: evidence[name] for name in kept if evidence.get(name) is not None},
     )
-    return {**fields, **labelled}
+    # The attestation: only marks named here are extension keys, on every path
+    # that projects this field set, live or replayed (packet_router.extension_keys).
+    return {**fields, **labelled, EXTENSION_ATTESTATION: sorted(kept)}
 
 
 def _extension_candidates(

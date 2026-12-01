@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from app.engines.packet_router import (
+    EXTENSION_ATTESTATION,
     EXTENSION_MAX_KEYS,
     GraphSyncContract,
     project_graph_sync_row,
@@ -36,7 +37,12 @@ CONTRACT = GraphSyncContract(
     entity_type="sites", id_property="site_id", source="domain_spec", row_schema=SCHEMA
 )
 ENRICHED_ROW = {"band": "B2", "band_provenance": "enriched"}
-EXTENSION = {"shift_count": 3, "shift_count_provenance": "enriched"}
+# As the labeller writes it: the mark and its attestation (EXTENSION_ATTESTATION).
+EXTENSION = {
+    "shift_count": 3,
+    "shift_count_provenance": "enriched",
+    EXTENSION_ATTESTATION: ["shift_count"],
+}
 
 
 def _doc() -> str:
@@ -76,6 +82,7 @@ def test_the_row_never_exceeds_the_bound() -> None:
     fields: dict[str, Any] = dict(ENRICHED_ROW)
     for i in range(EXTENSION_MAX_KEYS + 5):
         fields.update({f"k_{i:02d}": i, f"k_{i:02d}_provenance": "enriched"})
+    fields[EXTENSION_ATTESTATION] = [f"k_{i:02d}" for i in range(EXTENSION_MAX_KEYS + 5)]
     row = _row(fields)
     assert sum(1 for key in row if key not in SCHEMA) == EXTENSION_MAX_KEYS
 
@@ -100,3 +107,17 @@ def test_an_uncaptured_key_stays_pending_until_ceg_captures_it() -> None:
         "extensions": {"captured": {"xenr_shift_count": 1}, "rejected_rows": 0},
     }
     assert pending_extension_values([(sent, captured)], declared, "s-1") == {}
+
+
+def test_a_mark_the_labeller_did_not_attest_is_never_an_extension_key() -> None:
+    """Every path that builds a wire row, live or replayed (audit of #454, F3).
+
+    A provider-written ``X_provenance: enriched`` (an enrich-origin intent, an
+    intent stored before lane L10-b) carries no attestation: X is dropped as an
+    unmarked undeclared value, never sent, never pending.
+    """
+    forged = {**ENRICHED_ROW, "shift_count": 3, "shift_count_provenance": "enriched"}
+    row = _row(forged)
+    assert "shift_count" not in row
+    assert EXTENSION_ATTESTATION not in _row({**ENRICHED_ROW, **EXTENSION})
+    assert pending_extension_values([(forged, None)], frozenset(SCHEMA), "s-1") == {}

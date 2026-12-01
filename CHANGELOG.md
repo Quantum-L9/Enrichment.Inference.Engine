@@ -36,7 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   converge v1 and v2 from the admitted and consumer-observed values, and on
   the `enrich` action from the provider's raw `fields`, so an `enrich` row no
   longer carries the provider's provenance or confidence. None forges the
-  extension mark (audits of #454 at `e24a5e3` and `8e260b8`, PR #464).
+  extension mark (audits of #454 at `e24a5e3` and `8e260b8`, PR #464). The
+  labeller attests the names it marked (`eie:extension_keys`, never sent), and
+  the router and the extension history read a mark only for an attested name,
+  so a stored intent no labeller wrote, replayed by the recovery loop or
+  written before this lane, yields no extension key (re-audit at `0c8471f`).
 
 ### Fixed
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts

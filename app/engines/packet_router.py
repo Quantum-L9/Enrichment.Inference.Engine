@@ -846,17 +846,42 @@ def extension_key_defect(name: str, value: Any) -> str | None:
     return None
 
 
+#: The labeller's attestation in a durable field set: the sorted extension
+#: names it marked (``handlers._with_extension_keys``). Not a lower snake case
+#: name, so never an A2 extension key nor a declared value; never on the wire;
+#: stripped from every input (``handlers._without_companion_values``).
+EXTENSION_ATTESTATION = "eie:extension_keys"
+
+
+def attested_extensions(fields: Mapping[str, Any]) -> frozenset[str]:
+    """The extension names the labeller attested in ``fields``; empty when it did not.
+
+    Anything but a list of strings is no attestation (L9-UNKNOWN-001: never
+    read as one).
+    """
+    attested = fields.get(EXTENSION_ATTESTATION)
+    if not isinstance(attested, list | tuple) or not all(isinstance(n, str) for n in attested):
+        return frozenset()
+    return frozenset(attested)
+
+
 def extension_keys(fields: Mapping[str, Any], schema: Mapping[str, Any]) -> frozenset[str]:
     """The extension keys of a field set: undeclared names the labeller marked enriched.
 
-    The mark (``X_provenance: enriched`` beside an undeclared X) is written only
-    by ``handlers.converge_graph_fields`` when the run's graph-only toggle is ON;
-    an unmarked undeclared key is dropped exactly as before.
+    The mark (``X_provenance: enriched`` beside an undeclared X) counts only for
+    a name the labeller also attested (:data:`EXTENSION_ATTESTATION`), which
+    only ``handlers.converge_graph_fields`` writes, when the run's graph-only
+    toggle is ON. A mark no labeller attested (a provider's own value in a live
+    or replayed field set, an intent stored before lane L10-b) is not one: X is
+    an unmarked undeclared key, dropped exactly as before, on every path that
+    builds a wire row.
     """
+    attested = attested_extensions(fields)
     return frozenset(
         name
         for name in fields
-        if name not in schema
+        if name in attested
+        and name not in schema
         and not name.endswith(_EXTENSION_RESERVED_SUFFIXES)
         and fields.get(provenance_property(name)) == ENRICHED
         and provenance_property(name) not in schema
@@ -936,7 +961,7 @@ def project_graph_sync_row(
     # label, never on the wire), and the extension keys and their companions
     # (decided once the row's declared values are known).
     deferred = (
-        {contract.id_property}
+        {contract.id_property, EXTENSION_ATTESTATION}
         | set(extensions)
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}
