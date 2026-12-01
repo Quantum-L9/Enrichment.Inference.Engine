@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**
+  The settings comment in `app/core/config.py` said an unset binding in
+  staging/prod is "logged at error level". It now matches
+  `resolve_gate_key_binding` / `gate_ingress_violation` in
+  `app/middleware/gate_ingress.py`: unset in staging/prod refuses startup
+  before the node accepts connections; unset elsewhere runs the Gate claim
+  checks only and logs a warning. All of this applies only while Gate-only
+  ingress is enforced (`L9_ENFORCE_GATE_ONLY_INGRESS`, required in
+  staging/prod; when it is switched off elsewhere, `install_gate_only_ingress`
+  returns before the binding is resolved). Comment only; no code or behaviour
+  change.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-DOC-GATE-KEY.
 - **PROCESSES line identity is the Odoo material profile id (2026-11-30).**
   `app/engines/polymer_capability.py` now keys each `processed_polymers` line
   on the bare decimal string of `plasticos.material.profile.id` (the profile
@@ -76,6 +88,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cognitive.Engine.Graphs #454 (it previously said the change was still
   landing); the plasticos spec comment, `spec_types` and the observed-producer
   docstrings say the same.
+- **`graphonly: true` declaration key (2026-12-01).** A domain property
+  declaration can mark a property graph-only: EIE may enrich it and sync it to
+  CEG, but it is never a CRM-mapped field (M-L10-GO D10-3). Publication refuses
+  a non-boolean `graphonly` with the property path; absence means `false`. The
+  generic helper `spec_types.graph_only_properties` returns a node's graph-only
+  properties. The key is EIE-only and not part of the CEG-compared typed shape.
 - **Contract gaps TODO-01, TODO-04, TODO-05 closed (2026-11-11).**
   - `docs/contracts/api/openapi.yaml` 2.4.0: the ten `/score/*` routes of
     `app/score/score_api.py` (router prefix `/score`, no `/v1`), with request
