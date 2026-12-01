@@ -12,8 +12,9 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 | L5-B | [`lanes/L5-B-line-identity.md`](lanes/L5-B-line-identity.md) | #432 | `0d8d7170f08ef9c23b444c06e962370da4c0264c` | combined 2026-11-30; CI green | none yet | merged `040dcee` |
 | L5-D | [`lanes/L5-D-sync-ack.md`](lanes/L5-D-sync-ack.md) | #435 | `3f81dc8c304dc5c7502143f9c64179d935e407ed` | combined 2026-11-30; CI green | none yet | merged `83f5dc3` |
 | L5-C | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | not yet | local | pending; must resolve N-1 | none yet | in progress against CEG main `a39b1b65ffd9ff4a59408880a8cba24ebb957eb8` (GATE received 2026-12-01) |
-| PACK | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #437 | see PR | docs only; CI green | none yet | ready-to-merge (follow-up commits keep it current) |
-| L10-d | [`lanes/L10-d-graphonly-marker.md`](lanes/L10-d-graphonly-marker.md) | in progress | n/a | n/a | none yet | dispatched 2026-12-01 |
+| PACK | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #437 | `5be714f96632ed9597ddc69ce043d284c3a68182` | docs only; CI green | none yet | merged `b30c6ce` (later updates are new docs PRs) |
+| L10-d | [`lanes/L10-d-graphonly-marker.md`](lanes/L10-d-graphonly-marker.md) | #438 | `939210c70f1c52abed8a52ffc955c7b31b9e7300` (moving) | pending | none yet | in review |
+| DOC-gate-key | [`lanes/DOC-gate-key-comment.md`](lanes/DOC-gate-key-comment.md) | not yet | n/a | n/a | none yet | dispatchable (approved 2026-12-01) |
 | L10-e | [`lanes/L10-e-graph-only-toggle.md`](lanes/L10-e-graph-only-toggle.md) | not yet | n/a | n/a | none yet | dispatchable |
 | L5-D2 | [`lanes/L5-D2-sync-ack-v1-1.md`](lanes/L5-D2-sync-ack-v1-1.md) | in progress | n/a | n/a | none yet | dispatched and approved 2026-12-01 |
 | L10-c | [`lanes/L10-c-confidence.md`](lanes/L10-c-confidence.md) | not yet | n/a | n/a | none yet | held (L5-D2) |
