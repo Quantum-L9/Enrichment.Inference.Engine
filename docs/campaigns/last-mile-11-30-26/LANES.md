@@ -27,7 +27,7 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 | SYNC-ACK-A3 | [`lanes/SYNC-ACK-A3-member-set.md`](lanes/SYNC-ACK-A3-member-set.md) | #449 | `5dccf20e3ab59a6485a69b9db7e3b4198f0eccea` | combined 2026-12-01 with #445 #446 #450 on `main` `fb828b3`, and again with #447 #448 #451 on `main` `613104a`; CI green | L9-Audit-Review-check@5dccf20 | merged `5fe35b9` (squash). PR body's Problem paragraph predates `50d0ab4` (it describes `extensions` as permitted only with `ack_extensions`); the code permits both names unconditionally, as the spec requires; this row is the record |
 | OPENAPI-EXTRA | [`lanes/OPENAPI-EXTRA-enrich-request.md`](lanes/OPENAPI-EXTRA-enrich-request.md) | #450 | `aed778b128b0245ffbc4471ba19bda24abf8e9bf` | combined 2026-12-01 with #445 #446 #449 on `main` `fb828b3`; CI green | none yet | merged `613104a` (squash) |
 | PACK-3 | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #446 | `ca1f8aee1ad9519ad81b961550ec44e242cd5704` | docs only; CI green | none yet | merged `dd84656` (squash) |
-| PACK-4 | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #451 | `8334d79950d96dcabf8e5ee9e2f06e55e5b7870d` | docs only; CI green | none at head (`L9 Audit Review` does not run on a docs-only head) | merged `3e50229` (squash) |
+| PACK-4 | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #451 | `8334d79950d96dcabf8e5ee9e2f06e55e5b7870d` | docs only; CI green | exempt (docs-only, M-AUDITOR-SESSION) | merged `3e50229` (squash) |
 | L10-f, g, h, NAMING | [`lanes/L10-held.md`](lanes/L10-held.md) | not yet | n/a | n/a | none yet | held |
 
 Not lanes yet (designs, held): [`designs/l10-beyond-crm-fields.md`](designs/l10-beyond-crm-fields.md),
