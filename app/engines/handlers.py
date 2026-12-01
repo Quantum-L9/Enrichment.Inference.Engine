@@ -534,7 +534,8 @@ async def _pending_graph_extensions(
             entity_id=entity_id,
             error=str(exc),
             fix="no extension key is sent while CEG's refusals cannot be read; the declared "
-            "values are sent, and admitted extension values ride a later sync (A2 Omission)",
+            "values are sent. This run's extension values are not stored: they are sent only "
+            "if a later converge admits them again (A2 Omission leaves CEG's values untouched)",
         )
         return None
 
