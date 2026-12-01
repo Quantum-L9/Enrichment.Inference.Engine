@@ -11,11 +11,11 @@ Decisions: [`DECISIONS.md`](DECISIONS.md).
 | L5-A3 | [`lanes/L5-A3-syncobserved-schema.md`](lanes/L5-A3-syncobserved-schema.md) | #436 | `9797da85f20f5936f871c562e1b8496083598f38` | combined 2026-11-30; CI green | none yet | merged `2be0d2c` |
 | L5-B | [`lanes/L5-B-line-identity.md`](lanes/L5-B-line-identity.md) | #432 | `0d8d7170f08ef9c23b444c06e962370da4c0264c` | combined 2026-11-30; CI green | none yet | merged `040dcee` |
 | L5-D | [`lanes/L5-D-sync-ack.md`](lanes/L5-D-sync-ack.md) | #435 | `3f81dc8c304dc5c7502143f9c64179d935e407ed` | combined 2026-11-30; CI green | none yet | merged `83f5dc3` |
-| L5-C | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | not published | local `020216d` | pending; must resolve N-1 | none yet | waiting for `GATE eie-l5-C` (CEG #604) |
-| PACK | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #437 | see PR | docs only | none yet | in review |
+| L5-C | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | not yet | local | pending; must resolve N-1 | none yet | in progress against CEG main `a39b1b65ffd9ff4a59408880a8cba24ebb957eb8` (GATE received 2026-12-01) |
+| PACK | [`lanes/PACK-campaign-pack.md`](lanes/PACK-campaign-pack.md) | #437 | see PR | docs only; CI green | none yet | ready-to-merge (follow-up commits keep it current) |
 | L10-d | [`lanes/L10-d-graphonly-marker.md`](lanes/L10-d-graphonly-marker.md) | in progress | n/a | n/a | none yet | dispatched 2026-12-01 |
 | L10-e | [`lanes/L10-e-graph-only-toggle.md`](lanes/L10-e-graph-only-toggle.md) | not yet | n/a | n/a | none yet | dispatchable |
-| L5-D2 | [`lanes/L5-D2-sync-ack-v1-1.md`](lanes/L5-D2-sync-ack-v1-1.md) | not yet | n/a | n/a | none yet | dispatchable |
+| L5-D2 | [`lanes/L5-D2-sync-ack-v1-1.md`](lanes/L5-D2-sync-ack-v1-1.md) | in progress | n/a | n/a | none yet | dispatched and approved 2026-12-01 |
 | L10-c | [`lanes/L10-c-confidence.md`](lanes/L10-c-confidence.md) | not yet | n/a | n/a | none yet | held (L5-D2) |
 | L10-b | [`lanes/L10-b-extension-capture.md`](lanes/L10-b-extension-capture.md) | not yet | n/a | n/a | none yet | held (L5-D2, L10-a, L10-e) |
 | L10-a | [`lanes/L10-a-graph-only-field-set.md`](lanes/L10-a-graph-only-field-set.md) | not yet | n/a | n/a | none yet | held (L10-d, L10-e) |

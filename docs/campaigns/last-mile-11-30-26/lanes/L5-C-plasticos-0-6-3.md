@@ -4,8 +4,8 @@
   ([`../DECISIONS.md`](../DECISIONS.md))
 - PR: not published. Local branch `l5/c-plasticos-0-6-3` at `020216d` in the
   lane agent's container.
-- Gate: publishes only after `GATE eie-l5-C <ceg main sha>`, sent when CEG
-  #604 (L-L5 pack) merges.
+- Gate: received 2026-12-01: `GATE eie-l5-C a39b1b65ffd9ff4a59408880a8cba24ebb957eb8`
+  (CEG #604 merged; that commit is CEG `main`).
 - Merge method: squash. Merges last.
 
 ## Objective
