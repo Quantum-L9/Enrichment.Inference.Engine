@@ -149,9 +149,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (M-L10-GO D10-2, M-A2, M-L10-A2C2; CEG addendum A2 (b)). L10-c sent
   `X_confidence` only from a v2 answer's `field_evidence`, so v1 runs (the Odoo
   and Salesforce path) sent none. On a completed v1 run the loop now hands the
-  graph leg each admitted field's tracked confidence, only where the tracked
-  value is the admitted value, and the labeller sets `X_confidence` under
-  L10-c's rules. The overall `confidence` is never used per field, a failed or
+  graph leg the confidence the provider stated for each admitted field,
+  unnormalised, only where the tracked value is the admitted value, and the
+  labeller sets `X_confidence` under L10-c's rules (an invalid one is omitted
+  and logged, never clamped). The overall `confidence` is never used per field, a failed or
   degraded run passes none, the v1 answer is unchanged and v2 still reads
   `field_evidence`.
 - **Admitted graph-only fields reach CEG on converge v2 (2026-12-01).** Lane

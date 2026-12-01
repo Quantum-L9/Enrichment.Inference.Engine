@@ -56,6 +56,7 @@ from .convergence.confidence_tracker import (
 from .convergence.convergence_config import ConvergenceConfig  # NEW
 from .convergence.cost_tracker import CostTracker
 from .convergence.field_evidence import (
+    CONSENSUS_SOURCE,
     RESPONSE_CONTRACT_V2,
     EvidenceContractError,
     build_field_evidence,
@@ -727,7 +728,7 @@ async def run_convergence_loop(
         graph_only_capture=graph_only_capture,
     )
     # Lane L10-c2: a v1 answer's per-field confidences, for the graph leg only.
-    _capture_v1_confidences(field_confidence_capture, response, confidence_tracker)
+    _capture_v1_confidences(field_confidence_capture, response, confidence_tracker, state)
     return response
 
 
@@ -1285,15 +1286,21 @@ def _capture_v1_confidences(
     capture: dict[str, Any] | None,
     response: EnrichResponse,
     confidence_tracker: ConfidenceTracker | None,
+    state: ConvergenceState,
 ) -> None:
-    """Hand the caller each admitted field's tracked confidence on v1 (L10-c2).
+    """Hand the caller each admitted field's provider-stated confidence on v1 (L10-c2).
 
     Only for a v1 answer (a v2 answer states its own per-field confidence in
     ``field_evidence``) that completed (a failed one admits nothing), and only
-    where the tracker's current value is the admitted value: a field whose
-    tracked value differs, or that the tracker never recorded, gets nothing. The overall
-    response ``confidence`` is never used per field. The value is passed as
-    tracked; the labeller validates it (``sync_field_set.label``).
+    where the tracker's current value is the admitted value and came from a
+    provider pass. The confidence is the one that pass's provider stated for
+    that field (its raw ``per_field_confidence``), passed through unnormalised:
+    the tracker's own value is not used, because it is normalised (clamped,
+    non-numbers turned into 0.0) and falls back to the pass's overall
+    confidence when the provider stated none. A field the provider stated no
+    confidence for gets nothing, so the overall response ``confidence`` is never
+    used per field. The labeller validates the value (``sync_field_set.label``:
+    an invalid one is omitted and logged, never clamped).
     """
     if (
         capture is None
@@ -1302,10 +1309,16 @@ def _capture_v1_confidences(
         or response.state != "completed"
     ):
         return
+    stated = {pr.pass_number: pr.per_field_confidence or {} for pr in state.pass_results}
     for name, value in response.fields.items():
         tracked = confidence_tracker.fields.get(name)
-        if tracked is not None and tracked.current_value == value:
-            capture[name] = tracked.confidence
+        if tracked is None or tracked.current_value != value:
+            continue
+        if tracked.source_variation != CONSENSUS_SOURCE:
+            continue
+        per_field = stated.get(tracked.pass_number, {})
+        if name in per_field:
+            capture[name] = per_field[name]
 
 
 def _unknown_reason(state: ConvergenceState) -> str:

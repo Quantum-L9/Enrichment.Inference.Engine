@@ -226,6 +226,8 @@ async def _converge(probes: dict[str, Any], **body: Any) -> tuple[dict, dict]:
     await probes["coordinator"].drain_graph_legs()
     sync = probes["router"].notify_graph_sync
     assert sync.await_count == 1, "a completed converge syncs once"
+    assert sync.await_args.kwargs["tenant_id"] == TENANT
+    assert sync.await_args.kwargs["entity_id"] == ENTITY_ID
     return answer, dict(sync.await_args.kwargs["fields"])
 
 
@@ -286,16 +288,46 @@ def test_a_tracked_value_that_differs_from_the_admitted_value_passes_nothing():
 
     from app.engines.convergence_controller import _capture_v1_confidences
 
+    def tracked(value: Any) -> SimpleNamespace:
+        return SimpleNamespace(
+            current_value=value, confidence=0.5, pass_number=1, source_variation="consensus"
+        )
+
     tracker = SimpleNamespace(
-        fields={
-            "website": SimpleNamespace(current_value="https://other.test", confidence=0.8),
-            "size": SimpleNamespace(current_value=12, confidence=0.6),
-        }
+        fields={"website": tracked("https://other.test"), "size": tracked(12)}
+    )
+    state = SimpleNamespace(
+        pass_results=[
+            SimpleNamespace(pass_number=1, per_field_confidence={"website": 0.8, "size": 0.6})
+        ]
     )
     response = EnrichResponse(fields=dict(CRM), confidence=0.9, state="completed")
     capture: dict[str, Any] = {}
-    _capture_v1_confidences(capture, response, tracker)  # type: ignore[arg-type]
+    _capture_v1_confidences(capture, response, tracker, state)  # type: ignore[arg-type]
+    # The provider's stated confidence (0.6), never the tracker's normalised one (0.5).
     assert capture == {"size": 0.6}, "only the field whose tracked value is the admitted one"
+
+
+def test_a_value_the_provider_did_not_produce_passes_nothing():
+    """An inferred or graph-seeded value has no provider-stated confidence."""
+    from types import SimpleNamespace
+
+    from app.engines.convergence_controller import _capture_v1_confidences
+
+    tracker = SimpleNamespace(
+        fields={
+            "size": SimpleNamespace(
+                current_value=12, confidence=0.9, pass_number=1, source_variation="inference"
+            )
+        }
+    )
+    state = SimpleNamespace(
+        pass_results=[SimpleNamespace(pass_number=1, per_field_confidence={"size": 0.6})]
+    )
+    response = EnrichResponse(fields={"size": 12}, confidence=0.9, state="completed")
+    capture: dict[str, Any] = {}
+    _capture_v1_confidences(capture, response, tracker, state)  # type: ignore[arg-type]
+    assert capture == {}
 
 
 def test_a_degraded_answer_passes_no_confidence():
