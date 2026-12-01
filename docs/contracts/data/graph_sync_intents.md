@@ -322,10 +322,12 @@ is not.
   confidence. A confidence is never fabricated and never clamped.
 - **Converge v1 and v2.** On v2 the confidence is the admitted
   `field_evidence` entry's. A v1 response has no `field_evidence`, so on a
-  completed v1 run the loop hands the graph leg the confidence its tracker
-  holds for each admitted field, only where the tracked value is the admitted
-  value being sent (lane L10-c2); a field with no tracked entry, or whose
-  tracked value differs, gets no companion. The overall response `confidence`
+  completed v1 run the loop hands the graph leg, for each admitted field whose
+  tracked value is the admitted value being sent and came from a provider pass,
+  the confidence that provider stated for the field, unnormalised (lane
+  L10-c2); an invalid one is then omitted and logged like any other. A field
+  the provider stated no confidence for, an inferred value, or a tracked value
+  that differs gets no companion. The overall response `confidence`
   is never used per field, a failed or degraded v1 run passes none, and the v1
   answer itself is unchanged.
 - **Invalid evidence.** A confidence that is out of range, not finite or not a
