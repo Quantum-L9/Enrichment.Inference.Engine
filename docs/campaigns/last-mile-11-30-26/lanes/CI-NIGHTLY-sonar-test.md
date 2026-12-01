@@ -45,12 +45,16 @@ On `schedule` the `deep-admit` job gets no `mode` input, prints
 2. Correct the comment at `ci.yml:10-11` to say what happens: the schedule runs
    the pull-request selection on `main`, and the full catalog runs only on a
    deep `workflow_dispatch` with `mode=apply` from the Core scheduler. Comment
-   only; no job, trigger or condition changes.
+   only; no job, trigger or condition changes. The 02:23Z schedule stays.
+3. Add `tests/ci/` to the pull-request selection (`Repo.mk` `repo-test-fast`),
+   as a literal path like the others, so a CI-contract test runs on every pull
+   request (M-NIGHTLY-2).
 
 ## Exclusive write paths
 
 - `tests/ci/test_sonar_analysis_truthfulness.py` (that one test function)
 - `.github/workflows/ci.yml` (lines 10-11, comment only)
+- `Repo.mk` (`repo-test-fast` selection: add `tests/ci/`)
 - one `CHANGELOG.md` entry
 
 ## Acceptance criteria and required tests
@@ -58,16 +62,16 @@ On `schedule` the `deep-admit` job gets no `mode` input, prints
 - Failing test first: on `main`,
   `pytest tests/ci/test_sonar_analysis_truthfulness.py` fails with the same
   assertion the nightly logs show; on the branch, the file passes.
-- `pytest tests/ci/` passes in full. It is the selection the nightly runs and
-  PRs do not.
+- `pytest tests/ci/` passes in full, and `make test-fast` passes with it
+  included (the PR records the count and wall time).
 - No assertion removed or loosened. The diff in the test is the literal and
   the docstring only.
 - `make check` green; CI green.
 - The next deep `mode=apply` run after the merge is green. That is the
   operator's or Core scheduler's dispatch, never the lane's.
 
-## Not in scope
+## Approved widening
 
-Adding `tests/ci/` to the pull-request selection would stop this kind of
-drift, but it changes `Repo.mk` and every PR's run time, so it stays a
-question (OPEN_QUESTIONS CI-NIGHTLY).
+The master approved adding `tests/ci/` to the pull-request selection
+(M-NIGHTLY-2). Without it, #403 broke this test and it stayed broken for five
+nights unseen.
