@@ -58,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cognitive.Engine.Graphs #454 (it previously said the change was still
   landing); the plasticos spec comment, `spec_types` and the observed-producer
   docstrings say the same.
+- **`graphonly: true` declaration key (2026-12-01).** A domain property
+  declaration can mark a property graph-only: EIE may enrich it and sync it to
+  CEG, but it is never a CRM-mapped field (M-L10-GO D10-3). Publication refuses
+  a non-boolean `graphonly` with the property path; absence means `false`. The
+  generic helper `spec_types.graph_only_properties` returns a node's graph-only
+  properties. The key is EIE-only and not part of the CEG-compared typed shape.
 - **Contract gaps TODO-01, TODO-04, TODO-05 closed (2026-11-11).**
   - `docs/contracts/api/openapi.yaml` 2.4.0: the ten `/score/*` routes of
     `app/score/score_api.py` (router prefix `/score`, no `/v1`), with request

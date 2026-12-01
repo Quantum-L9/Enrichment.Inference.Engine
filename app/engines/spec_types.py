@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -444,3 +444,22 @@ def row_properties(spec: Mapping[str, Any], label: str) -> dict[str, dict[str, A
     if props is None:
         return None
     return {p["name"]: p for p in props if p.get("evidenceonly") is not True}
+
+
+def graph_only_properties(declarations: Iterable[Mapping[str, Any]]) -> frozenset[str]:
+    """Names of a node's properties declared ``graphonly: true``.
+
+    ``graphonly: true`` marks a property EIE may enrich and sync to CEG but that
+    is never a CRM-mapped field (M-L10-GO D10-3). ``declarations`` is one node's
+    property list, as :func:`node_properties` returns it. Only a literal ``true``
+    counts; publication refuses any non-boolean value
+    (``domain_spec_schema._properties``). Keyed on the declaration only: no field,
+    node or domain name is known here.
+    """
+    return frozenset(
+        decl["name"]
+        for decl in declarations
+        if isinstance(decl, Mapping)
+        and isinstance(decl.get("name"), str)
+        and decl.get("graphonly") is True
+    )
