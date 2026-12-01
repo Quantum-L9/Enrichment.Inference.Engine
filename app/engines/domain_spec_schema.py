@@ -126,6 +126,10 @@ def _properties(value: object, context: str) -> dict[str, dict[str, Any]]:
         # refused at publication rather than left to the runtime fail-closed read.
         if "syncobserved" in prop and type(prop["syncobserved"]) is not bool:
             raise ValueError(f"{context}.{name}.syncobserved must be boolean")
+        # Graph-only marker (M-L10-GO D10-3): enriched and synced to CEG, never
+        # a CRM-mapped field. Read through spec_types.graph_only_properties.
+        if "graphonly" in prop and type(prop["graphonly"]) is not bool:
+            raise ValueError(f"{context}.{name}.graphonly must be boolean")
         declared[name] = prop
     return declared
 
