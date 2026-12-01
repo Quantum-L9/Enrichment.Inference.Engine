@@ -190,3 +190,10 @@ async def test_a_live_probe_answer_starts_the_ordered_replay(db: None, tmp_path:
     assert replayed == [1.0, 3.0, 4.0], (
         "every deferred intent of the entity replays, never an older one after a newer one"
     )
+    delivered = sorted(
+        [(row.get("depot_id"), row["capacity"]) for row in sent]
+        + [(record.entity_id, record.fields["capacity"]) for record in waiting]
+    )
+    assert delivered == [("a", 1.0), ("a", 3.0), ("a", 4.0), ("b", 2.0)], (
+        "every released intent of every entity is sent or queued exactly once"
+    )
