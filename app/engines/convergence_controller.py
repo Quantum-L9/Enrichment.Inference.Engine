@@ -212,6 +212,7 @@ async def run_convergence_loop(
     observations: tuple[Mapping[str, Any], ...] = (),
     node_label: str | None = None,
     graph_only_capture: dict[str, Any] | None = None,
+    field_confidence_capture: dict[str, Any] | None = None,
 ) -> EnrichResponse:
     """
     Multi-pass convergence loop.
@@ -724,6 +725,7 @@ async def run_convergence_loop(
         entity_id=entity_id,
         observations=observations,
         graph_only_capture=graph_only_capture,
+        field_confidence_capture=field_confidence_capture,
     )
 
 
@@ -1153,8 +1155,15 @@ def _assemble_convergence_response(
     observations: tuple[Mapping[str, Any], ...] = (),
     graph_only_targets: bool = False,
     graph_only_capture: dict[str, Any] | None = None,
+    field_confidence_capture: dict[str, Any] | None = None,
 ) -> EnrichResponse:
-    """Build the final EnrichResponse from accumulated convergence state."""
+    """Build the final EnrichResponse from accumulated convergence state.
+
+    Lane L10-c2: ``field_confidence_capture``, when given, receives the tracked
+    per-field confidence of each admitted field of a completed v1 run, for the
+    caller's graph leg only (``_capture_v1_confidences``). The response is built
+    exactly as without it.
+    """
     enriched_or_inferred: set[str] = set()
     for pr in state.pass_results:
         enriched_or_inferred.update(pr.enriched_fields.keys())
@@ -1262,6 +1271,7 @@ def _assemble_convergence_response(
         feature_vector=feature_vector if feature_vector else None,
     )
     if response_contract is None:
+        _capture_v1_confidences(field_confidence_capture, response, confidence_tracker)
         return response
     if confidence_tracker is None:
         raise ValueError("a v2 response needs the loop's confidence tracker")
@@ -1275,6 +1285,27 @@ def _assemble_convergence_response(
         observations,
         graph_only_capture=graph_only_capture,
     )
+
+
+def _capture_v1_confidences(
+    capture: dict[str, Any] | None,
+    response: EnrichResponse,
+    confidence_tracker: ConfidenceTracker | None,
+) -> None:
+    """Hand the caller each admitted field's tracked confidence on v1 (L10-c2).
+
+    Only for a completed answer (a failed one admits nothing), and only where the
+    tracker's current value is the admitted value: a field whose tracked value
+    differs, or that the tracker never recorded, gets nothing. The overall
+    response ``confidence`` is never used per field. The value is passed as
+    tracked; the labeller validates it (``sync_field_set.label``).
+    """
+    if capture is None or confidence_tracker is None or response.state != "completed":
+        return
+    for name, value in response.fields.items():
+        tracked = confidence_tracker.fields.get(name)
+        if tracked is not None and tracked.current_value == value:
+            capture[name] = tracked.confidence
 
 
 def _unknown_reason(state: ConvergenceState) -> str:
