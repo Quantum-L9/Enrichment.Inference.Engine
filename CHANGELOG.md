@@ -10,6 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
+  from Core's nightly scan (issue #379), each classified with evidence.
+  - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or
+    be absolute (the tenant-id grammar refuses it), but the legacy loader
+    followed a symlink out of the domain root. Every path built from a domain
+    name is now resolved and refused when it leaves the root.
+  - File modes (#1768): the publication store created directories `0o755`
+    and files `0o444`, open to other users, against its own `0o550`
+    no-access-for-others contract. Directories are now `0o750`, files
+    `0o440`. #1260 matched the `0o550` revision mode itself, now a named
+    constant.
+  - Broad excepts (#1259, #1261, #1262, #1266, #1268, #1269): the Redis
+    loop-state fallback and the Anthropic and OpenAI availability probes
+    swallowed failures silently; each now logs its cause. The other three
+    already re-raised or logged and keep their behaviour.
+  - Bandit: the converge v2 type guard is an explicit refusal instead of an
+    `assert` (#1729). The `"pass"` gate verdict (#1730) and the seeded
+    simulation PRNG (#1731, #1732) are not security-relevant; evidence is in
+    the PR.
 - **The enrichment sweep reads the assessed id where CEG puts it
   (2026-12-01).** `enrichment_sweep.parse_assessment` read each
   `health_batch_assess` reply entry's id from a top-level `entity_id`. CEG's
