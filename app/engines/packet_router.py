@@ -875,20 +875,22 @@ def probe_answer_proves_contract(ack: Any) -> bool:
         return False
     if not isinstance(ack.get("rows_truncated"), bool) or not isinstance(ack.get("lines"), dict):
         return False
-    for entry in entries:
-        if not isinstance(entry, dict) or not entry.keys() >= _PROBE_ROW_REASON_KEYS:
-            return False
-        reason = entry["reason"]
-        if not isinstance(entry["id"], str) or not isinstance(reason, str) or not reason:
-            return False
-        outcome = entry["outcome"]
-        # A non-string outcome (a list or a mapping is unhashable) is malformed:
-        # not live, never an exception (L9-UNKNOWN-001).
-        if not isinstance(outcome, str) or outcome not in {"refused", "stale"}:
-            return False
-        if reason == SYNC_ACK_WRITER_NODE_UNMAPPED:
-            return False
-    return True
+    return all(_probe_entry_permits_live(entry) for entry in entries)
+
+
+def _probe_entry_permits_live(entry: Any) -> bool:
+    """Whether one entry of a probe answer's ``rows`` is well formed and not unmapped."""
+    if not isinstance(entry, dict) or not entry.keys() >= _PROBE_ROW_REASON_KEYS:
+        return False
+    reason = entry["reason"]
+    if not isinstance(entry["id"], str) or not isinstance(reason, str) or not reason:
+        return False
+    outcome = entry["outcome"]
+    # A non-string outcome (a list or a mapping is unhashable) is malformed:
+    # not live, never an exception (L9-UNKNOWN-001).
+    if not isinstance(outcome, str) or outcome not in {"refused", "stale"}:
+        return False
+    return reason != SYNC_ACK_WRITER_NODE_UNMAPPED
 
 
 def _reads_true(check: Callable[[Any], bool], ack: Any) -> bool:
@@ -900,7 +902,7 @@ def _reads_true(check: Callable[[Any], bool], ack: Any) -> bool:
     """
     try:
         return check(ack) is True
-    except Exception as exc:  # noqa: BLE001 — unreadable is unknown, never an error
+    except Exception as exc:  # unreadable is unknown, never an error
         logger.warning(
             "graph_sync_contract_answer_unreadable",
             check=getattr(check, "__name__", str(check)),

@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
 import socket
 import threading
@@ -755,7 +756,7 @@ class SideEffectCoordinator:
             return None
         try:
             subjects: list[tuple[str, str | None]] = await subjects_of()
-        except Exception as exc:  # noqa: BLE001 — the next pass retries
+        except Exception as exc:  # the next pass retries
             logger.warning("side_effects_graph_deferred_scan_failed", error=str(exc))
             return None
         return subjects
@@ -773,7 +774,7 @@ class SideEffectCoordinator:
         for tenant in dict.fromkeys(tenant for tenant, _ in subjects):
             try:
                 await self._bound_tenant(settings, tenant)
-            except Exception as exc:  # noqa: BLE001 — one tenant's failure stays its own
+            except Exception as exc:  # one tenant's failure stays its own
                 logger.warning(
                     "side_effects_graph_deferred_bound_failed", tenant_id=tenant, error=str(exc)
                 )
@@ -814,12 +815,39 @@ class SideEffectCoordinator:
 
         try:
             router = get_router(settings)
-        except Exception as exc:  # noqa: BLE001 — the next pass retries
+        except Exception as exc:  # the next pass retries
             logger.warning("side_effects_graph_reprobe_unavailable", error=str(exc))
             return []
         labels: dict[str, str | None] = {}
         for tenant, node_label in subjects:
             labels.setdefault(tenant, node_label)
+        due = self._due_reprobes(router, labels, now)
+        gate = asyncio.Semaphore(REPROBE_CONCURRENCY)
+
+        async def probe(tenant: str) -> None:
+            async with gate:
+                await self._probe_deferred_tenant(router, tenant, labels[tenant], now)
+
+        await asyncio.gather(*(probe(tenant) for tenant in due))
+        replay = await self._release_live_tenants(settings, router, labels)
+        if replay and dispatch_limit > 0:
+            held = (
+                frozenset() if _converge_graph_sync_enabled(settings) else frozenset({"converge"})
+            )
+            self._replay_dispatched = await self._dispatch_due(
+                settings, limit=dispatch_limit, held=held
+            )
+        return due
+
+    def _due_reprobes(
+        self, router: Any, labels: Mapping[str, str | None], now: datetime
+    ) -> list[str]:
+        """The unproven tenants whose probe is due this cycle, longest-waiting first.
+
+        Drops the schedule of a tenant with nothing deferred, restarts it on a
+        demotion, and caps the wave at ``REPROBE_PER_CYCLE``: a pass never
+        waits on more than one probe round trip; the rest are probed next cycle.
+        """
         for gone in set(self._reprobe) - set(labels):
             del self._reprobe[gone]  # nothing deferred: no probe
         due: list[str] = []
@@ -832,17 +860,17 @@ class SideEffectCoordinator:
                 state = self._reprobe[tenant] = _ReprobeState(demotions_seen=demotions)
             if state.due_at is None or now >= state.due_at:
                 due.append(tenant)
-        # One wave per cycle, the longest-waiting first: a pass never waits on
-        # more than one probe round trip; the rest are probed next cycle.
         due.sort(key=lambda t: self._reprobe[t].due_at or datetime.min.replace(tzinfo=UTC))
-        due = due[:REPROBE_PER_CYCLE]
-        gate = asyncio.Semaphore(REPROBE_CONCURRENCY)
+        return due[:REPROBE_PER_CYCLE]
 
-        async def probe(tenant: str) -> None:
-            async with gate:
-                await self._probe_deferred_tenant(router, tenant, labels[tenant], now)
+    async def _release_live_tenants(
+        self, settings: Any, router: Any, labels: Mapping[str, str | None]
+    ) -> bool:
+        """Bound, then release to ``pending``, every live tenant's deferred intents.
 
-        await asyncio.gather(*(probe(tenant) for tenant in due))
+        Returns whether any intent was released (an ordered replay is due).
+        One tenant's failure is logged and stays its own.
+        """
         replay = False
         for tenant in labels:
             if not router.contract_live(tenant):
@@ -855,18 +883,11 @@ class SideEffectCoordinator:
                     "side_effects_graph_deferred_replay", tenant_id=tenant, released=released
                 )
                 replay = replay or bool(released)
-            except Exception as exc:  # noqa: BLE001 — one tenant's failure stays its own
+            except Exception as exc:  # one tenant's failure stays its own
                 logger.warning(
                     "side_effects_graph_reprobe_failed", tenant_id=tenant, error=str(exc)
                 )
-        if replay and dispatch_limit > 0:
-            held = (
-                frozenset() if _converge_graph_sync_enabled(settings) else frozenset({"converge"})
-            )
-            self._replay_dispatched = await self._dispatch_due(
-                settings, limit=dispatch_limit, held=held
-            )
-        return due
+        return replay
 
     async def _probe_deferred_tenant(
         self, router: Any, tenant: str, node_label: str | None, now: datetime
@@ -877,7 +898,7 @@ class SideEffectCoordinator:
         state = self._reprobe[tenant]
         try:
             live = await router.probe_graph_sync_contract(tenant, node_label=node_label)
-        except Exception as exc:  # noqa: BLE001 — a failed probe is a not-live answer
+        except Exception as exc:  # a failed probe is a not-live answer
             logger.warning("side_effects_graph_reprobe_failed", tenant_id=tenant, error=str(exc))
             live = False
         if live:
@@ -941,7 +962,7 @@ class SideEffectCoordinator:
         # unproven).
         try:
             await self.reprobe_deferred_tenants(settings, now=datetime.now(UTC))
-        except Exception as exc:  # noqa: BLE001 — the first pass retries
+        except Exception as exc:  # the first pass retries
             logger.warning("side_effects_graph_start_reprobe_failed", error=str(exc))
         while True:
             await asyncio.sleep(interval_seconds)
@@ -1400,7 +1421,7 @@ def _deferral_bounds(settings: Any) -> tuple[int, timedelta]:
             "positive numbers; the defaults apply",
         )
         return _DEFERRED_MAX_COUNT_DEFAULT, timedelta(days=_DEFERRED_MAX_AGE_DAYS_DEFAULT)
-    if max_count <= 0 or not max_age_days > 0:
+    if max_count <= 0 or max_age_days <= 0 or math.isnan(max_age_days):
         logger.warning(
             "side_effects_graph_deferral_bounds_invalid",
             max_count=max_count,
