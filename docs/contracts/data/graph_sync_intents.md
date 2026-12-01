@@ -275,6 +275,34 @@ only, so a pinned observed field or provenance property is absent from it and
 cannot be verified: such a replay is a `GraphIntentReplayMismatchError` and
 attaches no intent (fails closed).
 
+### Confidence companions (`X_confidence`, CEG addendum A2 (b))
+
+Lane L10-c. CEG addendum A2 (b) defines an optional companion `X_confidence`
+for any enriched value X, declared or not: a finite number with
+`0.0 <= v <= 1.0`. CEG refuses the whole row with `confidence_invalid` when one
+is not.
+
+- **Who sets it.** Only the labeller (`sync_field_set.label`, called by
+  `handlers.converge_graph_fields`). Each scalar full-mode field labelled
+  `enriched` whose admitted `field_evidence` entry states a confidence gets
+  `X_confidence` set to that confidence as a float. An `X_confidence` already
+  present beside X in the field set never passes through: the labeller's value
+  replaces it, or it is dropped when there is no evidence.
+- **Never.** On an `observed` value, on a legacy (unlabelled) value, on a
+  childsync container (`map` / `list<map>`), or without admitted evidence
+  confidence. A confidence is never fabricated and never clamped.
+- **Invalid evidence.** A confidence that is out of range, not finite or not a
+  number is omitted and logged (`sync_confidence_companion_omitted`), and the
+  row is still sent with its value.
+- **Projection.** `project_graph_sync_row` keeps `X_confidence`, whether or not
+  the domain spec declares it, only when X is a scalar in the same row labelled
+  `enriched` (`X_provenance`) and the value is valid. Any other
+  `*_confidence` of a declared X is dropped.
+- **Echo guard (G4).** A field carrying `X_confidence` is suppressed only when
+  the settled history holds the same confidence; an absent or different
+  settled confidence resends the field with its companion. A suppressed field's
+  companion is dropped with it.
+
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 
 | Outcome | Settles as | Cause |
