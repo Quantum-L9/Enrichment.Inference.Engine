@@ -336,7 +336,11 @@ is not.
   An inferred value, a graph-seeded value, a field the pass carried no score
   for, or a tracked value that differs gets no companion. The overall response
   `confidence` is never used per field, a failed or degraded run passes none,
-  and the v1 and v2 answers themselves are unchanged.
+  and the v1 and v2 answers themselves are unchanged. Known limit, until CEG
+  lane `l-a2-conf-stale` merges (ruling M-XCONF-2): when a later enriched write
+  changes or re-writes X without a companion, CEG's partial merge keeps the
+  earlier stored `X_confidence`. That lane makes CEG remove it; EIE and the wire
+  do not change, and EIE sends no clear marker.
 - **Invalid evidence.** A confidence that is out of range, not finite or not a
   number is omitted and logged (`sync_confidence_companion_omitted`), and the
   row is still sent with its value.
