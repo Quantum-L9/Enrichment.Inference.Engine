@@ -153,12 +153,13 @@ async def test_a_failed_v1_run_captures_nothing():
 
 
 async def test_v2_is_unchanged_and_captures_nothing_here():
+    """M-XCONF (lane L10-c3): v2 captures the same consensus field scores as v1."""
     capture: dict[str, Any] = {}
     response = await _loop(
         _pass(), response_contract=RESPONSE_CONTRACT_V2, field_confidence_capture=capture
     )
     assert response.field_evidence is not None, "v2 keeps its own evidence"
-    assert capture == {}
+    assert capture == {"website": pytest.approx(0.8), "size": pytest.approx(0.6)}
 
 
 # ── The handler: the graph field set on v1 ──────────────────────────────────
