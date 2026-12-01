@@ -404,6 +404,10 @@ async def _with_extension_keys(
         if entity_id
         else _no_extension_history()
     )
+    if history is None:
+        # A key CEG refused could be sent again and refuse the whole row, losing its
+        # declared values. Omission is safe under A2: CEG keeps what it holds.
+        return fields
     values, evidence = _extension_candidates(history, admitted, confidences, declared | from_graph)
     kept: dict[str, Any] = {}
     for name in sorted(values):
@@ -497,12 +501,15 @@ def _no_extension_history() -> ExtensionHistory:
 
 async def _pending_graph_extensions(
     tenant: str, entity_id: str, contract: GraphSyncContract, declared: frozenset[str]
-) -> ExtensionHistory:
+) -> ExtensionHistory | None:
     """Extension keys previous syncs left uncaptured or refused; empty without a store.
 
     A refused row quarantines only the keys it carried, which the row projection
     decides (it holds back keys over the 32-key bound), so each refused intent's
     field set is projected again against ``contract``.
+
+    None when a configured store cannot be read: which keys CEG refused is then
+    unknown, never "none" (L9-UNKNOWN-001), and the caller sends no extension key.
     """
     from app.engines.packet_router import project_graph_sync_row
 
@@ -519,10 +526,17 @@ async def _pending_graph_extensions(
         return await pg_store.graph_sync_extension_history(
             tenant, entity_id, contract.entity_type, declared, sent_keys
         )
-    # An unreadable history adds nothing; the current run's keys are still sent.
+    # Unknown refusal history is not an empty one: fail closed (see the caller).
     except Exception as exc:  # noqa: BLE001
-        logger.warning("handlers.graph_extension_history_unavailable", error=str(exc))
-        return _no_extension_history()
+        logger.warning(
+            "handlers.graph_extension_history_unavailable",
+            tenant=tenant,
+            entity_id=entity_id,
+            error=str(exc),
+            fix="no extension key is sent while CEG's refusals cannot be read; the declared "
+            "values are sent, and admitted extension values ride a later sync (A2 Omission)",
+        )
+        return None
 
 
 def _receiving_graph_only(

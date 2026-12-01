@@ -388,6 +388,9 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   key; the current run's value wins and its confidence moves with it. A value
   CEG last captured unchanged (same value, same confidence) is not sent again
   (A2 *Omission*), so it never takes a pending key's place under the bound.
+  When a configured store cannot be read, which keys CEG refused is unknown,
+  so the run sends no extension key (its declared values still go) and logs
+  `handlers.graph_extension_history_unavailable`.
 
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 
