@@ -286,7 +286,7 @@ class DomainYamlReader:
         if not is_legal_tenant_id(domain_id):
             raise ValueError(f"Invalid domain id: {domain_id!r}")
         with self._lock:
-            current = self._root / domain_id / "current.json"
+            current = self._under_root(domain_id, "current.json", resolve=False)
             published = (
                 self.require_published
                 or domain_id in self._published_seen
@@ -305,9 +305,9 @@ class DomainYamlReader:
                         f"Published domain {domain_id!r} refused: {exc}"
                     ) from exc
             try:
-                spec_path = self._root / domain_id / "spec.yaml"
+                spec_path = self._under_root(domain_id, "spec.yaml")
                 if not spec_path.exists():
-                    spec_path = self._root / f"{domain_id}.yaml"
+                    spec_path = self._under_root(f"{domain_id}.yaml")
                 if not spec_path.exists():
                     raise FileNotFoundError(f"Domain spec not found: {spec_path}")
                 content = spec_path.read_bytes()
@@ -323,6 +323,20 @@ class DomainYamlReader:
             except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError):
                 self._cache.pop(domain_id, None)
                 raise
+
+    def _under_root(self, *parts: str, resolve: bool = True) -> Path:
+        """``parts`` under the domain root, refused when the path leaves it.
+
+        With ``resolve`` every symlink is followed first, so a spec file or a
+        domain directory that links out of the root is refused, not read. The
+        published path never needs this: it opens each component O_NOFOLLOW.
+        """
+        root = os.path.realpath(self._root)
+        joined = os.path.join(root, *parts)
+        path = os.path.realpath(joined) if resolve else os.path.normpath(joined)
+        if not path.startswith(root + os.sep):
+            raise ValueError(f"Domain path is outside the domain root: {os.path.join(*parts)}")
+        return Path(path)
 
     def _open_root(self) -> int:
         if ".." in self._root.parts:
