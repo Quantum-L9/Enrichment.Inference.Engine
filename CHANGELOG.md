@@ -10,18 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **OpenAPI `EnrichRequest` states that unknown members are accepted and ignored (2026-12-01).**
-  `docs/contracts/api/openapi.yaml` declared `EnrichRequest` with
-  `additionalProperties: false`, but the model (`app/models/schemas.py`) sets
-  no `extra` policy, so the runtime accepts unknown members and drops them. The
-  document now matches the runtime: `additionalProperties: true`, the rule
-  stated in the schema description, and the `x-source-file` line corrected to
-  the class. `tests/contracts/test_enrich_request_extra_policy.py` pins the
-  model policy and the document to each other, and
-  `test_enrich_request_identity.py` no longer asserts the closed schema the
-  runtime never had. Documentation and tests only; no runtime change. Refusing
-  unknown members is a public-contract change left to the operator.
-  Campaign LAST-MILE-MATCHING-2026-11-30, M-OPENAPI-EXTRA.
 - **`L9_GATE_SIGNING_KEY_IDS` comment states the real behaviour (2026-12-01).**
   The settings comment in `app/core/config.py` said an unset binding in
   staging/prod is "logged at error level". It now matches
@@ -48,6 +36,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/contracts/data/graph-schema.yaml` (PROCESSES `line_identity`) and
   pinned by `tests/contracts/test_processes_line_identity_contract.py`.
   Campaign LAST-MILE-MATCHING-2026-11-30, slice L5 (D1).
+- **OpenAPI `EnrichRequest` states that unknown members are accepted and ignored (2026-12-01).**
+  `docs/contracts/api/openapi.yaml` declared `EnrichRequest` with
+  `additionalProperties: false`, but the model (`app/models/schemas.py`) sets
+  no `extra` policy, so the runtime accepts unknown members and drops them. The
+  document now matches the runtime: `additionalProperties: true`, the rule
+  stated in the schema description, and the `x-source-file` line corrected to
+  the class. `tests/contracts/test_enrich_request_extra_policy.py` pins the
+  model policy and the document to each other, and
+  `test_enrich_request_identity.py` no longer asserts the closed schema the
+  runtime never had. Documentation and tests only; no runtime change. Refusing
+  unknown members is a public-contract change left to the operator.
+  Campaign LAST-MILE-MATCHING-2026-11-30, M-OPENAPI-EXTRA.
 
 ### Added
 - **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**
