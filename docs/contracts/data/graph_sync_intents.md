@@ -364,7 +364,16 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   has seen a well-formed `ack_extensions: "l9.ceg.sync-ack/v1.1"` block from
   CEG for the tenant (in an answer this process received, or in a recorded
   `last_ack`), and only on a row that carries `line_provenance: enriched` or a
-  declared value labelled `enriched`.
+  declared value labelled `enriched`. The newest well-formed versioned answer
+  decides: one without `ack_extensions` (a CEG rolled back to v1) turns
+  extension egress off again, and the keys stay pending.
+- **Echo guard (G4).** When the guard suppressed every declared enriched value
+  of a field set that carries extension keys, the unguarded field set is sent
+  instead, so the row stays enriched and the keys can be captured.
+- **Refused rows.** A row CEG refused with `extension_property_rejected` does
+  not say which key broke its bounds, so none of that row's extension keys is
+  sent again (logged as `graph_sync_extension_key_rejected`, reason
+  `refused_by_ceg`) until CEG reports it captured.
 - **Retention, no loss.** Until then the keys stay in the intent's pinned
   `fields`; the run logs `graph_sync_extension_unsupported`. An extension key
   is pending until an answer that settles the entity's row lists it (as `X` or

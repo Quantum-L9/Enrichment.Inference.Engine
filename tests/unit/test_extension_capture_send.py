@@ -276,14 +276,23 @@ async def _field_set(
     toggle: bool,
     request_entity: dict[str, Any] | None = None,
     pending: dict[str, dict[str, Any]] | None = None,
+    refused: frozenset[str] | None = None,
+    settled: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     from app.engines.handlers import converge_graph_fields
 
     with (
-        patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value={})),
+        patch(
+            "app.engines.handlers._settled_graph_fields",
+            new=AsyncMock(return_value=settled or {}),
+        ),
         patch(
             "app.engines.handlers._pending_graph_extensions",
-            new=AsyncMock(return_value=pending or {}),
+            new=AsyncMock(
+                return_value=pg_store.ExtensionHistory(
+                    pending=pending or {}, refused=refused or frozenset()
+                )
+            ),
         ),
     ):
         return await converge_graph_fields(
@@ -382,6 +391,38 @@ async def test_a_pending_extension_rides_the_next_sync_and_the_current_value_win
     assert "fleet_size_confidence" not in fields
 
 
+@pytest.mark.asyncio
+async def test_extension_keys_keep_their_row_enriched_when_the_echo_guard_settles_it() -> None:
+    """CodeRabbit #454: a guard-emptied row would strand the extension pending forever."""
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched"}}
+    guarded_only = await _field_set(_v2(city=_admitted("Austin")), toggle=False, settled=settled)
+    assert "city" not in guarded_only  # the guard still suppresses with no extension
+    fields = await _field_set(
+        _v2(city=_admitted("Austin"), fleet_size=_admitted(12)), toggle=True, settled=settled
+    )
+    assert fields["city_provenance"] == "enriched"
+    assert fields["fleet_size_provenance"] == "enriched"
+    projection = _project(fields)
+    assert projection.extensions == ("fleet_size",)
+
+
+@pytest.mark.asyncio
+async def test_a_key_on_a_row_ceg_refused_for_extensions_is_not_sent_again() -> None:
+    with patch("app.engines.handlers.logger") as log:
+        fields = await _field_set(
+            _v2(city=_admitted("Austin"), fleet_size=_admitted(12)),
+            toggle=True,
+            refused=frozenset({"fleet_size"}),
+        )
+    assert "fleet_size_provenance" not in fields
+    rejected = [
+        c.kwargs
+        for c in log.info.call_args_list
+        if c.args[0] == "graph_sync_extension_key_rejected"
+    ]
+    assert rejected[0]["reason"] == "refused_by_ceg"
+
+
 # ── retention (pg_store.pending_extension_values) ───────────────────────────
 
 
@@ -425,7 +466,7 @@ def test_a_capture_on_a_refused_row_does_not_count() -> None:
     refused = {
         "id": ROW_ID,
         "outcome": "refused",
-        "reason": "extension_property_rejected",
+        "reason": "line_id_absent",
         "stored_version": None,
         "incoming_version": None,
     }
@@ -443,6 +484,25 @@ def test_the_latest_value_wins_and_declared_or_unlabelled_names_are_never_pendin
     assert pg_store.pending_extension_values(intents, DECLARED, ROW_ID) == {
         "fleet_size": {"fleet_size": 5}
     }
+
+
+def test_a_row_refused_for_extensions_marks_its_keys_refused_until_captured() -> None:
+    refused = {
+        "id": ROW_ID,
+        "outcome": "refused",
+        "reason": "extension_property_rejected",
+        "stored_version": None,
+        "incoming_version": None,
+    }
+    sent = {**ENRICHED_ROW, **_ext("fleet_size", 3)}
+    history = pg_store.extension_history([(sent, _v11_ack({}, refused))], DECLARED, ROW_ID)
+    assert history.refused == frozenset({"fleet_size"}) and history.pending == {}
+    later = pg_store.extension_history(
+        [(sent, _v11_ack({}, refused)), (sent, _v11_ack({"xenr_fleet_size": 1}))],
+        DECLARED,
+        ROW_ID,
+    )
+    assert later.refused == frozenset() and later.pending == {}
 
 
 # ── end to end through the router (support is learnt from CEG's ack) ────────
@@ -531,3 +591,13 @@ async def test_support_recorded_durably_is_read_once_per_tenant(tmp_path: Path) 
         (row,) = ex.await_args.kwargs["payload"]["batch"]
         assert row["fleet_size"] == 12
     seen.assert_awaited_once_with(TENANT)
+
+
+@pytest.mark.asyncio
+async def test_a_v1_answer_after_support_turns_extension_egress_off(tmp_path: Path) -> None:
+    router = _router(tmp_path)
+    await _send(router, _v11_ack({}))
+    assert (await _send(router, _v11_ack({})))["fleet_size"] == 12
+    v1_only = {k: v for k, v in _v11_ack({}).items() if k not in ("ack_extensions", "extensions")}
+    await _send(router, v1_only)
+    assert "fleet_size" not in await _send(router, _v11_ack({}))

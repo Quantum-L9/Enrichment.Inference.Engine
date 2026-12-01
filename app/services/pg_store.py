@@ -1568,55 +1568,101 @@ def settled_intent_state(state: str, last_ack: Any, entity_id: str) -> str:
     return state
 
 
+@dataclass(frozen=True, slots=True)
+class ExtensionHistory:
+    """One subject's A2 extension keys as its recorded syncs left them (lane L10-b).
+
+    ``pending`` maps each key CEG has not captured to its latest labelled value
+    (``{X: value}`` plus ``X_confidence`` when one was sent). ``refused`` names
+    the keys last sent on a row CEG refused with ``extension_property_rejected``:
+    EIE cannot tell which key broke CEG's bounds, so none of them is sent again
+    until CEG reports it captured.
+    """
+
+    pending: dict[str, dict[str, Any]]
+    refused: frozenset[str]
+
+
+def _extension_names(fields: Mapping[str, Any], declared: frozenset[str]) -> list[str]:
+    """Undeclared names the labeller marked ``X_provenance: enriched`` in ``fields``."""
+    return [
+        name
+        for name in fields
+        if name not in declared
+        and not name.endswith(("_provenance", "_confidence"))
+        and f"{name}_provenance" not in declared
+        and fields.get(f"{name}_provenance") == "enriched"
+    ]
+
+
+def _ack_extension_verdict(ack: Any, entity_id: str) -> tuple[frozenset[str], bool]:
+    """``(captured, refused)``: the keys an answer reports captured on a stored row,
+    and whether it refused this entity's row with ``extension_property_rejected``."""
+    from app.engines.packet_router import (
+        EXTENSION_CAPTURE_PREFIX,
+        SYNC_ACK_EXTENSION_PROPERTY_REJECTED,
+        parse_sync_ack_v1,
+        sync_ack_captured_keys,
+        sync_ack_settles_row,
+    )
+
+    if ack is None:
+        return frozenset(), False
+    block = parse_sync_ack_v1(ack)
+    row = block.rows.get(entity_id) if block is not None else None
+    refused = row is not None and row.reason == SYNC_ACK_EXTENSION_PROPERTY_REJECTED
+    if not sync_ack_settles_row(ack, entity_id):
+        return frozenset(), refused
+    keys = sync_ack_captured_keys(ack)
+    return frozenset(k.removeprefix(EXTENSION_CAPTURE_PREFIX) for k in keys) | frozenset(
+        keys
+    ), refused
+
+
+def extension_history(
+    intents: Iterable[tuple[Mapping[str, Any], Any]],
+    declared: frozenset[str],
+    entity_id: str,
+) -> ExtensionHistory:
+    """:class:`ExtensionHistory` of one subject's ``(fields, last_ack)`` in ``seq`` order.
+
+    A key is captured once an answer that settles this entity's row
+    (:func:`settled_intent_state`) lists it -- as ``X`` or ``xenr_X`` -- in its
+    A2 ``extensions.captured``; until then its latest value is pending and the
+    next sync carries it. No declared name and no unmarked key is ever one.
+    """
+    pending: dict[str, dict[str, Any]] = {}
+    refused: set[str] = set()
+    for fields, ack in intents:
+        captured, rejected = _ack_extension_verdict(ack, entity_id)
+        for name in _extension_names(fields, declared):
+            if rejected:
+                refused.add(name)
+                pending.pop(name, None)
+            elif name in captured:
+                refused.discard(name)
+                pending.pop(name, None)
+            else:
+                entry = {name: fields[name]}
+                if f"{name}_confidence" in fields:
+                    entry[f"{name}_confidence"] = fields[f"{name}_confidence"]
+                pending[name] = entry
+    return ExtensionHistory(pending=pending, refused=frozenset(refused))
+
+
 def pending_extension_values(
     intents: Iterable[tuple[Mapping[str, Any], Any]],
     declared: frozenset[str],
     entity_id: str,
 ) -> dict[str, dict[str, Any]]:
-    """A2 extension keys of one subject CEG has not yet captured (lane L10-b).
-
-    ``intents`` are the subject's ``(fields, last_ack)`` in ``seq`` order. An
-    extension key is an undeclared name the labeller marked
-    ``X_provenance: enriched``. A key is captured once an answer that settles
-    this entity's row (:func:`settled_intent_state`) lists it -- as ``X`` or
-    ``xenr_X`` -- in its A2 ``extensions.captured``; until then its latest
-    value, with the confidence sent beside it, is pending and the next sync
-    carries it. Nothing else is: no declared name, no unmarked key.
-    """
-    from app.engines.packet_router import (
-        EXTENSION_CAPTURE_PREFIX,
-        sync_ack_captured_keys,
-        sync_ack_settles_row,
-    )
-
-    pending: dict[str, dict[str, Any]] = {}
-    for fields, ack in intents:
-        captured = (
-            frozenset(sync_ack_captured_keys(ack))
-            if ack is not None and sync_ack_settles_row(ack, entity_id)
-            else frozenset()
-        )
-        for name, value in fields.items():
-            mark = f"{name}_provenance"
-            if name in declared or mark in declared or fields.get(mark) != "enriched":
-                continue
-            if name.endswith(("_provenance", "_confidence")):
-                continue
-            if name in captured or f"{EXTENSION_CAPTURE_PREFIX}{name}" in captured:
-                pending.pop(name, None)
-                continue
-            entry = {name: value}
-            companion = f"{name}_confidence"
-            if companion in fields:
-                entry[companion] = fields[companion]
-            pending[name] = entry
-    return pending
+    """The pending part of :func:`extension_history` (lane L10-b)."""
+    return extension_history(intents, declared, entity_id).pending
 
 
-async def graph_sync_pending_extensions(
+async def graph_sync_extension_history(
     tenant_id: str, entity_id: str, endpoint: str, declared: frozenset[str]
-) -> dict[str, dict[str, Any]]:
-    """:func:`pending_extension_values` for one subject (tenant, entity, endpoint)."""
+) -> ExtensionHistory:
+    """:func:`extension_history` for one subject (tenant, entity, endpoint)."""
     stmt = (
         select(GraphSyncIntent.fields, GraphSyncIntent.last_ack)
         .where(
@@ -1628,36 +1674,40 @@ async def graph_sync_pending_extensions(
     )
     async with get_session() as session:
         rows = (await session.execute(stmt)).all()
-    return pending_extension_values(((dict(f or {}), ack) for f, ack in rows), declared, entity_id)
+    return extension_history(((dict(f or {}), ack) for f, ack in rows), declared, entity_id)
 
 
 async def graph_sync_extension_support_seen(tenant_id: str) -> bool:
-    """Whether any recorded sync answer for ``tenant_id`` carried A2 ``ack_extensions``.
+    """Whether the latest recorded versioned answer for ``tenant_id`` carried A2 support.
 
-    The durable half of the CEG support signal (lane L10-b): once a CEG answer
-    declared ``l9.ceg.sync-ack/v1.1``, a restarted process still knows.
+    The durable half of the CEG support signal (lane L10-b): the most recent
+    ``l9.ceg.sync-ack/v1`` answer decides, exactly as the live answer path does
+    (``PacketRouter._note_extension_support``), so a CEG rolled back to v1
+    stops extension egress after a restart too. Only a well-formed
+    ``ack_extensions`` block is support.
     """
-    from app.engines.packet_router import SYNC_ACK_EXTENSIONS_V1_1, parse_sync_ack_v1
+    from app.engines.packet_router import SYNC_ACK_SCHEMA_V1, parse_sync_ack_v1
 
     stmt = (
         select(GraphSyncIntent.last_ack)
         .where(
             GraphSyncIntent.tenant_id == tenant_id,
-            GraphSyncIntent.last_ack["ack_extensions"].astext == SYNC_ACK_EXTENSIONS_V1_1,
+            GraphSyncIntent.last_ack["ack_schema"].astext == SYNC_ACK_SCHEMA_V1,
         )
-        .order_by(GraphSyncIntent.seq.desc())
+        .order_by(GraphSyncIntent.updated_at.desc(), GraphSyncIntent.seq.desc())
         .limit(_EXTENSION_SUPPORT_SCAN)
     )
     async with get_session() as session:
         acks: list[Any] = list((await session.execute(stmt)).scalars().all())
-    # Only a well-formed block is support, exactly as in the live answer path.
-    return any(
-        (block := parse_sync_ack_v1(ack)) is not None and block.extensions is not None
-        for ack in acks
-    )
+    # The newest well-formed answer decides; a malformed one says nothing.
+    for ack in acks:
+        block = parse_sync_ack_v1(ack)
+        if block is not None:
+            return block.extensions is not None
+    return False
 
 
-#: Recorded answers read to establish extension support; a malformed one is not support.
+#: Recorded answers read to find the newest well-formed one.
 _EXTENSION_SUPPORT_SCAN = 20
 
 

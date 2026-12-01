@@ -932,13 +932,18 @@ def project_graph_sync_row(
     dropped: list[str] = []
     companions: dict[str, Any] = {}
     extensions = extension_keys(fields, schema)
-    marks = {provenance_property(name) for name in extensions}
-    ext_companions = {name + CONFIDENCE_SUFFIX for name in extensions}
+    # Not projected here: the id (set below), each extension's mark (EIE's own
+    # label, never on the wire), and the extension keys and their companions
+    # (decided once the row's declared values are known).
+    deferred = (
+        {contract.id_property}
+        | set(extensions)
+        | {provenance_property(name) for name in extensions}
+        | {name + CONFIDENCE_SUFFIX for name in extensions}
+    )
     for key, value in fields.items():
-        if key == contract.id_property or key in marks:
-            continue  # an extension's mark is EIE's own label, never on the wire
-        if key in extensions or key in ext_companions:
-            continue  # decided once the row's declared values are known
+        if key in deferred:
+            continue
         decl = schema.get(key)
         if key.endswith(CONFIDENCE_SUFFIX) and key[: -len(CONFIDENCE_SUFFIX)] in schema:
             # A companion of a declared value, declared itself or not: decided
@@ -972,8 +977,8 @@ def project_graph_sync_row(
     )
 
 
-def _enriched_row(row: Mapping[str, Any], schema: Mapping[str, Any]) -> bool:
-    """Whether ``row`` is one CEG classifies as enriched (A2 (a)).
+def enriched_row(row: Mapping[str, Any], schema: Mapping[str, Any]) -> bool:
+    """Whether ``row`` (or a field set) is one CEG classifies as enriched (A2 (a)).
 
     It declares ``line_provenance: enriched``, or it carries a declared value
     labelled ``enriched`` (a declared ``X_provenance``). A row of observed or
@@ -1012,7 +1017,7 @@ def _keep_extension_keys(
     if not extensions:
         return (), (), (), ()
     names = sorted(extensions)
-    if not supported or not _enriched_row(row, schema):
+    if not supported or not enriched_row(row, schema):
         return (), tuple(names), (), ()
     budget = EXTENSION_MAX_KEYS - sum(1 for key in row if key not in schema)
     sent: list[str] = []
@@ -1474,9 +1479,9 @@ class PacketRouter:
     async def _extensions_supported(self, tenant_id: str) -> bool:
         """Whether EIE has seen CEG's A2 ``ack_extensions`` for ``tenant_id`` (L5-D2).
 
-        Learnt from this process's own sync answers, else from the durable
-        intent history (``pg_store.graph_sync_extension_support_seen``), read
-        once per tenant until it says yes. Without a store, or when the read
+        Learnt from this process's own sync answers, else from the latest
+        versioned answer in the durable intent history
+        (``pg_store.graph_sync_extension_support_seen``), read until it says yes. Without a store, or when the read
         fails, the answer is no: extension keys then stay pending, never lost.
         """
         if tenant_id in self._extension_support:
@@ -1498,10 +1503,20 @@ class PacketRouter:
         return seen
 
     def _note_extension_support(self, tenant_id: str, ack: Any) -> None:
-        """Remember a well-formed A2 extensions block in a versioned answer (L5-D2)."""
+        """Track CEG's A2 support from the latest well-formed versioned answer (L5-D2).
+
+        A well-formed block with ``ack_extensions`` turns support on; one
+        without it turns support off again (a CEG rolled back to v1), so EIE
+        stops sending extension keys; they stay pending. A malformed block
+        changes nothing.
+        """
         block = parse_sync_ack_v1(ack)
-        if block is not None and block.extensions is not None:
+        if block is None:
+            return
+        if block.extensions is not None:
             self._extension_support.add(tenant_id)
+        else:
+            self._extension_support.discard(tenant_id)
 
     def graph_sync_contract(
         self,
