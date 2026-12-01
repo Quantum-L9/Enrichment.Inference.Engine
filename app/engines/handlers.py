@@ -657,6 +657,13 @@ async def _run_canonical_converge(
             subject=resolved.subject,
             observations=resolved.observations,
         )
+    # Lane L10-a2: a v2 answer is cut to its schema inside the loop, so the
+    # admitted values that cut removes are handed back here, for the graph leg
+    # only, and only when the run's toggle is ON (read through its one resolver).
+    include_graph_only = request.graph_only_targets_enabled()
+    v2_cut: dict[str, Any] | None = {} if resolved is not None and include_graph_only else None
+    if v2_cut is not None:
+        loop_kwargs["graph_only_capture"] = v2_cut
 
     # EIE-POST-F001: identity lets each pass consume this entity's
     # graph-inference-result targets from GraphReturnChannel.
@@ -684,9 +691,10 @@ async def _run_canonical_converge(
     # used only by the graph leg, only when the run's toggle is ON (read through
     # its one resolver, never defaulted here).
     graph_only = graph_only_fields(domain_spec, node_label)
-    include_graph_only = request.graph_only_targets_enabled()
+    # v1 captures from the uncut result; v2 from what the loop's own cut removed.
+    uncut = result if v2_cut is None else {"fields": v2_cut}
     graph_only_extra = (
-        graph_only_admitted(result, request.schema_, graph_only) if include_graph_only else {}
+        graph_only_admitted(uncut, request.schema_, graph_only) if include_graph_only else {}
     )
     # Contract v1, applied before persistence so the durable record and the
     # answer are the same object: fields ⊆ request.schema, and a deadline stop

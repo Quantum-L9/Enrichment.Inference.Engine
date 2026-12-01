@@ -211,6 +211,7 @@ async def run_convergence_loop(
     subject: Mapping[str, str] | None = None,
     observations: tuple[Mapping[str, Any], ...] = (),
     node_label: str | None = None,
+    graph_only_capture: dict[str, Any] | None = None,
 ) -> EnrichResponse:
     """
     Multi-pass convergence loop.
@@ -722,6 +723,7 @@ async def run_convergence_loop(
         subject=subject,
         entity_id=entity_id,
         observations=observations,
+        graph_only_capture=graph_only_capture,
     )
 
 
@@ -1150,6 +1152,7 @@ def _assemble_convergence_response(
     entity_id: str | None = None,
     observations: tuple[Mapping[str, Any], ...] = (),
     graph_only_targets: bool = False,
+    graph_only_capture: dict[str, Any] | None = None,
 ) -> EnrichResponse:
     """Build the final EnrichResponse from accumulated convergence state."""
     enriched_or_inferred: set[str] = set()
@@ -1263,7 +1266,14 @@ def _assemble_convergence_response(
     if confidence_tracker is None:
         raise ValueError("a v2 response needs the loop's confidence tracker")
     return _as_response_v2(
-        response, state, request, confidence_tracker, subject, entity_id, observations
+        response,
+        state,
+        request,
+        confidence_tracker,
+        subject,
+        entity_id,
+        observations,
+        graph_only_capture=graph_only_capture,
     )
 
 
@@ -1343,8 +1353,18 @@ def _as_response_v2(
     subject: Mapping[str, str] | None,
     entity_id: str | None,
     observations: tuple[Mapping[str, Any], ...] = (),
+    *,
+    graph_only_capture: dict[str, Any] | None = None,
 ) -> EnrichResponse:
-    """Attach response v2 evidence, or fail the response when it cannot be stated."""
+    """Attach response v2 evidence, or fail the response when it cannot be stated.
+
+    Lane L10-a2: ``graph_only_capture``, when given, receives the admitted values
+    the cut to the request schema removes, for the caller's graph leg only (the
+    graph-only fields a v1 caller captures from the uncut result). It is filled
+    only for a completed answer whose evidence was stated, never with an observed
+    or withheld name or a null value, and the response is built exactly as
+    without it.
+    """
     requested = _required_fields(request) or []
     # A failed response admits nothing (response.v2 section 6).
     fields = dict(response.fields) if response.state == "completed" else {}
@@ -1407,12 +1427,42 @@ def _as_response_v2(
                 "fields": {},
             }
         )
+    _capture_cut(graph_only_capture, response, request, withheld, observations)
     return response.model_copy(
         update={
             "fields": fields,
             "contract_version": RESPONSE_CONTRACT_V2,
             "field_evidence": evidence,
             "proposals": proposals,
+        }
+    )
+
+
+def _capture_cut(
+    capture: dict[str, Any] | None,
+    response: EnrichResponse,
+    request: EnrichRequest,
+    withheld: Mapping[str, Any],
+    observations: tuple[Mapping[str, Any], ...],
+) -> None:
+    """Hand the caller the admitted, non-null values the v2 cut removes (L10-a2).
+
+    Only for a completed answer (a failed one admits nothing) and only when the
+    request names a schema (otherwise nothing is cut). A name the consumer
+    observed, or one the loop withheld, is never included: neither is an
+    admitted value of the run.
+    """
+    if capture is None or response.state != "completed" or request.schema_ is None:
+        return
+    observed = {o.get("field") for o in observations}
+    capture.update(
+        {
+            name: value
+            for name, value in response.fields.items()
+            if name not in request.schema_
+            and name not in observed
+            and name not in withheld
+            and value is not None
         }
     )
 
