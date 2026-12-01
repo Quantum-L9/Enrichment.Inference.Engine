@@ -7,8 +7,8 @@ on:
   pull_request:
     branches:
       - main
-  # Nightly full suite (deep plan) on the default branch; pull requests run the
-  # bounded make test-fast selection only.
+  # The schedule runs the PR selection (make test-fast) on main, no deep plan; the
+  # full catalog runs only on a Core-scheduler workflow_dispatch with mode=apply.
   schedule:
     - cron: '23 2 * * *'
   workflow_dispatch:
