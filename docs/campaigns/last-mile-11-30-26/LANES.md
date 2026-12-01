@@ -54,3 +54,8 @@ All ready lines state `method=` (master rule, 2026-12-01 ~03:45Z); every lane in
 | Slot | Session | Current lane |
 |---|---|---|
 | A | `session_013kCcgKu7KbnPUHr8QWkAj8` | SCAN-72 (#463) |
+| B | `session_013kCcgL3tR9TEdq8tqHtjQg` | CI-NIGHTLY (#461) |
+| C | `session_013kCcgMBGh5QVFUdTdZtPp1` | L10-c2 (#459) |
+| Auditor | `session_013kCcgNtpJFHes6HUaTdLPx` | queue: #454 @ `e24a5e3`, #459 after #462, then #463, #461 |
+
+Pool sized 3 + 1 under the 4 + 1 cap (M-POOL-4-1): L5-C-F1, L10-b2 and L10-c3 are sequenced behind open PRs on the same files and go to idle slots.
