@@ -1,6 +1,6 @@
 # Lane matrix
 
-Updated 2026-12-01 ~17:15Z. Proof details: [`EVIDENCE.md`](EVIDENCE.md).
+Updated 2026-12-01 ~19:45Z. The five N-1 pair tests fail on `main` until #455 merges (M-N1-RED); that is not a regression.
 Decisions: [`DECISIONS.md`](DECISIONS.md).
 
 | Lane | Spec | PR | Full head | Proof | Auditor verdict | Status |
@@ -60,3 +60,21 @@ All ready lines state `method=` (master rule, 2026-12-01 ~03:45Z); every lane in
 | Auditor | `session_013kCcgNtpJFHes6HUaTdLPx` | queue: #454 @ `e24a5e3`, #459 after #462, then #463, #461 |
 
 Pool sized 3 + 1 under the 4 + 1 cap (M-POOL-4-1): L5-C-F1, L10-b2 and L10-c3 are sequenced behind open PRs on the same files and go to idle slots.
+
+## Since pack update 8
+
+| PR | Lane | Head | Merge | Audit |
+|---|---|---|---|---|
+| #461 | CI-NIGHTLY | `45261260dfc8b17247f7f65261387fe767937f49` | `b92253d` | PASS @ `4526126` |
+| #463 | SCAN-72 | `82581e3fe8ace6e53ad4c9370f7bd3d793be1173` | `91a6e8b` | PASS @ `82581e3` |
+| #459 | L10-c2 | `bea62d8691a5480e24f5487578a874b9cb234ace` | `3de2e58` | PASS @ `bea62d8` (M-XCONF) |
+| #464 | L10-b audit tests (into lane) | `f8b474d4391ff07425e13009122b663122387ec3` | `ce9763d` (lane branch) | auditor-authored F1-F3 |
+| #454 | L10-b | `ce9763d5ea09f5e7d85f3f5e585b1eea4998e872` | `2d91395` | FAIL F1 @ `e24a5e3`, F2 @ `8e260b8`, F3 @ `0c8471f`; PASS @ `e91565e` + auditor tests at `ce9763d` |
+| #465 | PACK-8 | `f976dc3a320566c3703480092d7a49918219d550` | `b784280` | exempt (docs) |
+| #466 | L10-c3 | in review | — | FAIL F4 @ `1e31ed6` (audit PR #467); re-audit due |
+
+| Lane | Spec | Status |
+|---|---|---|
+| L10-c4 | [`lanes/L10-c4-echo-guard-companion-resync.md`](lanes/L10-c4-echo-guard-companion-resync.md) | specced (M-L10C4); ack question open with the master; build after #466 |
+| L10-b2 | [`lanes/L10-b2-extension-completeness.md`](lanes/L10-b2-extension-completeness.md) | held until #466 merges (shared files) |
+| L5-C-F1 | [`lanes/L5-C-F1-echo-admission.md`](lanes/L5-C-F1-echo-admission.md) | held until #455 merges |
