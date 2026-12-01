@@ -39,7 +39,9 @@ with three limits (recorded in [`L10-b-extension-capture.md`](L10-b-extension-ca
    scalar values of fields the domain does not declare are captured before the
    request-schema cut, on v1 and v2, the way L10-a2 captures graph-only fields,
    and reach `converge_graph_fields` as extension candidates. The answer is
-   unchanged: a captured value never appears in the v1 or v2 response.
+   unchanged: a value the request-schema cut removed never appears in the v1 or
+   v2 response, and an undeclared field the request schema names stays in the
+   response exactly as today.
    Exclusions are the same as L10-a2 and L10-b: no observed value, no graph
    origin, no abstention or unadmitted evidence, nothing when the toggle is
    OFF.
@@ -47,9 +49,11 @@ with three limits (recorded in [`L10-b-extension-capture.md`](L10-b-extension-ca
    fails, the run still sends no extension key (L10-b's fail-closed rule
    stays). The admitted extension values are written to the durable
    graph-sync record as pending, so the next sync that can read the history
-   sends them under the normal rules. If writing the pending record also
-   fails, the run logs it and the values are lost for that run only. That
-   loss is counted in a metric, never silent.
+   sends them under the normal rules. The pending values are written in the
+   same durable write as the run's graph-sync intent, never in a separate
+   one. So if that write fails, the intent fails as a whole under the existing
+   graph-sync failure rules, and no state exists where the intent is recorded
+   but its extension values are lost.
 4. Every path fails closed: nothing half-formed is sent, and CEG never
    receives a row or line item it would refuse whole.
 

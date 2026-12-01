@@ -11,8 +11,9 @@
 
 Core's nightly central scan reports 541 open code-scanning alerts for EIE
 (issue #379, night 2026-12-01, commit `3e5022941af3`). 469 are on
-`.l9/runtime/sdk/source/**`, which EIE does not track (routed to the Core CTO
-by the master). Of the 72 on EIE files, 17 are in `app/`. The code-scanning
+`.l9/runtime/sdk/**`, which EIE does not track (routed to the Core CTO
+by the master; 426 under `.l9/runtime/sdk/venv/**` and 43 under
+`.l9/runtime/sdk/source/**`). Of the 72 on EIE files, 17 are in `app/`. The code-scanning
 API returns 403 to every session, so the list below is copied from issue
 #379's body, which names every alert by number, rule and path.
 
@@ -59,7 +60,13 @@ decision (OPEN_QUESTIONS SCAN-AUTH), not this lane's.
 
 ## Exclusive write paths
 
-- the six `app/` files above (not `app/core/auth.py`)
+- the nine `app/` files in the table, and no others:
+  `app/engines/domain_yaml_reader.py`, `app/services/domain_spec_workflow.py`,
+  `app/main.py`, `app/services/anthropic_client.py`,
+  `app/services/inference_rule_registry.py`, `app/services/openai_client.py`,
+  `app/services/perplexity_client.py`, `app/engines/converge_request_v2.py`,
+  `app/services/simulation_bridge.py` (not `app/core/auth.py`). `app/main.py`
+  is a C-13 file, so a change to it names every other C-13 file
 - `tests/unit/test_scan72_*.py`
 - one `CHANGELOG.md` entry
 
@@ -67,12 +74,17 @@ decision (OPEN_QUESTIONS SCAN-AUTH), not this lane's.
 
 - Every one of the 16 alerts is either fixed (red test on `main`, green on the
   branch) or reported as a non-defect with evidence in the PR body.
-- `py/path-injection`: a domain or file name containing `..`, an absolute path
-  or a symlink out of the domain root is refused, and a test proves it.
+- `py/path-injection`: a path component that is `.` or `..`, an absolute path,
+  or a symlink resolving outside the domain root is refused, and a test proves
+  it. A legal id under `TENANT_ID_PATTERN` (`^[a-z][a-z0-9.-]{2,62}$`, which
+  admits ids such as `a..b`) still loads, and a test proves that too. Check
+  path components, never substrings.
 - File permissions: files are written with modes no wider than the code needs
   (no world-writable), and a test proves it.
-- `make check` green; scoped pytest green; CI green; the next Core nightly
-  shows the fixed alerts closed (read from issue #379).
+- Before merge: `make check` green; scoped pytest green; CI green.
+- After merge (not a merge gate, because Core's nightly scans `main`): the
+  next Core nightly shows the fixed alerts closed, read from issue #379, and
+  the result is recorded in this pack.
 
 ## Inventory outside `app/` (55 alerts; no lane yet)
 
