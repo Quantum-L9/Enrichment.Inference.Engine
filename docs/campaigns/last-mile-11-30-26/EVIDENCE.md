@@ -69,7 +69,8 @@ CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
 | 2026-12-01 | `main` `3e50229` + #452 `5188f6d` + #453 `8de7f79` + #454 `fb7ae77` (local merges, not pushed) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3851 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
 | 2026-12-01 | `main` `3e50229` + #452 `5188f6d` + #455 `b69a81f` + #454 `c9550af` (local merges, not pushed) | `296082d` (the L5-C GATE; CEG main after #612 and #611) with `CEG_PYTHON` and `L9_SEAM_CEG_ROOT` | `make check` pass; 3860 passed, 1 skipped (hosted-only), **0 failed**: the five N-1 tests pass (root cause: the EIE/CEG pair mismatch, resolved by EIE 0.6.3 with CEG #612) |
 | 2026-12-01 | `main` `b5a0f93` + #455 `b69a81f` + #453 `666c497` + #454 `4f2d1bb` (local merges, not pushed) | `296082d` with `CEG_PYTHON` and `L9_SEAM_CEG_ROOT` | `make check` pass; 3879 passed, 1 skipped (hosted-only), 0 failed |
-| 2026-12-01 | #455 `704da4e` vs audited `b69a81f` | n/a | EIE CTO (resume): a fresh merge of `main` `0ea87aa` into `b69a81f` gives a tree identical to `704da4e` (only `CHANGELOG.md` auto-merged; `git diff` empty). CEG `main` moved `296082d` → `0643b0f` by docs only (#613, #615: `docs/campaigns/**`). The 3816-passed run at `704da4e` in LANES.md (12:15Z) has no row of its own here; the CTO re-runs the combined proof against CEG `0643b0f` before the #455 ready line |
+| 2026-12-01 | #455 `704da4e` vs audited `b69a81f` | n/a | EIE CTO (resume): a fresh merge of `main` `0ea87aa` into `b69a81f` gives a tree identical to `704da4e` (only `CHANGELOG.md` auto-merged; `git diff` empty). CEG `main` moved `296082d` → `0643b0f` → `8c1d2a5` by docs only (#613, #615, #620) |
+| 2026-12-01 | #455 `704da4e` (contains `main` `0ea87aa`) | `8c1d2a5` (CEG main; docs-only delta from `296082d`) with `CEG_PYTHON` and `L9_SEAM_CEG_ROOT` | EIE CTO: `make check` pass (ruff, format, strict mypy, ratchet); 3816 passed, 1 skipped (hosted-only), 0 failed; N-1 passes |
 
 ## Audit verdicts (independent auditor session, M-AUDITOR-SESSION)
 
@@ -77,3 +78,6 @@ CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
 |---|---|---|---|---|
 | #453 | `8de7f790f0ac6522318ad3f2967648d0cc723ac8` | `session_017xwbxxZDpEKKa4p9v1442i` | FAIL | `_capture_cut` excluded any name withheld in any pass; red test `test_finding_v2_captures_a_value_a_later_pass_admitted_after_an_earlier_withhold` in #456 (`audit/453-8de7f79`, into the lane branch). Builder fix `666c497`; re-audit pending |
 | #455 | `b69a81f2ed15e72d9768e87b9560bc50386645c0` | `session_017xwbxxZDpEKKa4p9v1442i` | PASS | none; 12 decisions CARRIED; pair record reproduced by the tool (exit 2, diagnostic, `release_ready: false`) |
+| #454 | `e24a5e38e6cc804fc3b58f62fda83470f626ae7e` | `session_013kCcgNtpJFHes6HUaTdLPx` | FAIL | forged extension mark (admitted `X_provenance`); audit PR #464 |
+| #459 | `41967530a14d86ac65f61be86399214bd690cd5d` | `session_013kCcgNtpJFHes6HUaTdLPx` | PASS | none; source question then ruled by M-XCONF, re-audit due at the post-ruling head |
+| #455 | `704da4e696725ae95d5817e5e19056634e831bf2` | `session_013kCcgNtpJFHes6HUaTdLPx` | PASS | none; restated on tree identity with `b69a81f` + `0ea87aa` |
