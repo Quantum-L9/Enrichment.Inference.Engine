@@ -1,0 +1,53 @@
+# Lane L10-b — send admitted undeclared enriched fields as A2 extension keys
+
+- Implements: M-L10-GO D10-1 (capture), M-A2 ([`../DECISIONS.md`](../DECISIONS.md));
+  CEG addendum A2 (CEG PR #609, `contracts/two-writer-contract-v1-A2.md`)
+- Status: held until L5-D2 and L10-a merge (shared files)
+- C-13: touches `app/engines/packet_router.py` and `app/engines/handlers.py`;
+  the PR names every other C-13 file
+- Merge method: squash, off `main`, not stacked
+
+## Objective
+
+Admitted discovered or inferred values whose field the domain does not declare
+reach CEG as `enriched`, flat on the row (and on line items), where CEG
+captures them as `xenr_<name>`.
+
+## Scope
+
+- Only when the run's effective graph-only toggle (L10-e) is ON, and only for
+  admitted, non-null, scalar values (no fabrication; abstention preserved).
+- The row projection keeps such keys instead of dropping them, only on an
+  `enriched` row; never on a key that matches a declared property name.
+- Pre-filter to A2's bounds so a bad key never refuses the whole row: at most
+  32 extension keys per row, scalar values only, value ≤ 4 KiB, valid names;
+  anything outside is not sent and is logged.
+- CEG support signal: capture is on only when CEG reports `ack_extensions`
+  (L5-D2). Until EIE has seen it for the tenant, admitted extension values stay
+  pending in the durable graph-sync record and are sent by the next sync after
+  support is seen (no loss; designs/l10-interop-defaults-and-toggle.md).
+- Omission is safe: a run that sends no extension keys leaves CEG's captured
+  values untouched (A2 "Omission").
+
+## Exclusive write paths
+
+- `app/engines/packet_router.py` (projection)
+- `app/engines/handlers.py` (field-set input)
+- `app/services/pg_store.py` (pending retention, if needed)
+- `tests/unit/test_extension_capture_send.py`
+- one `CHANGELOG.md` entry
+
+## Acceptance criteria and required tests
+
+- Toggle ON + CEG support seen: admitted undeclared scalar values sent flat as
+  `enriched`; declared names never duplicated.
+- Toggle OFF: none sent.
+- Bounds enforced before sending; a row with >32 candidates sends 32 and logs
+  the rest; non-scalars never sent.
+- Support not yet seen: values retained and sent later; nothing dropped.
+- Observed rows never carry extension keys.
+- `make check` green; CI green.
+
+## Dependencies
+
+L5-D2, L10-a, L10-e merged.
