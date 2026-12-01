@@ -890,6 +890,10 @@ def _probe_entry_permits_live(entry: Any) -> bool:
     # not live, never an exception (L9-UNKNOWN-001).
     if not isinstance(outcome, str) or outcome not in {"refused", "stale"}:
         return False
+    # v1 permits `stale` only with `stale_sync_version`; a refusal keeps any
+    # non-empty reason.
+    if outcome == "stale" and reason != SYNC_ACK_STALE_REASON:
+        return False
     return reason != SYNC_ACK_WRITER_NODE_UNMAPPED
 
 

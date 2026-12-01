@@ -257,6 +257,8 @@ def test_the_store_adapter_forwards_to_pg_store() -> None:
         (10, 0),
         (10, -1),
         (10, math.nan),
+        (10, math.inf),
+        (10, 1e20),
     ],
     ids=[
         "count-text",
@@ -267,6 +269,8 @@ def test_the_store_adapter_forwards_to_pg_store() -> None:
         "days-zero",
         "days-negative",
         "days-nan",
+        "days-infinite",
+        "days-past-timedelta",
     ],
 )
 def test_an_unusable_bound_falls_back_to_the_defaults_and_is_logged(count: Any, days: Any) -> None:

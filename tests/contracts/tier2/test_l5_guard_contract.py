@@ -187,8 +187,20 @@ def test_a_sync_answer_proves_the_contract_only_as_a_clean_v1_block(
         (_v1([{"outcome": "refused", "reason": "line_provenance_absent"}]), False),
         ({**_v1([]), "ack_schema": "l9.ceg.sync-ack/v2"}, False),
         ({"status": "success", "entity_type": "depots", "synced_count": 1}, False),
+        (_v1([{"id": "", "outcome": "stale", "reason": "stale_sync_version"}]), True),
+        (_v1([{"id": "", "outcome": "stale", "reason": "line_provenance_absent"}]), False),
     ],
-    ids=["refused", "unmapped", "empty-reason", "bad-outcome", "no-id", "other-schema", "legacy"],
+    ids=[
+        "refused",
+        "unmapped",
+        "empty-reason",
+        "bad-outcome",
+        "no-id",
+        "other-schema",
+        "legacy",
+        "stale",
+        "stale-wrong-reason",
+    ],
 )
 def test_a_probe_answer_proves_the_contract_only_without_an_unmapped_writer(
     answer: Any, live: bool
@@ -405,6 +417,7 @@ MALFORMED_ACKS: dict[str, dict[str, Any]] = {
     "row-outcome-list": _with(rows=[{**_ENTRY, "outcome": ["stale"]}]),
     "row-outcome-null": _with(rows=[{**_ENTRY, "outcome": None}]),
     "row-outcome-unknown": _with(rows=[{**_ENTRY, "outcome": "created"}]),
+    "row-stale-wrong-reason": _with(rows=[{**_ENTRY, "outcome": "stale", "reason": "x"}]),
     "too-many-rows": _with(rows=[dict(_ENTRY) for _ in range(101)]),
     "truncated-missing": _with(rows_truncated=_DROP),
     "truncated-string": _with(rows_truncated="false"),
@@ -578,3 +591,12 @@ def test_the_backoff_never_overflows() -> None:
 
     assert store.graph_intent_backoff(2_000, base_seconds=2.0, cap_seconds=300.0) == 300.0
     assert store.graph_intent_backoff(1, base_seconds=2.0, cap_seconds=300.0) == 2.0
+
+
+def test_the_age_bound_refuses_a_non_finite_value() -> None:
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(l9_graph_sync_deferred_max_age_days=float("inf"))

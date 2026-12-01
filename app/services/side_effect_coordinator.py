@@ -1412,6 +1412,7 @@ def _deferral_bounds(settings: Any) -> tuple[int, timedelta]:
     try:
         max_count = int(raw_count)
         max_age_days = float(raw_days)
+        max_age = timedelta(days=max_age_days)
     except (TypeError, ValueError, OverflowError):
         logger.warning(
             "side_effects_graph_deferral_bounds_invalid",
@@ -1421,15 +1422,15 @@ def _deferral_bounds(settings: Any) -> tuple[int, timedelta]:
             "positive numbers; the defaults apply",
         )
         return _DEFERRED_MAX_COUNT_DEFAULT, timedelta(days=_DEFERRED_MAX_AGE_DAYS_DEFAULT)
-    if max_count <= 0 or max_age_days <= 0 or math.isnan(max_age_days):
+    if max_count <= 0 or max_age_days <= 0 or not math.isfinite(max_age_days):
         logger.warning(
             "side_effects_graph_deferral_bounds_invalid",
             max_count=max_count,
             max_age_days=max_age_days,
-            fix="both bounds must be positive; the defaults apply",
+            fix="both bounds must be positive and finite; the defaults apply",
         )
         return _DEFERRED_MAX_COUNT_DEFAULT, timedelta(days=_DEFERRED_MAX_AGE_DAYS_DEFAULT)
-    return max_count, timedelta(days=max_age_days)
+    return max_count, max_age
 
 
 def _converge_graph_sync_enabled(settings: Any) -> bool:
