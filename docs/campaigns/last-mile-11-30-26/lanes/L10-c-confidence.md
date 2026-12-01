@@ -2,7 +2,7 @@
 
 - Implements: M-L10-GO D10-2, M-A2 ([`../DECISIONS.md`](../DECISIONS.md));
   CEG addendum A2 (b)
-- Status: in review as #447; scope answers M-L10C-SCOPE; see [`../LANES.md`](../LANES.md)
+- Status: merged `f661590` (#447, squash); converge v2 only, v1 is L10-c2; see [`../LANES.md`](../LANES.md)
 - C-13: touches `app/engines/packet_router.py`; the PR names every other C-13
   file
 - Merge method: squash, off `main`, not stacked

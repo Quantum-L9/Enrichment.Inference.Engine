@@ -6,6 +6,9 @@
   lane agent's container.
 - Gate: received 2026-12-01: `GATE eie-l5-C a39b1b65ffd9`
   (CEG #604 merged; that commit is CEG `main`).
+- Gate update 2026-12-01 ~08:05Z: `GATE eie-l5-C 296082d69f7c` (CEG main after
+  #612, which declares `Facility.line_provenance`, and #611); the lane re-pins
+  to it and owns N-1 (M-GATE-C2, M-N1-OWNED).
 - Merge method: squash. Merges last.
 
 ## Objective

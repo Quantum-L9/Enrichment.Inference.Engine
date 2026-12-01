@@ -19,6 +19,10 @@
 | #446 | PACK-3 | `ca1f8aee1ad9519ad81b961550ec44e242cd5704` | `dd84656dec445446edeb1d2ce371c8aa1a4901ae` |
 | #445 | SWEEP-ID | `8a477af40a9204e39f94269efe0313c9b2d620a0` | `92ddf4cfcc9fa401bf932f08052726909725fa02` |
 | #450 | OPENAPI-EXTRA | `aed778b128b0245ffbc4471ba19bda24abf8e9bf` | `613104a315c8e574ab0d2c0dbee7e5c018e5ba9b` |
+| #449 | SYNC-ACK-A3 | `5dccf20e3ab59a6485a69b9db7e3b4198f0eccea` | `5fe35b9213ead8355861853c579afe82ff5f5db1` |
+| #448 | L10-a | `336fede984f858a726979e38909628f56656a0f4` | `c6156ac7591c8d71fb9937bcaebbe744768633d7` |
+| #447 | L10-c | `84c3a4f56eb0e5d6af3b760fbf39f4e45a00cb81` | `f661590b5946ba40868cf504db1599217856c06f` |
+| #451 | PACK-4 | `8334d79950d96dcabf8e5ee9e2f06e55e5b7870d` | `3e5022941af375434326f893c78970b475301c86` |
 
 ## CI runs on the ready-to-merge heads (GitHub Actions run ids)
 
@@ -60,3 +64,4 @@ CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
 | 2026-12-01 | L5-C local `ee411f2` | GATE `a39b1b65` | pair check fails: `Facility.line_provenance: sent by EIE, not declared by CEG`; `tests/unit` + `tests/contracts` 39 failed (all that one defect), 3522 passed. Same branch against a local, never-pushed CEG copy that adds only that property: 3561 passed, 2 skipped, 0 failed; N-1 47 passed (child-reported, not yet re-run by the CTO) |
 | 2026-12-01 | `main` `a8a35c3` + #441 `4595932` + #443 `d18ff5d` (local merges, not pushed) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3661 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
 | 2026-12-01 | `main` `fb828b3` + #445 `8a477af` + #446 `ca1f8ae` + #449 `5dccf20` + #450 `aed778b` (local merges, not pushed; only `CHANGELOG.md` auto-merged) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3709 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`) |
+| 2026-12-01 | `main` `613104a` + #449 `5dccf20` + #451 `8334d79` + #448 `336fede` + #447 `84c3a4f` (local merges, not pushed; no conflicts) | `baf2859` with `CEG_PYTHON` | `make check` pass; 3784 passed, 1 skipped (hosted-only), 5 failed (N-1, identical on `main`); the two new Tier 2 contract tests ran and passed (13 tests). Earlier heads #448 `f077f5e` / `6cf235f` and #447 `e2d9ef2` gave 3781 and 3784 passed with the same 5 N-1 |

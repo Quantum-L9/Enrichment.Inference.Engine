@@ -2,8 +2,7 @@
 
 - Implements: M-L10-GO D10-1 (declared part), D10-3, M-L10A-SCOPE
   ([`../DECISIONS.md`](../DECISIONS.md))
-- Status: held until L10-a (#448) merges; both change how
-  `converge_graph_fields` receives its admitted input
+- Status: approved (M-L10-A2C2); dispatchable, L10-a merged as #448 (`c6156ac`)
 - C-13: touches `app/engines/handlers.py`; the PR names every other C-13 file
   and states it needs no change
 - Merge method: squash, off `main`, not stacked
