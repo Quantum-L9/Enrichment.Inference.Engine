@@ -313,13 +313,14 @@ is not.
 
 - **Who sets it.** Only the labeller (`sync_field_set.label`, called by
   `handlers.converge_graph_fields`). Each scalar full-mode field labelled
-  `enriched` whose admitted `field_evidence` entry states a confidence gets
-  `X_confidence` set to that confidence as a float. An `X_confidence` already
-  present beside X in the field set never passes through: the labeller's value
-  replaces it, or it is dropped when there is no evidence.
+  `enriched` for which the run captured a consensus field score (*Converge v1
+  and v2* below) gets `X_confidence` set to that score as a float. An
+  `X_confidence` already present beside X in the field set never passes
+  through: the labeller's value replaces it, or it is dropped when there is no
+  score.
 - **Never.** On an `observed` value, on a legacy (unlabelled) value, on a
-  childsync container (`map` / `list<map>`), or without admitted evidence
-  confidence. A confidence is never fabricated and never clamped.
+  childsync container (`map` / `list<map>`), or without a captured consensus
+  field score. A confidence is never fabricated and never clamped.
 - **Converge v1 and v2.** One source on both contracts (ruling M-XCONF; v1
   lane L10-c2, v2 lane L10-c3): on a completed run the loop hands the graph
   leg, for each admitted field whose tracked value is the admitted value being
