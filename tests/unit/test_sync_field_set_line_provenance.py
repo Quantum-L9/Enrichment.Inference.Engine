@@ -206,3 +206,24 @@ def test_no_row_schema_is_unchanged() -> None:
     selection = fs.select(admitted={"a": 1}, observed={}, graph_origin=(), row_schema=None)
     assert fs.label(selection.values, selection.provenance, None) == {"a": 1}
     assert not fs.declares_line_provenance(None)
+
+
+def test_scalar_whose_companion_is_line_provenance_stays_legacy() -> None:
+    # A declared scalar ``line`` would take ``line_provenance`` as companion;
+    # the row metadata wins, so ``line`` syncs legacy (admitted only, unlabelled)
+    # and an observed ``line`` is never sent nor relabelled enriched.
+    schema = {**DECLARED, "line": {"name": "line", "type": "string"}}
+    assert not fs.full_mode("line", schema)
+    selection, fields = _fields(schema, admitted={"unit": "kg"}, observed={"line": "obs"})
+    assert "line" not in fields
+    assert fields == {"unit": "kg", fs.LINE_PROVENANCE: fs.ENRICHED}
+    selection, fields = _fields(schema, admitted={"line": "adm", "unit": "kg"})
+    assert "line" not in selection.provenance
+    assert fields == {"line": "adm", "unit": "kg", fs.LINE_PROVENANCE: fs.ENRICHED}
+
+
+def test_echo_guard_never_drops_line_provenance_with_a_value_left() -> None:
+    schema = {**DECLARED, "line": {"name": "line", "type": "string"}}
+    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
+    _, fields = _fields(schema, admitted={"grade": "A", "line": "adm"}, settled=settled)
+    assert fields == {"line": "adm", fs.LINE_PROVENANCE: fs.ENRICHED}

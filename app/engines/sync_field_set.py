@@ -113,7 +113,11 @@ def full_mode(name: str, row_schema: Mapping[str, Any]) -> bool:
         return False
     if _item_properties(declaration) is not None:
         return _declares_item_provenance(declaration)
-    return provenance_property(name) in row_schema
+    companion = provenance_property(name)
+    # ``line_provenance`` is reserved row metadata (FROZEN two-writer contract
+    # v1): it never doubles as a scalar's companion, so a scalar whose companion
+    # would be that key stays legacy (admitted values only, unlabelled).
+    return companion in row_schema and companion != LINE_PROVENANCE
 
 
 @dataclass(frozen=True)
@@ -269,12 +273,8 @@ def apply_echo_guard(
             kept.pop(name, None)
             kept.pop(companion, None)
     # Row metadata alone is not a row: once every value is suppressed, nothing
-    # is sent. A full-mode field whose companion is ``line_provenance`` owns it
-    # instead (handled by the loop above).
-    if (
-        set(kept) == {LINE_PROVENANCE}
-        and kept[LINE_PROVENANCE] == ENRICHED
-        and not any(provenance_property(name) == LINE_PROVENANCE for name in provenance)
-    ):
+    # is sent. No full-mode field owns ``line_provenance`` as its companion
+    # (:func:`full_mode`), so the loop above never removes it.
+    if set(kept) == {LINE_PROVENANCE} and kept[LINE_PROVENANCE] == ENRICHED:
         return {}
     return kept
