@@ -797,9 +797,17 @@ def test_unknown_id_is_ignored_and_the_requested_one_is_absent() -> None:
         ceg_entry(7),
         {"entity_health": "nope"},
         {"entity_health": None},
+        {"entity_health": {}},
         {"upgrade_prompt": "no entity_health at all"},
     ],
-    ids=["missing-id", "non-string-id", "health-not-a-mapping", "health-null", "no-health"],
+    ids=[
+        "missing-id",
+        "non-string-id",
+        "health-not-a-mapping",
+        "health-null",
+        "health-empty-mapping",
+        "no-health",
+    ],
 )
 def test_an_entry_without_a_readable_id_matches_no_candidate(entry: dict[str, Any]) -> None:
     batch = candidates(1)
@@ -834,3 +842,24 @@ def test_an_unmatchable_entry_does_not_stop_a_later_entry_naming_the_candidate()
     found, skipped = parse_assessment(reply, batch, 0)
     assert found["rec-0000"].position == 1
     assert skipped == []
+
+
+@pytest.mark.parametrize(
+    ("health", "old_outcome"),
+    [("nope", "readiness_malformed"), ({}, "a readiness")],
+    ids=["non-mapping-health", "mapping-without-its-own-id"],
+)
+def test_both_outcome_changes_from_the_top_level_reading_are_readiness_absent(
+    health: object, old_outcome: str
+) -> None:
+    """Deliberate changes (spec 8bef8f2), shown with the old double's top-level id.
+
+    Reading the top-level id, a non-mapping entity_health gave readiness_malformed
+    and a mapping without its own entity_id gave a readiness. Neither names a
+    candidate in CEG's shape, so both now end readiness_absent.
+    """
+    batch = candidates(1)
+    entry = {"entity_id": "rec-0000", "entity_health": health}
+    found, skipped = parse_assessment({"entities": [entry]}, batch, 0)
+    assert found == {}, old_outcome
+    assert skipped == [{"entity_id": "rec-0000", "reason": "readiness_absent"}]

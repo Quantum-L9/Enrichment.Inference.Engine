@@ -122,9 +122,13 @@ Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
    gate_completeness}`. `entity_health.entity_id` is the key that matches an
    entry to a requested candidate: CEG's EntityHealthResponse
    (engine/health/health_schemas.py) has no top-level `entity_id`, and none is
-   read. An entry whose `entity_health` is not a mapping, or whose
-   `entity_health.entity_id` is not a string, matches no candidate; a candidate
-   no entry names is skipped as `readiness_absent`. When several entries name the
+   read. An entry whose `entity_health` is absent or not a mapping, or whose
+   `entity_health.entity_id` is absent or not a string (an empty
+   `entity_health` included), matches no candidate; a candidate no entry names
+   is skipped as `readiness_absent`. This differs from the earlier top-level
+   reading, under which a non-mapping `entity_health` gave
+   `readiness_malformed` and a mapping without its own `entity_id` gave a
+   readiness. When several entries name the
    same candidate, the first well-formed one is used. The fields are read in CEG's
    shapes (engine/health/field_health.py): `critical_gaps` is a list of
    field-name strings; `enrichment_targets` is a list of EnrichmentTarget
