@@ -3,17 +3,31 @@
 - Implements: M-XCONF, M-XCONF-2, M-A2 ([`../DECISIONS.md`](../DECISIONS.md));
   CEG addendum A2 (b)
 - Status: spec ordered by the master 2026-12-01 ~19:37Z ("spec the EIE lane now
-  (docs only), build after #466 and before #455's final proof"). Draft by the EIE
-  CTO; the ack question below is open until the CEG CTO answers it
+  (docs only), build after #466 and before #455's final proof"). Option C ruled
+  by the master ~19:40Z with five conditions (M-L10C4-C, below). Build after #466
+  merges
 - C-13: touches no C-13 file (`app/engines/sync_field_set.py` and
   `app/services/pg_store.py` are not in the C-13 bundle)
+- Flag: none. The echo guard is not flag-gated (it runs whenever the request
+  has full-mode provenance and a contract, `app/engines/handlers.py:378-379`), so
+  this lane is a correctness fix of the guard and ships unflagged (condition 4)
 - Merge method: squash, off `main`, not stacked; after #466 (L10-c3)
 
 ## Facts
 
-- CEG (M-XCONF-2, witnessed by CEG #629 at `77e6cf61`, 12/12 on real Neo4j):
-  CEG removes a stored `X_confidence` when an enriched write changes or
-  re-writes X without its companion. No engine change.
+- CEG (M-XCONF-2; CEG CTO answer 2026-12-01 ~19:38Z, CEG `main` `58ea7226`):
+  CEG removes a stored `X_confidence` when an enriched write changes **or
+  re-sends the same** X without its companion (`engine/sync/generator.py:203-213`
+  `_confidence_entries`, line items `:218+`). Witnesses in CEG
+  `tests/integration/test_a2_confidence_stale.py` (CEG #629 @ `77e6cf61`, 12/12
+  on real Neo4j, not merged yet): `test_declared_1`, `test_declared_2`,
+  `test_declared_3`, `test_declared_5`, `test_declared_6`, `test_captured_1`,
+  `test_captured_2`, `test_captured_3_5`, `test_captured_6`,
+  `test_line_declared_1_2`, `test_line_captured_1_2`. Only an X kept by
+  precedence, or an omitted or null X, leaves the stored confidence.
+- The sync ack says nothing about a cleared confidence: `sync_ack`
+  (`engine/sync/row_contract.py:1753-1795`) and `extensions_ack` (`:1798-1828`)
+  carry no field, status, reason or counter for it.
 - EIE's echo guard (`app/engines/sync_field_set.py` `apply_echo_guard`, L10-c)
   drops a full-mode field whose value and `X_provenance` equal the settled
   history (`pg_store.graph_sync_settled_fields`: fields whose every sent
@@ -40,24 +54,46 @@ confidence all settled and drops X, and the graph never regains the companion.
 Whether the settled history keeps the run 1 confidence after run 2 is the first
 thing the builder establishes, with a failing test.
 
-## Open question for the master (contract)
+## Ruling (M-L10C4-C, master ~19:40Z): option C, no wire or A2 change
 
-What the sync ack tells EIE about a cleared companion was put to the CEG CTO
-(2026-12-01 ~19:38Z); no ack field is assumed. Options:
+EIE derives the graph's companion state from its own acknowledged writes:
+an acknowledged write of X without a companion settles the confidence as
+"none", and the guard treats "settled present, current absent" (and the
+reverse) as a difference. Conditions, each with a test:
 
-- **(A)** CEG adds an ack signal for a cleared companion under A2. That is a
-  contract amendment.
-- **(B)** EIE never suppresses a write whose current or settled state includes
-  a companion on score equality alone.
-- **(C) Recommended.** EIE derives the graph's companion state from its own
-  acknowledged writes, because the M-XCONF-2 rule is deterministic. An
-  acknowledged write of X without a companion sets the settled confidence to
-  "none". The guard treats "settled confidence present, current absent" as a
-  difference, so the field is sent and CEG's cleanup runs. No wire or contract
-  change. If CEG ever refuses or does not apply a write, the existing rule
-  (an ack that did not store the row is not a settle) still holds.
+1. **Fail toward re-send.** Where EIE cannot establish the settled companion
+   state, the guard does not suppress: no history; unreadable history; history
+   written before this lane (no recorded confidence state); a write whose ack
+   was not received. One test per case.
+2. **Settled means acknowledged by CEG**, never merely sent: a sent but
+   unacknowledged companion change does not update the settled state.
+3. **Second writer** (below): every sequence classified.
+4. **No flag** (above).
+5. **Seam tests** (acceptance).
 
-## Scope (under C; changes with the master's answer)
+## Second writer and CEG-side writers (condition 3)
+
+Confirmed by the CEG CTO (2026-12-01 ~19:43Z, CEG `main` `58ea722`, two-writer,
+precedence and capture flags on). Class (i): CEG's rules keep EIE's derived
+state harmless (an unsuppressed EIE write would change nothing).
+
+| # | Sequence | CEG behaviour | Class | Witness |
+|---|---|---|---|---|
+| S1 | EIE wrote enriched X=v, 0.8; Odoo writes observed X=u (confidence nulled); EIE resends v, 0.8 | An enriched write never replaces a stored non-null observed X; X, X_provenance and X_confidence stay as stored (`generator.py:70-85`, `:203-215`) | (i) | CEG `test_extension_capture.py::test_x4_a_declared_confidence_moves_with_its_value`; `test_a2_confidence_stale.py::test_declared_3`, `test_declared_5` |
+| S2 | After S1, Odoo omits or nulls X | Omission and null are "keep": X stays u, confidence absent; the old enriched v/0.8 is not retained (`generator.py:83`) | (i) | `test_extension_capture.py::test_x3_omitted_is_no_change_and_null_never_clears`; `test_declared_6` |
+| S3a | graph-inference trigger, sync_version counters, rollback, sweep/TTL | No write of X, X_provenance, X_confidence or `xenr_*` (`graph_inference_trigger.py:405-430`, `generator.py:618-625`; no rollback writer, no sweep in `engine/`) | (i) | code reading (CEG CTO) |
+| S3b | D22 promotion | Only inside a sync statement: copies `xenr_X` into a null declared X with its confidence and label, removes the capture (`generator.py:241-296`) | (i): it runs on EIE's own write | `test_extension_capture.py::test_x6_*` |
+| S3c | GDS write-back | Only for a domain that names X as a GDS `write_property`; the pinned PlasticOS pack (`tests/fixtures/ceg/plasticos.spec.yaml`) declares none | (i) for PlasticOS | EIE CTO, grep of the pinned pack |
+| S3d | CEG `handle_enrich` local writer | Dormant (`enrich_local_writer_enabled=False`, `settings.py:1208-1215`); if enabled it would not refuse `X_confidence` / `xenr_*` names: recorded as a CEG finding | (i) while dormant | CEG finding, owner CEG CTO |
+| S4a | EIE omits its own line / sends `[]` | Writer-scoped delete of the line edge only (`generator.py:764-781`) | (i): EIE's own write | `test_two_writer_lines.py::test_w6_*`, `::test_an_omitted_list_touches_no_line` |
+| S4b | Odoo never deletes EIE lines | — | (i) | `test_w1`, `test_w2`, `test_w6` (observed) |
+| S4c | Odoo sends the same line_id and child as an EIE line | Edge merged; Odoo's non-null values overwrite, ownership passes to observed, each X_confidence Odoo sends a value for is nulled, kept where Odoo's X is null; an EIE resend then fills nulls only | (i) by code reading; **no witness yet** (CEG CTO adding one) | pending CEG witness |
+| S4d | Odoo sends the same line_id with a different child | A second edge; the EIE edge is retained (`retained_foreign`, `:778-779`) | (i) by code reading; **no witness yet** | pending CEG witness |
+
+No class (iii) residual divergence. S4c and S4d become witnessed when the CEG
+CTO's tests land; until then the ready line states them as code reading.
+
+## Scope
 
 1. Settled history: an acknowledged intent for X that carried no
    `X_confidence` records the settled confidence as absent, superseding an
@@ -97,10 +133,17 @@ What the sync ack tells EIE about a cleared companion was put to the CEG CTO
   read-only for this lane). The seam test is skipped without the environment,
   and fails under `EIE_REQUIRE_INTEGRATION=1`, like the existing seam test. It
   stays NOT_RUN until an environment with Neo4j runs it.
+- Condition 1: one test per unknown-state case (no history, unreadable
+  history, pre-lane history, unacknowledged write): the guard sends.
+- Condition 2: a sent but unacknowledged companion change leaves the settled
+  state unchanged.
 - A repeat of a scored value with an equal score is still suppressed (no
   regression in L10-c's guard).
+- Seam tests are NOT_RUN in this container (no Neo4j). The master has the Gate
+  CTO run them in the full re-run; the PR names their test ids.
 - `make check` green; CI green; independent audit PASS at the exact head.
 
 ## Dependencies
 
-#466 (L10-c3) merged. The master's answer to the open question above.
+#466 (L10-c3) merged. CEG #629 merged before the seam tests can witness CEG's
+clearing on CEG `main`.
