@@ -320,10 +320,20 @@ is not.
 - **Never.** On an `observed` value, on a legacy (unlabelled) value, on a
   childsync container (`map` / `list<map>`), or without admitted evidence
   confidence. A confidence is never fabricated and never clamped.
-- **Converge v2 only.** `field_evidence` exists only on a converge v2 response,
-  so a converge v1 run sends no companion (v1 carries only the overall
-  `confidence`, never a per-field one). Per-field confidence for v1 is a
-  separate lane (L10-c2).
+- **Converge v1 and v2.** On v2 the confidence is the admitted
+  `field_evidence` entry's. A v1 response has no `field_evidence`, so on a
+  completed v1 run the loop hands the graph leg, for each admitted field whose
+  tracked value is the admitted value being sent and came from a provider
+  (consensus) pass, EIE's consensus field score for that field: the pass's
+  `feature_vector.per_field_confidence` (`consensus_engine._field_score`),
+  bounded 0.0–1.0 and **uncalibrated** (lane L10-c2, ruling M-XCONF). It is not
+  a confidence a provider stated per field: provider replies state only an
+  overall `confidence`. A2 (b) requires only a finite float in [0.0, 1.0] for
+  an enriched value; an invalid one is still omitted and logged like any other.
+  An inferred value, a graph-seeded value, a field the pass carried no score
+  for, or a tracked value that differs gets no companion. The overall response
+  `confidence` is never used per field, a failed or degraded v1 run passes
+  none, and the v1 answer itself is unchanged.
 - **Invalid evidence.** A confidence that is out of range, not finite or not a
   number is omitted and logged (`sync_confidence_companion_omitted`), and the
   row is still sent with its value.
@@ -355,10 +365,15 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   labeller (`sync_field_set.label`), which marks it `X_provenance: enriched`
   in the durable field set and is its only `X_confidence` source, under the
   same rule as *Confidence companions*. The mark is EIE's own: it is never sent.
-  The labeller is its only source: an admitted value named `X_provenance` or
-  `X_confidence` beside an admitted X (a request schema may name it, a provider
-  may fill it) is dropped before selection
-  (`handlers._without_companion_values`), so it can never mark X as an
+  The labeller is the only source of every EIE companion (`X_provenance`,
+  `X_confidence`, `line_provenance`) on every path into a sync payload. An
+  input value of such a name (a provider may fill it, a request schema may
+  name it, a consumer may send it) is dropped when its base X is present or
+  declared (`handlers._without_companion_values`): on converge v1 and v2 from
+  the admitted values and the consumer-observed values before selection; on
+  the `enrich` action, which syncs the provider's raw `fields` and has no
+  labeller, from those fields (`handlers._unlabelled_graph_fields`), so an
+  `enrich` row carries no provenance or confidence. None can then mark X as an
   extension key with the toggle OFF, with an unreadable history, or after CEG
   refused X.
 - **Bounds before sending.** A value or name outside A2's bounds

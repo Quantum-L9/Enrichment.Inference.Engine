@@ -102,8 +102,8 @@ def execute_rule(
     fn = get_rule(rule_name)
     try:
         result = fn(entity, context)
-    except Exception:
-        logger.exception("Inference rule '%s' raised during execution", rule_name)
+    except Exception as exc:
+        logger.exception("Inference rule '%s' raised during execution: %s", rule_name, exc)
         return None
     if result is not None and result.confidence < context.confidence_floor:
         logger.debug(

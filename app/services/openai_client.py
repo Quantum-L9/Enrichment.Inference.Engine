@@ -105,7 +105,8 @@ class OpenAIClient:
             async with httpx.AsyncClient(**self._client_kwargs()) as client:
                 resp = await client.get("/models", timeout=5)
             available = resp.status_code == 200
-        except Exception:
+        except Exception as exc:
+            logger.warning("openai_availability_check_failed", error_type=type(exc).__name__)
             available = False
         self._availability_cache = (available, now)
         return available

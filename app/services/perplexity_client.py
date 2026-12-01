@@ -286,12 +286,13 @@ async def query_perplexity(
         return await asyncio.to_thread(_sync_call, payload, api_key, timeout)
     try:
         result = await asyncio.to_thread(_sync_call, payload, api_key, timeout)
-    except Exception:
+    except Exception as exc:
         # Provider errors, including the transport timeout _sync_call raises.
         # Cancellation (asyncio.CancelledError, a BaseException) is NOT counted:
         # one request's deadline cancelling its sibling variations says nothing
         # about provider health, and counting it let a single slow request open
         # the breaker for the whole worker.
+        logger.warning("perplexity_call_failed", error_type=type(exc).__name__)
         breaker.record_failure()
         raise
     breaker.record_success()

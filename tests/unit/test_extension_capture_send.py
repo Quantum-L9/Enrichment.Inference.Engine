@@ -761,3 +761,111 @@ def test_an_admitted_companion_named_value_never_passes_through_as_one() -> None
         "fleet_size": 12,
         "orphan_provenance": "enriched",
     }
+
+
+def _unlabelled(fields: dict[str, Any], contract: Any) -> dict[str, Any]:
+    from app.engines.handlers import _unlabelled_graph_fields
+
+    router = MagicMock()
+    router.graph_sync_contract.return_value = contract
+    with patch("app.engines.packet_router.get_router", return_value=router):
+        return _unlabelled_graph_fields(TENANT, fields, "Depot", MagicMock())
+
+
+def _row(fields: dict[str, Any]) -> dict[str, Any]:
+    return dict(_project(fields, supported=True).row)
+
+
+def _companions(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if k.endswith(("_provenance", "_confidence"))}
+
+
+# Every path into a graph sync payload (CTO DIRECTIVE 454): a key named
+# X_provenance / X_confidence / line_provenance written by a provider, admitted,
+# or sent by the consumer never reaches the row; only the labeller's do.
+FORGED = {
+    "city_provenance": "observed",
+    "city_confidence": 0.1,
+    "capacity_confidence": 0.2,
+    "fleet_size_provenance": "enriched",
+    "fleet_size_confidence": 0.3,
+    "line_provenance": "enriched",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("toggle", [True, False])
+async def test_path_converge_v2_admitted_companions_never_reach_the_row(toggle: bool) -> None:
+    """Converge v2: admitted values named like companions are dropped before selection."""
+    result = _v2(
+        city=_admitted("Austin"),
+        capacity=_admitted(2.0),
+        fleet_size=_admitted(12),
+        **{name: _admitted(value) for name, value in FORGED.items()},
+    )
+    fields = await _field_set(result, toggle=toggle)
+    row = _row(fields)
+    assert _companions(row) == {"city_provenance": "enriched"}
+    # ON: fleet_size is the labeller's own extension key (no admitted confidence,
+    # so no companion); OFF: an unmarked undeclared value, dropped.
+    assert _project(fields, supported=True).extensions == (("fleet_size",) if toggle else ())
+    assert fields.get("fleet_size_confidence") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("toggle", [True, False])
+async def test_path_converge_v1_admitted_companions_never_reach_the_row(toggle: bool) -> None:
+    """Converge v1: the answer's ``fields`` are admitted; companion names are dropped."""
+    result = {"fields": {"city": "Austin", "capacity": 2.0, "fleet_size": 12, **FORGED}}
+    fields = await _field_set(result, toggle=toggle)
+    row = _row(fields)
+    assert _companions(row) == {"city_provenance": "enriched"}
+    # ON: fleet_size is the labeller's own extension key (no admitted confidence,
+    # so no companion); OFF: an unmarked undeclared value, dropped.
+    assert _project(fields, supported=True).extensions == (("fleet_size",) if toggle else ())
+    assert fields.get("fleet_size_confidence") is None
+
+
+@pytest.mark.asyncio
+async def test_path_converge_observed_companions_never_reach_the_row() -> None:
+    """Converge, consumer-observed values: the request entity's companion names are dropped."""
+    row = _row(
+        await _field_set(
+            _v2(capacity=_admitted(2.0)),
+            toggle=True,
+            request_entity={"city": "X", "fleet_size": 2, **FORGED},
+        )
+    )
+    assert _companions(row) == {"city_provenance": "observed"}
+    assert "fleet_size" not in row
+
+
+def _unlabelled(fields: dict[str, Any], contract: Any) -> dict[str, Any]:
+    from app.engines.handlers import _unlabelled_graph_fields
+
+    router = MagicMock()
+    router.graph_sync_contract.return_value = contract
+    with patch("app.engines.packet_router.get_router", return_value=router):
+        return _unlabelled_graph_fields(TENANT, fields, "Depot", MagicMock())
+
+
+def test_path_enrich_raw_fields_carry_no_companion() -> None:
+    """Enrich (no labeller): every provider companion is dropped, declared or not (F2).
+
+    No row from this path carries provenance or confidence, so none can forge
+    the extension mark or an ``X_confidence``.
+    """
+    raw = {"city": "Austin", "capacity": 2.0, "fleet_size": 12, **FORGED}
+    fields = _unlabelled(raw, _contract())
+    assert fields == {"city": "Austin", "capacity": 2.0, "fleet_size": 12}
+    assert _project(fields, supported=True).extensions == ()
+
+
+def test_path_enrich_with_no_contract_drops_every_companion_beside_its_value() -> None:
+    """No contract: companions of present values go; an unrelated *_provenance stays."""
+    raw = {**ENRICHED_ROW, **_ext("fleet_size", 12, 0.9), "orphan_provenance": "enriched"}
+    assert _unlabelled(raw, None) == {
+        "city": "Austin",
+        "fleet_size": 12,
+        "orphan_provenance": "enriched",
+    }
