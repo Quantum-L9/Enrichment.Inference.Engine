@@ -280,3 +280,39 @@ async def test_a_completed_v2_run_captures_only_consensus_scores():
     response = await _loop(field_confidence_capture=capture)
     assert response.state == "completed"
     assert capture == {"city": pytest.approx(0.8)}
+
+
+async def test_a_v2_value_the_schema_cut_removes_keeps_its_consensus_score():
+    """Audit F4 of #466: v1 reads the uncut answer, so an admitted value outside
+    the request schema (a graph-only value, L10-a2) gets its consensus score. On
+    v2 the cut has already removed it from ``fields``; it reaches the graph leg
+    through the L10-a2 capture and gets the same score, never another."""
+
+    async def enricher(pass_request, settings, kb_resolver, idem_store, sonar_config=None):
+        response = _pass({"city": 0.8, "fleet_note": 0.7})
+        response.fields["fleet_note"] = "two depots"
+        return response
+
+    request = EnrichRequest(
+        entity={"id": "rec:1", "name": "Acme"},
+        object_type="Account",
+        objective="Fill the record",
+        schema=SCHEMA,
+        max_variations=1,
+    )
+    graph_only: dict[str, Any] = {}
+    capture: dict[str, Any] = {}
+    response = await convergence_controller.run_convergence_loop(
+        request=request,
+        settings=_settings(),
+        kb_resolver=_resolver(),
+        enricher=enricher,
+        convergence_config=ConvergenceConfig(max_passes=1),
+        response_contract=RESPONSE_CONTRACT_V2,
+        graph_only_capture=graph_only,
+        field_confidence_capture=capture,
+    )
+    assert "fleet_note" not in response.fields, "the v2 answer is cut to its schema"
+    assert graph_only.get("fleet_note") == "two depots"
+    assert capture["fleet_note"] == pytest.approx(0.7)
+    assert capture["city"] == pytest.approx(0.8)

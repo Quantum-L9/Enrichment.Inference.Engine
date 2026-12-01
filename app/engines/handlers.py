@@ -401,10 +401,11 @@ def _label_confidences(
     (``convergence_controller._capture_v1_confidences``), as the pass carried
     it. A v2 answer's ``field_evidence`` confidence is never read here: it is
     the tracker's normalised value, falls back to the pass's overall
-    confidence and is present for inferred values. On v2 a score is kept only
-    for a field whose evidence is admitted. A field with no score has none
-    here, so no companion is sent; the overall ``confidence`` is never used
-    per field.
+    confidence and is present for inferred values. On v2 a score is dropped
+    for a field whose evidence is present and not admitted; an admitted
+    graph-only value the schema cut removed from the evidence (lane L10-a2)
+    keeps its score, as on v1. A field with no score has none here, so no
+    companion is sent; the overall ``confidence`` is never used per field.
     """
     scores = dict(confidences or {})
     evidence = result.get("field_evidence")
@@ -412,7 +413,7 @@ def _label_confidences(
         return {
             name: score
             for name, score in scores.items()
-            if isinstance(evidence.get(name), Mapping) and evidence[name].get("admitted") is True
+            if not isinstance(evidence.get(name), Mapping) or evidence[name].get("admitted") is True
         }
     return scores
 

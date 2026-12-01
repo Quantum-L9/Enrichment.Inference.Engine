@@ -729,7 +729,13 @@ async def run_convergence_loop(
     )
     # Lanes L10-c2 (v1) and L10-c3 (v2): each admitted field's consensus field
     # score, for the graph leg only (M-XCONF).
-    _capture_v1_confidences(field_confidence_capture, response, confidence_tracker, state)
+    _capture_v1_confidences(
+        field_confidence_capture,
+        response,
+        confidence_tracker,
+        state,
+        graph_only=graph_only_capture,
+    )
     return response
 
 
@@ -1288,6 +1294,8 @@ def _capture_v1_confidences(
     response: EnrichResponse,
     confidence_tracker: ConfidenceTracker | None,
     state: ConvergenceState,
+    *,
+    graph_only: Mapping[str, Any] | None = None,
 ) -> None:
     """Hand the caller each admitted field's consensus field score (L10-c2, L10-c3).
 
@@ -1315,7 +1323,11 @@ def _capture_v1_confidences(
     if capture is None or confidence_tracker is None or response.state != "completed":
         return
     stated = {pr.pass_number: pr.per_field_confidence or {} for pr in state.pass_results}
-    for name, value in response.fields.items():
+    # On v2 the answer is already cut to the request schema; the admitted values
+    # the cut removed reach the graph leg through ``graph_only`` (L10-a2), so
+    # they get their consensus score exactly as on v1, which reads them uncut.
+    admitted = {**dict(graph_only or {}), **response.fields}
+    for name, value in admitted.items():
         tracked = confidence_tracker.fields.get(name)
         if tracked is None or tracked.current_value != value:
             continue

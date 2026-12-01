@@ -332,7 +332,9 @@ is not.
   finite float in [0.0, 1.0] for an enriched value; an invalid one is still
   omitted and logged like any other. On v2 the graph leg does not read the
   `field_evidence` confidence, which stays the answer's normalised effective
-  confidence, and keeps a score only for a field whose evidence is admitted.
+  confidence, and drops a score for a field whose evidence is present and not
+  admitted. An admitted graph-only value that the v2 cut to the request schema
+  removes (lane L10-a2) gets its score as on v1, which reads the uncut answer.
   An inferred value, a graph-seeded value, a field the pass carried no score
   for, or a tracked value that differs gets no companion. The overall response
   `confidence` is never used per field, a failed or degraded run passes none,
