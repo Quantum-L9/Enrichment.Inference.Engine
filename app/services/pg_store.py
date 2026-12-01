@@ -13,10 +13,10 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -1504,6 +1504,8 @@ def settled_graph_fields(
     for state, attempts, fields in intents:
         acked = state == GRAPH_INTENT_ACKNOWLEDGED
         for name, value in fields.items():
+            if name == "eie:extension_keys":
+                continue  # the labeller's attestation (packet_router), not a value
             if name.endswith("_provenance") and name[: -len("_provenance")] in fields:
                 continue  # a companion travels with its value field
             labelled = {name: value}
@@ -1566,6 +1568,214 @@ def settled_intent_state(state: str, last_ack: Any, entity_id: str) -> str:
     if state == GRAPH_INTENT_ACKNOWLEDGED and not sync_ack_settles_row(last_ack, entity_id):
         return GRAPH_INTENT_FAILED_TERMINAL
     return state
+
+
+@dataclass(frozen=True, slots=True)
+class ExtensionHistory:
+    """One subject's A2 extension keys as its recorded syncs left them (lane L10-b).
+
+    ``pending`` maps each key CEG has not captured to its latest labelled value
+    (``{X: value}`` plus ``X_confidence`` when one was sent). ``refused`` names
+    the keys last sent on a row CEG refused with ``extension_property_rejected``:
+    EIE cannot tell which key broke CEG's bounds, so none of them is sent again
+    until CEG reports it captured. ``captured`` maps each key CEG last reported
+    captured to the labelled value it captured, so an unchanged value is not
+    sent again and never takes a pending key's place under the 32-key bound.
+    """
+
+    pending: dict[str, dict[str, Any]]
+    refused: frozenset[str]
+    captured: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+def _extension_names(fields: Mapping[str, Any], declared: frozenset[str]) -> list[str]:
+    """Undeclared names the labeller marked and attested in ``fields``.
+
+    A mark without the labeller's attestation (``packet_router.
+    EXTENSION_ATTESTATION``: a provider's value in an enrich-origin intent, an
+    intent stored before lane L10-b) is no extension key, so it never becomes a
+    pending value a later converge run would send.
+    """
+    from app.engines.packet_router import attested_extensions
+
+    attested = attested_extensions(fields)
+    return [
+        name
+        for name in fields
+        if name in attested
+        and name not in declared
+        and not name.endswith(("_provenance", "_confidence"))
+        and f"{name}_provenance" not in declared
+        and fields.get(f"{name}_provenance") == "enriched"
+    ]
+
+
+def _ack_extension_verdict(
+    ack: Any, entity_id: str, last_error: str | None
+) -> tuple[frozenset[str], bool]:
+    """``(captured, refused)`` of one recorded attempt.
+
+    ``captured``: the keys its answer reports captured on a stored row, as ``X``
+    and as ``xenr_X``. ``refused``: CEG refused this entity's row with
+    ``extension_property_rejected``. A terminal refusal stores no answer, only
+    its reason in ``last_error`` (``refused:<reason>``), so both are read.
+    """
+    from app.engines.packet_router import (
+        EXTENSION_CAPTURE_PREFIX,
+        SYNC_ACK_EXTENSION_PROPERTY_REJECTED,
+        parse_sync_ack_v1,
+        sync_ack_captured_keys,
+        sync_ack_settles_row,
+    )
+
+    refused = f"refused:{SYNC_ACK_EXTENSION_PROPERTY_REJECTED}" in (last_error or "")
+    if ack is None:
+        return frozenset(), refused
+    block = parse_sync_ack_v1(ack)
+    row = block.rows.get(entity_id) if block is not None else None
+    refused = refused or (row is not None and row.reason == SYNC_ACK_EXTENSION_PROPERTY_REJECTED)
+    if not sync_ack_settles_row(ack, entity_id):
+        return frozenset(), refused
+    keys = sync_ack_captured_keys(ack)
+    return frozenset(k.removeprefix(EXTENSION_CAPTURE_PREFIX) for k in keys) | frozenset(
+        keys
+    ), refused
+
+
+#: One recorded attempt as :func:`extension_history` reads it: ``(fields, last_ack)``
+#: or ``(fields, last_ack, last_error)``.
+ExtensionAttempt = tuple[Mapping[str, Any], Any] | tuple[Mapping[str, Any], Any, str | None]
+
+
+def _extension_entry(fields: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """``{X: value}`` plus the ``X_confidence`` sent beside it, if any."""
+    entry = {name: fields[name]}
+    if f"{name}_confidence" in fields:
+        entry[f"{name}_confidence"] = fields[f"{name}_confidence"]
+    return entry
+
+
+def _refused_on_row(
+    fields: Mapping[str, Any],
+    names: list[str],
+    rejected: bool,
+    sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None,
+) -> frozenset[str]:
+    """The keys a refused row carried: ``sent_keys(fields)`` when given, else all."""
+    if not rejected:
+        return frozenset()
+    if sent_keys is None:
+        return frozenset(names)
+    return frozenset(sent_keys(fields)) & frozenset(names)
+
+
+def extension_history(
+    intents: Iterable[ExtensionAttempt],
+    declared: frozenset[str],
+    entity_id: str,
+    sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None = None,
+) -> ExtensionHistory:
+    """:class:`ExtensionHistory` of one subject's recorded attempts in ``seq`` order.
+
+    A key is captured once an answer that settles this entity's row
+    (:func:`settled_intent_state`) lists it -- as ``X`` or ``xenr_X`` -- in its
+    A2 ``extensions.captured``; until then its latest value is pending and the
+    next sync carries it. No declared name and no unmarked key is ever one.
+
+    A refusal quarantines only the keys that refused row carried:
+    ``sent_keys(fields)`` names them (the caller re-runs the row projection,
+    which held back any key over the 32-key bound); without it, every marked
+    key of the refused intent counts.
+    """
+    pending: dict[str, dict[str, Any]] = {}
+    refused: set[str] = set()
+    captured: dict[str, dict[str, Any]] = {}
+    for attempt in intents:
+        fields, ack = attempt[0], attempt[1]
+        last_error = attempt[2] if len(attempt) > 2 else None
+        reported, rejected = _ack_extension_verdict(ack, entity_id, last_error)
+        names = _extension_names(fields, declared)
+        on_row = _refused_on_row(fields, names, rejected, sent_keys)
+        for name in names:
+            pending.pop(name, None)
+            if name in on_row:
+                refused.add(name)
+            elif name in reported:
+                refused.discard(name)
+                captured[name] = _extension_entry(fields, name)
+            else:
+                # A newer value waiting to be sent supersedes what CEG captured.
+                captured.pop(name, None)
+                pending[name] = _extension_entry(fields, name)
+    return ExtensionHistory(pending=pending, refused=frozenset(refused), captured=captured)
+
+
+def pending_extension_values(
+    intents: Iterable[tuple[Mapping[str, Any], Any]],
+    declared: frozenset[str],
+    entity_id: str,
+) -> dict[str, dict[str, Any]]:
+    """The pending part of :func:`extension_history` (lane L10-b)."""
+    return extension_history(intents, declared, entity_id).pending
+
+
+async def graph_sync_extension_history(
+    tenant_id: str,
+    entity_id: str,
+    endpoint: str,
+    declared: frozenset[str],
+    sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None = None,
+) -> ExtensionHistory:
+    """:func:`extension_history` for one subject (tenant, entity, endpoint)."""
+    stmt = (
+        select(GraphSyncIntent.fields, GraphSyncIntent.last_ack, GraphSyncIntent.last_error)
+        .where(
+            GraphSyncIntent.tenant_id == tenant_id,
+            GraphSyncIntent.entity_id == entity_id,
+            GraphSyncIntent.endpoint == endpoint,
+        )
+        .order_by(GraphSyncIntent.seq)
+    )
+    async with get_session() as session:
+        rows = (await session.execute(stmt)).all()
+    return extension_history(
+        ((dict(f or {}), ack, err) for f, ack, err in rows), declared, entity_id, sent_keys
+    )
+
+
+async def graph_sync_extension_support_seen(tenant_id: str) -> bool:
+    """Whether the latest recorded versioned answer for ``tenant_id`` carried A2 support.
+
+    The durable half of the CEG support signal (lane L10-b): the most recent
+    ``l9.ceg.sync-ack/v1`` answer decides, exactly as the live answer path does
+    (``PacketRouter._note_extension_support``), so a CEG rolled back to v1
+    stops extension egress after a restart too. Only a well-formed
+    ``ack_extensions`` block is support.
+    """
+    from app.engines.packet_router import SYNC_ACK_SCHEMA_V1, parse_sync_ack_v1
+
+    stmt = (
+        select(GraphSyncIntent.last_ack)
+        .where(
+            GraphSyncIntent.tenant_id == tenant_id,
+            GraphSyncIntent.last_ack["ack_schema"].astext == SYNC_ACK_SCHEMA_V1,
+        )
+        .order_by(GraphSyncIntent.updated_at.desc(), GraphSyncIntent.seq.desc())
+        .limit(_EXTENSION_SUPPORT_SCAN)
+    )
+    async with get_session() as session:
+        acks: list[Any] = list((await session.execute(stmt)).scalars().all())
+    # The newest well-formed answer decides; a malformed one, or one whose
+    # extension block is malformed or of an unknown version, says nothing.
+    for ack in acks:
+        block = parse_sync_ack_v1(ack)
+        if block is not None and not block.extensions_malformed:
+            return block.extensions is not None
+    return False
+
+
+#: Recorded answers read to find the newest well-formed one.
+_EXTENSION_SUPPORT_SCAN = 20
 
 
 # ── Graph-return targets (A4) ─────────────────────────────────────────────

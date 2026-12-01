@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Admitted undeclared enriched values reach CEG as A2 extension keys
+  (2026-12-01, lane L10-b).** With the run's graph-only toggle ON,
+  `handlers.converge_graph_fields` adds each admitted, non-null scalar value
+  of a name the endpoint does not declare to the graph field set, labelled
+  `X_provenance: enriched` (with the labeller's `X_confidence`, L10-c rule).
+  `project_graph_sync_row` sends it flat on the row, without the mark, only
+  once CEG has answered with a well-formed `ack_extensions`
+  (`l9.ceg.sync-ack/v1.1`) for the tenant, and only on an enriched row; CEG
+  captures it as `xenr_<name>` (addendum A2 (a)). A2's bounds are applied
+  before sending (scalar, at most 4 KiB, lower snake case name, at most 32
+  undeclared keys per row in name order); anything outside is logged and not
+  sent. Until CEG reports a key captured it stays pending in the durable
+  intent, and the next sync of the subject carries it
+  (`pg_store.pending_extension_values`). `graph_sync_intents.md` gains an
+  *Extension keys* subsection.
+  As built, with three limits that lane L10-b2 removes: extension keys go on
+  rows only, never on line items; undeclared values the request schema drops
+  in `_run_canonical_converge` are not sent; and when the extension history
+  cannot be read, no extension key is sent, the declared values still go, and
+  that run's extension values are not kept.
+  The labeller is the only source of every EIE companion (`X_provenance`,
+  `X_confidence`, `line_provenance`) on every path into a sync payload: an
+  input value of such a name beside a present or declared X is dropped, on
+  converge v1 and v2 from the admitted and consumer-observed values, and on
+  the `enrich` action from the provider's raw `fields`, so an `enrich` row no
+  longer carries the provider's provenance or confidence. None forges the
+  extension mark (audits of #454 at `e24a5e3` and `8e260b8`, PR #464). The
+  labeller attests the names it marked (`eie:extension_keys`, never sent), and
+  the router and the extension history read a mark only for an attested name,
+  so a stored intent no labeller wrote, replayed by the recovery loop or
+  written before this lane, yields no extension key (re-audit at `0c8471f`).
+
 ### Fixed
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
   from Core's nightly scan (issue #379), each classified with evidence.
