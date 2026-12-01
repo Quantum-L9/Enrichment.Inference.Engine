@@ -32,7 +32,9 @@ already says only `entities[i].entity_health.{…}` is read.
 2. `parse_assessment` takes the id from `entity_health.entity_id`. An entry
    whose `entity_health` is not a mapping, or whose `entity_health.entity_id`
    is not a string, is not matched to a candidate. That candidate ends
-   `readiness_absent` if no entry names it, exactly as today.
+   `readiness_absent` if no entry names it. This is a deliberate change: today
+   such an entry with a top-level id gives `readiness_malformed` (see the
+   acceptance criteria).
 3. A top-level `entity_id` is not CEG's contract and is not read. Do not keep it
    as a fallback; the test double is corrected instead.
 4. Correct `healthy()` to CEG's shape. Every existing sweep test keeps its
