@@ -276,8 +276,10 @@ async def converge_graph_fields(
     ``graph_only_extra`` (admitted values the answer's schema cut dropped,
     ``converge_contract.graph_only_admitted``) to the admitted input, so they
     are selected and labelled like any admitted value. OFF removes every
-    graph-only name from the admitted and the observed input. With no
-    graph-only property the field set is exactly as before.
+    graph-only name from the admitted input. In both modes a graph-only name is
+    removed from the observed input: only an admitted value may be sent for it,
+    never an observation. With no graph-only property the field set is exactly
+    as before.
     """
     from app.engines import sync_field_set
     from app.engines.packet_router import resolve_graph_sync_contract
@@ -290,6 +292,9 @@ async def converge_graph_fields(
     row_schema = contract.row_schema if contract is not None else None
     observed, conflicting = observed_values(request_entity, result)
     admitted = admitted_fields(result)
+    # A graph-only field is never CRM-mapped and only an admitted value may reach
+    # CEG for it (D10-3): an observation never falls back for it, in either mode.
+    observed = {name: value for name, value in observed.items() if name not in graph_only}
     if include_graph_only:
         extra = {
             name: value
@@ -297,9 +302,8 @@ async def converge_graph_fields(
             if name in graph_only and value is not None and name not in admitted
         }
         admitted = {**admitted, **extra}
-    elif graph_only:
+    else:
         admitted = {name: value for name, value in admitted.items() if name not in graph_only}
-        observed = {name: value for name, value in observed.items() if name not in graph_only}
     selection = sync_field_set.select(
         admitted=admitted,
         observed=observed,

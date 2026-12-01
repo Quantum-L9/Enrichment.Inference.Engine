@@ -167,8 +167,9 @@ async def test_off_drops_graph_only_values_a_schema_free_answer_carries(probes, 
     assert not {"segment_score", "segment_score_provenance", "peer_cluster"} & set(sent)
 
 
-@pytest.mark.parametrize("toggle", [False, _UNSET], ids=["off", "absent"])
-async def test_off_drops_an_observed_graph_only_value(probes, toggle):
+@pytest.mark.parametrize("toggle", [True, False, _UNSET], ids=["on", "off", "absent"])
+async def test_an_observed_graph_only_value_is_never_sent(probes, toggle):
+    """Only an admitted value may pass for a graph-only field, never an observation."""
     body = _request(toggle)
     body["entity"] = {**body["entity"], "segment_score": 0.9}
     probes["loop"].return_value = EnrichResponse(
@@ -179,6 +180,25 @@ async def test_off_drops_an_observed_graph_only_value(probes, toggle):
 
 
 # ── Nothing fabricated ──────────────────────────────────────────────────────
+
+
+async def test_on_never_sends_an_unadmitted_observed_evidence_entry(probes):
+    """v2 evidence ``observed``, ``admitted: false`` never falls back to an observed send."""
+    probes["loop"].return_value = EnrichResponse(
+        fields=dict(CRM),
+        confidence=0.9,
+        pass_count=1,
+        state="completed",
+        contract_version="eie.converge.response/v2",
+        field_evidence={
+            "website": {"state": "admitted", "admitted": True, "value": CRM["website"]},
+            "size": {"state": "admitted", "admitted": True, "value": CRM["size"]},
+            "segment_score": {"state": "observed", "admitted": False, "value": 0.9},
+        },
+    )
+    _, sent = await _converge(probes, _request(True))
+    assert "segment_score" not in sent and "segment_score_provenance" not in sent
+    assert {k: sent[k] for k in CRM} == CRM
 
 
 async def test_on_never_sends_a_null_graph_only_value(probes):
