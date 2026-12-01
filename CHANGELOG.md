@@ -30,13 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `_run_canonical_converge` are not sent; and when the extension history
   cannot be read, no extension key is sent, the declared values still go, and
   that run's extension values are not kept.
-  The labeller is the only source of the `X_provenance: enriched` mark: an
-  admitted value named `X_provenance` or `X_confidence` beside an admitted X
-  is dropped before selection and never forges one (audit of #454 at
-  `e24a5e3`, PR #464). The `enrich` action, which syncs the provider's raw
-  `fields` past the labeller, drops each such mark of an undeclared X before
-  the graph leg, so only a labelled converge field set yields an extension
-  key on any egress path (re-audit at `8e260b8`).
+  The labeller is the only source of every EIE companion (`X_provenance`,
+  `X_confidence`, `line_provenance`) on every path into a sync payload: an
+  input value of such a name beside a present or declared X is dropped, on
+  converge v1 and v2 from the admitted and consumer-observed values, and on
+  the `enrich` action from the provider's raw `fields`, so an `enrich` row no
+  longer carries the provider's provenance or confidence. None forges the
+  extension mark (audits of #454 at `e24a5e3` and `8e260b8`, PR #464).
 
 ### Fixed
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts

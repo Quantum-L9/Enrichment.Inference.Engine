@@ -365,17 +365,17 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   labeller (`sync_field_set.label`), which marks it `X_provenance: enriched`
   in the durable field set and is its only `X_confidence` source, under the
   same rule as *Confidence companions*. The mark is EIE's own: it is never sent.
-  The labeller is its only source: an admitted value named `X_provenance` or
-  `X_confidence` beside an admitted X (a request schema may name it, a provider
-  may fill it) is dropped before selection
-  (`handlers._without_companion_values`), so it can never mark X as an
+  The labeller is the only source of every EIE companion (`X_provenance`,
+  `X_confidence`, `line_provenance`) on every path into a sync payload. An
+  input value of such a name (a provider may fill it, a request schema may
+  name it, a consumer may send it) is dropped when its base X is present or
+  declared (`handlers._without_companion_values`): on converge v1 and v2 from
+  the admitted values and the consumer-observed values before selection; on
+  the `enrich` action, which syncs the provider's raw `fields` and has no
+  labeller, from those fields (`handlers._unlabelled_graph_fields`), so an
+  `enrich` row carries no provenance or confidence. None can then mark X as an
   extension key with the toggle OFF, with an unreadable history, or after CEG
   refused X.
-  A field set no labeller saw (the `enrich` action syncs the provider's raw
-  `fields`, `handlers._unlabelled_graph_fields`) carries no mark at all: each
-  `X_provenance` / `X_confidence` of an undeclared X is dropped against the
-  contract the router resolves, and every companion beside its value when none
-  resolves, so only a labelled converge field set yields an extension key.
 - **Bounds before sending.** A value or name outside A2's bounds
   (`packet_router.extension_key_defect`: `non_scalar`, `value_too_large`,
   `bad_name`) is logged (`graph_sync_extension_key_rejected`) and never sent,

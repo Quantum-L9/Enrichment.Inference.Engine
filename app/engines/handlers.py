@@ -185,47 +185,28 @@ async def _persist_and_sync(
 def _unlabelled_graph_fields(
     tenant: str, fields: Mapping[str, Any], node_label: str, settings: Any
 ) -> dict[str, Any]:
-    """The graph leg's field set for a result no labeller saw: no extension key.
+    """The graph leg's field set for a result no labeller saw: no EIE companion.
 
-    Only ``converge_graph_fields`` labels a field set, and only its labelled set
-    may carry an A2 extension key (lane L10-b). A caller passing no
+    Only ``converge_graph_fields`` labels a field set. A caller passing no
     ``graph_fields`` (the ``enrich`` action) syncs the provider's raw
-    ``fields``, where a value named ``X_provenance`` with value ``enriched``
-    beside an undeclared X would read as the labeller's mark
-    (``packet_router.extension_keys``) and send X with no graph-only toggle,
-    no history check and no bounds. Each such mark and its ``X_confidence`` are
-    dropped here, against the contract the router resolves for the same tenant
-    and label, so X stays an unmarked undeclared value the projection drops as
-    before. Declared values and their declared companions are unchanged. When
-    no contract resolves, every ``X_provenance`` / ``X_confidence`` beside its
-    X is dropped: no mark can then be shown not to be an extension key.
+    ``fields``, where a value named ``X_provenance`` or ``X_confidence`` would
+    reach CEG as EIE's own label: ``X_provenance: enriched`` beside an
+    undeclared X even reads as the labeller's extension mark
+    (``packet_router.extension_keys``). The labeller is the only source of
+    both (lane L10-b; M-L10C-SCOPE), so each is dropped here, with
+    ``line_provenance``, by :func:`_without_companion_values` against the
+    contract the router resolves for the same tenant and label. Every other
+    value is unchanged; with no labeller its row carries no provenance.
     """
-    from app.engines.packet_router import extension_keys, get_router
-    from app.engines.sync_field_set import (
-        CONFIDENCE_SUFFIX,
-        ROW_PROVENANCE_SUFFIX,
-        confidence_property,
-        provenance_property,
-    )
+    from app.engines.packet_router import get_router
 
     try:
         contract = get_router(settings).graph_sync_contract(tenant, node_label=node_label)
-    except Exception as exc:  # noqa: BLE001 — unresolved means fail closed, below
+    except Exception as exc:  # noqa: BLE001 — unresolved: only present names are bases
         logger.warning("graph_sync_contract_unresolved_for_marks", tenant=tenant, error=str(exc))
         contract = None
-    if contract is None:
-        forged = {
-            name
-            for name in fields
-            for suffix in (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
-            if name.endswith(suffix) and name[: -len(suffix)] in fields
-        }
-    else:
-        marked = extension_keys(fields, contract.row_schema or {})
-        forged = {provenance_property(name) for name in marked} | {
-            confidence_property(name) for name in marked
-        }
-    return {name: value for name, value in fields.items() if name not in forged}
+    declared = (contract.row_schema or {}) if contract is not None else {}
+    return _without_companion_values(fields, bases=frozenset(fields) | frozenset(declared))
 
 
 def admitted_fields(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -365,7 +346,9 @@ async def converge_graph_fields(
         }
     else:
         admitted = {name: value for name, value in admitted.items() if name not in graph_only}
-    admitted = _without_companion_values(admitted)
+    bases = frozenset(admitted) | frozenset(observed) | frozenset(row_schema or {})
+    admitted = _without_companion_values(admitted, bases=bases)
+    observed = _without_companion_values(observed, bases=bases)
     selection = sync_field_set.select(
         admitted=admitted,
         observed=observed,
@@ -408,27 +391,38 @@ async def converge_graph_fields(
     return fields
 
 
-def _without_companion_values(admitted: Mapping[str, Any]) -> dict[str, Any]:
-    """``admitted`` without a value named like an EIE companion of another admitted value.
+def _without_companion_values(
+    values: Mapping[str, Any], *, bases: frozenset[str] | None = None
+) -> dict[str, Any]:
+    """``values`` without a value named like an EIE companion.
 
-    ``X_provenance`` and ``X_confidence`` beside an admitted X are written only
+    ``X_provenance``, ``X_confidence`` and ``line_provenance`` are written only
     by the labeller (``sync_field_set.label``): it is the only source of the
     ``X_provenance: enriched`` mark that makes an undeclared X an extension key
-    (lane L10-b), as it is of ``X_confidence`` (M-L10C-SCOPE). An admitted value
-    of either name (a request schema may name it, a provider may fill it) would
-    otherwise pass through ``sync_field_set.select`` verbatim and forge the mark:
-    X would then be sent with the graph-only toggle OFF, with an unreadable
-    extension history, or after CEG refused it. It is dropped instead.
+    (lane L10-b), as it is of ``X_confidence`` (M-L10C-SCOPE). An input value
+    of such a name (a request schema may name it, a provider may fill it, a
+    consumer may send it) would otherwise pass through ``sync_field_set.select``
+    verbatim and forge the label: X would then be sent with the graph-only
+    toggle OFF, with an unreadable extension history, or after CEG refused it.
+    It is dropped instead. A name is a companion when its base X is in
+    ``bases`` (default: the names in ``values``); a property merely ending in
+    one of the suffixes, with no such base, is an ordinary value.
     """
-    from app.engines.sync_field_set import CONFIDENCE_SUFFIX, ROW_PROVENANCE_SUFFIX
+    from app.engines.sync_field_set import (
+        CONFIDENCE_SUFFIX,
+        LINE_PROVENANCE,
+        ROW_PROVENANCE_SUFFIX,
+    )
+
+    present = frozenset(values) if bases is None else bases
 
     def companion(name: str) -> bool:
-        return any(
-            name.endswith(suffix) and name[: -len(suffix)] in admitted
+        return name == LINE_PROVENANCE or any(
+            name.endswith(suffix) and name[: -len(suffix)] in present
             for suffix in (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
         )
 
-    return {name: value for name, value in admitted.items() if not companion(name)}
+    return {name: value for name, value in values.items() if not companion(name)}
 
 
 async def _with_extension_keys(
