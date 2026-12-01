@@ -757,8 +757,7 @@ class SideEffectCoordinator:
         subjects = await self._deferred_subjects()
         if not subjects:
             return
-        max_count = int(getattr(settings, "graph_sync_deferred_max_count", 10_000))
-        max_age = timedelta(days=float(getattr(settings, "graph_sync_deferred_max_age_days", 30)))
+        max_count, max_age = _deferral_bounds(settings)
         for tenant in dict.fromkeys(tenant for tenant, _ in subjects):
             try:
                 await self._intents.bound_deferred(tenant, max_count=max_count, max_age=max_age)
@@ -1312,6 +1311,43 @@ def _is_durable_duplicate(exc: BaseException) -> bool:
 def _leg_resolved(report: SideEffectReport) -> bool:
     """A graph leg that ended (synced or terminal) and was recorded durably."""
     return (report.graph_synced or report.graph_terminal) and not report.graph_unsettled
+
+
+#: Lane L5-GUARD defaults (``Settings.graph_sync_deferred_max_count`` /
+#: ``graph_sync_deferred_max_age_days``), used for a settings object without them.
+_DEFERRED_MAX_COUNT_DEFAULT = 10_000
+_DEFERRED_MAX_AGE_DAYS_DEFAULT = 30.0
+
+
+def _deferral_bounds(settings: Any) -> tuple[int, timedelta]:
+    """The per-tenant deferral bounds from ``settings``; an unusable value keeps its default.
+
+    ``Settings`` validates both (positive), so a fallback here is a logged
+    defect of a hand-built settings object, never a way to lift the bound.
+    """
+    raw_count = getattr(settings, "graph_sync_deferred_max_count", _DEFERRED_MAX_COUNT_DEFAULT)
+    raw_days = getattr(settings, "graph_sync_deferred_max_age_days", _DEFERRED_MAX_AGE_DAYS_DEFAULT)
+    try:
+        max_count = int(raw_count)
+        max_age_days = float(raw_days)
+    except (TypeError, ValueError, OverflowError):
+        logger.warning(
+            "side_effects_graph_deferral_bounds_invalid",
+            max_count=str(raw_count),
+            max_age_days=str(raw_days),
+            fix="graph_sync_deferred_max_count and graph_sync_deferred_max_age_days must be "
+            "positive numbers; the defaults apply",
+        )
+        return _DEFERRED_MAX_COUNT_DEFAULT, timedelta(days=_DEFERRED_MAX_AGE_DAYS_DEFAULT)
+    if max_count <= 0 or not max_age_days > 0:
+        logger.warning(
+            "side_effects_graph_deferral_bounds_invalid",
+            max_count=max_count,
+            max_age_days=max_age_days,
+            fix="both bounds must be positive; the defaults apply",
+        )
+        return _DEFERRED_MAX_COUNT_DEFAULT, timedelta(days=_DEFERRED_MAX_AGE_DAYS_DEFAULT)
+    return max_count, timedelta(days=max_age_days)
 
 
 def _converge_graph_sync_enabled(settings: Any) -> bool:

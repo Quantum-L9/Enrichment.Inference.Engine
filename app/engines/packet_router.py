@@ -1781,8 +1781,8 @@ class PacketRouter:
         idempotency key, so the transport never repeats it after a timeout.
         Returns whether the tenant is live; no contract resolving is unproven.
         """
-        if contract is None:
-            contract = self.graph_sync_contract(tenant_id, node_label=node_label)
+        resolved = contract or self.graph_sync_contract(tenant_id, node_label=node_label)
+        contract = resolved
         epoch = self.contract_epoch(tenant_id)
         if contract is None:
             self._note_contract_answer(tenant_id, False, cause="no_contract", epoch=epoch)
