@@ -313,27 +313,36 @@ is not.
 
 - **Who sets it.** Only the labeller (`sync_field_set.label`, called by
   `handlers.converge_graph_fields`). Each scalar full-mode field labelled
-  `enriched` whose admitted `field_evidence` entry states a confidence gets
-  `X_confidence` set to that confidence as a float. An `X_confidence` already
-  present beside X in the field set never passes through: the labeller's value
-  replaces it, or it is dropped when there is no evidence.
+  `enriched` for which the run captured a consensus field score (*Converge v1
+  and v2* below) gets `X_confidence` set to that score as a float. An
+  `X_confidence` already present beside X in the field set never passes
+  through: the labeller's value replaces it, or it is dropped when there is no
+  score.
 - **Never.** On an `observed` value, on a legacy (unlabelled) value, on a
-  childsync container (`map` / `list<map>`), or without admitted evidence
-  confidence. A confidence is never fabricated and never clamped.
-- **Converge v1 and v2.** On v2 the confidence is the admitted
-  `field_evidence` entry's. A v1 response has no `field_evidence`, so on a
-  completed v1 run the loop hands the graph leg, for each admitted field whose
-  tracked value is the admitted value being sent and came from a provider
-  (consensus) pass, EIE's consensus field score for that field: the pass's
-  `feature_vector.per_field_confidence` (`consensus_engine._field_score`),
-  bounded 0.0–1.0 and **uncalibrated** (lane L10-c2, ruling M-XCONF). It is not
-  a confidence a provider stated per field: provider replies state only an
-  overall `confidence`. A2 (b) requires only a finite float in [0.0, 1.0] for
-  an enriched value; an invalid one is still omitted and logged like any other.
+  childsync container (`map` / `list<map>`), or without a captured consensus
+  field score. A confidence is never fabricated and never clamped.
+- **Converge v1 and v2.** One source on both contracts (ruling M-XCONF; v1
+  lane L10-c2, v2 lane L10-c3): on a completed run the loop hands the graph
+  leg, for each admitted field whose tracked value is the admitted value being
+  sent and came from a provider (consensus) pass, EIE's consensus field score
+  for that field: the pass's `feature_vector.per_field_confidence`
+  (`consensus_engine._field_score`), bounded 0.0–1.0 and **uncalibrated**, as
+  the pass carried it. It is not a confidence a provider stated per field:
+  provider replies state only an overall `confidence`. A2 (b) requires only a
+  finite float in [0.0, 1.0] for an enriched value; an invalid one is still
+  omitted and logged like any other. On v2 the graph leg does not read the
+  `field_evidence` confidence, which stays the answer's normalised effective
+  confidence, and drops a score for a field whose evidence is present and not
+  admitted. An admitted graph-only value that the v2 cut to the request schema
+  removes (lane L10-a2) gets its score as on v1, which reads the uncut answer.
   An inferred value, a graph-seeded value, a field the pass carried no score
   for, or a tracked value that differs gets no companion. The overall response
-  `confidence` is never used per field, a failed or degraded v1 run passes
-  none, and the v1 answer itself is unchanged.
+  `confidence` is never used per field, a failed or degraded run passes none,
+  and the v1 and v2 answers themselves are unchanged. Known limit, until CEG
+  lane `l-a2-conf-stale` merges (ruling M-XCONF-2): when a later enriched write
+  changes or re-writes X without a companion, CEG's partial merge keeps the
+  earlier stored `X_confidence`. That lane makes CEG remove it; EIE and the wire
+  do not change, and EIE sends no clear marker.
 - **Invalid evidence.** A confidence that is out of range, not finite or not a
   number is omitted and logged (`sync_confidence_companion_omitted`), and the
   row is still sent with its value.

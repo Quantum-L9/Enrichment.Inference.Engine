@@ -4,14 +4,17 @@
   CEG addendum A2 (b)
 - Status: spec ordered by the master 2026-12-01 ~19:37Z ("spec the EIE lane now
   (docs only), build after #466 and before #455's final proof"). Option C ruled
-  by the master ~19:40Z with five conditions (M-L10C4-C, below). Build after #466
-  merges
+  by the master ~19:40Z with five conditions (M-L10C4-C, below). #466 merged
+  (`5f0ab29`); build after L5-GUARD (M16, master ~21:19Z). Red tests: auditor PR
+  #469, retargeted onto this lane's branch when it opens (never merged into
+  `main` red)
 - C-13: touches no C-13 file (`app/engines/sync_field_set.py` and
   `app/services/pg_store.py` are not in the C-13 bundle)
 - Flag: none. The echo guard is not flag-gated (it runs whenever the request
   has full-mode provenance and a contract, `app/engines/handlers.py:378-379`), so
   this lane is a correctness fix of the guard and ships unflagged (condition 4)
-- Merge method: squash, off `main`, not stacked; after #466 (L10-c3)
+- Merge method: squash, off `main`, not stacked; after #466 (L10-c3) and
+  L5-GUARD
 
 ## Facts
 
@@ -97,14 +100,14 @@ state harmless (an unsuppressed EIE write would change nothing).
 | S3a | graph-inference trigger, sync_version counters, rollback, sweep/TTL | No write of X, X_provenance, X_confidence or `xenr_*` (`graph_inference_trigger.py:405-430`, `generator.py:618-625`; no rollback writer, no sweep in `engine/`) | (i) | code reading (CEG CTO) |
 | S3b | D22 promotion | Only inside a sync statement: copies `xenr_X` into a null declared X with its confidence and label, removes the capture (`generator.py:241-296`) | (i): it runs on EIE's own write | `test_extension_capture.py::test_x6_*` |
 | S3c | GDS write-back | Only for a domain that names X as a GDS `write_property`; the pinned PlasticOS pack (`tests/fixtures/ceg/plasticos.spec.yaml`) declares none | (i) for PlasticOS | EIE CTO, grep of the pinned pack |
-| S3d | CEG `handle_enrich` local writer | Dormant (`enrich_local_writer_enabled=False`, `settings.py:1208-1215`); if enabled it would not refuse `X_confidence` / `xenr_*` names: recorded as a CEG finding | (i) while dormant | CEG finding, owner CEG CTO |
+| S3d | CEG `handle_enrich` local writer | Dormant (`enrich_local_writer_enabled=False`, `settings.py:1208-1215`); since CEG #634 (CEG `main` `efa6b16c`) it refuses the generated two-writer names (`<X>_confidence`, `xenr_*`) | (i) | CEG #634 |
 | S4a | EIE omits its own line / sends `[]` | Writer-scoped delete of the line edge only (`generator.py:764-781`) | (i): EIE's own write | `test_two_writer_lines.py::test_w6_*`, `::test_an_omitted_list_touches_no_line` |
 | S4b | Odoo never deletes EIE lines | — | (i) | `test_w1`, `test_w2`, `test_w6` (observed) |
-| S4c | Odoo sends the same line_id and child as an EIE line | Edge merged; Odoo's non-null values overwrite, ownership passes to observed, each X_confidence Odoo sends a value for is nulled, kept where Odoo's X is null; an EIE resend then fills nulls only | (i) by code reading; **no witness yet** (CEG CTO adding one) | pending CEG witness |
-| S4d | Odoo sends the same line_id with a different child | A second edge; the EIE edge is retained (`retained_foreign`, `:778-779`) | (i) by code reading; **no witness yet** | pending CEG witness |
+| S4c | Odoo sends the same line_id and child as an EIE line | Edge merged; Odoo's non-null values overwrite, ownership passes to observed, each X_confidence Odoo sends a value for is nulled, kept where Odoo's X is null; an EIE resend then fills nulls only | (i) | CEG #635 (merged, CEG `main` `efa6b16c`), `tests/integration/test_line_takeover_witness.py`, case (a) |
+| S4d | Odoo sends the same line_id with a different child | A second edge; the EIE edge is retained (`retained_foreign`, `:778-779`) | (i) | CEG #635, `test_line_takeover_witness.py::test_c_the_same_line_id_on_another_child_is_a_second_edge` (`lines.retained_foreign == 1`, `removed_stale == 0`); case (b): an Odoo null or omitted value keeps EIE's value and confidence |
 
-No class (iii) residual divergence. S4c and S4d become witnessed when the CEG
-CTO's tests land; until then the ready line states them as code reading.
+No class (iii) residual divergence. Every row is witnessed or read from code
+with no writer path; line identity on CEG is (`line_id`, target).
 
 ## Scope
 
@@ -158,5 +161,5 @@ CTO's tests land; until then the ready line states them as code reading.
 
 ## Dependencies
 
-#466 (L10-c3) merged. CEG #629 merged before the seam tests can witness CEG's
-clearing on CEG `main`.
+#466 (L10-c3) merged (`5f0ab29`). L5-GUARD merged first (M16). CEG #629
+(merged, `8e90ef0d`) and #635 (merged, `efa6b16c`) carry the witnesses.
