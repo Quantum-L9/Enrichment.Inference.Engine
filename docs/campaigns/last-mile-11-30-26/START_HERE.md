@@ -6,13 +6,29 @@ validate EIE's lanes against it. Nothing a decision or a proof depends on lives
 only in a session transcript or scratch file. It lives here.
 
 - Repository: `Quantum-L9/Enrichment.Inference.Engine`
-- EIE CTO session: `session_013kCcgMPzvCf8kfAwN9P4Ah` (resumed 2026-12-01 ~16:20Z;
-  the earlier CTO `session_017xwbxxkx1LzX997zwHp12i`, its pool and its auditor
-  no longer exist; session ids in older rows are history)
-- Master CTO session: `session_013kCcgLQDJ5e32dDYgTPMLB` (earlier
-  `session_017xwbxvaCHZNqUUPmnzzuNf`)
-- Pool (operator, 2026-12-01): at most four coding agents and one auditor;
-  members are listed in [`LANES.md`](LANES.md) *Pool*
+- EIE CTO session: `session_0144YsS42BM2MRgUQBysZp71` (from 2026-12-02; the
+  earlier CTOs `session_013kCcgMPzvCf8kfAwN9P4Ah` and
+  `session_017xwbxxkx1LzX997zwHp12i`, their pools and their auditors no longer
+  exist; session ids in older rows are history)
+- Master CTO session: `session_0144YsS5THiynBxq3ho8BE6b` (earlier
+  `session_013kCcgLQDJ5e32dDYgTPMLB`, `session_017xwbxvaCHZNqUUPmnzzuNf`)
+- Pool (POOL-CAP, operator 2026-12-02; supersedes M-POOL-4-1): at most five
+  active coding sessions and exactly one auditor per CTO, the auditor a member
+  of the CTO's swarm. This sitting runs four builders and one auditor:
+
+  | Slot | Session |
+  |---|---|
+  | B1 | `session_0144YsS2n5k3a2CMkpVpV1Rf` |
+  | B2 | `session_0144YsS5eEJGH8uk55URNBwo` |
+  | B3 | `session_0144YsS1yDgvJqLo2Nv7W5aJ` |
+  | B4 | `session_0144YsS5JrUg74aLJB3Yx3PX` |
+  | AUD | `session_0144YsS29WZukcnLzYVgdueD` |
+
+- Merges (MERGE-PATH, master 2026-12-02 03:12Z): the EIE CTO sends the ready
+  line (PR, 40-character head, audit link, CI, state, method); the master
+  merges from its own session through `stack_safe_merge.py` and reports the
+  merge sha. Repository CTO sessions are refused the merge command.
+- Squash only, no stacked PRs (M-NOSTACK)
 - Cross-repository contracts and operator decisions: the master ledger in
   Cursor-Governance,
   [`docs/campaigns/last-mile-11-30-26/MASTER_LEDGER.md`](https://github.com/Quantum-L9/Cursor-Governance/blob/main/docs/campaigns/last-mile-11-30-26/MASTER_LEDGER.md).
