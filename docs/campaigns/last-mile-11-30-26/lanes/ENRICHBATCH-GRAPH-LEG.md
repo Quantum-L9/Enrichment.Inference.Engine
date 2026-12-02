@@ -10,10 +10,11 @@ validates a `BatchEnrichRequest`, runs `enrich_batch` and returns the
 per-entity results with counts. Unlike `enrich` (`:777-809`), it never calls
 `_persist_and_sync`: it records no result row, no graph-sync intent and no
 event, so a batch-enriched value never reaches the graph. It does write the
-replay cache: a completed entity whose request carries an
-`idempotency_key` under an authenticated scope is stored in
-`IdempotencyStore` (`app/engines/enrichment_orchestrator.py:420-426`); an
-unkeyed or unscoped entity is not stored (`_replay_binding`, `:72-88`).
+replay cache: when an `IdempotencyStore` is configured, a completed entity
+whose request carries an `idempotency_key` under an authenticated scope is
+stored in it (`app/engines/enrichment_orchestrator.py:420-426`); with no
+store, or for an unkeyed or unscoped entity, nothing is stored
+(`_replay_binding`, `:72-88`).
 `docs/contracts/data/graph_sync_intents.md` does not say so; its `origin`
 column names only `enrich` and `converge` (`:40`).
 
@@ -33,8 +34,8 @@ Whether this is by design:
 Under *Not covered* in `docs/contracts/data/graph_sync_intents.md`:
 
 > - `enrichbatch` (`handlers.handle_enrichbatch`) has no graph leg: it
->   persists nothing and records no intent, so its results never reach the
->   graph. A caller that needs graph writes sends `enrich` or `converge` per
+>   records no result row and no graph-sync intent, so its results never
+>   reach the graph. A caller that needs graph writes sends `enrich` or `converge` per
 >   entity.
 
 ## Exclusive paths
