@@ -833,7 +833,9 @@ async def approve_schema_proposal(
 # attempt, keeps its full pinned field set, is bounded per tenant by count and
 # age (`bound_deferred_graph_intents`), and returns to `pending` -- in `seq`
 # order, every one of them -- once the tenant is live
-# (`release_deferred_graph_intents`).
+# (`release_deferred_graph_intents`). While it is deferred it holds every newer
+# version of its subject: none is claimed or sent, not even with its shared
+# fields withheld, until it is released or dropped at the bound.
 
 GRAPH_INTENT_PENDING = "pending"
 GRAPH_INTENT_DEFERRED = "deferred"
@@ -841,6 +843,13 @@ GRAPH_INTENT_DISPATCHING = "dispatching"
 GRAPH_INTENT_ACKNOWLEDGED = "acknowledged"
 GRAPH_INTENT_FAILED_TERMINAL = "failed_terminal"
 GRAPH_INTENT_SUPERSEDED = "superseded"
+# An older version in one of these states holds every newer version of its
+# subject: none is claimed (claim_graph_intents), on any claim path.
+GRAPH_INTENT_HOLDING_STATES = (
+    GRAPH_INTENT_PENDING,
+    GRAPH_INTENT_DISPATCHING,
+    GRAPH_INTENT_DEFERRED,
+)
 GRAPH_INTENT_TERMINAL_STATES = frozenset(
     {GRAPH_INTENT_ACKNOWLEDGED, GRAPH_INTENT_FAILED_TERMINAL, GRAPH_INTENT_SUPERSEDED}
 )
@@ -1212,7 +1221,8 @@ async def claim_graph_intents(
 
     Due: `pending` past `next_attempt_at`, or `dispatching` whose lease expired
     (the holder died mid-attempt). A row is skipped while an OLDER version of
-    its subject is outstanding, and `FOR UPDATE SKIP LOCKED` keeps two workers
+    its subject is outstanding or `deferred` (L5-GUARD: on every claim path,
+    general and targeted alike), and `FOR UPDATE SKIP LOCKED` keeps two workers
     from ever leasing one row. Before claiming, two kinds of row are resolved:
 
     * a `pending` row whose subject has a NEWER version already acknowledged or
@@ -1337,10 +1347,14 @@ async def claim_graph_intents(
             ),
             row.attempts < row.max_attempts,
             *scope(row),
+            # An older version outstanding -- or deferred (L5-GUARD, decision
+            # L5-GUARD-C): a newer version is never sent ahead of a deferred
+            # one, not even with its shared fields withheld. The hold ends when
+            # the deferred version is released, or dropped at the bound.
             ~exists().where(
                 same_subject(row),
                 older_or_newer.seq < row.seq,
-                older_or_newer.state.in_((GRAPH_INTENT_PENDING, GRAPH_INTENT_DISPATCHING)),
+                older_or_newer.state.in_(GRAPH_INTENT_HOLDING_STATES),
             ),
             # An older version whose request may still land: wait out its window.
             ~exists().where(
@@ -1579,6 +1593,24 @@ async def release_deferred_graph_intents(tenant_id: str, *, now: datetime | None
     return released
 
 
+async def _count_held_behind_deferred(session: Any, tenant_id: str) -> int:
+    """``tenant_id``'s pending versions held behind an older deferred one (L5-GUARD-C)."""
+    newer = aliased(GraphSyncIntent)
+    older = aliased(GraphSyncIntent)
+    query = select(func.count()).where(
+        newer.tenant_id == tenant_id,
+        newer.state == GRAPH_INTENT_PENDING,
+        exists().where(
+            older.tenant_id == newer.tenant_id,
+            older.entity_id == newer.entity_id,
+            older.endpoint.is_not_distinct_from(newer.endpoint),
+            older.seq < newer.seq,
+            older.state == GRAPH_INTENT_DEFERRED,
+        ),
+    )
+    return int((await session.execute(query)).scalar_one())
+
+
 async def bound_deferred_graph_intents(
     tenant_id: str,
     *,
@@ -1631,12 +1663,16 @@ async def bound_deferred_graph_intents(
             dropped.append(_orm_intent_record(row))
             reasons.append(reason)
         remaining = kept[len(over) :]
+        # Newer versions held behind a deferred one (decision L5-GUARD-C): still
+        # `pending`, never claimed, so they are reported here, never silent.
+        held_behind_deferred = await _count_held_behind_deferred(session, tenant_id)
     # The per-tenant deferred count an external rail reads (one line per tenant
     # per recovery pass while anything is deferred).
     logger.info(
         "graph_intent_deferred_count",
         tenant_id=tenant_id,
         deferred=len(remaining),
+        held_behind_deferred=held_behind_deferred,
         dropped=len(dropped),
         oldest_seq=remaining[0].seq if remaining else None,
         oldest_age_seconds=(

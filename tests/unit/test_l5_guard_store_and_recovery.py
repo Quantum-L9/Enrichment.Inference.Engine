@@ -59,6 +59,10 @@ class _Result:
     def scalar_one_or_none(self) -> Any:
         return self._one
 
+    def scalar_one(self) -> Any:
+        # The held-behind-deferred count of the bound (decision L5-GUARD-C).
+        return 0
+
 
 class _Session:
     def __init__(self, result: _Result) -> None:
@@ -162,6 +166,7 @@ def test_the_bound_drops_aged_intents_then_the_oldest_over_the_count() -> None:
     assert [r.state for r in rows] == ["failed_terminal", "failed_terminal", "deferred", "deferred"]
     (count,) = [c for c in log.info.call_args_list if c.args[0] == "graph_intent_deferred_count"]
     assert count.kwargs["deferred"] == 2 and count.kwargs["dropped"] == 2
+    assert count.kwargs["held_behind_deferred"] == 0
     assert count.kwargs["oldest_seq"] == 3
     assert count.kwargs["oldest_age_seconds"] == timedelta(days=2).total_seconds()
     drops = [c for c in log.warning.call_args_list if c.args[0] == "graph_intent_deferred_dropped"]

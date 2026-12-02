@@ -69,10 +69,19 @@ async def test_a_deferral_after_a_timed_out_send_holds_the_newer_version(db: Non
     inside = t0 + timedelta(seconds=60)
     assert await _newer_claimable(inside) == [], "v2 must wait out v1's apply window"
     after = t0 + timedelta(seconds=5 + WINDOW + 1)
-    assert await _newer_claimable(after) == ["v2"]
+    assert await _newer_claimable(after) == [], (
+        "past the window v2 is still held: v1 is deferred (decision L5-GUARD-C)"
+    )
 
 
-async def test_a_first_send_deferral_holds_nothing(db: None) -> None:
+async def test_a_first_send_deferral_holds_by_deferral_not_by_window(db: None) -> None:
+    """Decision L5-GUARD-C: a deferred version holds v2 until released, then no window holds.
+
+    Corrected test defect (was ``test_a_first_send_deferral_holds_nothing``,
+    which asserted v2 claimable while v1 was still deferred: the Case A order).
+    A first-send deferral opens no max-apply window, so once v1 is released and
+    acknowledged v2 is claimable at once.
+    """
     await _save(_spec("v1", entity_id="e-1"), entity_id="e-1")
     t0 = datetime.now(UTC) + timedelta(seconds=1)
     first = await _claim_one("v1", t0)
@@ -80,7 +89,17 @@ async def test_a_first_send_deferral_holds_nothing(db: None) -> None:
         first.id, owner=first.lease_owner, outcome="deferred", error="contract_unproven", now=t0
     )
     await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
-    assert await _newer_claimable(t0 + timedelta(seconds=1)) == ["v2"]
+    assert await _newer_claimable(t0 + timedelta(seconds=1)) == [], "a deferred v1 holds v2"
+    assert await pg_store.release_deferred_graph_intents(TENANT, now=t0) == 1
+    replay = await _claim_one("v1", t0 + timedelta(seconds=2))
+    await pg_store.settle_graph_intent(
+        replay.id,
+        owner=replay.lease_owner,
+        outcome="acknowledged",
+        ack={"status": "success"},
+        now=t0 + timedelta(seconds=2),
+    )
+    assert await _newer_claimable(t0 + timedelta(seconds=3)) == ["v2"]
 
 
 async def _defer_after_retry_in_claim(key: str, now: datetime) -> pg_store.GraphIntentRecord:
@@ -150,3 +169,51 @@ async def test_a_dropped_deferral_after_a_timed_out_send_keeps_holding(db: None)
     await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
     assert await _newer_claimable(t0 + timedelta(seconds=60)) == []
     assert await _newer_claimable(t0 + timedelta(seconds=6 + WINDOW + 1)) == ["v2"]
+
+
+async def test_dropping_the_deferred_version_at_the_bound_releases_the_hold(db: None) -> None:
+    """Decision L5-GUARD-C (a): the bound ends the hold, so a subject never deadlocks."""
+    await _save(_spec("v1", entity_id="e-1"), entity_id="e-1")
+    t0 = datetime.now(UTC) + timedelta(seconds=1)
+    first = await _claim_one("v1", t0)
+    await pg_store.settle_graph_intent(
+        first.id, owner=first.lease_owner, outcome="deferred", error="contract_unproven", now=t0
+    )
+    await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
+    assert await _newer_claimable(t0 + timedelta(seconds=1)) == []
+    dropped = await pg_store.bound_deferred_graph_intents(
+        TENANT, max_count=0, max_age=timedelta(days=30), now=t0 + timedelta(seconds=2)
+    )
+    assert [record.effect_key for record in dropped] == ["v1"]
+    assert await _newer_claimable(t0 + timedelta(seconds=3)) == ["v2"]
+
+
+async def test_versions_held_behind_a_deferred_one_are_counted(
+    db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision L5-GUARD-C (b): held versions show in ``graph_intent_deferred_count``."""
+    t0 = datetime.now(UTC) + timedelta(seconds=1)
+    for entity in ("e-1", "e-2"):
+        await _save(_spec(f"{entity}-v1", entity_id=entity), entity_id=entity)
+        first = await _claim_one(f"{entity}-v1", t0)
+        await pg_store.settle_graph_intent(
+            first.id,
+            owner=first.lease_owner,
+            outcome="deferred",
+            error="contract_unproven",
+            now=t0,
+        )
+    await _save(_spec("e-1-v2", entity_id="e-1"), entity_id="e-1")
+    await _save(_spec("e-1-v3", entity_id="e-1"), entity_id="e-1")
+    await _save(_spec("e-3-v1", entity_id="e-3"), entity_id="e-3")  # not held
+    lines: list[dict[str, object]] = []
+
+    def info(event: str, **fields: object) -> None:
+        if event == "graph_intent_deferred_count":
+            lines.append(fields)
+
+    monkeypatch.setattr(pg_store.logger, "info", info)
+    await pg_store.bound_deferred_graph_intents(
+        TENANT, max_count=100, max_age=timedelta(days=30), now=t0
+    )
+    assert [(line["deferred"], line["held_behind_deferred"]) for line in lines] == [(2, 2)]

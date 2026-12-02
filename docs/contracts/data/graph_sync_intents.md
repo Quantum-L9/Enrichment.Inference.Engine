@@ -620,7 +620,13 @@ refund, or the transport retried inside this very claim: `last_error` carries
 rule 5's max-apply window still holds a newer version of the subject; the
 marker alone makes the version uncertain even at `attempts = 0`, so the refund
 never costs the hold and the hold never costs the retry budget. A deferral of
-a version with no request that may still land holds nothing. It is never claimed, survives a
+a version with no request that may still land opens no window. A deferred
+version itself holds every newer version of its subject (decision
+L5-GUARD-C): on every claim path, general and targeted alike, no newer version
+is claimed or sent while an older one is `deferred` -- not even with its shared
+fields withheld -- until the deferred one is released, or dropped at the bound
+(which ends the hold, so a subject never deadlocks). A held version stays
+`pending` and is counted (`held_behind_deferred`, below). It is never claimed, survives a
 restart, and shows in `graph_intent_status_counts` with its reason in
 `last_error`. Each deferral is logged (`graph_sync_deferred`, with the cause:
 `shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`) and
@@ -650,17 +656,20 @@ When the tenant is live (from a probe answer or any other answer), every
 deferred intent is released to `pending` (`release_deferred_graph_intents`)
 and the due intents are dispatched at once, one claim at a time. They replay
 in their original order: claimed in `seq` order, a version never claimed
-while an older one of its subject is outstanding, none collapsed. A deferred
-version older than a version already sent (one that spent an attempt, so its
-request may have landed) is `superseded` by the existing ordering rule, never
-replayed after it.
+while an older one of its subject is outstanding, none collapsed. Because a
+deferred version holds the newer versions of its subject, no newer version is
+sent ahead of it: every deferred version replays before the versions that
+follow it, so none is `superseded`, and a field an older version carries that a
+newer one lacks still reaches the graph (lane design 3).
 
 **Observability (for an outside rail).** EIE exposes no metrics endpoint; its
 metrics leave by OTLP (`app/bootstrap/telemetry.py`). Read from outside:
 
 - `graph_intent_deferred_count` (info log), one per tenant per recovery pass
   while anything is deferred: `tenant_id`, `deferred` (the count after the
-  bound), `dropped`, `oldest_seq`, `oldest_age_seconds`, `max_count`,
+  bound), `held_behind_deferred` (the tenant's `pending` versions held behind
+  an older deferred version of their subject; never claimed, never silent),
+  `dropped`, `oldest_seq`, `oldest_age_seconds`, `max_count`,
   `max_age_seconds`, `reason` (`contract_unproven`);
 - `graph_intent_deferred_dropped` (warning log), one per drop: `tenant_id`,
   `effect_key`, `entity_id`, `seq`, `reason` (`deferral_bound:count|age`); and
