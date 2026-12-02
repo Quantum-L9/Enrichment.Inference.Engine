@@ -10,6 +10,7 @@ remaining check has exactly one pull-request job.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from pathlib import Path
 
@@ -147,3 +148,69 @@ def test_architecture_compliance_runs_on_every_base_for_python_changes() -> None
     trigger = data.get("on", data.get(True))["pull_request"] or {}
     assert not {"branches", "branches-ignore", "paths-ignore"} & set(trigger)
     assert "**/*.py" in trigger.get("paths", ["**/*.py"])
+
+
+# --- Audit of PR #487: a stacked pull request has no Core run -----------------
+#
+# The org ruleset that runs Core's `Analyze (central Core)` (ruleset 21895545)
+# targets `~DEFAULT_BRANCH` only. A pull request into another base (a stacked
+# PR, e.g. into `l10/b-extension-capture`; 11 of this repository's last 100
+# pull requests) gets no Core run at all. For that head the repository's own
+# job is the only run, so it is not a duplicate, and removing it leaves zero
+# runs. The spec's rule is "exactly one job", not zero.
+
+STACKED_BASE = "l10/b-extension-capture"
+
+
+def _runs_on_a_stacked_pull_request(data: dict, job_id: str) -> bool:
+    on = data.get("on", data.get(True))
+    if not isinstance(on, dict) or "pull_request" not in on:
+        return isinstance(on, (list, str)) and "pull_request" in on
+    trigger = on["pull_request"] or {}
+    branches = trigger.get("branches")
+    if branches is not None and not any(
+        fnmatch.fnmatch(STACKED_BASE, pattern) for pattern in branches
+    ):
+        return False
+    job = data["jobs"][job_id]
+    condition = str(job.get("if", ""))
+    if "github.event_name != 'pull_request'" in condition:
+        return False
+    if re.search(r"github\.event_name == '(?!pull_request)", condition):
+        return False
+    needs = job.get("needs") or []
+    needs = [needs] if isinstance(needs, str) else needs
+    if "always()" not in condition:
+        return all(_runs_on_a_stacked_pull_request(data, need) for need in needs)
+    return True
+
+
+def _stacked_pr_commands() -> str:
+    text = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_id, job in (data.get("jobs") or {}).items():
+            if _runs_on_a_stacked_pull_request(data, job_id):
+                for step in job.get("steps", []):
+                    text.append(str(step.get("run") or ""))
+                    text.append(str(step.get("uses") or ""))
+    return "\n".join(text)
+
+
+@pytest.mark.parametrize(
+    ("check", "pattern"),
+    [
+        ("test-fast", r"make test-fast"),
+        ("ruff lint", r"ruff check|make check"),
+        ("mypy", r"\bmypy\b|make check|make type-check"),
+        ("gitleaks", r"gitleaks"),
+        ("semgrep policy", r"--config \.semgrep"),
+        ("node constitution", r"verify_node_constitution\.py|make validate"),
+    ],
+)
+def test_a_stacked_pull_request_still_runs_each_check_once(check: str, pattern: str) -> None:
+    """Core does not run on a PR into a non-default base; the repository must."""
+    assert re.search(pattern, _stacked_pr_commands()), (
+        f"{check}: no repository job runs it on a pull request into "
+        f"{STACKED_BASE!r}, where Core's org CI does not run"
+    )
