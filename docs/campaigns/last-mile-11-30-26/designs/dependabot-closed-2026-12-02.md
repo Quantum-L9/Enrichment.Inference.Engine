@@ -1,6 +1,6 @@
 # Dependabot PRs closed 2026-12-02 (owner: "close EIE's dependabot PRs too")
 
-Closed to keep the open-PR count down while the critical path merges. Dependabot raises fresh PRs on its next run; nothing was ignored or suppressed. The updates they carried:
+Closed to keep the open-PR count down while the critical path merges. A manually closed Dependabot PR is not recreated for the same version; Dependabot opens a new PR only when a newer version is released. To apply one of these bumps before then, reopen the closed PR or comment `@dependabot recreate` on it; neither was done. Nothing was ignored or suppressed. The updates they carried:
 
 - #429 actions-minor-patch group (.github/workflows/ci.yml, release-drafter.yml, sonarcloud.yml):
   - ossf/scorecard-action v2.5.0 fa7117db83c52d787ae5a89f350999701505d78e → v2.6.0 23f22cd43608bae7a1f1fa2603d7314dee9538a5
