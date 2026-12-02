@@ -17,11 +17,14 @@
 
 name: CodeQL Analysis
 
+# No pull_request trigger (CI-DEDUP-EIE). Core's required `Analyze (central
+# Core)` workflow runs CodeQL (`CodeQL`: python + actions, security-extended,
+# build-mode none) on every pull_request and merge_group and fails a new
+# high-severity result (Quantum-L9/l9-ci-core .github/workflows/org-ci.yml,
+# jobs.codeql). This workflow keeps the push-to-main and weekly runs, which
+# upload SARIF so code-scanning alerts on main keep flowing.
 on:
   push:
-    branches:
-      - main
-  pull_request:
     branches:
       - main
   schedule:

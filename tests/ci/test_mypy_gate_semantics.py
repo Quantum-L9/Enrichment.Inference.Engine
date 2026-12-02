@@ -27,15 +27,6 @@ def _make_target_recipe(target: str) -> str:
     return match.group("recipe")
 
 
-def _workflow_step(workflow: str, name: str) -> dict[str, object]:
-    data = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
-    for job in data["jobs"].values():
-        for step in job.get("steps", []):
-            if step.get("name") == name:
-                return step
-    raise AssertionError(f"{workflow}: no step {name!r}")
-
-
 def test_make_type_check_has_no_advisory_bypass() -> None:
     recipe = _make_target_recipe("type-check")
 
@@ -69,22 +60,35 @@ def test_make_type_check_propagates_a_mypy_failure(tmp_path: Path) -> None:
     assert "simulated MyPy finding" in proc.stderr
 
 
-@pytest.mark.parametrize(
-    ("workflow", "step_name"),
-    [
-        ("ci.yml", "Run Mypy Type Checker"),
-        ("pr-pipeline.yml", "Run Mypy type checker"),
-    ],
-)
-def test_workflow_mypy_steps_have_no_nonblocking_shell_fallback(
-    workflow: str, step_name: str
-) -> None:
-    step = _workflow_step(workflow, step_name)
-    run = str(step["run"])
+def _workflow_mypy_steps() -> list[tuple[str, str, dict[str, object]]]:
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_id, job in (data.get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                if re.search(r"\bmypy\b", str(step.get("run") or "")):
+                    found.append((path.name, job_id, step))
+    return found
 
-    assert "mypy" in run
-    assert "||" not in run
-    assert step.get("continue-on-error") is not True
+
+def test_workflow_mypy_steps_have_no_nonblocking_shell_fallback() -> None:
+    """Any workflow step that runs MyPy blocks on its findings.
+
+    CI-DEDUP-EIE removed the ci.yml and pr-pipeline.yml lint jobs: Core's
+    required `Analyze (central Core)` runs `make check`, whose `type-check`
+    leaf is the gate below. A MyPy step added to a workflow again must still
+    have no shell fallback.
+    """
+    for workflow, job_id, step in _workflow_mypy_steps():
+        run = str(step["run"])
+        assert "||" not in run, f"{workflow}:{job_id}"
+        assert step.get("continue-on-error") is not True, f"{workflow}:{job_id}"
+
+
+def test_mypy_runs_in_the_required_make_check() -> None:
+    """The one MyPy owner on a pull request is `make check` (Core Analyze)."""
+    recipe = _make_target_recipe("repo-check")
+    assert "$(MAKE) --no-print-directory type-check" in recipe
 
 
 def test_pr_pipeline_has_no_mypy_strict_opt_in() -> None:
