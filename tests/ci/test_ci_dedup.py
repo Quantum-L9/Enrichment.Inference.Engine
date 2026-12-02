@@ -259,6 +259,10 @@ def test_contract_verification_still_runs_on_push_to_main() -> None:
     assert len(verify) == 1
     assert verify[0]["if"] == "github.event_name != 'pull_request'"
     assert "||" not in verify[0]["run"] and not verify[0].get("continue-on-error")
+    # The KB step is the schema validator make validate uses, not a parse-only check.
+    kb = [s for s in steps if "kb" in str(s.get("name") or "").lower()]
+    assert [s["run"].strip() for s in kb] == ["python3 tools/validate_kb_rules.py"]
+    assert kb[0]["if"] == "github.event_name != 'pull_request'"
 
 
 def test_architecture_compliance_runs_on_every_base_for_python_changes() -> None:

@@ -95,10 +95,13 @@ jobs:
         run: |
           python3 local_pr_pipeline/check_compliance_terminology.py
 
-      - name: KB YAML validation (push and dispatch)
+      - name: KB rule schema (push and dispatch)
+        # The same validator `make validate` runs on pull requests: every rule
+        # needs `field` and `conditions`/`when`, as this job's inline check
+        # required before CI-DEDUP-EIE (parse-only would accept `rules: [{}]`).
         if: github.event_name != 'pull_request'
         run: |
-          python3 local_pr_pipeline/compliance_kb_validate.py
+          python3 tools/validate_kb_rules.py
 
       - name: L9 Contract Audit (push and dispatch)
         if: github.event_name != 'pull_request'
