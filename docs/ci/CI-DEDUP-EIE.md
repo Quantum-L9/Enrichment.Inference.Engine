@@ -218,7 +218,7 @@ the deep plan, so a pull request that broke one passed.
 
 - **`changed-select`** (`Changed integration selection`; no services; about
   6 s) runs `tools/changed_integration.py` over the merge commit
-  (`HEAD^1`..`HEAD^2`, read with `git diff -z`, the diff Core's judge reads).
+  (`HEAD^1`..`HEAD`: what the merge adds to its base, read with `git diff -z`).
   It selects the changed `tests/integration/test_*.py` files that exist at
   head. It excludes:
   - the `_pg` files (`PostgreSQL Integration Tests` runs them);

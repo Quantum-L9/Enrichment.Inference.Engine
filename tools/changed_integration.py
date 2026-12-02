@@ -14,8 +14,8 @@ judge, and applies the same rule (Core `tools/pr_expense_guard.py`
 * ``L9_PR_SELECTION_EXCLUDE``: globs never selected;
 * ``L9_PR_SELECTION_FULL_ON``: globs whose change selects every test file.
 
-The diff is the pull request's merge commit, first parent to second
-(``HEAD^1``..``HEAD^2``), the diff Core's judge reads. A changed non-test file
+The diff is what the pull request's merge commit adds to its base: first
+parent to the merge itself (``HEAD^1``..``HEAD``). A changed non-test file
 under the directory, or a ``FULL_ON`` match, selects the full set. Otherwise the
 changed ``test_*.py`` files that exist at head, minus ``EXCLUDE``. Anything it
 cannot establish (an unreadable diff, a malformed value) selects the full set:
@@ -89,7 +89,11 @@ def declaration(env: Mapping[str, str]) -> tuple[str, tuple[str, ...], tuple[str
 
 
 def changed_files(root: Path) -> tuple[str, ...] | None:
-    """The merge commit's first parent to second parent, or None.
+    """What the merge commit adds to its base (``HEAD^1``..``HEAD``), or None.
+
+    Not ``HEAD^1``..``HEAD^2``: that also names, inverted, every file the base
+    changed since the branch point, so a stale branch would select tests it
+    never touched.
 
     ``-z`` gives each path verbatim, NUL-terminated. Without it git C-quotes a
     path holding a non-ASCII byte (``"tests/integration/test_caf\\303\\251.py"``),
@@ -98,7 +102,7 @@ def changed_files(root: Path) -> tuple[str, ...] | None:
     moved out of the directory still selects the full set.
     """
     completed = subprocess.run(  # noqa: S603 - fixed git argv
-        ["git", "-C", str(root), "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD^2"],  # noqa: S607
+        ["git", "-C", str(root), "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"],  # noqa: S607
         capture_output=True,
         check=False,
     )

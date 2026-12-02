@@ -527,3 +527,29 @@ def test_the_hook_refuses_a_named_file_that_collects_nothing() -> None:
         pytest.raises(pytest.UsageError, match="test_empty.py"),
     ):
         conftest.pytest_collection_modifyitems(config, items)  # type: ignore[arg-type]
+
+
+def test_a_stale_branch_selects_only_what_it_changed_not_what_main_changed(tree: Path) -> None:
+    # HEAD^1..HEAD^2 also names, inverted, every file main changed since the
+    # branch point; the selection is what the merge adds to main (HEAD^1..HEAD).
+    _write(tree, "tests/integration/test_main_moves.py")
+    git = ["git", "-C", str(tree)]
+    identity = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], check=True, env=identity)
+    subprocess.run([*git, "switch", "-qc", "pr"], check=True, env=identity)
+    _write(tree, "tests/integration/test_pr_owns.py")
+    subprocess.run([*git, "add", "-A"], check=True, env=identity)
+    subprocess.run([*git, "commit", "-qm", "pr"], check=True, env=identity)
+    subprocess.run([*git, "switch", "-q", "main"], check=True, env=identity)
+    _write(tree, "tests/integration/test_main_moves.py", "def test_x():\n    pass\n")
+    subprocess.run([*git, "commit", "-qam", "main moves on"], check=True, env=identity)
+    subprocess.run([*git, "switch", "-q", "--detach", "main"], check=True, env=identity)
+    subprocess.run([*git, "merge", "-q", "--no-ff", "pr", "-m", "m"], check=True, env=identity)
+    assert ci.changed_files(tree) == ("tests/integration/test_pr_owns.py",)
