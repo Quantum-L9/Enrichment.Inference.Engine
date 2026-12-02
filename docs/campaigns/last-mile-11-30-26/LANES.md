@@ -95,3 +95,21 @@ Pool sized 3 + 1 under the 4 + 1 cap (M-POOL-4-1): L5-C-F1, L10-b2 and L10-c3 ar
 | L5-C (#455) | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | requires L5-GUARD and CEG flags; merges last; final proof then |
 | L10-b2 | [`lanes/L10-b2-extension-completeness.md`](lanes/L10-b2-extension-completeness.md) | held until L5-GUARD merges (shares `handlers.py`, `packet_router.py`, `pg_store.py`); after L5-GUARD merges, L10-c4 goes first, then L10-b2 (both touch `pg_store.py`) |
 | L5-C-F1 | [`lanes/L5-C-F1-echo-admission.md`](lanes/L5-C-F1-echo-admission.md) | held until #455 merges |
+
+## Final state at halt (2026-12-01 ~23:58Z)
+
+Every lane below is merged, at a clean stop, or not started. The EIE merge tool refuses every merge until
+Cursor-Governance #1337 lands. Detail per PR (40-character heads, CI, verdicts, next step):
+[`handoff/EIE-CTO-END-SESSION-2026-12-01.md`](handoff/EIE-CTO-END-SESSION-2026-12-01.md).
+
+| Lane | State | PR / head |
+|---|---|---|
+| L10-c3 | merged `5f0ab29` | #466 (with #467) |
+| PACK-10 | merged `717a1a0` | #472 |
+| L-SEMGREP-EIE PR 2 | ready, awaiting the merge tool | #471 @ `9faec330d949c4a63c8a054095c8dd308957d7a0` |
+| L5-GUARD | clean stop; audit FAIL @ `1ff43d18`, final head not re-audited | #473 @ `8ee0a828ea70423b9a18202bf1b23cc18c88a034`; auditor tests #474 @ `c20cb32ec9ce4dbf2defc89418bbf8304939e325` |
+| L-SEMGREP-EIE PR 1 | clean stop; gitleaks FAIL, audit FAIL | #475 @ `f3b35fea563e6ec80528fe862fc01594e63cc977` |
+| L5-C | clean stop; must not merge before #473 | #455 @ `e20ee0e8fc9f3f352d0d37769194cd4f09fc5fd1` |
+| L10-c4 | red tests only | #469 @ `4155485b7786a49234610dab42b9f894592e0805` |
+| L10-b2, L5-C-F1 | not started | — |
+| Handoff | this pack update | #476 |

@@ -81,3 +81,19 @@ CI on #434 head `a4e9fe352e5b8d536a088b3266dfaff4f6bcd5f5`: CI Pipeline
 | #454 | `e24a5e38e6cc804fc3b58f62fda83470f626ae7e` | `session_013kCcgNtpJFHes6HUaTdLPx` | FAIL | forged extension mark (admitted `X_provenance`); audit PR #464 |
 | #459 | `41967530a14d86ac65f61be86399214bd690cd5d` | `session_013kCcgNtpJFHes6HUaTdLPx` | PASS | none; source question then ruled by M-XCONF, re-audit due at the post-ruling head |
 | #455 | `704da4e696725ae95d5817e5e19056634e831bf2` | `session_013kCcgNtpJFHes6HUaTdLPx` | PASS | none; restated on tree identity with `b69a81f` + `0ea87aa` |
+| #466 | `d3b1baf9c75516f344a284e65efa15b812efe99e` | `session_013kCcgNtpJFHes6HUaTdLPx` | PASS | F4 fixed; merged at `58335d24` (head moved only by auditor PR #467) |
+| #471 | `6ba3f6f42a68f6ec20c43fc3d6f818c046503c6d` | `session_013kCcgNtpJFHes6HUaTdLPx` | PASS | none; live head `9faec330` is a pure merge of it with main `717a1a08` |
+| #473 | `c7debdf7ec40b70b5c7ee30ff5834de40f5edbe6` | `session_013kCcgNtpJFHes6HUaTdLPx` | FAIL | non-hashable probe outcome raised TypeError; 32 tests encode the pre-guard contract; consequence text not in the first lines; auditor helper defect (all four fixed by the builder) |
+| #473 | `1ff43d18f3362a0de68ce6212047a873bffb0ad5` | `session_013kCcgNtpJFHes6HUaTdLPx` | FAIL | a deferred version does not hold back a newer version of the same entity (red tests in #474); final head `8ee0a828` NOT re-audited (halt) |
+| #475 | `f3b35fea563e6ec80528fe862fc01594e63cc977` | `session_013kCcgNtpJFHes6HUaTdLPx` | FAIL | gitleaks: 3 hits from restoring the precomputed digests; PR body does not state the digest findings as open |
+
+## Semgrep acceptance re-scan (l9-ci-core, read-only)
+
+At EIE `main` `717a1a08fc271ee1a549564b571051045fc7fdec` with SDK `main` `e9407b71054e` (l9-ci-sdk#153 merged),
+Core `af950848` policy and identity map, semgrep 1.186.0, no baseline or waivers: **24 → 11 blocking**.
+The 13 accepted candidates are gone (12 `test_gate_ingress.py` TestClient calls, `test_gate_registration.py:92`).
+Remaining: 4 TRUE hardcoded-credential rows (`tests/integration/test_converge_api.py:29`,
+`tests/test_enrichment_sources.py:364`, `tests/test_pr22_converge_endpoint.py:28`,
+`tests/test_pr22_fields_endpoint.py:30`) and 7 refused rows (`tests/e2e/gate_loop/driver/gate_loop_driver.py:180` ×2,
+`tests/e2e/gate_loop/rail.py:1701, :1717, :1729`, `tests/services/test_gate_registration.py:73, :141`). EIE's nightly
+scan reflects it only after Core's SDK pin advances to `e9407b71`.
