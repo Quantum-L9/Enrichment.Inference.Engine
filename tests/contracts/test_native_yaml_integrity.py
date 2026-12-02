@@ -312,7 +312,9 @@ def test_ceg_revision_is_the_single_pin() -> None:
         "e9e6ceb669d37bd75dc9bded206105b5875a9c60",
         "5d06649ed5587463c11b02594ce26b5ef4ad1733",
     )
-    skip_dirs = {".git", ".venv", "__pycache__"}
+    # .ci-subjects holds the peer checkouts CI clones inside ROOT (ci.yml): their
+    # files are Gate's and CEG's, not EIE's, and may cite the pin as evidence.
+    skip_dirs = {".git", ".venv", "__pycache__", ".ci-subjects"}
     for path in ROOT.rglob("*"):
         if not path.is_file() or any(part in skip_dirs for part in path.parts):
             continue
@@ -328,6 +330,33 @@ def test_ceg_revision_is_the_single_pin() -> None:
         assert all(old not in text for old in retired)
         if "Quantum-L9/Cognitive.Engine.Graphs" in text:
             assert "tests/contracts/ceg_revision.py" in text
+
+
+def _single_pin_tree(root: Path) -> None:
+    contracts = root / "tests/contracts"
+    contracts.mkdir(parents=True)
+    (contracts / "ceg_revision.py").write_text(
+        f'CEG_REVISION = "{CEG_REVISION}"\n', encoding="utf-8"
+    )
+
+
+def test_the_single_pin_scan_skips_only_peer_checkouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A peer checkout under .ci-subjects may cite the pin; an EIE-owned file may not."""
+    module = sys.modules[__name__]
+    _single_pin_tree(tmp_path)
+    peer = tmp_path / ".ci-subjects/gate-peer/docs/campaigns"
+    peer.mkdir(parents=True)
+    (peer / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    test_ceg_revision_is_the_single_pin()
+
+    owned = tmp_path / "docs/campaigns"
+    owned.mkdir(parents=True)
+    (owned / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    with pytest.raises(AssertionError):
+        test_ceg_revision_is_the_single_pin()
 
 
 def _compatible_ceg_bytes() -> bytes:
