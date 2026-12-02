@@ -16,13 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.6.3 Facility), `handlers._persist_and_sync` does not ask for the unlabelled
   graph leg of `enrich` / `enrich-and-sync`: no durable intent, nothing sent
   (CEG would refuse the row `line_provenance_absent`, terminal). The result is
-  persisted exactly as before; the answer gains `graph_sync: {"status":
-  "skipped", "reason": "graph_write_requires_converge"}` after persistence (an
-  absent key means the leg ran). Log `graph_write_requires_converge`, OTLP
-  counter `eie_graph_write_skipped_total` {`tenant`, `reason`}. Without
-  `line_provenance`, or with an unresolved contract, the leg runs as before;
-  `converge` is untouched. The key is documented in `openapi.yaml` and lands in
-  API 3.0.0 (`VERSIONING.md`). No migration: production never ran two-writer.
+  persisted exactly as before and the answer and stored result are unchanged:
+  until 3.0.0 the skip is visible in logs and metrics only. Log
+  `graph_write_requires_converge`, OTLP counter `eie_graph_write_skipped_total`
+  {`tenant`, `reason`}. Without `line_provenance`, or with an unresolved
+  contract, the leg runs as before; `converge` is untouched.
+  No migration: production never ran two-writer.
   Contract: `docs/contracts/data/graph_sync_intents.md` *Enrich graph leg on a
   two-writer endpoint*.
 - **No shared field reaches a CEG whose two-writer contract is not live

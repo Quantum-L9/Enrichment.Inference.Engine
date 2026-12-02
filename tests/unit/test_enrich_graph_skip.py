@@ -6,9 +6,11 @@ docs/campaigns/last-mile-11-30-26/lanes/L5-C-plasticos-0-6-3.md. The `enrich`
 graph leg is unlabelled (``handlers._unlabelled_graph_fields``): on an endpoint
 whose row declares ``line_provenance`` CEG would refuse it whole
 (``line_provenance_absent``) and the intent would settle terminal. The leg is
-not attempted; the caller sees ``graph_sync: {"status": "skipped", "reason":
-"graph_write_requires_converge"}``. Without ``line_provenance``, and when the
-contract is unresolved, the leg runs exactly as before. Converge is untouched.
+not attempted: no intent, nothing sent, logged ``graph_write_requires_converge``
+and counted ``eie_graph_write_skipped_total``. The answer and the stored result
+are unchanged (until API 3.0.0 the skip is visible in logs and metrics only).
+Without ``line_provenance``, and when the contract is unresolved, the leg runs
+exactly as before. Converge is untouched.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from tests.unit.test_extension_capture_send import SPEC as DEPOT_SPEC
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
-SKIPPED = {"status": "skipped", "reason": handlers.GRAPH_WRITE_REQUIRES_CONVERGE}
+COUNTED = (1, {"tenant": "plasticos", "reason": handlers.GRAPH_WRITE_REQUIRES_CONVERGE})
 
 
 def _plasticos_contract() -> Any:
@@ -91,6 +93,7 @@ def _payload(object_type: str) -> dict[str, Any]:
 async def _enrich(router: _Router, object_type: str, *, via: str = "enrich") -> tuple:
     coordinator = _Coordinator()
     with (
+        patch.object(handlers._GRAPH_WRITE_SKIPPED, "add") as add,
         patch.object(handlers, "enrich_entity", new=AsyncMock(return_value=ANSWER)),
         patch("app.engines.packet_router.get_router", return_value=router),
         patch(
@@ -106,16 +109,16 @@ async def _enrich(router: _Router, object_type: str, *, via: str = "enrich") -> 
             )
         else:
             result = await handlers.handle_enrich("plasticos", _payload(object_type))
-    return result, coordinator
+    return result, coordinator, add
 
 
 # ── two-writer endpoint: skipped ─────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_two_writer_endpoint_creates_no_intent_and_says_so() -> None:
-    result, coordinator = await _enrich(_Router(_plasticos_contract()), "Facility")
-    assert result["graph_sync"] == SKIPPED
+async def test_two_writer_endpoint_creates_no_intent_and_counts_the_skip() -> None:
+    result, coordinator, add = await _enrich(_Router(_plasticos_contract()), "Facility")
+    add.assert_called_once_with(*COUNTED)
     (call,) = coordinator.calls
     # No intent: the coordinator records one only when a graph leg is asked for.
     assert call["graph_sync"] is False
@@ -126,31 +129,29 @@ async def test_two_writer_endpoint_creates_no_intent_and_says_so() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_stored_result_is_byte_identical_and_carries_no_skip_key() -> None:
-    result, coordinator = await _enrich(_Router(_plasticos_contract()), "Facility")
+async def test_the_stored_result_and_the_answer_are_byte_identical() -> None:
+    result, coordinator, _ = await _enrich(_Router(_plasticos_contract()), "Facility")
     stored = coordinator.calls[0]["response_dict"]
-    assert "graph_sync" not in stored
     assert stored == ANSWER.model_dump()
-    assert {k: v for k, v in result.items() if k != "graph_sync"} == stored
-    # The persisted model validates as today; the key exists only on the answer.
+    # Until API 3.0.0 the answer carries nothing new: no key on a skip.
+    assert result == ANSWER.model_dump()
     assert EnrichResponse.model_validate(stored).model_dump() == ANSWER.model_dump()
 
 
 @pytest.mark.asyncio
-async def test_the_skip_is_logged_and_counted(caplog: pytest.LogCaptureFixture) -> None:
-    with patch.object(handlers._GRAPH_WRITE_SKIPPED, "add") as add:
+async def test_the_skip_is_logged() -> None:
+    with patch.object(handlers, "logger") as log:
         await _enrich(_Router(_plasticos_contract()), "Facility")
-    add.assert_called_once_with(
-        1, {"tenant": "plasticos", "reason": handlers.GRAPH_WRITE_REQUIRES_CONVERGE}
-    )
+    events = [c.args[0] for c in log.info.call_args_list]
+    assert handlers.GRAPH_WRITE_REQUIRES_CONVERGE in events
 
 
 @pytest.mark.asyncio
 async def test_enrich_and_sync_goes_through_the_same_skip() -> None:
-    result, coordinator = await _enrich(
+    result, coordinator, add = await _enrich(
         _Router(_plasticos_contract()), "Facility", via="enrich-and-sync"
     )
-    assert result["graph_sync"] == SKIPPED
+    add.assert_called_once_with(*COUNTED)
     assert result["side_effects"] == "coordinated"
     (call,) = coordinator.calls
     assert call["graph_sync"] is False and call["graph_fields"] is None
@@ -162,8 +163,8 @@ async def test_enrich_and_sync_goes_through_the_same_skip() -> None:
 @pytest.mark.asyncio
 async def test_without_line_provenance_the_leg_runs_exactly_as_before() -> None:
     router = _Router(_depot_contract())
-    result, coordinator = await _enrich(router, "Depot")
-    assert "graph_sync" not in result
+    result, coordinator, add = await _enrich(router, "Depot")
+    add.assert_not_called()
     (call,) = coordinator.calls
     assert call["graph_sync"] is True
     assert call["defer_graph_sync"] is False
@@ -179,8 +180,9 @@ async def test_without_line_provenance_the_leg_runs_exactly_as_before() -> None:
 @pytest.mark.parametrize("router", [_Router(None), _Router(error=RuntimeError("no spec"))])
 @pytest.mark.asyncio
 async def test_an_unresolved_contract_is_unknown_and_the_leg_runs(router: _Router) -> None:
-    result, coordinator = await _enrich(router, "Facility")
-    assert "graph_sync" not in result
+    result, coordinator, add = await _enrich(router, "Facility")
+    add.assert_not_called()
+    assert result == ANSWER.model_dump()
     (call,) = coordinator.calls
     assert call["graph_sync"] is True
     assert call["graph_fields"] is not None
@@ -213,7 +215,7 @@ async def test_converge_never_consults_the_skip(defer: bool) -> None:
             graph_fields=labelled if defer else None,
             graph_origin="converge",
         )
-    assert "graph_sync" not in response
+    assert response == ANSWER.model_dump()
     (call,) = coordinator.calls
     assert call["defer_graph_sync"] is defer
     assert call["graph_fields"] == (labelled if defer else None)

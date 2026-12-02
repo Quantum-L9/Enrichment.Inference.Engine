@@ -730,17 +730,11 @@ and the stored `EnrichResponse` is byte-identical. The decision is made only
 on the unlabelled path (`graph_fields` not supplied); `converge` (labelled,
 `graph_origin: "converge"`) never consults it.
 
-**The caller sees it.** The `enrich` (and `enrich-and-sync`) answer gains one
-key, added after persistence:
-
-```json
-"graph_sync": {"status": "skipped", "reason": "graph_write_requires_converge"}
-```
-
-`status` is the string `skipped`; `reason` is the string
-`graph_write_requires_converge` (the only reason defined). **An absent
-`graph_sync` key means the graph leg ran as before.** The key is never stored
-and never appears in a converge answer.
+**Visibility.** The `enrich` and `enrich-and-sync` answers are unchanged and
+the stored `EnrichResponse` is byte-identical: until 3.0.0 the skip is visible in logs and metrics only; the enrich response does not carry it.
+The Gate SDK takes a handler's return as the packet payload only
+(`constellation_node_sdk.runtime.execution._extract_payload`), so there is no
+envelope field to carry it either.
 
 **Unresolved contract.** When the router raises or resolves no contract, the
 endpoint is Unknown, not two-writer: the leg runs as before (logged

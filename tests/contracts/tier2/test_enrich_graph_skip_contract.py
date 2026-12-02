@@ -1,9 +1,10 @@
 """Tier-2 contract: the `enrich` graph leg on a two-writer endpoint (ENRICH-GRAPH-SKIP).
 
 Contract: docs/contracts/data/graph_sync_intents.md *Enrich graph leg on a
-two-writer endpoint*. The answer key, its value shape and the absent-key rule
-are pinned here against the code, and the skip decision against the PlasticOS
-spec the app loads (0.6.3 declares ``line_provenance``) and a legacy endpoint.
+two-writer endpoint*. The rule, its signals (log and counter) and the
+logs-and-metrics-only visibility are pinned here against the code, and the skip
+decision against the PlasticOS spec the app loads (0.6.3 declares
+``line_provenance``) and a legacy endpoint.
 """
 
 from __future__ import annotations
@@ -32,13 +33,14 @@ def _section() -> str:
     return body.split("\n## ", 1)[0].split("\n### ", 1)[0]
 
 
-def test_the_contract_names_the_key_its_shape_and_the_absent_key_rule() -> None:
+def test_the_contract_states_the_rule_the_signals_and_logs_only_visibility() -> None:
     section = _section()
-    assert '"graph_sync": {"status": "skipped", "reason": "graph_write_requires_converge"}' in (
-        section
-    )
-    assert "An absent\n`graph_sync` key means the graph leg ran as before." in section
     assert "no intent row is recorded and nothing is sent" in section
+    assert (
+        "until 3.0.0 the skip is visible in logs and metrics only; "
+        "the enrich response does not carry it"
+    ) in section
+    assert "`eie_graph_write_skipped_total` {`tenant`, `reason`}" in section
     assert "production never ran two-writer" in section
 
 

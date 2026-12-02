@@ -173,19 +173,18 @@ async def _persist_and_sync(
     from app.services.side_effect_coordinator import get_side_effect_coordinator
 
     node_label = payload.get("node_label") or object_type
-    skip_reason = None
     if graph_fields is None and (graph_sync or defer_graph_sync):
-        skip_reason = _enrich_graph_skip_reason(tenant, entity_id, node_label, settings)
-        if skip_reason is not None:
+        if _enrich_graph_skip_reason(tenant, entity_id, node_label, settings) is not None:
             # No intent is recorded and nothing is sent; persistence, the event
-            # and score invalidation run exactly as before.
+            # and score invalidation run exactly as before. Until API 3.0.0 the
+            # skip is visible in logs and metrics only.
             graph_sync = False
             defer_graph_sync = False
         else:
             graph_fields = _unlabelled_graph_fields(
                 tenant, response_dict.get("fields") or {}, node_label, settings
             )
-    report = await get_side_effect_coordinator().commit_after_enrich(
+    return await get_side_effect_coordinator().commit_after_enrich(
         tenant=tenant,
         entity_id=entity_id,
         object_type=object_type,
@@ -202,11 +201,6 @@ async def _persist_and_sync(
         graph_fields=graph_fields,
         graph_origin=graph_origin,
     )
-    if skip_reason is not None:
-        # Added after persistence, so the stored EnrichResponse is unchanged; an
-        # absent key means the graph leg ran as before.
-        response_dict["graph_sync"] = {"status": "skipped", "reason": skip_reason}
-    return report
 
 
 def _enrich_graph_skip_reason(

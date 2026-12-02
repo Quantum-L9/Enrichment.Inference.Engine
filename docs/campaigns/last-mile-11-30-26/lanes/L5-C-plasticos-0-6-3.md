@@ -74,7 +74,7 @@ passes and EIE sends only `enriched` values and lines.
 
 L5-A, L5-A2, L5-B, L5-D merged; CEG #604 merged (GATE).
 
-## Amendment 2026-12-02 — ENRICH-GRAPH-SKIP (master ruling 10:21Z option B; field 10:32Z)
+## Amendment 2026-12-02 — ENRICH-GRAPH-SKIP (master rulings 10:21Z option B and 10:54Z OPENAPI-VERSION)
 
 Gate's live rail (two-writer cell `P6_eie_to_gate_to_ceg`, `TW_contract_live`)
 went red on #455: the `enrich` action's graph leg is unlabelled
@@ -87,10 +87,11 @@ endpoint refuses it `line_provenance_absent` and the intent settles
   intent and sends nothing; log `graph_write_requires_converge`, counter
   `eie_graph_write_skipped_total` {tenant, reason}. Persistence, event and score
   invalidation unchanged; the stored `EnrichResponse` is byte-identical.
-- The caller sees it: the enrich answer gains
-  `graph_sync: {"status": "skipped", "reason": "graph_write_requires_converge"}`
-  after persistence; an absent key means the leg ran as before. Documented in
-  `openapi.yaml` (lands in API 3.0.0, `VERSIONING.md`).
+- Visibility: no change to `EnrichResponse`, `openapi.yaml` or `VERSIONING.md`
+  (master 10:54Z). Until 3.0.0 the skip is visible in logs and metrics only;
+  the enrich response does not carry it. The Gate SDK takes a handler's return
+  as the payload only (`runtime/execution.py` `_extract_payload`), so there is
+  no envelope field to carry it.
 - Unresolved contract (router raises or returns None) is Unknown: the leg runs
   as before; under a two-writer CEG that row is refused terminal and logged,
   never silently lost.
@@ -102,7 +103,10 @@ endpoint refuses it `line_provenance_absent` and the intent settles
   two-writer endpoint*; tests `tests/unit/test_enrich_graph_skip.py`,
   `tests/contracts/tier2/test_enrich_graph_skip_contract.py`.
 
-Found, not fixed: `enrich-and-sync` (`orchestration_layer.py`
-`_make_enrich_and_sync_handler`) calls `handle_enrich(tenant, payload)` without
-`packet`, so its operation id (`packet.header.packet_id`, D-7) is lost on that
-path.
+Found, not fixed:
+- `enrich-and-sync` (`orchestration_layer.py` `_make_enrich_and_sync_handler`)
+  calls `handle_enrich(tenant, payload)` without `packet`, so its operation id
+  (`packet.header.packet_id`, D-7) is lost on that path.
+- `enrich-and-sync` adds `side_effects: "coordinated"` to the returned dict
+  (`orchestration_layer.py:88-90`): a key outside `EnrichResponse`, which
+  `openapi.yaml` declares `additionalProperties: false` (`:300`).
