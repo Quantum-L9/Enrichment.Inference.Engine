@@ -953,6 +953,20 @@ def _shared_fields_of(contract: GraphSyncContract) -> frozenset[str]:
     return frozenset(values)
 
 
+def _withholds_shared_value(
+    projection: GraphSyncRowProjection, contract: GraphSyncContract
+) -> bool:
+    """Whether the unproven cut took a shared value field out of the row (L5-GUARD-2).
+
+    Derived from the endpoint's shared-field set (:func:`_shared_fields_of`, the
+    accessor the cut itself uses), never from a literal list. A row that lost no
+    shared value -- only ``line_provenance``, or nothing -- is not one.
+    """
+    if not projection.withheld:
+        return False
+    return bool(set(projection.withheld) & _shared_fields_of(contract))
+
+
 def shared_fields(
     domain_spec: Mapping[str, Any], *, node_label: str | None = None
 ) -> frozenset[str]:
@@ -2360,6 +2374,18 @@ class PacketRouter:
                 "nothing was sent and nothing is recorded as synced",
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "row_type")
+        if _withholds_shared_value(projection, contract):
+            # Lane L5-GUARD-2 (X-CEG-ROWREFUSE option 1): a row that would lose a
+            # shared field is never built for the wire, and nothing is sent. CEG
+            # makes every spec-required property an existence constraint, so a cut
+            # row (identity-only on a legacy endpoint) fails CEG's write for a
+            # subject it has not seen, and the bounded retry would end the whole
+            # intent failed_terminal. The whole intent is deferred instead and
+            # replays in order once the tenant is live (L5-GUARD-C hold).
+            self._defer_graph_sync(
+                settle, tenant_id, entity_id, contract, "shared_fields_withheld", projection
+            )
+            return None
         batch = [row]
         epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:
@@ -2420,12 +2446,6 @@ class PacketRouter:
             # The writer map is not set: the contract is not live for this tenant.
             self._defer_graph_sync(
                 settle, tenant_id, entity_id, contract, SYNC_ACK_WRITER_NODE_UNMAPPED, projection
-            )
-            return None
-        if projection.withheld and kind is GraphSyncOutcomeKind.ACKNOWLEDGED:
-            # The non-shared part landed; the shared fields wait in the intent.
-            self._defer_graph_sync(
-                settle, tenant_id, entity_id, contract, "shared_fields_withheld", projection
             )
             return None
         return settle(
