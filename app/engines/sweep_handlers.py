@@ -177,15 +177,13 @@ async def stop_stale_sweep_poll() -> None:
         task.add_done_callback(_detached_polls.discard)
     loop = asyncio.get_running_loop()
     local: list[asyncio.Task[None]] = []
-    for poll in list(_detached_polls):
-        owner = poll.get_loop()
-        if owner.is_closed():
-            _detached_polls.discard(poll)
-            continue
+    # A poll of a closed loop has nothing left to unwind: forget it first.
+    _detached_polls.difference_update({p for p in _detached_polls if p.get_loop().is_closed()})
+    for poll in _detached_polls:
         if poll.done():
             continue
         _cancel_on_owner(poll)
-        if owner is loop:
+        if poll.get_loop() is loop:
             local.append(poll)
     if local:
         # `wait`, not `gather`: cancelling the caller never re-cancels a poll
