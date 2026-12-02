@@ -429,8 +429,17 @@ async def converge_graph_fields(
             "it is not synced, the other fields are",
         )
     label_confidences = _label_confidences(result, confidences)
+    shaped = shape(domain, selection.values)
+    if contract is not None:
+        shaped = _without_echoed_lines(
+            shaped,
+            request_entity=request_entity,
+            contract=contract,
+            provenance=selection.provenance,
+            shape=lambda values: shape(domain, values),
+        )
     fields = sync_field_set.label(
-        shape(domain, selection.values),
+        shaped,
         selection.provenance,
         row_schema,
         label_confidences,
@@ -457,6 +466,64 @@ async def converge_graph_fields(
         # on the final field set: the extension step may restore the unguarded one.
         fields = sync_field_set.record_companion_state(fields, selection.provenance)
     return fields
+
+
+def _without_echoed_lines(
+    shaped: Mapping[str, Any],
+    *,
+    request_entity: Mapping[str, Any] | None,
+    contract: GraphSyncContract,
+    provenance: Mapping[str, str],
+    shape: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """``shaped`` without the lines the request entity itself carried (lane L5-C-F1).
+
+    On a two-writer row (it declares ``line_provenance``) a line field with a
+    CEG ``edgeidentity`` (``contract.child_identities``; ``processed_polymers``
+    / ``line_id`` on PlasticOS 0.6.3) is sent as EIE's own ``enriched`` lines.
+    The request entity's lines are the consumer's ``observed`` contribution: a
+    provider that returns them (an echo) must not have them sent back as EIE's.
+    A line is an echo when the request entity, shaped the same way, carries a
+    line with the same edge identity and the same value; a line with an echoed
+    identity but another value is EIE's own claim and is sent. When every line
+    is an echo the field is omitted, never sent as ``[]`` (Q-L5-1). Any other
+    row, field or domain is returned unchanged.
+    """
+    from app.engines import sync_field_set
+
+    row_schema = contract.row_schema or {}
+    if not sync_field_set.declares_line_provenance(row_schema) or not request_entity:
+        return dict(shaped)
+    out = dict(shaped)
+    for name, identity in contract.child_identities:
+        lines = out.get(name)
+        if provenance.get(name) != sync_field_set.ENRICHED or not isinstance(lines, list):
+            continue
+        carried = request_entity.get(name)
+        if carried is None:
+            continue
+        echoed = shape({name: carried}).get(name)
+        if not isinstance(echoed, list):
+            continue
+        seen = {
+            line.get(identity): line
+            for line in echoed
+            if isinstance(line, Mapping) and line.get(identity) not in (None, "")
+        }
+        kept = [
+            line
+            for line in lines
+            if not (
+                isinstance(line, Mapping)
+                and line.get(identity) not in (None, "")
+                and seen.get(line.get(identity)) == line
+            )
+        ]
+        if kept:
+            out[name] = kept
+        else:
+            del out[name]
+    return out
 
 
 def _without_companion_values(

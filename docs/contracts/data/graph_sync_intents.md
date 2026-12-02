@@ -242,7 +242,11 @@ data. When it is declared:
   `syncobserved: false`: only an admitted, non-graph-origin value is sent, as
   `enriched`. Every item's `provenance` therefore equals the row's
   `line_provenance`. CEG refuses the whole row when they differ
-  (`line_provenance_mismatch`).
+  (`line_provenance_mismatch`). A line of such a field with a childsync
+  `edgeidentity` that equals, identity and value, a line the request entity
+  itself carried is the consumer's `observed` echo and is not sent; when every
+  line is an echo the field is omitted, never sent as `[]` (lane L5-C-F1,
+  `handlers._without_echoed_lines`).
 - G4 never suppresses `line_provenance` while the row still carries a value,
   and never treats it as a field's companion: a declared scalar whose companion
   would be `line_provenance` syncs in legacy mode, and an item-provenance field
