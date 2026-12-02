@@ -75,6 +75,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the router and the extension history read a mark only for an attested name,
   so a stored intent no labeller wrote, replayed by the recovery loop or
   written before this lane, yields no extension key (re-audit at `0c8471f`).
+- **A2 extension keys from line items, cut values and an unreadable history
+  (2026-12-02, lane L10-b2, M-L10-GO D10-1, M-A2, M-L10B-SCOPE).** With the
+  run's graph-only toggle ON: an admitted undeclared scalar on a keyed line item
+  of an enriched row travels flat on that item once CEG support is seen
+  (attested as `eie:line_extension_keys`; A2 bounds per item, an offending key
+  dropped and logged, never the item); an admitted undeclared scalar the
+  request schema cut is captured before the cut, on v1 and v2, and becomes an
+  extension candidate while the answer is cut exactly as before; and when the
+  extension history cannot be read the run still sends no extension key but
+  holds its extension values in the intent's own field set
+  (`eie:extension_held`), read back as pending, so the next readable sync
+  sends them. The three *As built* limits of L10-b are removed.
 
 ### Fixed
 - **The stale-sweep poll never outlives a rewiring to an injected store

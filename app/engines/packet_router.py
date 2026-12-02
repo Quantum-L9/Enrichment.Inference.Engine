@@ -1082,6 +1082,142 @@ def extension_key_defect(name: str, value: Any) -> str | None:
 EXTENSION_ATTESTATION = "eie:extension_keys"
 
 
+#: Lane L10-b2: the labeller's attestation of line-item extension keys, per
+#: declared keyed line field (``{field: [names]}``), written by
+#: ``handlers.converge_graph_fields`` only when the run's graph-only toggle is
+#: ON. Never on the wire.
+LINE_EXTENSION_ATTESTATION = "eie:line_extension_keys"
+#: Lane L10-b2: extension values held while the extension history could not be
+#: read (``{name: {name: value, name_confidence: c}}``). Never sent by the
+#: intent that holds them; ``pg_store.extension_history`` reads them as pending,
+#: so the next sync that can read the history sends them. Never on the wire.
+EXTENSION_HELD = "eie:extension_held"
+
+
+def item_extension_name(field_name: str, key: str) -> str:
+    """The name a line-item extension key is reported under: ``<field>[].<key>`` (A2 ack)."""
+    return f"{field_name}[].{key}"
+
+
+def attested_line_extensions(fields: Mapping[str, Any]) -> dict[str, frozenset[str]]:
+    """The line-item extension names the labeller attested, per line field; empty when none.
+
+    Anything but a mapping of field name to a list of strings is no attestation
+    (L9-UNKNOWN-001).
+    """
+    attested = fields.get(LINE_EXTENSION_ATTESTATION)
+    if not isinstance(attested, Mapping):
+        return {}
+    found: dict[str, frozenset[str]] = {}
+    for name, keys in attested.items():
+        if (
+            isinstance(name, str)
+            and isinstance(keys, list | tuple)
+            and all(isinstance(k, str) for k in keys)
+        ):
+            found[name] = frozenset(keys)
+    return found
+
+
+def item_declared_keys(declaration: Mapping[str, Any]) -> frozenset[str] | None:
+    """The property names a ``list<map>`` / ``map`` declaration gives its items, else None."""
+    if declaration.get("type") == "map":
+        props = declaration.get("properties")
+    elif declaration.get("type") == "list" and isinstance(declaration.get("items"), Mapping):
+        items = declaration["items"]
+        if items.get("type") != "map":
+            return None
+        props = items.get("properties")
+    else:
+        return None
+    return frozenset(
+        str(p["name"])
+        for p in (props if isinstance(props, list) else [])
+        if isinstance(p, Mapping) and isinstance(p.get("name"), str)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ItemExtensions:
+    sent: tuple[str, ...] = ()
+    pending: tuple[str, ...] = ()
+    overflow: tuple[str, ...] = ()
+    rejected: tuple[tuple[str, str], ...] = ()
+
+
+def _keep_line_extension_keys(
+    row: dict[str, Any],
+    fields: Mapping[str, Any],
+    schema: Mapping[str, Any],
+    child_identities: tuple[tuple[str, str], ...],
+    *,
+    supported: bool,
+) -> _ItemExtensions:
+    """Add, in place, the attested extension keys of enriched line items (A2 (a), lane L10-b2).
+
+    CEG captures an undeclared key on a keyed line item of an enriched row
+    (``line_provenance: enriched``), and refuses the whole row when one item
+    breaks the bounds. So a key goes on its item only when CEG support was seen,
+    the row is enriched, the item is labelled ``enriched``, the name is not one
+    the item declares, the attestation names it, and it passes
+    :func:`extension_key_defect`; each item's undeclared keys, companions
+    included, stay within 32 (name order). An offending key is dropped and
+    reported, never the item. Reported as ``<field>[].<key>``.
+    """
+    attested = attested_line_extensions(fields)
+    keyed = {name for name, _identity in child_identities}
+    if not attested:
+        return _ItemExtensions()
+    names = sorted(
+        item_extension_name(f, k) for f, keys in attested.items() if f in keyed for k in keys
+    )
+    if not supported or row.get(LINE_PROVENANCE) != ENRICHED:
+        return _ItemExtensions(pending=tuple(names))
+    sent: set[str] = set()
+    overflow: set[str] = set()
+    rejected: dict[str, str] = {}
+    for field_name in sorted(attested):
+        declared = item_declared_keys(schema.get(field_name, {}))
+        source, encoded = fields.get(field_name), row.get(field_name)
+        if (
+            field_name not in keyed
+            or declared is None
+            or not isinstance(source, list)
+            or not isinstance(encoded, list)
+            or len(source) != len(encoded)
+        ):
+            continue
+        for item, out in zip(source, encoded, strict=True):
+            if not isinstance(item, Mapping) or not isinstance(out, dict):
+                continue
+            if item.get("provenance") != ENRICHED:
+                continue  # an observed item never carries one (A2: dropped and counted)
+            budget = EXTENSION_MAX_KEYS - sum(1 for key in out if key not in declared)
+            for key in sorted(attested[field_name] & set(item)):
+                reported = item_extension_name(field_name, key)
+                if key in declared:
+                    continue
+                defect = extension_key_defect(key, item[key])
+                if defect is not None:
+                    rejected[reported] = defect
+                    continue
+                companion = as_confidence(item.get(key + CONFIDENCE_SUFFIX))
+                cost = 1 if companion is None else 2
+                if cost > budget:
+                    overflow.add(reported)
+                    continue
+                out[key] = item[key]
+                if companion is not None:
+                    out[key + CONFIDENCE_SUFFIX] = companion
+                budget -= cost
+                sent.add(reported)
+    return _ItemExtensions(
+        sent=tuple(sorted(sent)),
+        overflow=tuple(sorted(overflow - sent)),
+        rejected=tuple(sorted(rejected.items())),
+    )
+
+
 def attested_extensions(fields: Mapping[str, Any]) -> frozenset[str]:
     """The extension names the labeller attested in ``fields``; empty when it did not.
 
@@ -1200,7 +1336,13 @@ def project_graph_sync_row(
     # label, never on the wire), and the extension keys and their companions
     # (decided once the row's declared values are known).
     deferred = (
-        {contract.id_property, EXTENSION_ATTESTATION, COMPANION_STATE}
+        {
+            contract.id_property,
+            EXTENSION_ATTESTATION,
+            LINE_EXTENSION_ATTESTATION,
+            EXTENSION_HELD,
+            COMPANION_STATE,
+        }
         | set(extensions)
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}
@@ -1227,6 +1369,10 @@ def project_graph_sync_row(
             row=None, defects=tuple(defects), dropped=tuple(dropped), withheld=withheld
         )
     row[contract.id_property] = encode_value(entity_id, id_decl)
+    # Line items first: the encoded items still line up with the field set's.
+    items = _keep_line_extension_keys(
+        row, fields, schema, contract.child_identities, supported=extensions_supported
+    )
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
     _keep_confidence_companions(row, fields, companions, dropped, schema)
     sent, pending, overflow, rejected = _keep_extension_keys(
@@ -1236,10 +1382,10 @@ def project_graph_sync_row(
         row=row,
         dropped=tuple(dropped),
         unkeyed=unkeyed,
-        extensions=sent,
-        extensions_pending=pending,
-        extensions_overflow=overflow,
-        extensions_rejected=rejected,
+        extensions=sent + items.sent,
+        extensions_pending=pending + items.pending,
+        extensions_overflow=overflow + items.overflow,
+        extensions_rejected=rejected + items.rejected,
         withheld=withheld,
     )
 
@@ -2302,7 +2448,7 @@ class PacketRouter:
             return settle(GraphSyncOutcomeKind.REFUSED, "contract_changed")
         fields = _with_sync_version(fields, sync_version, contract)
         supported = bool(
-            extension_keys(fields, contract.row_schema or {})
+            extension_keys(fields, contract.row_schema or {}) or attested_line_extensions(fields)
         ) and await self._extensions_supported(tenant_id)
         projection = project_graph_sync_row(
             entity_id=entity_id,

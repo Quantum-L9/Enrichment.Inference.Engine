@@ -1726,7 +1726,7 @@ def settled_graph_fields(
         recorded = fields.get(COMPANION_STATE)
         companions = recorded if isinstance(recorded, Mapping) else {}
         for name, value in fields.items():
-            if name in ("eie:extension_keys", COMPANION_STATE):
+            if name in ("eie:extension_keys", COMPANION_STATE) or name in _FIELD_SET_RECORDS:
                 continue  # EIE's own records (packet_router, sync_field_set), not values
             if name.endswith(("_provenance", CONFIDENCE_SUFFIX)) and (
                 name.rsplit("_", 1)[0] in fields
@@ -1819,6 +1819,34 @@ class ExtensionHistory:
     captured: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
+#: EIE's own records in a durable field set (lane L10-b2), never a value:
+#: ``packet_router.LINE_EXTENSION_ATTESTATION`` and ``EXTENSION_HELD``.
+_FIELD_SET_RECORDS = frozenset({"eie:line_extension_keys", "eie:extension_held"})
+
+
+def _held_entries(fields: Mapping[str, Any], declared: frozenset[str]) -> dict[str, dict[str, Any]]:
+    """The extension values an intent held while its history was unreadable (lane L10-b2).
+
+    ``packet_router.EXTENSION_HELD``: ``{X: {X: value, X_confidence: c}}``, never
+    sent by that intent. Anything malformed, declared, or without its value is
+    no held value (L9-UNKNOWN-001).
+    """
+    from app.engines.packet_router import EXTENSION_HELD
+
+    held = fields.get(EXTENSION_HELD)
+    if not isinstance(held, Mapping):
+        return {}
+    return {
+        name: dict(entry)
+        for name, entry in held.items()
+        if isinstance(name, str)
+        and name not in declared
+        and isinstance(entry, Mapping)
+        and name in entry
+        and set(entry) <= {name, f"{name}_confidence"}
+    }
+
+
 def _extension_names(fields: Mapping[str, Any], declared: frozenset[str]) -> list[str]:
     """Undeclared names the labeller marked and attested in ``fields``.
 
@@ -1900,6 +1928,17 @@ def _refused_on_row(
     return frozenset(sent_keys(fields)) & frozenset(names)
 
 
+def _line_keys_sent(
+    fields: Mapping[str, Any], sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None
+) -> frozenset[str]:
+    """The line-item extension keys the projection put on this intent's row (lane L10-b2)."""
+    from app.engines.packet_router import attested_line_extensions
+
+    if sent_keys is None or not attested_line_extensions(fields):
+        return frozenset()
+    return frozenset(key for key in sent_keys(fields) if "[]." in key)
+
+
 def extension_history(
     intents: Iterable[ExtensionAttempt],
     declared: frozenset[str],
@@ -1927,6 +1966,16 @@ def extension_history(
         reported, rejected = _ack_extension_verdict(ack, entity_id, last_error)
         names = _extension_names(fields, declared)
         on_row = _refused_on_row(fields, names, rejected, sent_keys)
+        # Lane L10-b2: line-item keys (``<field>[].<key>``) the projection put on
+        # this row are quarantined like row keys, and cleared once captured.
+        items = _line_keys_sent(fields, sent_keys)
+        refused |= items if rejected else frozenset()
+        refused -= items & reported
+        # Lane L10-b2: values held while the history was unreadable were never
+        # sent by this intent: pending until a later answer reports them captured.
+        for name, entry in _held_entries(fields, declared).items():
+            captured.pop(name, None)
+            pending[name] = entry
         for name in names:
             pending.pop(name, None)
             if name in on_row:

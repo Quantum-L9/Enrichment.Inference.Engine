@@ -300,6 +300,7 @@ async def converge_graph_fields(
     graph_only_extra: Mapping[str, Any] | None = None,
     delivery_node_label: str | None = None,
     confidences: Mapping[str, Any] | None = None,
+    undeclared_extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The converge graph leg's field set (graph_sync_intents.md *Field set and provenance*).
 
@@ -321,6 +322,10 @@ async def converge_graph_fields(
     removed from the observed input: only an admitted value may be sent for it,
     never an observation. With no graph-only property the field set is exactly
     as before.
+
+    Lane L10-b2: ``undeclared_extra`` (admitted values the answer's schema cut
+    dropped, :func:`_undeclared_cut`) joins only the extension candidates, and
+    only with the toggle ON: never the selection, so never a declared value.
     """
     from app.engines import sync_field_set
     from app.engines.packet_router import resolve_graph_sync_contract
@@ -388,6 +393,12 @@ async def converge_graph_fields(
             admitted=admitted,
             from_graph=graph_origin_fields(result),
             confidences=label_confidences,
+            extension_extra=_undeclared_candidates(
+                undeclared_extra,
+                declared=frozenset(row_schema) | {contract.id_property},
+                admitted=admitted,
+                from_graph=graph_origin_fields(result),
+            ),
         )
     if guarded:
         # L10-c4 (M-L10C4-C): the intent records each enriched value's companion
@@ -395,6 +406,35 @@ async def converge_graph_fields(
         # on the final field set: the extension step may restore the unguarded one.
         fields = sync_field_set.record_companion_state(fields, selection.provenance)
     return fields
+
+
+def _undeclared_candidates(
+    extra: Mapping[str, Any] | None,
+    *,
+    declared: frozenset[str],
+    admitted: Mapping[str, Any],
+    from_graph: frozenset[str],
+) -> dict[str, Any]:
+    """The cut undeclared values that may become extension candidates (lane L10-b2).
+
+    A non-null scalar of a name the endpoint does not declare, not already
+    admitted, never a value CEG seeded (G4), and never a name shaped like an EIE
+    companion or record (:func:`_without_companion_values`).
+    """
+    from app.engines.packet_router import EXTENSION_ATTESTATION
+
+    names = frozenset(extra or {}) | frozenset(admitted) | declared
+    kept = {
+        name: value
+        for name, value in (extra or {}).items()
+        if name not in declared
+        and name not in admitted
+        and name not in from_graph
+        and name != EXTENSION_ATTESTATION
+        and value is not None
+        and not isinstance(value, Mapping | list | tuple | set)
+    }
+    return _without_companion_values(kept, bases=names)
 
 
 def _without_companion_values(
@@ -414,17 +454,23 @@ def _without_companion_values(
     ``bases`` (default: the names in ``values``); a property merely ending in
     one of the suffixes, with no such base, is an ordinary value.
     """
-    from app.engines.packet_router import EXTENSION_ATTESTATION
+    from app.engines.packet_router import (
+        EXTENSION_ATTESTATION,
+        EXTENSION_HELD,
+        LINE_EXTENSION_ATTESTATION,
+    )
     from app.engines.sync_field_set import (
         CONFIDENCE_SUFFIX,
         LINE_PROVENANCE,
         ROW_PROVENANCE_SUFFIX,
     )
 
+    records = (LINE_PROVENANCE, EXTENSION_ATTESTATION, LINE_EXTENSION_ATTESTATION, EXTENSION_HELD)
+
     present = frozenset(values) if bases is None else bases
 
     def companion(name: str) -> bool:
-        return name in (LINE_PROVENANCE, EXTENSION_ATTESTATION) or any(
+        return name in records or any(
             name.endswith(suffix) and name[: -len(suffix)] in present
             for suffix in (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
         )
@@ -442,13 +488,16 @@ async def _with_extension_keys(
     admitted: Mapping[str, Any],
     from_graph: frozenset[str],
     confidences: Mapping[str, Any],
+    extension_extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``fields`` plus the run's A2 extension keys, labelled (lane L10-b).
+    """``fields`` plus the run's A2 extension keys, labelled (lanes L10-b, L10-b2).
 
     Called only when the run's graph-only toggle is ON. An extension key is an
     admitted, non-null value of a name the endpoint does not declare (nor its
-    ``X_provenance`` / ``X_confidence``), never a value CEG seeded (G4). Keys a
-    previous sync of this subject left pending (not yet captured by CEG,
+    ``X_provenance`` / ``X_confidence``), never a value CEG seeded (G4). Lane
+    L10-b2: ``extension_extra`` adds the admitted undeclared scalars the request
+    schema cut from the answer (:func:`_undeclared_cut`). Keys a previous sync
+    of this subject left pending (not yet captured by CEG,
     ``pg_store.pending_extension_values``) join them; the current run's value
     wins, and its confidence moves with it. Each is checked against A2's
     bounds here (``packet_router.extension_key_defect``): one outside them is
@@ -461,16 +510,26 @@ async def _with_extension_keys(
     none, so the extension keys would never leave pending: the unguarded field
     set (``unguarded``) is sent instead, a resend of values the graph already
     holds. Whether and when the keys are sent is the projection's decision.
+
+    Lane L10-b2: the undeclared keys of the field set's enriched line items are
+    attested per line field (:func:`_line_extension_attestation`), except those
+    on a row CEG refused. When the history cannot be read, no extension key is
+    sent (nothing is attested) and the run's extension values are held in the
+    same field set (``packet_router.EXTENSION_HELD``), so the durable intent
+    keeps them and the next sync that can read the history sends them.
     """
     from app.engines import sync_field_set
     from app.engines.packet_router import (
         EXTENSION_ATTESTATION,
+        EXTENSION_HELD,
+        LINE_EXTENSION_ATTESTATION,
         enriched_row,
         extension_key_defect,
     )
 
     schema = contract.row_schema or {}
     declared = frozenset(schema) | {contract.id_property}
+    admitted = {**(extension_extra or {}), **admitted}
     history = (
         await _pending_graph_extensions(tenant, entity_id, contract, declared)
         if entity_id
@@ -478,7 +537,18 @@ async def _with_extension_keys(
     )
     if history is None:
         # A key CEG refused could be sent again and refuse the whole row, losing its
-        # declared values. Omission is safe under A2: CEG keeps what it holds.
+        # declared values, so none is sent. The values are held in the intent's own
+        # field set (one durable write), pending for the next readable sync.
+        held = _held_extensions(admitted, confidences, declared | from_graph)
+        if held:
+            logger.info(
+                "graph_sync_extension_values_held",
+                tenant=tenant,
+                entity_id=entity_id,
+                keys=sorted(held),
+                reason="extension_history_unavailable",
+            )
+            return {**fields, EXTENSION_HELD: held}
         return fields
     values, evidence = _extension_candidates(history, admitted, confidences, declared | from_graph)
     kept: dict[str, Any] = {}
@@ -501,19 +571,94 @@ async def _with_extension_keys(
             "name, and not on a row CEG refused with extension_property_rejected; "
             "the value is not sent as an extension key",
         )
-    if not kept:
+    line = _line_extension_attestation(fields, schema, history.refused)
+    if not kept and not line:
         return fields
     if not enriched_row(fields, schema) and enriched_row(unguarded, schema):
         fields = unguarded
-    labelled = sync_field_set.label(
-        kept,
-        dict.fromkeys(kept, sync_field_set.ENRICHED),
-        {},  # no declaration: the labeller's own convention, X_provenance beside X
-        {name: evidence[name] for name in kept if evidence.get(name) is not None},
+        line = _line_extension_attestation(fields, schema, history.refused)
+    out: dict[str, Any] = dict(fields)
+    if kept:
+        labelled = sync_field_set.label(
+            kept,
+            dict.fromkeys(kept, sync_field_set.ENRICHED),
+            {},  # no declaration: the labeller's own convention, X_provenance beside X
+            {name: evidence[name] for name in kept if evidence.get(name) is not None},
+        )
+        # The attestation: only marks named here are extension keys, on every path
+        # that projects this field set, live or replayed (packet_router.extension_keys).
+        out.update(labelled)
+        out[EXTENSION_ATTESTATION] = sorted(kept)
+    if line:
+        out[LINE_EXTENSION_ATTESTATION] = line
+    return out
+
+
+def _held_extensions(
+    admitted: Mapping[str, Any], confidences: Mapping[str, Any], excluded: frozenset[str]
+) -> dict[str, dict[str, Any]]:
+    """The run's extension values to hold when the history is unreadable (lane L10-b2).
+
+    The candidates of an empty history (:func:`_extension_candidates`) within
+    A2's bounds, each as ``{X: value}`` plus a valid ``X_confidence``.
+    """
+    from app.engines.packet_router import extension_key_defect
+    from app.engines.sync_field_set import as_confidence, confidence_property
+
+    values, evidence = _extension_candidates(
+        _no_extension_history(), admitted, confidences, excluded
     )
-    # The attestation: only marks named here are extension keys, on every path
-    # that projects this field set, live or replayed (packet_router.extension_keys).
-    return {**fields, **labelled, EXTENSION_ATTESTATION: sorted(kept)}
+    held: dict[str, dict[str, Any]] = {}
+    for name in sorted(values):
+        if extension_key_defect(name, values[name]) is not None:
+            continue
+        entry: dict[str, Any] = {name: values[name]}
+        confidence = as_confidence(evidence.get(name))
+        if confidence is not None:
+            entry[confidence_property(name)] = confidence
+        held[name] = entry
+    return held
+
+
+def _line_extension_attestation(
+    fields: Mapping[str, Any], schema: Mapping[str, Any], refused: frozenset[str]
+) -> dict[str, list[str]]:
+    """The undeclared keys of each declared line field's enriched items (lane L10-b2).
+
+    Only an item labelled ``enriched`` counts (an observed item never carries
+    one), never a name the item declares, a provenance or confidence companion,
+    a null value, or a key last sent on a row CEG refused
+    (``<field>[].<key>`` in ``refused``). Bounds and keyed-ness are the
+    projection's (``packet_router._keep_line_extension_keys``).
+    """
+    from app.engines.packet_router import item_declared_keys, item_extension_name
+    from app.engines.sync_field_set import (
+        CONFIDENCE_SUFFIX,
+        ENRICHED,
+        ITEM_PROVENANCE,
+        ROW_PROVENANCE_SUFFIX,
+    )
+
+    attested: dict[str, list[str]] = {}
+    for name, value in fields.items():
+        declared = item_declared_keys(schema[name]) if name in schema else None
+        if declared is None or not isinstance(value, list):
+            continue
+        keys = {
+            key
+            for item in value
+            if isinstance(item, Mapping) and item.get(ITEM_PROVENANCE) == ENRICHED
+            for key, item_value in item.items()
+            if isinstance(key, str)
+            and key not in declared
+            and key != ITEM_PROVENANCE
+            and not key.endswith((ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX))
+            and item_value is not None
+            and item_extension_name(name, key) not in refused
+        }
+        if keys:
+            attested[name] = sorted(keys)
+    return attested
 
 
 def _extension_candidates(
@@ -608,8 +753,8 @@ async def _pending_graph_extensions(
             entity_id=entity_id,
             error=str(exc),
             fix="no extension key is sent while CEG's refusals cannot be read; the declared "
-            "values are sent. This run's extension values are not stored: they are sent only "
-            "if a later converge admits them again (A2 Omission leaves CEG's values untouched)",
+            "values are sent. This run's extension values are held in its durable intent "
+            "(eie:extension_held) and the next sync that can read the history sends them",
         )
         return None
 
@@ -929,6 +1074,33 @@ def _graph_only_extra(
     return graph_only_admitted(uncut, schema, graph_only)
 
 
+def _undeclared_cut(
+    result: Mapping[str, Any],
+    v2_cut: Mapping[str, Any] | None,
+    schema: Mapping[str, Any] | None,
+    *,
+    enabled: bool,
+) -> dict[str, Any]:
+    """Admitted values outside the request schema, for the graph leg only (lane L10-b2).
+
+    v1 captures from the uncut result (only a completed answer admits), v2 from
+    what the loop's own cut removed (``convergence_controller._capture_cut``:
+    no observed name, no null). Nothing when the run's toggle is OFF or the
+    request names no schema (nothing is cut). Which of them are undeclared
+    scalars is ``converge_graph_fields``'s decision.
+    """
+    if not enabled or schema is None:
+        return {}
+    if v2_cut is not None:
+        return dict(v2_cut)
+    if result.get("state") != _COMPLETED_STATE or result.get("field_evidence") is not None:
+        return {}
+    fields = result.get("fields") or {}
+    return {
+        name: value for name, value in fields.items() if name not in schema and value is not None
+    }
+
+
 def _request_confidences(loop_kwargs: dict[str, Any]) -> dict[str, Any]:
     """Ask the loop for each admitted field's consensus field score (L10-c2, L10-c3, M-XCONF).
 
@@ -1045,6 +1217,10 @@ async def _run_canonical_converge(
     graph_only_extra = _graph_only_extra(
         result, v2_cut, request.schema_, graph_only, enabled=include_graph_only
     )
+    # Lane L10-b2: every admitted value the cut removes, for the graph leg's
+    # extension candidates only (converge_graph_fields keeps the undeclared
+    # scalars); the answer is cut exactly as before.
+    undeclared_extra = _undeclared_cut(result, v2_cut, request.schema_, enabled=include_graph_only)
     # Contract v1, applied before persistence so the durable record and the
     # answer are the same object: fields ⊆ request.schema, and a deadline stop
     # is `degraded`, never `completed`.
@@ -1104,6 +1280,7 @@ async def _run_canonical_converge(
                 graph_only=graph_only,
                 include_graph_only=include_graph_only,
                 graph_only_extra=graph_only_extra,
+                undeclared_extra=undeclared_extra,
                 # The label `_persist_and_sync` pins the intent's contract with.
                 delivery_node_label=persist_payload.get("node_label") or request.object_type,
                 confidences=_admitted_confidences(result, field_confidences),

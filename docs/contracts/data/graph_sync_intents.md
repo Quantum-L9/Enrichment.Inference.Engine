@@ -446,7 +446,16 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   (A2 *Omission*), so it never takes a pending key's place under the bound.
   When a configured store cannot be read, which keys CEG refused is unknown,
   so the run sends no extension key (its declared values still go) and logs
-  `handlers.graph_extension_history_unavailable`.
+  `handlers.graph_extension_history_unavailable`. Lane L10-b2: the run's
+  extension values (the candidates of an empty history, within A2's bounds)
+  are held in the same field set the durable intent pins, under
+  `eie:extension_held` (`packet_router.EXTENSION_HELD`, `{X: {X: value,
+  X_confidence: c}}`), logged as `graph_sync_extension_values_held`. That is the
+  intent's own write: if it fails, the intent fails as a whole under the
+  graph-sync failure rules, so no state records the intent without its held
+  values. The record is never sent; `pg_store.extension_history` reads each
+  held value as pending, so the next sync of the subject that can read the
+  history sends it under the normal rules.
 
 **EIE sender-side rules, stricter than A2 (not changes to it).** A2 publishes
 no name pattern and does not say whether `X_confidence` companions count toward
@@ -455,17 +464,30 @@ characters, and counts every `X_confidence` companion (of a declared value or
 of an extension key) toward the 32-key bound. Both rules can only withhold a
 key; neither lets EIE send a row CEG would refuse whole.
 
-**As built (L10-b); removed by L10-b2.** Each limit fails closed: nothing
-half-formed is sent, and CEG never receives a row it would refuse whole.
+**Line items (lane L10-b2).** A2 also captures undeclared keys flat on a keyed
+line item (a childsync with `edgeidentity`) of an enriched row. With the
+toggle ON, `handlers.converge_graph_fields` attests, per declared line field,
+the undeclared keys its items labelled `enriched` carry
+(`eie:line_extension_keys`, `packet_router.LINE_EXTENSION_ATTESTATION`; never
+an observed item, a declared item property, a companion name, a null, or a key
+last sent on a row CEG refused). `project_graph_sync_row` puts an attested key
+on its item only once CEG support is seen and the row carries
+`line_provenance: enriched`; A2's bounds apply per item (at most 32 undeclared
+keys including companions, scalar, at most 4 KiB, EIE's name rule) and an
+offending key is dropped and logged, never the item, so a line item never makes
+CEG refuse its row. Keys are reported as `<field>[].<key>` (as CEG's ack names
+them): sent, pending, over the bound or rejected, in the same logs as row keys,
+and a refused row quarantines the item keys it carried exactly like row keys.
 
-- Extension keys go on rows only, never on line items. Undeclared keys inside
-  a line item are dropped by the row projection, as before.
-- Undeclared values that the request schema drops in `_run_canonical_converge`
-  are not sent: they never reach the graph field set.
-- When the extension history (`_pending_graph_extensions`) cannot be read, no
-  extension key is sent, the declared values still go, and that run's
-  extension values are not kept: they are sent only if a later converge admits
-  them again.
+**Values the request schema cut (lane L10-b2).** With the toggle ON, every
+admitted, non-null value outside the request schema is captured before the cut
+in `_run_canonical_converge` (v1 from the uncut result; v2 from what the loop's
+own cut removed, `convergence_controller._capture_cut`, which never includes an
+observed name), and the undeclared scalars among them (not declared by the
+endpoint, not seeded by CEG) join the extension candidates only, never the
+selection. The v1 and v2 answers are cut exactly as before: a cut value never
+appears in them, and an undeclared field the request schema names stays in the
+answer as before.
 
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 
