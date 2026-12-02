@@ -122,9 +122,24 @@ def _detach_stale_sweep_poll() -> None:
     global _stale_poll
     task, _stale_poll = _stale_poll, None
     if task is not None and not task.done() and not task.get_loop().is_closed():
-        task.cancel()
+        _cancel_on_owner(task)
         _detached_polls.add(task)
         task.add_done_callback(_detached_polls.discard)
+
+
+def _cancel_on_owner(task: asyncio.Task[None]) -> None:
+    """Request cancellation once, from the task's own loop when it is another."""
+    if task.cancelling():
+        return
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    owner = task.get_loop()
+    if owner is running:
+        task.cancel()
+    else:
+        owner.call_soon_threadsafe(task.cancel)
 
 
 def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -> bool:
@@ -148,25 +163,34 @@ def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -
 
 
 async def stop_stale_sweep_poll() -> None:
-    """Stop this process's stale-sweep poll and await any detached one (shutdown, tests)."""
+    """Stop this process's stale-sweep poll and await any detached one (shutdown, tests).
+
+    Each poll is cancelled once: a poll already unwinding a cancellation is not
+    cancelled again, so its cleanup runs to the end. Polls of this loop are
+    awaited; one of another live loop is cancelled on its own loop and stays
+    tracked until it is done; one of a closed loop is forgotten.
+    """
     global _stale_poll
     task, _stale_poll = _stale_poll, None
-    pending = list(_detached_polls)
-    if task is not None:
-        pending.append(task)
-    live: list[asyncio.Task[None]] = []
-    for poll in pending:
-        if poll.get_loop().is_closed():
-            # A poll of a closed loop has nothing left to unwind; forget it.
+    if task is not None and not task.done():
+        _detached_polls.add(task)
+        task.add_done_callback(_detached_polls.discard)
+    loop = asyncio.get_running_loop()
+    local: list[asyncio.Task[None]] = []
+    for poll in list(_detached_polls):
+        owner = poll.get_loop()
+        if owner.is_closed():
             _detached_polls.discard(poll)
             continue
-        live.append(poll)
-    # Cancel every poll before awaiting any, so no poll keeps running while
-    # another unwinds, even if this stop is itself cancelled mid-wait.
-    for poll in live:
-        poll.cancel()
-    if live:
-        await asyncio.gather(*live, return_exceptions=True)
+        if poll.done():
+            continue
+        _cancel_on_owner(poll)
+        if owner is loop:
+            local.append(poll)
+    if local:
+        # `wait`, not `gather`: cancelling the caller never re-cancels a poll
+        # that is still unwinding.
+        await asyncio.wait(local)
 
 
 async def _stale_loop(interval_seconds: float) -> None:

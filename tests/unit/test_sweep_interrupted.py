@@ -257,7 +257,10 @@ class _InFlightStore(MemoryStore):
 
 
 @pytest.mark.asyncio
-async def test_stopping_waits_for_a_detached_poll_to_finish_its_in_flight_close() -> None:
+@pytest.mark.parametrize("cleanup_started", [False, True], ids=["at-once", "cleanup-started"])
+async def test_stopping_waits_for_a_detached_poll_to_finish_its_in_flight_close(
+    cleanup_started: bool,
+) -> None:
     store = _InFlightStore()
     try:
         sweep_handlers.init_sweep(reader=READER, store=store)
@@ -265,7 +268,30 @@ async def test_stopping_waits_for_a_detached_poll_to_finish_its_in_flight_close(
         await asyncio.wait_for(store.closing.wait(), timeout=5)
         # Rewiring detaches the poll mid-close; stopping must outlast its cleanup.
         sweep_handlers.init_sweep(reader=READER, store=store)
+        if cleanup_started:
+            # The cancelled poll enters its cleanup before stop runs; stop must
+            # not cancel it a second time and cut that cleanup short.
+            await asyncio.sleep(0)
         assert not store.cleaned_up
+        await sweep_handlers.stop_stale_sweep_poll()
+        assert store.cleaned_up
+    finally:
+        await sweep_handlers.stop_stale_sweep_poll()
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
+
+
+@pytest.mark.asyncio
+async def test_cancelling_a_stop_never_cuts_a_detached_polls_cleanup_short() -> None:
+    store = _InFlightStore()
+    try:
+        sweep_handlers.init_sweep(reader=READER, store=store)
+        assert sweep_handlers.start_stale_sweep_poll(interval_seconds=0)
+        await asyncio.wait_for(store.closing.wait(), timeout=5)
+        sweep_handlers.init_sweep(reader=READER, store=store)
+        stopping = asyncio.create_task(sweep_handlers.stop_stale_sweep_poll())
+        await asyncio.sleep(0)
+        stopping.cancel()
+        await asyncio.gather(stopping, return_exceptions=True)
         await sweep_handlers.stop_stale_sweep_poll()
         assert store.cleaned_up
     finally:
