@@ -57,14 +57,14 @@ changed-integration job in EIE. It is not changed here.
 
 1. Gate pin: `ci.yml` `GATE_SUBJECT_SHA` → `9e4d94313c5b715310e4bb0908fd7bce5eeeed91`
    (Gate `main` at 2026-12-02 04:43Z, #112). The pin is `ci.yml:460`; every use reads that
-   one env value: checkout `:538-542`, HEAD checks `:577`, `:597`, `:801`.
+   one env value: checkout `:538-542`, HEAD checks `:577`, `:597`, `:771`.
 2. The rail input the new pin requires: at the target, the Gate Docker rail
    `constellation-gate/tests/e2e/docker/compose.yml:197` mounts
    `${L9E2E_CEG_PACK_ROOT:?…}`, which compose interpolates for the whole file;
    Gate's own `scripts/run_e2e.sh:56` sets it to CEG's
    `tests/fixtures/test_only_packs`. Gate #73 (`86dd3bd`) introduced it before
    #93, so no Gate commit with the needed harness avoids it. EIE's
-   "Run converge e2e" step (`ci.yml:804-810`) now sets it to the CEG peer checkout.
+   "Run converge e2e" step (`ci.yml:774-780`) now sets it to the CEG peer checkout.
 3. CEG pin: unchanged here. CEG stays at `296082d6`, set by #455 in
    `tests/contracts/ceg_revision.py` (the full sha lives only there), which
    already carries the TEST_ONLY packs the rail mounts: `TEST_ONLY.json`
@@ -98,24 +98,27 @@ changed-integration job in EIE. It is not changed here.
    - "Run Integration Tests" (`ci.yml:636`): `tests/integration` with
      `--ignore=tests/integration/test_l5_guard_seam.py` and
      `--ignore=tests/integration/test_two_writer_companion_resync_seam.py`;
-   - "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=default)" (`:679`): `[flags-off]`;
-   - "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)" (`:718`):
-     `[unmapped]`, `[live]`;
-   - "L10-c4 companion seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
-     (`:758`): `tests/integration/test_two_writer_companion_resync_seam.py`
-     (3 cases). Codex review on #492 (chatgpt-codex-connector), P1, confirmed:
-     that module (#485, `747020d8`, merged after #490 was built) skips unless the
-     configuration is `two-writer` (`:162-166`), so the main run would fail on it
-     before any seam pass.
+   - "Seam pass: default (L9_SEAM_CONFIGURATION=default)" (`:679`): L5-GUARD
+     `[flags-off]` (1 case);
+   - "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)" (`:722`):
+     L5-GUARD `[unmapped]`, `[live]` and
+     `tests/integration/test_two_writer_companion_resync_seam.py` (5 cases).
+
+   One pass per configuration, each selecting only its own cases (decision
+   492-COMPANION (b)). The companion module (#485, `747020d8`, merged after
+   #490 was built) skips unless the configuration is `two-writer` (its
+   module fixture, `:162-166`), so all 3 of its cases belong to pass 2; without
+   this the main run would fail on it before any seam pass (Codex review on
+   #492 (chatgpt-codex-connector), P1, confirmed).
 
    Each pass echoes its name and selection, then counts collected items with a
-   `pytest_collection_finish` hook and fails unless exactly the expected
-   number (1, 2, 3) is selected. Line counting was rejected because
-   `pytest.ini` verbosity shapes `--collect-only -q` output; checked locally:
-   the expected selections count 1, 2 and 3, an unmatched id counts 0 and fails the step
+   `pytest_collection_finish` hook, prints each selected test id, and fails
+   unless exactly the expected number (1, 5) is selected. Line counting was rejected because
+   `pytest.ini` verbosity shapes `--collect-only -q` output. Checked locally:
+   the selections count 1 and 5, an unmatched id counts 0 and fails the step
    (pytest exit 4). The run itself uses `set -euo pipefail`, so any nonzero
-   pytest exit, including 5, fails the step. `test_l5_guard_seam.py` and
-   `tests/conftest.py` are unchanged.
+   pytest exit, including 5, fails the step. `test_l5_guard_seam.py`,
+   `test_two_writer_companion_resync_seam.py` and `tests/conftest.py` are unchanged.
 
    Two-writer bring-up: `L9_SEAM_CONFIGURATION=two-writer` alone drives it in
    the harness: `build_context` generates the caller keys (`:662-708`),

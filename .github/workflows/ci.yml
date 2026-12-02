@@ -657,7 +657,7 @@ jobs:
           CEG_REPO: ${{ github.workspace }}/.ci-subjects/ceg-peer
           CEG_PYTHON: ${{ github.workspace }}/.ci-subjects/ceg-peer/.venv/bin/python
         run: |
-          # The L5-GUARD seam passes below take this step's seam harness inputs, so
+          # The seam passes below take this step's seam harness inputs, so
           # each value is declared once.
           # The Gate harness needs L9_SEAM_EIE_DATABASE_URL for any live seam run
           # (Gate harness.py:193-196, Gate #82): the job's postgres service, taken
@@ -667,7 +667,7 @@ jobs:
           # The seam cases run in their own configuration passes below: in one pass,
           # the other configuration's cases skip, which EIE_REQUIRE_INTEGRATION=1
           # turns into failures (tests/conftest.py). L10-c4's companion seam module
-          # runs only in 'two-writer' (test_two_writer_companion_resync_seam.py:162-166).
+          # requires 'two-writer' (test_two_writer_companion_resync_seam.py:162-166).
           PYTHONPATH=. .venv/bin/python -m pytest tests/integration \
             --ignore=tests/integration/test_l5_guard_seam.py \
             --ignore=tests/integration/test_two_writer_companion_resync_seam.py \
@@ -676,7 +676,7 @@ jobs:
             --tb=short \
             -rfEs \
             -v
-      - name: "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=default)"
+      - name: "Seam pass: default (L9_SEAM_CONFIGURATION=default)"
         env:
           EIE_REQUIRE_INTEGRATION: '1'
           TESTING: "true"
@@ -684,7 +684,7 @@ jobs:
           L9_SEAM_CONFIGURATION: default
         run: |
           set -euo pipefail
-          echo "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): flags-off"
+          echo "Seam pass: default (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD flags-off"
           cases=(
             "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[flags-off]"
           )
@@ -698,16 +698,20 @@ jobs:
 
           class Count:
               items = -1
+              ids: list[str] = []
 
               def pytest_collection_finish(self, session):
                   Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
 
           expected, cases = int(sys.argv[1]), sys.argv[2:]
           rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
           if rc != 0 or Count.items != expected:
-              print(f"::error::L5-GUARD seam pass default collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              print(f"::error::Seam pass default collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
               sys.exit(1)
-          print(f"L5-GUARD seam pass default: collected {Count.items} case(s)")
+          print(f"Seam pass default: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
           PY
           PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
             -p no:xdist \
@@ -715,7 +719,7 @@ jobs:
             --tb=short \
             -rfEs \
             -v
-      - name: "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+      - name: "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
         env:
           EIE_REQUIRE_INTEGRATION: '1'
           TESTING: "true"
@@ -723,70 +727,36 @@ jobs:
           L9_SEAM_CONFIGURATION: two-writer
         run: |
           set -euo pipefail
-          echo "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): unmapped, live"
+          echo "Seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD unmapped, live; L10-c4 companion resync"
           cases=(
             "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[unmapped]" \
             "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[live]"
-          )
-          # A selection that matches nothing must never pass green: count the
-          # collected items (not output lines, which pytest.ini's verbosity shapes)
-          # and fail unless exactly the expected cases are selected.
-          PYTHONPATH=. .venv/bin/python - 2 "${cases[@]}" <<'PY'
-          import sys
-
-          import pytest
-
-          class Count:
-              items = -1
-
-              def pytest_collection_finish(self, session):
-                  Count.items = len(session.items)
-
-          expected, cases = int(sys.argv[1]), sys.argv[2:]
-          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
-          if rc != 0 or Count.items != expected:
-              print(f"::error::L5-GUARD seam pass two-writer collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
-              sys.exit(1)
-          print(f"L5-GUARD seam pass two-writer: collected {Count.items} case(s)")
-          PY
-          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
-            -p no:xdist \
-            --timeout=300 \
-            --tb=short \
-            -rfEs \
-            -v
-      - name: "L10-c4 companion seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
-        env:
-          EIE_REQUIRE_INTEGRATION: '1'
-          TESTING: "true"
-          # The seam harness inputs come from "Run Integration Tests" (GITHUB_ENV).
-          L9_SEAM_CONFIGURATION: two-writer
-        run: |
-          set -euo pipefail
-          echo "L10-c4 companion seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): test_two_writer_companion_resync_seam.py"
-          cases=(
             "tests/integration/test_two_writer_companion_resync_seam.py"
           )
           # A selection that matches nothing must never pass green: count the
           # collected items (not output lines, which pytest.ini's verbosity shapes)
           # and fail unless exactly the expected cases are selected.
-          PYTHONPATH=. .venv/bin/python - 3 "${cases[@]}" <<'PY'
+          PYTHONPATH=. .venv/bin/python - 5 "${cases[@]}" <<'PY'
           import sys
 
           import pytest
 
           class Count:
               items = -1
+              ids: list[str] = []
 
               def pytest_collection_finish(self, session):
                   Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
 
           expected, cases = int(sys.argv[1]), sys.argv[2:]
           rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
           if rc != 0 or Count.items != expected:
-              print(f"::error::L10-c4 companion seam pass collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              print(f"::error::Seam pass two-writer collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
               sys.exit(1)
-          print(f"L10-c4 companion seam pass: collected {Count.items} case(s)")
+          print(f"Seam pass two-writer: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
           PY
           PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
             -p no:xdist \
