@@ -68,11 +68,20 @@ env: TESTING=true PYTHONPATH=. ; no NEO4J*/REDIS*/EIE_TEST_*/L9_SEAM_*/CEG_*/
   test_native_version_policy, test_schema_proposal_node_ownership) and
   tests/e2e/gate_loop/test_rail_harness.py. Each is a literal path in
   repo-test-fast.
-- **Service-bound, 8 files**, listed with owner step, service and the reported
+- **Service-bound, 8 files at classification** (7 after the ruling below), listed with owner step, service and the reported
   skip or error in `tests/ci/pr_service_bound_tests.json`: 6 tests/integration
   files (Redis; the CEG native/live checkout; the Constellation.Gate seam
   harness) and 2 tests/e2e files (the converge rail's Docker stack and its
   `EIE_E2E_ENV_FILE`). Their owner is ci.yml's deep `integration` job.
+- **One named exception (GATE-LOOP-OWNER, option 2, master ruling 15:51Z):**
+  tests/e2e/gate_loop/test_gate_loop.py is collected only with
+  `EIE_E2E_GATE_LOOP=1` (tests/e2e/gate_loop/conftest.py), which no CI job
+  sets, and needs the gate_loop rail (Gate docker rail +
+  compose.gate_loop.yml, CEG, Neo4j) that the converge rail cannot host. It is
+  recorded as `opt-in, no owner yet`, removal trigger `Core targeted runner
+  adopted in EIE`, in the list's `exceptions`; the guard accepts exactly that
+  one entry and fails on any other, and its owner check now requires an owner
+  step to set every conftest collection gate of the file it claims to run.
 - **First-run failures for a reason other than a service: none.**
 - tests/architecture holds one tracked file, test_no_bespoke_gate_transport.py,
   already in PR-fast; the brief's "10 of 11" did not match the tree.

@@ -1,23 +1,11 @@
 {
   "schema": "eie.pr-service-bound-tests/v1",
-  "about": "Collected test files that no pull_request job runs because each needs a service. Every entry names the job that runs it and the service it needs. tests/ci/test_pr_test_coverage.py fails on a collected file that is neither run by a pull_request job nor listed here, and on an entry that no longer exists or that a pull_request job now runs. The list only shrinks (PR-FAST-COVERAGE). The owner names the workflow, job and step names that run the file in the deep integration job (workflow_dispatch/schedule only).",
+  "about": "Collected test files that no pull_request job runs because each needs a service. Every entry names the job that runs it and the service it needs. tests/ci/test_pr_test_coverage.py fails on a collected file that is neither run by a pull_request job nor listed here, and on an entry that no longer exists or that a pull_request job now runs. The list only shrinks (PR-FAST-COVERAGE). The owner names the workflow, job and step names that run the file in the deep integration job (workflow_dispatch/schedule only). `exceptions` holds the one named opt-in file with no owner (GATE-LOOP-OWNER, option 2); the guard accepts exactly that entry and no other.",
   "classified_at": {
     "main": "9ff115e35805fa441ad8ffdcf4991d65c9963f2d",
     "command": "python -m pytest <file> -p no:xdist --timeout=120 --tb=line -q, each file alone, TESTING=true, no NEO4J*/REDIS*/EIE_TEST_*/L9_SEAM_*/CEG_* variables, DOCKER_HOST pointing at no daemon"
   },
   "entries": [
-    {
-      "file": "tests/e2e/gate_loop/test_gate_loop.py",
-      "owner": {
-        "workflow": ".github/workflows/ci.yml",
-        "job": "integration",
-        "steps": [
-          "Run converge e2e"
-        ]
-      },
-      "service": "Gate/EIE converge rail (Docker stack)",
-      "reason": "22 errors at setup: the rail boot reports FAILED without the Docker stack the converge e2e step builds"
-    },
     {
       "file": "tests/e2e/test_converge_through_gate.py",
       "owner": {
@@ -102,6 +90,14 @@
       },
       "service": "Constellation.Gate seam harness (with Neo4j and the CEG peer)",
       "reason": "3 skipped: L10-c4 seam tests need a Constellation.Gate checkout with the seam harness, or L9_SEAM_GATE_ROOT"
+    }
+  ],
+  "exceptions": [
+    {
+      "path": "tests/e2e/gate_loop/test_gate_loop.py",
+      "state": "opt-in, no owner yet",
+      "reason": "needs the gate_loop rail (Gate docker rail + tests/e2e/gate_loop/compose.gate_loop.yml, CEG, Neo4j); collected only with EIE_E2E_GATE_LOOP=1 (tests/e2e/gate_loop/conftest.py), which no CI job sets. The converge rail (compose.converge.yml: gate, enrichment-engine, eie-postgres) cannot host it.",
+      "removal_trigger": "Core targeted runner adopted in EIE"
     }
   ]
 }

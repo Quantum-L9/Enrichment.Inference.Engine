@@ -34,13 +34,14 @@ This module runs no test suite and imports no test module; it reads files.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import re
 import shlex
 import subprocess
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -58,7 +59,6 @@ PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 #: file only ever leaves: it moves to RETIRED_SERVICE_BOUND, never back.
 FROZEN_SERVICE_BOUND = frozenset(
     {
-        "tests/e2e/gate_loop/test_gate_loop.py",
         "tests/e2e/test_converge_through_gate.py",
         "tests/integration/test_cross_engine_native_release.py",
         "tests/integration/test_l5_guard_seam.py",
@@ -71,6 +71,14 @@ FROZEN_SERVICE_BOUND = frozenset(
 #: Tombstones: files that left the service-bound list. Each must run in a
 #: pull_request job (or no longer exist) and may never be listed again.
 RETIRED_SERVICE_BOUND: frozenset[str] = frozenset()
+#: The one named exception (GATE-LOOP-OWNER, option 2): a file no CI job collects.
+#: The list's `exceptions` must equal exactly this; a second exception fails.
+NAMED_EXCEPTIONS = {
+    "tests/e2e/gate_loop/test_gate_loop.py": {
+        "state": "opt-in, no owner yet",
+        "removal_trigger": "Core targeted runner adopted in EIE",
+    },
+}
 
 # pytest options that consume the next argument (so it is not a path).
 _VALUE_OPTIONS = frozenset(
@@ -188,13 +196,16 @@ class Run:
 
     ``paths`` are whole-file or directory selections (or globs); ``nodes`` are the
     files of ``file::test`` selections, which run only part of a file and so never
-    count as covering it; ``ignores`` are ``--ignore`` paths.
+    count as covering it; ``ignores`` are ``--ignore`` paths; ``env`` is the
+    ``NAME=value`` environment the command sets for itself (``VAR=x pytest``) or
+    inherits from its step's ``env:``.
     """
 
     paths: tuple[str, ...]
     origin: str
     nodes: tuple[str, ...] = ()
     ignores: tuple[str, ...] = ()
+    env: frozenset[str] = frozenset()
 
 
 def _norm(path: str) -> str:
@@ -267,10 +278,18 @@ class Deriver:
             runs += self.script_runs(script, f"{origin} -> make {target}", seen)
         return runs
 
-    def script_runs(self, script: str, origin: str, seen: set[str] | None = None) -> list[Run]:
+    def script_runs(
+        self,
+        script: str,
+        origin: str,
+        seen: set[str] | None = None,
+        env: frozenset[str] = frozenset(),
+    ) -> list[Run]:
         """pytest runs of a shell script: make calls and ``bash <repo script>`` are
-        followed, and a bash array (``cases=( ... )``) expands at ``"${cases[@]}"``."""
+        followed, a bash array (``cases=( ... )``) expands at ``"${cases[@]}"``, and
+        ``export NAME=value`` / ``NAME=value command`` are carried into ``Run.env``."""
         seen = set() if seen is None else seen
+        exported = set(env)
         runs: list[Run] = []
         heredoc: str | None = None
         arrays: dict[str, list[str]] = {}
@@ -311,10 +330,16 @@ class Deriver:
                 for token in raw:
                     expanded = re.fullmatch(r"\$\{(\w+)\[@\]\}", token)
                     tokens += arrays.get(expanded.group(1), []) if expanded else [token]
+                if tokens[:1] == ["export"]:
+                    exported.update(t for t in tokens[1:] if re.match(r"^\w+=", t))
+                    continue
+                prefix = set()
                 while tokens and re.match(r"^\w+=", tokens[0]):
+                    prefix.add(tokens[0])
                     tokens = tokens[1:]
                 if not tokens:
                     continue
+                scope = frozenset(exported | prefix)
                 targets = _make_targets(tokens)
                 if targets is not None:
                     runs += self.make_runs(targets, origin, seen)
@@ -324,11 +349,11 @@ class Deriver:
                     if tokens[1] not in seen and called.is_file():
                         seen.add(tokens[1])
                         text_of = called.read_text(encoding="utf-8")
-                        runs += self.script_runs(text_of, f"{origin} -> {tokens[1]}", seen)
+                        runs += self.script_runs(text_of, f"{origin} -> {tokens[1]}", seen, scope)
                     continue
                 found = _pytest_run(tokens, origin)
                 if found:
-                    runs.append(found)
+                    runs.append(replace(found, env=scope))
         return runs
 
 
@@ -493,20 +518,55 @@ def service_bound() -> dict[str, dict[str, Any]]:
     return entries
 
 
+def named_exceptions() -> dict[str, dict[str, Any]]:
+    document = json.loads(SERVICE_BOUND.read_text(encoding="utf-8"))
+    found = {entry["path"]: entry for entry in document.get("exceptions", [])}
+    assert len(found) == len(document.get("exceptions", [])), "an exception is listed twice"
+    return found
+
+
+def exception_problems(found: dict[str, dict[str, Any]]) -> list[str]:
+    """Differences between the list's exceptions and the one ruled exception."""
+    problems = [
+        f"{path}: not a ruled named exception"
+        for path in sorted(set(found) - set(NAMED_EXCEPTIONS))
+    ]
+    for path, ruled in NAMED_EXCEPTIONS.items():
+        entry = found.get(path)
+        if entry is None:
+            problems.append(f"{path}: ruled exception missing from {SERVICE_BOUND.name}")
+            continue
+        for key, value in ruled.items():
+            if entry.get(key) != value:
+                problems.append(f"{path}: {key} is {entry.get(key)!r}, ruled {value!r}")
+        if not str(entry.get("reason", "")).strip():
+            problems.append(f"{path}: no reason")
+    return problems
+
+
 def violations(
-    universe: set[str], covered: Iterable[str], entries: dict[str, dict[str, Any]]
+    universe: set[str],
+    covered: Iterable[str],
+    entries: dict[str, dict[str, Any]],
+    excepted: Iterable[str] | None = None,
 ) -> list[str]:
-    """Uncovered unlisted files, and list entries that are gone or now run on PRs."""
+    """Uncovered unlisted files, and list entries or exceptions that are gone or now PR-run."""
     covered = set(covered)
+    excepted = set(named_exceptions() if excepted is None else excepted)
     found = [
         f"{path}: runs in no pull_request job and is not in {SERVICE_BOUND.name}"
-        for path in sorted(universe - covered - set(entries))
+        for path in sorted(universe - covered - set(entries) - excepted)
     ]
     for path in sorted(entries):
         if path not in universe:
             found.append(f"{path}: listed as service-bound but no longer a tracked test file")
         elif path in covered:
             found.append(f"{path}: listed as service-bound but a pull_request job runs it")
+    for path in sorted(excepted):
+        if path not in universe:
+            found.append(f"{path}: named exception but no longer a tracked test file")
+        elif path in covered:
+            found.append(f"{path}: named exception but a pull_request job runs it")
     return found
 
 
@@ -546,8 +606,81 @@ def owner_runs(owner: dict[str, Any], deriver: Deriver | None = None) -> list[Ru
     runs: list[Run] = []
     for name in owner["steps"]:
         assert name in steps, f"{owner['workflow']}:{owner['job']} has no step {name!r}"
-        runs += deriver.script_runs(str(steps[name].get("run", "")), f"{owner['job']}:{name}")
+        step = steps[name]
+        env = {**(job.get("env") or {}), **(step.get("env") or {})}
+        runs += deriver.script_runs(
+            str(step.get("run", "")),
+            f"{owner['job']}:{name}",
+            env=frozenset(f"{key}={value}" for key, value in env.items()),
+        )
     return runs
+
+
+def _env_names(node: ast.AST) -> set[str]:
+    """NAME of every ``os.environ.get("NAME", ...)`` call inside *node*."""
+    names: set[str] = set()
+    for call in ast.walk(node):
+        if (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "get"
+            and ast.unparse(call.func.value) == "os.environ"
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+            and isinstance(call.args[0].value, str)
+        ):
+            names.add(call.args[0].value)
+    return names
+
+
+def collection_gates(path: str, root: Path = ROOT) -> set[str]:
+    """Env vars that must equal "1" for pytest to collect *path*.
+
+    A conftest.py on the file's path whose ``collect_ignore``/``collect_ignore_glob``
+    is a conditional on ``os.environ.get("NAME")`` (the repository's opt-in form:
+    ``[] if os.environ.get("NAME", "").strip() == "1" else [patterns]``) and lists a
+    pattern matching the file gates its collection on NAME.
+    """
+    gates: set[str] = set()
+    target = PurePosixPath(path)
+    for parent in target.parents:
+        conftest = root / parent / "conftest.py"
+        if not conftest.is_file():
+            continue
+        relative = str(target.relative_to(parent))
+        module = ast.parse(conftest.read_text(encoding="utf-8"))
+        # Module-level names, so a condition like `ENABLED` resolves to the
+        # os.environ.get(...) it was assigned from.
+        bound = {
+            target.id: stmt.value
+            for stmt in module.body
+            if isinstance(stmt, ast.Assign)
+            for target in stmt.targets
+            if isinstance(target, ast.Name)
+        }
+        for node in ast.walk(module):
+            if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.IfExp)):
+                continue
+            targets = {t.id for t in node.targets if isinstance(t, ast.Name)}
+            if not targets & {"collect_ignore", "collect_ignore_glob"}:
+                continue
+            patterns = [
+                c.value
+                for c in ast.walk(node.value)
+                if isinstance(c, ast.Constant) and isinstance(c.value, str) and c.value
+            ]
+            if any(fnmatch.fnmatch(relative, pattern) for pattern in patterns):
+                test = node.value.test
+                gates |= _env_names(test)
+                for name in ast.walk(test):
+                    if isinstance(name, ast.Name) and name.id in bound:
+                        gates |= _env_names(bound[name.id])
+    return gates
+
+
+def collects(run: Run, path: str) -> bool:
+    """True when *run* selects *path* and its environment passes every collection gate."""
+    return runs_any_of(run, path) and all(f"{n}=1" in run.env for n in collection_gates(path))
 
 
 def test_every_entry_is_run_by_its_owner_steps() -> None:
@@ -558,10 +691,53 @@ def test_every_entry_is_run_by_its_owner_steps() -> None:
         job = document["jobs"][owner["job"]]
         assert not triggers_on_pull_request(document) or not runs_on_pull_request(job.get("if"))
         runs = owner_runs(owner, deriver)
-        assert owner["steps"] and any(runs_any_of(run, path) for run in runs), (
-            f"{path}: no owner step {owner['steps']} selects it"
+        assert owner["steps"] and any(collects(run, path) for run in runs), (
+            f"{path}: no owner step {owner['steps']} collects it "
+            f"(gates: {sorted(collection_gates(path)) or 'none'})"
         )
         assert entry["service"].strip() and entry["reason"].strip(), path
+
+
+def test_the_one_named_exception_is_exactly_the_ruled_one() -> None:
+    found = named_exceptions()
+    assert exception_problems(found) == []
+    for path, entry in found.items():
+        assert "EIE_E2E_GATE_LOOP" in entry["reason"], path
+        # It is an exception because no owner collects it: its conftest gates it.
+        assert collection_gates(path) == {"EIE_E2E_GATE_LOOP"}, path
+        assert path not in service_bound(), "an exception is not also service-bound"
+
+
+def test_a_second_exception_fails() -> None:
+    extra = {
+        **named_exceptions(),
+        "tests/integration/test_l5_guard_seam.py": {
+            "path": "tests/integration/test_l5_guard_seam.py",
+            "state": "opt-in, no owner yet",
+            "reason": "x",
+            "removal_trigger": "Core targeted runner adopted in EIE",
+        },
+    }
+    assert exception_problems(extra) == [
+        "tests/integration/test_l5_guard_seam.py: not a ruled named exception"
+    ]
+    changed = {k: {**v, "state": "deferred"} for k, v in named_exceptions().items()}
+    assert exception_problems(changed) == [
+        "tests/e2e/gate_loop/test_gate_loop.py: state is 'deferred', ruled 'opt-in, no owner yet'"
+    ]
+
+
+def test_an_owner_that_leaves_the_file_uncollected_fails() -> None:
+    owner = {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": ["Run converge e2e"],
+    }
+    runs = owner_runs(owner)
+    # Selected by `pytest tests/e2e`, but its conftest needs EIE_E2E_GATE_LOOP=1.
+    assert any(runs_any_of(r, "tests/e2e/gate_loop/test_gate_loop.py") for r in runs)
+    assert not any(collects(r, "tests/e2e/gate_loop/test_gate_loop.py") for r in runs)
+    assert any(collects(r, "tests/e2e/test_converge_through_gate.py") for r in runs)
 
 
 def test_owner_check_follows_ignores_arrays_and_scripts() -> None:
