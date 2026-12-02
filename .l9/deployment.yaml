@@ -43,8 +43,9 @@ runtime:
   # Non-secret, environment-invariant settings only. Compose gives these
   # precedence over the rendered runtime.env, so a store entry cannot change
   # them. Every secret and every environment-specific value (L9_ENVIRONMENT,
-  # L9_SIGNING_KEY_ID, L9_GATE_SIGNING_KEY_IDS, DATABASE_URL) comes from
-  # Infisical.
+  # L9_SIGNING_ALGORITHM (ed25519), L9_SIGNING_KEY_ID, L9_SIGNING_PRIVATE_KEY,
+  # L9_GATE_SIGNING_KEY_IDS, L9_VERIFYING_KEYS_JSON,
+  # L9_VERIFYING_KEY_ALGORITHMS_JSON, DATABASE_URL) comes from Infisical.
   environment:
     L9_NODE_NAME: enrichment-engine
     # Gate and this node on the l9-runtime network (l9-deploy containers
