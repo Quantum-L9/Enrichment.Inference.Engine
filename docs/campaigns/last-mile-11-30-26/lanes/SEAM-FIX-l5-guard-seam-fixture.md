@@ -63,22 +63,24 @@ changed-integration job in EIE. It is not changed here.
    `tests/fixtures/test_only_packs`. Gate #73 (`86dd3bd`) introduced it before
    #93, so no Gate commit with the needed harness avoids it. EIE's
    "Run converge e2e" step (`ci.yml:673-679`) now sets it to the CEG peer checkout.
-3. CEG pin: `tests/contracts/ceg_revision.py` `CEG_REVISION` 296082d6 (#455) →
-   `1f849d23` (CEG `main`; the full sha lives only in `tests/contracts/ceg_revision.py`) (CEG `main`, 2026-12-01), with
-   the snapshot header's commit line and `plasticos.spec.provenance.json`'s
-   `source_commit`. The bump is contentless: at both commits
-   `tests/fixtures/design_packs/plasticos/spec.yaml` is blob
-   `c5e70041686ce8c1c4a85f49734ea0a90ba068d3`, `tools/validate_domain.py` is
-   blob `25754ba1d9aff17a1cdb05894dcaaf8e679141c5`, and the TEST_ONLY packs the
-   rail mounts are `TEST_ONLY.json` `ae0835b9ac2b3c8294d073441f8e01a80a4a854c`
-   and `plasticos/spec.yaml` `a74371611900573fef4f5cbcc8b88246609b5094`.
-   (The original pin 26206e1b had no `test_only_packs`; the earliest CEG commit
-   with them is `92435dab` (#538).) Every CI site reads `ceg_revision.py`
-   (`ci.yml:236`, `:521`; `pr-pipeline.yml:144`, `:273`;
+3. CEG pin: unchanged here. CEG stays at `296082d6`, set by #455 in
+   `tests/contracts/ceg_revision.py` (the full sha lives only there), which
+   already carries the TEST_ONLY packs the rail mounts: `TEST_ONLY.json`
+   `ae0835b9ac2b3c8294d073441f8e01a80a4a854c` and `plasticos/spec.yaml`
+   `a74371611900573fef4f5cbcc8b88246609b5094`. (The pin before #455, 26206e1b,
+   had no `test_only_packs`; the earliest CEG commit with them is `92435dab`,
+   #538.) A bump to CEG `main` `1f849d23` would be contentless (design pack
+   blob `c5e70041686ce8c1c4a85f49734ea0a90ba068d3` and `tools/validate_domain.py`
+   blob `25754ba1d9aff17a1cdb05894dcaaf8e679141c5` at both commits) but was
+   dropped (decision PRB-CEG-BUMP, 11:05Z): `tests/fixtures/ceg/plasticos.pair.json`
+   records a pair check observed at `296082d6` and binds the pin (M-L5C-PIN,
+   `test_native_yaml_integrity.py:308`). Regenerating that record with CEG's own
+   venv and a re-recorded approval is optional backlog. Every CI site reads
+   `ceg_revision.py` (`ci.yml:236`, `:521`; `pr-pipeline.yml:144`, `:273`;
    `l9-contract-control.yml:162`), so no workflow line names the CEG sha.
 4. New rows in `docs/campaigns/eie-ceg-gate/A1_CONTRACT_MATRIX.md`,
-   `A7_TRUST_POLICY_MATRIX.md` and `UPSTREAM_REPAIR_REQUEST.md` for both
-   coordinates, including Gate's Gate_SDK lock move v1.3.2 → v1.3.4
+   `A7_TRUST_POLICY_MATRIX.md` and `UPSTREAM_REPAIR_REQUEST.md` for the Gate
+   coordinate and the CEG CI peer (`296082d6`), including Gate's Gate_SDK lock move v1.3.2 → v1.3.4
    (`5c1cfc2049b7d8d762d6a08289b465929d6f732e`, Gate
    `constellation-gate/requirements.lock:10`). Old rows are unchanged; no
    signed receipt is edited.
@@ -99,7 +101,21 @@ conflict.
   `GATE_SUBJECT_SHA` value. The target harness loads and has every name the
   seam tests use. Collection with `L9_SEAM_GATE_ROOT` at the target collects
   all 19 seam tests; `test_l5_guard_seam.py` reaches its Neo4j precondition.
-- Seam and e2e verdicts at the new pins NOT RUN before merge (no Docker,
+- Pre-existing on `main`, not this lane's:
+  `tests/contracts/test_native_yaml_integrity.py::test_pair_real_pinned_ceg_native_cli_and_compatibility`
+  fails in a local run because it needs CEG's own venv
+  (`L9_CEG_NATIVE_REPO` / `L9_CEG_NATIVE_PYTHON`, `:234-238`), which this
+  environment could not build. CI runs it with that venv: `ci.yml` job `test`
+  ("Test Suite") checks out the pinned CEG subject, then step "Prepare native CEG
+  validator" builds `$RUNNER_TEMP/ceg-native-venv` (`:259-264`, CEG
+  `tools/deps/install_locked.sh runtime`) and exports both variables
+  (`:267-268`) before `make test-fast` (`:274`), whose selection includes
+  `tests/contracts` (`Repo.mk:137-143`). On `main` `db1f0fe7` (run 46865788937)
+  that step succeeded and PR-fast reported 4588 passed, 23 skipped, 0 failed.
+  `pr-pipeline.yml` `core-parity` does the same (`:168-177`, `make test-fast`
+  `:183`) only for PRs into a non-default base, and the deep `integration` job
+  passes the CEG peer venv (`ci.yml:610-611`) to the full catalog (`:615`).
+- seam and e2e verdicts at the new Gate pin NOT RUN before merge (no Docker,
   Neo4j or peers here; `deep-admit` refuses branch refs). After merge the CTO
   dispatches the deep run on `main`; a red product verdict there is a finding,
   never a silent pin revert.
@@ -107,8 +123,5 @@ conflict.
 ## Exclusive paths
 
 - `.github/workflows/ci.yml` (`GATE_SUBJECT_SHA`, the converge-e2e env line)
-- `tests/contracts/ceg_revision.py`, `tests/fixtures/ceg/plasticos.spec.yaml`
-  (header commit line), `tests/fixtures/ceg/plasticos.spec.provenance.json`
-  (`source_commit`)
 - the three campaign docs above (new rows only)
 - this file
