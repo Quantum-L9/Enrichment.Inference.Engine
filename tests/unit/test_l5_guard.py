@@ -364,15 +364,18 @@ async def test_unproven_row_omits_every_provenance_declared_field(tmp_path: Path
 
 
 @pytest.mark.asyncio
-async def test_unproven_row_still_carries_the_identity_and_non_shared_fields(
+async def test_unproven_row_that_would_lose_a_shared_field_sends_only_the_probe(
     tmp_path: Path,
 ) -> None:
-    """Question 2, answered: identity plus non-shared declared fields."""
+    """Question 2, re-answered by L5-GUARD-2 (X-CEG-ROWREFUSE option 1).
+
+    A cut row is never sent: only the probe reaches Gate, and the whole intent
+    is deferred (it keeps its full field set for the replay once live).
+    """
     router = _depot_router(tmp_path)
-    batches, _, _ = await _sync(router, [PROBE_FLAGS_OFF(), ROW_LEGACY()])
-    row = batches[-1][0]
-    assert row.get("depot_id") == ROW_ID
-    assert row.get("capacity") == 2.5
+    batches, outcomes, _ = await _sync(router, [PROBE_FLAGS_OFF(), ROW_LEGACY()])
+    assert batches == [[{}]], f"something beyond the probe was sent: {batches}"
+    _assert_deferred(outcomes)
 
 
 def _facility_fields(polymers: Any) -> dict[str, Any]:
@@ -400,6 +403,9 @@ async def _plasticos_unproven_row(polymers: Any) -> dict[str, Any]:
     )
     _assert_probe_first(batches)
     _assert_deferred(outcomes)
+    # L5-GUARD-2: every PlasticOS Facility value is shared, so only the probe is
+    # sent; without this the callers' "not in row" checks would read the probe.
+    assert batches == [[{}]], f"something beyond the probe was sent: {batches}"
     return batches[-1][0]
 
 
@@ -407,7 +413,7 @@ async def _plasticos_unproven_row(polymers: Any) -> dict[str, Any]:
 async def test_flags_off_row_never_carries_processed_polymers() -> None:
     row = await _plasticos_unproven_row([{"code": "HDPE", "line_id": "l-1"}])
     assert "processed_polymers" not in row
-    assert row.get("facility_id") == "fac-1"
+    assert "facility_id" not in row, "an identity-only row reached the wire (L5-GUARD-2)"
 
 
 @pytest.mark.asyncio

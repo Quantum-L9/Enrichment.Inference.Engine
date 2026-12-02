@@ -304,6 +304,8 @@ print("debug")                               # C-04: always structlog
 * `git push --force` or `git reset --hard`
 * `alembic upgrade head` in production context
 
+§Forbidden Commands binds agents; the l9-deploy pre_start migration after a verified backup is the sanctioned production schema step.
+
 ---
 
 ## Quick Reference

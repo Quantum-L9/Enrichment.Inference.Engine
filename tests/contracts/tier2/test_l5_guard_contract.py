@@ -600,3 +600,38 @@ def test_the_age_bound_refuses_a_non_finite_value() -> None:
 
     with pytest.raises(ValidationError):
         Settings(l9_graph_sync_deferred_max_age_days=float("inf"))
+
+
+# ── lane L5-GUARD-2 (X-CEG-ROWREFUSE option 1): the whole intent is deferred ──
+
+GRAPH_SYNC_INTENTS_DOC = (
+    Path(__file__).resolve().parents[3] / "docs" / "contracts" / "data" / "graph_sync_intents.md"
+)
+
+
+def test_the_contract_states_the_whole_intent_deferral() -> None:
+    doc = " ".join(GRAPH_SYNC_INTENTS_DOC.read_text(encoding="utf-8").split())
+    assert "**Whole-intent deferral (lane L5-GUARD-2, X-CEG-ROWREFUSE option 1).**" in doc
+    assert "No identity-only row is ever built for the wire." in doc
+    assert "no new EIE value reaches the graph for a guarded tenant from any intent" in doc
+    assert "such an intent sends nothing, its non-shared values included" in doc
+
+
+def test_a_row_carrying_a_shared_value_is_the_deferral_trigger() -> None:
+    """Decided from the fields and the spec's shared set, before any cut row is built."""
+    from app.engines.packet_router import _shared_values_withheld
+
+    spec = _plasticos_raw_spec()
+    contract = resolve_graph_sync_contract(spec, node_label="Facility")
+    assert contract is not None
+    assert set(_shared_values_withheld({"name": "Acme", "tier": "A"}, contract)) == {
+        "name",
+        "tier",
+    }
+    depot = resolve_graph_sync_contract(DEPOT_SPEC, node_label="Depot")
+    assert depot is not None
+    assert _shared_values_withheld({"capacity": 2.5}, depot) == (), "no shared field: sent"
+    stamp_only = {"capacity": 2.5, "line_provenance": "enriched"}
+    assert _shared_values_withheld(stamp_only, depot) == (), "line_provenance is not shared"
+    shared = {"capacity": 2.5, "city": "Austin", "city_provenance": "enriched"}
+    assert set(_shared_values_withheld(shared, depot)) == {"city", "city_provenance"}

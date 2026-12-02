@@ -165,6 +165,10 @@ Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
    (`app/services/sweep_store.outcome_counter`), because a worker can commit a
    result and die before saving its counters. Skip-reason counters stay as
    saved, and every candidate with neither a row nor a skip is `sweep_failed`.
+   `close_stale_sweeps` runs on a per-process poll that only the production
+   wiring (`sweep_handlers.init_sweep` with no store, i.e. the durable store)
+   starts. Wiring an injected store ends any poll already running, so the poll
+   never closes sweeps in a store it was not started for.
 
 ## 4. Budget rule
 

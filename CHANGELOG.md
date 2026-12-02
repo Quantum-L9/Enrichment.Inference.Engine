@@ -77,6 +77,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written before this lane, yields no extension key (re-audit at `0c8471f`).
 
 ### Fixed
+- **The stale-sweep poll never outlives a rewiring to an injected store
+  (SWEEP-ISO, 2026-12-02).** `sweep_handlers.init_sweep(store=...)` left a
+  poll that an earlier production wiring had started in place. While it ran,
+  it closed sweeps in the caller's store, and once finished it made
+  `test_production_wiring_starts_the_poll_and_an_injected_store_does_not` fail
+  depending on test order. Injected-store wiring now detaches the poll and
+  cancels it, and `stop_stale_sweep_poll` awaits a detached poll until it has
+  unwound. Contract: `docs/contracts/enrichment-sweep.md` section 3, pinned by
+  `tests/contracts/tier2/test_enrichment_sweep_interrupted_contract.py`.
 - **v2 `X_confidence` is the consensus field score, as on v1 (L10-c3,
   M-XCONF, 2026-12-01).** The v2 graph leg labelled companions from the
   admitted `field_evidence` confidence: the confidence tracker's normalised
@@ -134,8 +143,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It is now unmatched, so its candidate ends `readiness_absent` unless another
   entry names it. CEG never sends a top-level id. An entry that names a requested id with
   malformed readiness fields stays `readiness_malformed`.
+- **An unproven tenant's row that would lose a shared field defers the whole
+  intent (L5-GUARD-2, X-CEG-ROWREFUSE option 1, 2026-12-02).** L5-GUARD sent
+  the cut row (identity-only on legacy PlasticOS) while a tenant was unproven.
+  CEG makes every spec-required property an existence constraint on Neo4j
+  Enterprise, so for a subject CEG had not seen (`Facility.name` is required
+  and shared) the write failed with `ExecutionError`, the bounded retry ended
+  `failed_terminal`, and the whole intent was lost. Now nothing but the probe
+  is sent: the whole intent is deferred (`contract_unproven`) and replays in
+  order once live, under the L5-GUARD-C hold and the deferral bounds.
+  **Operational consequence:** between EIE's deploy and CEG's two-writer flags
+  and writer map being set, no new EIE value reaches the graph for a guarded
+  tenant from any intent that carries a shared field (on PlasticOS every
+  Facility value field is shared); the owner controls that window (order-A
+  runbook).
 
 ### Changed
+- **Deploy profile turns Gate self-registration off (2026-12-02, INFRA-D1,
+  DG4a).** `.l9/deployment.yaml` sets `GATE_REGISTRATION_ENABLED: "false"`:
+  Gate holds a static registry and refuses `/v1/admin/register` in
+  staging/prod. The profile's `environment` block is environment-invariant,
+  so every target released from it, dev included, stops registering. Gate's
+  static registry entry for `enrichment-engine` (converge, enrich) must be
+  deployed before a release starts from this profile. File change only; no
+  deploy.
+- **Release builds `Dockerfile.prod` (2026-12-02, DEPLOY-PROFILE).**
+  `.github/workflows/l9-release.yml` publishes the production image
+  (`Dockerfile.prod`: non-root, no migration in its entrypoint) instead of the
+  dev `Dockerfile`. The deploy profile comment now names every
+  Infisical-sourced signing value, and `AGENTS.md` §Forbidden Commands records
+  that the l9-deploy pre_start migration after a verified backup is the
+  sanctioned production schema step.
 - **Enriched values carry `X_confidence` (2026-12-01, L10-c).** Under CEG
   addendum A2 (b), `handlers.converge_graph_fields` passes each admitted
   field's `field_evidence` confidence to `sync_field_set.label`, which adds
