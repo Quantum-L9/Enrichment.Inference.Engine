@@ -449,6 +449,12 @@ def runs_on_pull_request(condition: Any) -> bool:
     return value is not False
 
 
+def step_env(document: dict[Any, Any], job: dict[Any, Any], step: dict[Any, Any]) -> frozenset[str]:
+    """A step's effective ``env:``: workflow, then job, then step (later wins)."""
+    merged = {**(document.get("env") or {}), **(job.get("env") or {}), **(step.get("env") or {})}
+    return frozenset(f"{key}={value}" for key, value in merged.items())
+
+
 def _workflow_runs(path: Path, document: dict[Any, Any], deriver: Deriver) -> list[Run]:
     runs: list[Run] = []
     for job_id, job in (document.get("jobs") or {}).items():
@@ -463,7 +469,8 @@ def _workflow_runs(path: Path, document: dict[Any, Any], deriver: Deriver) -> li
         for step in job.get("steps") or []:
             if isinstance(step, dict) and "run" in step and runs_on_pull_request(step.get("if")):
                 origin = f"{path.name}:{job_id}:{step.get('name', '')}"
-                runs += deriver.script_runs(str(step["run"]), origin)
+                env = step_env(document, job, step)
+                runs += deriver.script_runs(str(step["run"]), origin, env=env)
     return runs
 
 
@@ -618,11 +625,10 @@ def owner_runs(owner: dict[str, Any], deriver: Deriver | None = None) -> list[Ru
     for name in owner["steps"]:
         assert name in steps, f"{owner['workflow']}:{owner['job']} has no step {name!r}"
         step = steps[name]
-        env = {**(job.get("env") or {}), **(step.get("env") or {})}
         runs += deriver.script_runs(
             str(step.get("run", "")),
             f"{owner['job']}:{name}",
-            env=frozenset(f"{key}={value}" for key, value in env.items()),
+            env=step_env(document, job, step),
         )
     return runs
 
@@ -776,6 +782,25 @@ def test_a_later_assignment_replaces_an_earlier_one() -> None:
     assert "EIE_E2E=1" in second.env and "EIE_E2E=0" not in second.env
     assert not collects(first, "tests/e2e/test_converge_through_gate.py")
     assert collects(second, "tests/e2e/test_converge_through_gate.py")
+
+
+def test_workflow_job_and_step_env_reach_the_run(tmp_path: Path) -> None:
+    document = {
+        "on": ["pull_request"],
+        "env": {"EIE_E2E": "0", "EIE_E2E_GATE_LOOP": "1"},
+        "jobs": {
+            "j": {
+                "env": {"EIE_E2E": "1"},
+                "steps": [{"name": "s", "env": {"X": "y"}, "run": "pytest tests/e2e"}],
+            }
+        },
+    }
+    (run,) = _workflow_runs(tmp_path / "w.yml", document, Deriver())
+    assert {"EIE_E2E=1", "EIE_E2E_GATE_LOOP=1", "X=y"} <= run.env
+    assert "EIE_E2E=0" not in run.env
+    assert "tests/e2e/gate_loop/test_gate_loop.py" in covered_by(
+        [run], {"tests/e2e/gate_loop/test_gate_loop.py"}
+    )
 
 
 def test_a_gated_file_is_covered_only_when_its_gate_is_set() -> None:
