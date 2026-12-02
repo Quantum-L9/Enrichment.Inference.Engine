@@ -49,6 +49,7 @@ from app.engines.packet_router import (
     resolve_graph_sync_contract,
 )
 from app.services import pg_store
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -417,7 +418,8 @@ async def test_a_pending_extension_rides_the_next_sync_and_the_current_value_win
 @pytest.mark.asyncio
 async def test_extension_keys_keep_their_row_enriched_when_the_echo_guard_settles_it() -> None:
     """CodeRabbit #454: a guard-emptied row would strand the extension pending forever."""
-    settled = {"city": {"city": "Austin", "city_provenance": "enriched"}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": None}}
     guarded_only = await _field_set(_v2(city=_admitted("Austin")), toggle=False, settled=settled)
     assert "city" not in guarded_only  # the guard still suppresses with no extension
     fields = await _field_set(
@@ -427,6 +429,22 @@ async def test_extension_keys_keep_their_row_enriched_when_the_echo_guard_settle
     assert fields["fleet_size_provenance"] == "enriched"
     projection = _project(fields)
     assert projection.extensions == ("fleet_size",)
+
+
+@pytest.mark.asyncio
+async def test_a_restored_unguarded_field_set_still_records_its_companion_state() -> None:
+    """L10-c4 (#485 review): the record survives the extension step's restore."""
+    from app.engines.sync_field_set import COMPANION_STATE
+
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": None}}
+    guarded = await _field_set(_v2(city=_admitted("Dallas")), toggle=False, settled=settled)
+    assert guarded[COMPANION_STATE] == {"city": None}, "the normal guarded case records"
+    restored = await _field_set(
+        _v2(city=_admitted("Austin"), fleet_size=_admitted(12)), toggle=True, settled=settled
+    )
+    assert restored["city"] == "Austin", "the guard-emptied row was restored for the extension"
+    assert restored[COMPANION_STATE] == {"city": None}, "the restored field set keeps its record"
+    assert "fleet_size" not in restored[COMPANION_STATE], "an extension key records nothing"
 
 
 @pytest.mark.asyncio
@@ -535,7 +553,10 @@ def _router(tmp_path: Path) -> PacketRouter:
     root = tmp_path / "domains"
     (root / TENANT).mkdir(parents=True, exist_ok=True)
     (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(SPEC), encoding="utf-8")
-    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root)), TENANT
+    )
 
 
 def _answer(payload: dict[str, Any]) -> Any:
@@ -601,6 +622,7 @@ async def test_support_recorded_durably_is_read_once_per_tenant(tmp_path: Path) 
     fields = {**ENRICHED_ROW, **_ext("fleet_size", 12)}
     ok = {"status": "success", "entity_type": "depots", "synced_count": 1}
     for _ in range(2):
+        make_contract_live(router, TENANT)  # L5-GUARD: ok (no ack_schema) demotes
         with (
             patch.object(
                 router._client, "execute", new_callable=AsyncMock, return_value=_answer(ok)

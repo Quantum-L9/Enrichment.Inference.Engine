@@ -139,6 +139,15 @@ class Settings(BaseSettings):
     converge_graph_sync_enabled: bool = True
     graph_sync_entity_type: str = ""
     graph_sync_id_property: str = ""
+    # Lane L5-GUARD bounds (values only; the guard itself has no switch). While
+    # a tenant's CEG two-writer contract is not proven live, the intents whose
+    # shared fields were held back stay `deferred`; per tenant at most this many
+    # are kept, none older than this many days. Past either bound the oldest is
+    # dropped (`failed_terminal`, `deferral_bound:count|age`), logged as
+    # `graph_intent_deferred_dropped` and counted. Env
+    # L9_GRAPH_SYNC_DEFERRED_MAX_COUNT, L9_GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS.
+    l9_graph_sync_deferred_max_count: int = Field(default=10_000, gt=0)
+    l9_graph_sync_deferred_max_age_days: float = Field(default=30.0, gt=0, allow_inf_nan=False)
 
     database_url: str = "postgresql+asyncpg://enrich:changeme@localhost:5432/enrich"
 

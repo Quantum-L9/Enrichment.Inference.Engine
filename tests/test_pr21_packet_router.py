@@ -31,6 +31,7 @@ from app.engines.packet_router import (
     project_graph_sync_row,
     resolve_graph_sync_contract,
 )
+from tests.unit.l5_guard_live import make_contract_live
 
 # One tenant, one directory, one spec (identity contract 2026-10-22). The sync
 # section is CEG's owner-native SyncEndpointSpec shape: path / targetnode /
@@ -99,7 +100,10 @@ def plastics_router(tmp_path: Path) -> PacketRouter:
     from.
     """
     reader = DomainYamlReader(_domains_dir(tmp_path, {"plastics": _PLASTICS_SPEC}))
-    return PacketRouter(gate_url="https://gate-node:8080", domain_reader=reader)
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url="https://gate-node:8080", domain_reader=reader), "plastics"
+    )
 
 
 def test_dispatch_to_score_symbol_absent():

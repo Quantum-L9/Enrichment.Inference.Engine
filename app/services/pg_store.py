@@ -22,6 +22,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 import structlog
+from opentelemetry import metrics
 from sqlalchemy import (
     BigInteger,
     DateTime,
@@ -825,12 +826,30 @@ async def approve_schema_proposal(
 # subject (tenant, entity, node label) are sent in `seq` order: a newer one is
 # never claimed while an older one is outstanding, so an old retry cannot land
 # after -- and overwrite -- a newer graph state.
+#
+# Lane L5-GUARD adds `deferred`: the tenant's CEG two-writer contract was not
+# proven live, so the row's shared fields were held back (reason in
+# `last_error`, `contract_unproven`). A deferred row is never claimed, spends no
+# attempt, keeps its full pinned field set, is bounded per tenant by count and
+# age (`bound_deferred_graph_intents`), and returns to `pending` -- in `seq`
+# order, every one of them -- once the tenant is live
+# (`release_deferred_graph_intents`). While it is deferred it holds every newer
+# version of its subject: none is claimed or sent, not even with its shared
+# fields withheld, until it is released or dropped at the bound.
 
 GRAPH_INTENT_PENDING = "pending"
+GRAPH_INTENT_DEFERRED = "deferred"
 GRAPH_INTENT_DISPATCHING = "dispatching"
 GRAPH_INTENT_ACKNOWLEDGED = "acknowledged"
 GRAPH_INTENT_FAILED_TERMINAL = "failed_terminal"
 GRAPH_INTENT_SUPERSEDED = "superseded"
+# An older version in one of these states holds every newer version of its
+# subject: none is claimed (claim_graph_intents), on any claim path.
+GRAPH_INTENT_HOLDING_STATES = (
+    GRAPH_INTENT_PENDING,
+    GRAPH_INTENT_DISPATCHING,
+    GRAPH_INTENT_DEFERRED,
+)
 GRAPH_INTENT_TERMINAL_STATES = frozenset(
     {GRAPH_INTENT_ACKNOWLEDGED, GRAPH_INTENT_FAILED_TERMINAL, GRAPH_INTENT_SUPERSEDED}
 )
@@ -844,6 +863,8 @@ GRAPH_MAX_APPLY_SECONDS = 300.0
 # Recorded in `last_error` when the transport retried inside one claim: the
 # claim's earlier request may still be applied, so the version is uncertain.
 GRAPH_RETRIED_IN_CLAIM = "retried_in_claim"
+# `last_error` prefix of a deferred intent dropped at its tenant's bound (L5-GUARD).
+GRAPH_DEFERRAL_BOUND = "deferral_bound"
 
 
 class GraphSyncIntent(Base):
@@ -1200,7 +1221,8 @@ async def claim_graph_intents(
 
     Due: `pending` past `next_attempt_at`, or `dispatching` whose lease expired
     (the holder died mid-attempt). A row is skipped while an OLDER version of
-    its subject is outstanding, and `FOR UPDATE SKIP LOCKED` keeps two workers
+    its subject is outstanding or `deferred` (L5-GUARD: on every claim path,
+    general and targeted alike), and `FOR UPDATE SKIP LOCKED` keeps two workers
     from ever leasing one row. Before claiming, two kinds of row are resolved:
 
     * a `pending` row whose subject has a NEWER version already acknowledged or
@@ -1256,14 +1278,23 @@ async def claim_graph_intents(
     apply_horizon = at - timedelta(seconds=max_apply_seconds)
 
     def uncertain(older: Any) -> Any:
-        return and_(
-            older.attempts > 0,
-            or_(
-                older.attempts > 1,
-                older.state.not_in((GRAPH_INTENT_ACKNOWLEDGED, GRAPH_INTENT_FAILED_TERMINAL)),
-                older.last_error.like("retry_exhausted%"),
-                older.last_error.like(f"%{GRAPH_RETRIED_IN_CLAIM}%"),
+        retried_in_claim = older.last_error.like(f"%{GRAPH_RETRIED_IN_CLAIM}%")
+        return or_(
+            and_(
+                older.attempts > 0,
+                or_(
+                    older.attempts > 1,
+                    older.state.not_in((GRAPH_INTENT_ACKNOWLEDGED, GRAPH_INTENT_FAILED_TERMINAL)),
+                    older.last_error.like("retry_exhausted%"),
+                    # A deferred version dropped at the bound after an earlier
+                    # request was sent (L5-GUARD): that request may still land.
+                    older.last_error.like(f"{GRAPH_DEFERRAL_BOUND}:%"),
+                    retried_in_claim,
+                ),
             ),
+            # A deferral refunds its claim's attempt (attempts may be 0), yet a
+            # request the transport retried inside that claim may still land.
+            retried_in_claim,
         )
 
     def newer_sent(subject: Any) -> Any:
@@ -1316,10 +1347,14 @@ async def claim_graph_intents(
             ),
             row.attempts < row.max_attempts,
             *scope(row),
+            # An older version outstanding -- or deferred (L5-GUARD, decision
+            # L5-GUARD-C): a newer version is never sent ahead of a deferred
+            # one, not even with its shared fields withheld. The hold ends when
+            # the deferred version is released, or dropped at the bound.
             ~exists().where(
                 same_subject(row),
                 older_or_newer.seq < row.seq,
-                older_or_newer.state.in_((GRAPH_INTENT_PENDING, GRAPH_INTENT_DISPATCHING)),
+                older_or_newer.state.in_(GRAPH_INTENT_HOLDING_STATES),
             ),
             # An older version whose request may still land: wait out its window.
             ~exists().where(
@@ -1401,8 +1436,13 @@ async def claim_graph_intents(
 
 
 def graph_intent_backoff(attempts: int, *, base_seconds: float, cap_seconds: float) -> float:
-    """Seconds before the next attempt after `attempts` failed ones."""
-    delay: float = base_seconds * (2 ** max(attempts - 1, 0))
+    """Seconds before the next attempt after `attempts` failed ones.
+
+    The exponent is bounded before it is applied, so a very large attempt
+    count (a re-probe schedule that ran for days) cannot overflow; the cap
+    is reached long before the bound.
+    """
+    delay: float = base_seconds * (2 ** min(max(attempts - 1, 0), 62))
     return min(cap_seconds, delay)
 
 
@@ -1420,7 +1460,9 @@ async def settle_graph_intent(
     """Record one attempt's outcome; returns the new state, None if the lease was lost.
 
     `owner` is the claim's fencing token (the claimed record's `lease_owner`).
-    `outcome` is `acknowledged`, `retry` or `terminal`. Only that claim settles:
+    `outcome` is `acknowledged`, `retry`, `terminal` or `deferred`. A `deferred`
+    outcome (lane L5-GUARD) parks the row `deferred` with `error` as its reason
+    and refunds the claim's attempt: a deferral is not a failed attempt. Only that claim settles:
     one whose lease expired and was re-claimed -- by another worker or by this
     one -- settles nothing (the newer claim owns the attempt now). A `retry` past
     `max_attempts` becomes `failed_terminal` with `retry_exhausted`.
@@ -1453,6 +1495,21 @@ async def settle_graph_intent(
             row.state = GRAPH_INTENT_FAILED_TERMINAL
             row.last_error = error
             row.resolved_at = at
+        elif outcome == GRAPH_INTENT_DEFERRED:
+            row.state = GRAPH_INTENT_DEFERRED
+            row.last_error = error
+            # Not "sent" for ordering (claim_graph_intents: attempts > 0), so
+            # no deferred version supersedes another on release.
+            row.attempts = max(row.attempts - 1, 0)
+            if row.attempts > 0 or GRAPH_RETRIED_IN_CLAIM in (error or ""):
+                # An earlier request of this version was sent and may still
+                # land (an earlier claim timed out, or the transport retried
+                # inside this one): keep the max-apply window anchored, so
+                # claim_graph_intents holds a newer version of the subject
+                # until it has passed (contract rule 5). The window starts now,
+                # no earlier than that request's last attempt. The refund above
+                # still applies: a deferral never spends the retry budget.
+                row.resolved_at = at
         elif outcome == "retry":
             row.last_error = error
             if row.attempts >= row.max_attempts:
@@ -1487,6 +1544,159 @@ async def graph_intent_status_counts(tenant_id: str | None = None) -> dict[str, 
     return {state: int(count) for state, count in rows}
 
 
+#: Lane L5-GUARD: deferred intents dropped at the per-tenant bound (count or
+#: age), per tenant and reason (no-op without a meter provider).
+_GRAPH_DEFERRED_DROPPED = metrics.get_meter("eie.graph_sync").create_counter(
+    "eie_graph_sync_deferred_dropped_total",
+    unit="1",
+    description="Deferred graph-sync intents dropped at the per-tenant bound, per reason",
+)
+
+
+async def deferred_graph_intent_subjects() -> list[tuple[str, str | None]]:
+    """Distinct ``(tenant_id, node_label)`` pairs that hold deferred intents (L5-GUARD)."""
+    stmt = (
+        select(GraphSyncIntent.tenant_id, GraphSyncIntent.node_label)
+        .where(GraphSyncIntent.state == GRAPH_INTENT_DEFERRED)
+        .distinct()
+        .order_by(GraphSyncIntent.tenant_id, GraphSyncIntent.node_label)
+    )
+    async with get_session() as session:
+        rows = (await session.execute(stmt)).all()
+    return [(tenant, label) for tenant, label in rows]
+
+
+async def release_deferred_graph_intents(tenant_id: str, *, now: datetime | None = None) -> int:
+    """Return every deferred intent of ``tenant_id`` to ``pending``; how many (L5-GUARD).
+
+    Called once the tenant's two-writer contract is live. Every deferred intent
+    is released -- none is collapsed into a newer one -- and each is due now.
+    The claim keeps their original order: a version is never claimed while an
+    older one of its subject is outstanding, and they are claimed in ``seq``
+    order. ``last_error`` keeps the deferral reason until the next settlement.
+    """
+    at = now or datetime.now(UTC)
+    stmt = (
+        update(GraphSyncIntent)
+        .where(
+            GraphSyncIntent.tenant_id == tenant_id,
+            GraphSyncIntent.state == GRAPH_INTENT_DEFERRED,
+        )
+        .values(state=GRAPH_INTENT_PENDING, next_attempt_at=at, updated_at=at)
+        .returning(GraphSyncIntent.id)
+        .execution_options(synchronize_session=False)
+    )
+    async with get_session() as session:
+        released = len((await session.execute(stmt)).all())
+    if released:
+        logger.info("graph_intents_deferred_released", tenant_id=tenant_id, count=released)
+    return released
+
+
+async def _count_held_behind_deferred(session: Any, tenant_id: str) -> int:
+    """``tenant_id``'s pending versions held behind an older deferred one (L5-GUARD-C)."""
+    newer = aliased(GraphSyncIntent)
+    older = aliased(GraphSyncIntent)
+    query = select(func.count()).where(
+        newer.tenant_id == tenant_id,
+        newer.state == GRAPH_INTENT_PENDING,
+        exists().where(
+            older.tenant_id == newer.tenant_id,
+            older.entity_id == newer.entity_id,
+            older.endpoint.is_not_distinct_from(newer.endpoint),
+            older.seq < newer.seq,
+            older.state == GRAPH_INTENT_DEFERRED,
+        ),
+    )
+    return int((await session.execute(query)).scalar_one())
+
+
+async def bound_deferred_graph_intents(
+    tenant_id: str,
+    *,
+    max_count: int,
+    max_age: timedelta,
+    now: datetime | None = None,
+) -> list[GraphIntentRecord]:
+    """Hold ``tenant_id``'s deferred intents within a count and an age bound (L5-GUARD).
+
+    A deferred intent older than ``max_age`` (from its creation) is dropped, and
+    then the oldest (lowest ``seq``) are dropped until at most ``max_count``
+    remain. A dropped intent ends ``failed_terminal`` with ``last_error``
+    ``deferral_bound:age`` or ``deferral_bound:count``; each drop is logged
+    (``graph_intent_deferred_dropped``, warning) and counted, never silent.
+    Returns the dropped intents, oldest first.
+    """
+    at = now or datetime.now(UTC)
+    horizon = at - max_age
+    dropped: list[GraphIntentRecord] = []
+    async with get_session() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(GraphSyncIntent)
+                    .where(
+                        GraphSyncIntent.tenant_id == tenant_id,
+                        GraphSyncIntent.state == GRAPH_INTENT_DEFERRED,
+                    )
+                    .order_by(GraphSyncIntent.seq)
+                    .with_for_update(skip_locked=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        aged = [row for row in rows if row.created_at <= horizon]
+        kept = [row for row in rows if row.created_at > horizon]
+        over = kept[: max(len(kept) - max(max_count, 0), 0)]
+        reasons: list[str] = []
+        for row, reason in [(r, "age") for r in aged] + [(r, "count") for r in over]:
+            row.state = GRAPH_INTENT_FAILED_TERMINAL
+            # Keep the retried-in-claim marker: a request that may still land
+            # keeps holding newer versions through its max-apply window.
+            retried = GRAPH_RETRIED_IN_CLAIM in (row.last_error or "")
+            row.last_error = f"{GRAPH_DEFERRAL_BOUND}:{reason}" + (
+                f";{GRAPH_RETRIED_IN_CLAIM}" if retried else ""
+            )
+            row.resolved_at = at
+            row.updated_at = at
+            dropped.append(_orm_intent_record(row))
+            reasons.append(reason)
+        remaining = kept[len(over) :]
+        # Newer versions held behind a deferred one (decision L5-GUARD-C): still
+        # `pending`, never claimed, so they are reported here, never silent.
+        held_behind_deferred = await _count_held_behind_deferred(session, tenant_id)
+    # The per-tenant deferred count an external rail reads (one line per tenant
+    # per recovery pass while anything is deferred).
+    logger.info(
+        "graph_intent_deferred_count",
+        tenant_id=tenant_id,
+        deferred=len(remaining),
+        held_behind_deferred=held_behind_deferred,
+        dropped=len(dropped),
+        oldest_seq=remaining[0].seq if remaining else None,
+        oldest_age_seconds=(
+            round((at - remaining[0].created_at).total_seconds(), 3) if remaining else None
+        ),
+        max_count=max_count,
+        max_age_seconds=max_age.total_seconds(),
+        reason="contract_unproven",
+    )
+    for record, reason in zip(dropped, reasons, strict=True):
+        logger.warning(
+            "graph_intent_deferred_dropped",
+            tenant_id=tenant_id,
+            effect_key=record.effect_key,
+            entity_id=record.entity_id,
+            seq=record.seq,
+            reason=record.last_error,
+            fix="the tenant's two-writer contract stayed unproven past the deferral bound; "
+            "set CEG's two-writer flags and writer map, then re-run the enrichment",
+        )
+        _GRAPH_DEFERRED_DROPPED.add(1, {"tenant_id": tenant_id, "reason": reason})
+    return dropped
+
+
 def settled_graph_fields(
     intents: Iterable[tuple[str, int, Mapping[str, Any]]],
 ) -> dict[str, dict[str, Any]]:
@@ -1497,21 +1707,37 @@ def settled_graph_fields(
     acknowledged and every intent carrying it that was ever sent (claimed at
     least once) ended acknowledged: an unacknowledged sent intent may still be
     applied by CEG later, so its field is never suppressed.
+
+    Lane L10-c4 (M-L10C4-C): ``X_confidence`` travels with its value X, never as
+    a field of its own. A field's settled companion state is the one its latest
+    intent recorded (``sync_field_set.COMPANION_STATE``): ``X_confidence`` is
+    that value, or None when X was sent without one -- CEG then cleared any
+    stored companion (M-XCONF-2). An intent with no record (written before this
+    lane) leaves the state unknown: ``X_confidence`` is absent from the field's
+    entry, and the echo guard resends X.
     """
+    from app.engines.sync_field_set import COMPANION_STATE, CONFIDENCE_SUFFIX
+
     latest: dict[str, dict[str, Any]] = {}
     latest_acked: dict[str, bool] = {}
     uncertain: set[str] = set()
     for state, attempts, fields in intents:
         acked = state == GRAPH_INTENT_ACKNOWLEDGED
+        recorded = fields.get(COMPANION_STATE)
+        companions = recorded if isinstance(recorded, Mapping) else {}
         for name, value in fields.items():
-            if name == "eie:extension_keys":
-                continue  # the labeller's attestation (packet_router), not a value
-            if name.endswith("_provenance") and name[: -len("_provenance")] in fields:
+            if name in ("eie:extension_keys", COMPANION_STATE):
+                continue  # EIE's own records (packet_router, sync_field_set), not values
+            if name.endswith(("_provenance", CONFIDENCE_SUFFIX)) and (
+                name.rsplit("_", 1)[0] in fields
+            ):
                 continue  # a companion travels with its value field
             labelled = {name: value}
             companion = f"{name}_provenance"
             if companion in fields:
                 labelled[companion] = fields[companion]
+            if name in companions and _companion_state_valid(companions[name]):
+                labelled[f"{name}{CONFIDENCE_SUFFIX}"] = companions[name]
             latest[name], latest_acked[name] = labelled, acked
             if attempts > 0 and not acked:
                 uncertain.add(name)
@@ -1520,6 +1746,11 @@ def settled_graph_fields(
         for name, labelled in latest.items()
         if latest_acked[name] and name not in uncertain
     }
+
+
+def _companion_state_valid(state: Any) -> bool:
+    """A recorded companion state: None (sent without one) or a confidence number."""
+    return state is None or (isinstance(state, int | float) and not isinstance(state, bool))
 
 
 async def graph_sync_settled_fields(

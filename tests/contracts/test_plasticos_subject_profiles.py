@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 import yaml
 
+from app.engines import sync_field_set
 from app.engines.domain_yaml_reader import default_node_label, validate_native_spec
 from app.engines.spec_types import row_properties
 
@@ -26,6 +27,9 @@ REPO = Path(__file__).resolve().parents[2]
 EIE: dict[str, Any] = yaml.safe_load((REPO / "domains/plasticos/spec.yaml").read_bytes())
 CEG: dict[str, Any] = yaml.safe_load((REPO / "tests/fixtures/ceg/plasticos.spec.yaml").read_bytes())
 TYPES = {entry["name"]: entry for entry in EIE["subjects"]["types"]}
+# Row transport metadata (0.6.3, CEG two-writer contract v1): the durable intent
+# version and the row's writer. Neither is a profile field a converge targets.
+TRANSPORT = {"sync_version", "line_provenance"}
 # Added in 0.5.0. All must stay off the CEG sync row.
 NEW_EVIDENCE = {"street", "street2", "website", "email", "phone", "material_forms"}
 
@@ -42,7 +46,10 @@ def test_vocabulary_is_material_and_facility_for_supplier_and_buyer() -> None:
 
 
 def test_every_profile_field_is_declared_and_no_property_is_orphaned_or_shared() -> None:
-    declared = set(_props(EIE, "Facility")) - {"facility_id"}
+    facility_props = _props(EIE, "Facility")
+    # A governed field's `F_provenance` companion is metadata of that field, not a profile field.
+    companions = sync_field_set.provenance_properties(facility_props)
+    declared = set(facility_props) - {"facility_id"} - TRANSPORT - companions
     facility, material = (set(TYPES[name]["fields"]) for name in ("facility", "material"))
     assert facility | material == declared
     assert facility & material == set()
@@ -52,10 +59,17 @@ def test_ceg_owned_properties_are_cegs_and_never_declared_by_eie() -> None:
     eie, ceg = set(_props(EIE, "Facility")), set(_props(CEG, "Facility"))
     owned = [name for entry in TYPES.values() for name in entry["ceg_owned"]]
     assert len(owned) == len(set(owned))
-    # Exactly the properties CEG's Facility declares and EIE's does not.
+    # CEG's `F_provenance` companions are provenance metadata, not properties.
+    # EIE declares exactly the companions of the governed fields it sends
+    # (0.6.3, M-F11); the companions of CEG-owned fields stay CEG's.
+    companions = sync_field_set.provenance_properties(_props(CEG, "Facility"))
+    assert companions & eie == {
+        name for name in companions if name.removesuffix("_provenance") in eie
+    }
+    # Exactly the other properties CEG's Facility declares and EIE's does not.
     # entity_ref is one of them: the published CEG specimen owns it. EIE does
     # not declare it and does not put it on the sync row.
-    assert set(owned) == ceg - eie
+    assert set(owned) == ceg - eie - companions
     assert "entity_ref" in owned
     row = row_properties(EIE, "Facility")
     assert row is not None

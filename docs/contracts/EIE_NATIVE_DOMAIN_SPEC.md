@@ -62,10 +62,14 @@ defined here once and keyed only on declarations:
 > `app/engines/handlers.py` `converge_graph_fields`. Both modes below, legacy
 > and full, are live code; which one a field syncs in is chosen per field by the declarations of
 > the published pack, not by an EIE release. The packs in this repository
-> (`domains/plasticos/spec.yaml` and the pinned CEG snapshot
-> `tests/fixtures/ceg/plasticos.spec.yaml`) declare no provenance property, so
-> their rows sync in legacy mode: admitted values only, unlabelled. A deployed
-> pack's mode is read from that pack, not from this note
+> declare provenance properties: `domains/plasticos/spec.yaml` (0.6.3) declares
+> the item `provenance` of `processed_polymers` and the `F_provenance` companion
+> of every governed Facility field it sends, each with `syncobserved: false`, so
+> its rows sync in full mode under CEG's two-writer contract with admitted
+> values only, labelled `enriched` (the PlasticOS reversal of the observed
+> fallback, decision M-F11); the pinned CEG snapshot
+> `tests/fixtures/ceg/plasticos.spec.yaml` declares both conventions.
+> A deployed pack's mode is read from that pack, not from this note
 > (`tests/contracts/test_audit_provenance_status.py`).
 
 

@@ -65,6 +65,14 @@ LINE_PROVENANCE = "line_provenance"
 # scalar value whose admitted evidence states one; never for an observed value,
 # never fabricated, never clamped (lane L10-c).
 CONFIDENCE_SUFFIX = "_confidence"
+#: Lane L10-c4 (M-L10C4-C): the companion state a guarded field set records for
+#: each enriched value field it carries -- its ``X_confidence``, or None for "sent
+#: without one". CEG clears a stored companion when an enriched write re-sends X
+#: without one (M-XCONF-2), so an acknowledged intent settles the graph's
+#: companion state from this record (``pg_store.settled_graph_fields``). Not a
+#: lower snake case name, so never a declared value nor an A2 extension key; the
+#: row projection drops it, so it never reaches the wire.
+COMPANION_STATE = "eie:companion_state"
 
 
 def confidence_property(name: str) -> str:
@@ -360,6 +368,11 @@ def label(
     return fields
 
 
+def _carries_companion(value: Any) -> bool:
+    """Whether a value can carry a row-level ``X_confidence`` (a scalar, not a container)."""
+    return not isinstance(value, Mapping | list)
+
+
 def apply_echo_guard(
     fields: Mapping[str, Any],
     provenance: Mapping[str, str],
@@ -370,46 +383,78 @@ def apply_echo_guard(
     ``settled`` maps a field to the labelled values (``F`` and, for a row field,
     ``F_provenance``) the store may suppress against -- only fields whose every
     sent intent ended acknowledged (``pg_store.graph_sync_settled_fields``).
-    Legacy fields are never suppressed. A field carrying ``X_confidence`` is
-    suppressed only when the settled history holds that same confidence (A2 (b)).
-    ``line_provenance`` is row metadata and
+    Legacy fields are never suppressed. ``line_provenance`` is row metadata and
     is never suppressed while the row still carries a value; a row left with no
     value field is empty and sends nothing.
+
+    Lane L10-c4 (M-L10C4-C, M-XCONF-2): an enriched field is suppressed only
+    when its companion state matches too -- the same ``X_confidence``, or none
+    on both sides. The settled history carries ``X_confidence`` for the field
+    only when an acknowledged intent recorded it (:data:`COMPANION_STATE`; None
+    is "settled absent"); without that record the state is unknown and the
+    field is resent (fail toward re-send). The record itself is written by
+    :func:`record_companion_state` on the guarded field set.
     """
     kept = dict(fields)
+    kept.pop(COMPANION_STATE, None)  # record_companion_state is this record's only source
     for name in provenance:
         known = settled.get(name)
         if known is None or name not in kept:
             continue
         companion = provenance_property(name)
+        confidence = confidence_property(name)
         current = {name: kept[name]}
         # ``line_provenance`` is row metadata, never a field's companion (an
         # item field ``line`` has none): it is neither compared nor removed. The
         # settled history may still pair it with ``line``, so it is ignored there.
         if companion in kept and companion != LINE_PROVENANCE:
             current[companion] = kept[companion]
-        settled_value = {k: v for k, v in known.items() if k != LINE_PROVENANCE}
-        # A2 (b): a new confidence the graph does not hold yet is new information,
-        # so the field is resent with it. The settled history keeps ``X_confidence``
-        # as its own entry; an absent or different settled confidence resends.
-        confidence = confidence_property(name)
-        if confidence in kept:
-            held = settled.get(confidence, {}).get(confidence)
-            if held != kept[confidence]:
+        settled_value = {k: v for k, v in known.items() if k not in (LINE_PROVENANCE, confidence)}
+        if provenance.get(name) == ENRICHED and _carries_companion(kept[name]):
+            # M-L10C4-C: the settled companion state must be known and equal --
+            # present with the same value, or absent on both sides. "Settled
+            # present, current absent" and the reverse both resend.
+            if confidence not in known or known[confidence] != kept.get(confidence):
                 continue
+        elif confidence in kept and known.get(confidence) != kept[confidence]:
+            # A2 (b): a new confidence the graph does not hold yet resends.
+            continue
         if settled_value == current:
             kept.pop(name, None)
             if companion != LINE_PROVENANCE:
                 kept.pop(companion, None)
             # A2 (b): confidence moves with its value, never sent without it.
-            kept.pop(confidence_property(name), None)
+            kept.pop(confidence, None)
     # Row metadata alone is not a row: once the guard has suppressed every value,
     # nothing is sent. The loop above never removes ``line_provenance``; a row
     # the guard suppressed nothing from is returned as it came.
     if (
-        len(kept) < len(fields)
+        len(kept) < len(fields) - (COMPANION_STATE in fields)
         and set(kept) == {LINE_PROVENANCE}
         and kept[LINE_PROVENANCE] == ENRICHED
     ):
         return {}
     return kept
+
+
+def record_companion_state(
+    fields: Mapping[str, Any], provenance: Mapping[str, str]
+) -> dict[str, Any]:
+    """``fields`` with the companion state of each enriched scalar it carries (L10-c4).
+
+    Called on the guarded field set (``handlers.converge_graph_fields``, right
+    after :func:`apply_echo_guard`): :data:`COMPANION_STATE` maps each enriched
+    scalar value field to its ``X_confidence``, or None when it is sent without
+    one. An acknowledged intent settles that state for the echo guard
+    (``pg_store.settled_graph_fields``). A field set with no such field is
+    returned unchanged; the row projection never sends the record.
+    """
+    recorded = {k: v for k, v in fields.items() if k != COMPANION_STATE}
+    state = {
+        name: recorded.get(confidence_property(name))
+        for name, source in provenance.items()
+        if source == ENRICHED and name in recorded and _carries_companion(recorded[name])
+    }
+    if state:
+        recorded[COMPANION_STATE] = state
+    return recorded

@@ -259,8 +259,8 @@ def ceg_native_subject() -> tuple[Path, Path, bytes]:
     ("workflow_name", "job_name"),
     [
         ("ci.yml", "test"),
-        ("pr-pipeline.yml", "test"),
         ("pr-pipeline.yml", "l9"),
+        ("pr-pipeline.yml", "core-parity"),
         ("l9-contract-control.yml", "select-and-run-gates"),
     ],
 )
@@ -305,6 +305,8 @@ def test_ceg_revision_is_the_single_pin() -> None:
         (ROOT / "tests/contracts/ceg_revision.py").resolve(),
         (ROOT / "tests/fixtures/ceg/plasticos.spec.yaml").resolve(),
         (ROOT / "tests/fixtures/ceg/plasticos.spec.provenance.json").resolve(),
+        # The pair record binds the pin, as the provenance JSON does (M-L5C-PIN).
+        (ROOT / "tests/fixtures/ceg/plasticos.pair.json").resolve(),
     }
     retired = (
         "e9e6ceb669d37bd75dc9bded206105b5875a9c60",

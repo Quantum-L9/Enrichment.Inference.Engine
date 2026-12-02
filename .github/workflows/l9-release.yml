@@ -97,9 +97,10 @@ jobs:
           environment: ${{ inputs.environment }}
           analysis-artifact: ${{ needs.analysis.outputs.artifact-name }}
           matrix-id: release-semgrep
-          # The same root Dockerfile docker-build.yml publishes today.
+          # The production image (Dockerfile.prod): non-root, no migration in
+          # its entrypoint; l9-deploy's pre_start step applies the schema.
           docker-context: .
-          dockerfile: Dockerfile
+          dockerfile: Dockerfile.prod
           github-token: ${{ github.token }}
           # Organization secret; it must be able to POST repository_dispatch to
           # Quantum-L9/l9-deploy.

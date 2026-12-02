@@ -62,6 +62,7 @@ from constellation_node_sdk.gate import (
     GateHTTPError,
     GateTimeoutError,
 )
+from opentelemetry import metrics
 
 from app.engines.domain_yaml_reader import DomainPublicationError, DomainYamlReader
 from app.engines.spec_types import (
@@ -72,12 +73,15 @@ from app.engines.spec_types import (
     value_defects,
 )
 from app.engines.sync_field_set import (
+    COMPANION_STATE,
     CONFIDENCE_SUFFIX,
     ENRICHED,
     LINE_PROVENANCE,
     ROW_PROVENANCE_SUFFIX,
     SYNC_VERSION,
     as_confidence,
+    full_mode,
+    provenance_properties,
     provenance_property,
 )
 
@@ -86,6 +90,14 @@ if TYPE_CHECKING:
 from app.services.gate_client import build_gate_client
 
 logger = structlog.get_logger("packet_router")
+
+#: Lane L5-GUARD: rows deferred because their tenant's two-writer contract is
+#: not proven live, per tenant with the reason (no-op without a meter provider).
+_GRAPH_SYNC_DEFERRED = metrics.get_meter("eie.graph_sync").create_counter(
+    "eie_graph_sync_deferred_total",
+    unit="1",
+    description="Graph-sync rows deferred as contract_unproven, per tenant and cause",
+)
 
 # Per-attempt operation budget. Graph sync runs inside EIE's own inbound budget
 # when triggered by a Gate-dispatched `enrich`, so it must stay well under the
@@ -156,6 +168,11 @@ class GraphSyncRowProjection:
     """Extension keys over the 32-key bound, in name order (not sent)."""
     extensions_rejected: tuple[tuple[str, str], ...] = ()
     """``(key, defect)`` of extension keys outside A2's bounds (never sent)."""
+    withheld: tuple[str, ...] = ()
+    """Shared fields (and their companions) held back by the two-writer guard (L5-GUARD).
+
+    Not sent while the tenant's contract is unproven; the durable intent keeps them.
+    """
 
 
 def _ontology_labels(domain_spec: dict[str, Any]) -> set[str]:
@@ -304,7 +321,15 @@ class NodeOperationFailedError(NodeUnreachableError):
     answer (``_is_terminal_success``, SEAM-013); EIE applies the same reading.
     Subclasses ``NodeUnreachableError`` so every existing "could not be
     completed" handler keeps working.
+
+    ``error`` is the failure packet's payload ``error`` exactly as relayed (Gate
+    SDK ``create_error_transport_packet``), or None when it carries none. Entity
+    sync reads it in one place only: :func:`graph_sync_failure_kind`.
     """
+
+    def __init__(self, message: str, *, error: Any = None) -> None:
+        super().__init__(message)
+        self.error = error
 
 
 class GraphSyncOutcomeKind(StrEnum):
@@ -320,11 +345,27 @@ class GraphSyncOutcomeKind(StrEnum):
       the endpoint's row contract changed since the input was pinned, a value
       does not match its declared type, CEG rejected the batch in full, or Gate
       refused the packet (4xx). Terminal: sending the same input again cannot succeed.
+    * ``DEFERRED`` -- lane L5-GUARD: the tenant's CEG two-writer contract is not
+      proven live (reason ``contract_unproven``), so the row's shared fields
+      were held back or CEG refused it as not live. Neither a failed attempt
+      nor terminal: the durable intent keeps the full field set and is replayed
+      once the tenant is live (graph_sync_intents.md *Two-writer guard*).
     """
 
     ACKNOWLEDGED = "acknowledged"
     RETRYABLE = "retryable"
     REFUSED = "refused"
+    DEFERRED = "deferred"
+
+
+#: Lane L5-GUARD: the outcome reason of a row held back because its tenant's
+#: two-writer contract is not proven live.
+GRAPH_SYNC_CONTRACT_UNPROVEN = "contract_unproven"
+#: CEG's refusal of an enriched batch while its two-writer contract is not live
+#: (CEG guard, default on): the failure packet's payload ``error``, frozen. The
+#: one worker class name entity sync reads (GAR A5 carve-out, see
+#: :func:`graph_sync_failure_kind`).
+TWO_WRITER_CONTRACT_NOT_LIVE = "TwoWriterContractNotLiveError"
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,9 +447,20 @@ def graph_sync_failure_kind(exc: NodeUnreachableError) -> GraphSyncOutcomeKind:
 
     Unreachable, timed out, 5xx, a worker ``failure`` packet: retryable (bounded by the caller). A Gate 4xx, or any other client
     error: refused -- the same packet would be refused the same way. The
-    worker's own error vocabulary is never read (GAR A5).
+    worker's own error vocabulary is never read (GAR A5), with one exception.
+
+    The exception (lane L5-GUARD): a failure packet whose payload ``error`` is
+    exactly ``"TwoWriterContractNotLiveError"`` (:data:`TWO_WRITER_CONTRACT_NOT_LIVE`)
+    is deferred, never retried: CEG refused an enriched batch because its
+    two-writer contract is not live, and the same row would be refused again
+    until it is. Only ``error`` is compared, by equality; the ``message`` and
+    any substring are never read. It is the only worker class name entity sync
+    reads; its precedent is the relationship path's observed-association class
+    name (:data:`CEG_OBSERVED_ASSOCIATION_REJECTED`).
     """
     if isinstance(exc, NodeOperationFailedError):
+        if exc.error == TWO_WRITER_CONTRACT_NOT_LIVE:
+            return GraphSyncOutcomeKind.DEFERRED
         return GraphSyncOutcomeKind.RETRYABLE
     cause = exc.__cause__
     if isinstance(cause, GateConnectionError | GateTimeoutError):
@@ -786,6 +838,183 @@ def sync_ack_settles_row(ack: Any, row_id: str) -> bool:
     )
 
 
+def sync_answer_proves_contract(ack: Any) -> bool:
+    """Whether one sync answer proves the tenant's two-writer contract live (L5-GUARD).
+
+    Live only on a well-formed ``l9.ceg.sync-ack/v1`` block (v1.1 extensions
+    included) that refuses no row ``writer_node_unmapped``. Anything else -- an
+    answer without ``ack_schema`` (a legacy ack), a malformed v1 block, an
+    unmapped writer -- is not live: an unknown answer never proves it
+    (L9-UNKNOWN-001).
+    """
+    block = parse_sync_ack_v1(ack)
+    return block is not None and not block.writer_node_unmapped
+
+
+#: The members every entry of a probe answer's ``rows`` carries (lane L5-GUARD).
+_PROBE_ROW_REASON_KEYS = frozenset({"id", "outcome", "reason"})
+
+
+def probe_answer_proves_contract(ack: Any) -> bool:
+    """Whether CEG's answer to the liveness probe ``[{}]`` proves the contract live.
+
+    The probe row has no id, so CEG lists its refusal with an empty ``id`` and
+    no versions; :func:`parse_sync_ack_v1` (which requires a row id) cannot
+    read it. This check keeps every other v1 rule: the schema is exactly
+    ``l9.ceg.sync-ack/v1``, every top-level member is one A3 permits, ``rows``
+    is a list of at most 100 entries, each a mapping with a string ``id``, an
+    outcome ``refused`` or ``stale`` and a non-empty string ``reason``;
+    ``rows_truncated`` is a bool and ``lines`` a mapping. Live only when no
+    entry is refused ``writer_node_unmapped``. Anything else is not live.
+    """
+    if not isinstance(ack, dict) or ack.get("ack_schema") != SYNC_ACK_SCHEMA_V1:
+        return False
+    if not _ack_members_permitted(ack):
+        return False
+    entries = ack.get("rows")
+    if not isinstance(entries, list) or len(entries) > SYNC_ACK_MAX_ROWS:
+        return False
+    if not isinstance(ack.get("rows_truncated"), bool) or not isinstance(ack.get("lines"), dict):
+        return False
+    return all(_probe_entry_permits_live(entry) for entry in entries)
+
+
+def _probe_entry_permits_live(entry: Any) -> bool:
+    """Whether one entry of a probe answer's ``rows`` is well formed and not unmapped."""
+    if not isinstance(entry, dict) or not entry.keys() >= _PROBE_ROW_REASON_KEYS:
+        return False
+    reason = entry["reason"]
+    if not isinstance(entry["id"], str) or not isinstance(reason, str) or not reason:
+        return False
+    outcome = entry["outcome"]
+    # A non-string outcome (a list or a mapping is unhashable) is malformed:
+    # not live, never an exception (L9-UNKNOWN-001).
+    if not isinstance(outcome, str) or outcome not in {"refused", "stale"}:
+        return False
+    # v1 permits `stale` only with `stale_sync_version`; a refusal keeps any
+    # non-empty reason.
+    if outcome == "stale" and reason != SYNC_ACK_STALE_REASON:
+        return False
+    return reason != SYNC_ACK_WRITER_NODE_UNMAPPED
+
+
+def _reads_true(check: Callable[[Any], bool], ack: Any) -> bool:
+    """``check(ack)``, with any exception read as False and logged (lane L5-GUARD).
+
+    The liveness readers check every type they rely on; this is the backstop
+    so that no malformed, unexpected-type or partial answer can raise out of
+    the guard. An answer that cannot be read is not live (L9-UNKNOWN-001).
+    """
+    try:
+        return check(ack) is True
+    except Exception as exc:  # unreadable is unknown, never an error
+        logger.warning(
+            "graph_sync_contract_answer_unreadable",
+            check=getattr(check, "__name__", str(check)),
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return False
+
+
+def _names_writer_node_unmapped(ack: Any) -> bool:
+    """Whether a versioned answer lists any row refused ``writer_node_unmapped`` (L5-GUARD).
+
+    Read even when the block is otherwise malformed: CEG has then said its
+    writer map is not set, and the fail-closed outcome is to defer the row (no
+    attempt spent, nothing retried as-is), not to retry it as ``ack_malformed``.
+    A well-formed block reaches the same answer through
+    :func:`sync_ack_row_outcome`.
+    """
+    if not isinstance(ack, dict) or ack.get("ack_schema") != SYNC_ACK_SCHEMA_V1:
+        return False
+    entries = ack.get("rows")
+    return isinstance(entries, list) and any(
+        isinstance(entry, dict) and entry.get("reason") == SYNC_ACK_WRITER_NODE_UNMAPPED
+        for entry in entries
+    )
+
+
+def _shared_fields_of(contract: GraphSyncContract) -> frozenset[str]:
+    """The endpoint's shared (two-writer governed) value fields; see :func:`shared_fields`."""
+    schema = contract.row_schema
+    if not schema:
+        return frozenset()
+    meta = provenance_properties(schema) | {LINE_PROVENANCE, SYNC_VERSION, contract.id_property}
+    values = {
+        name
+        for name in schema
+        if name not in meta
+        and not (name.endswith(CONFIDENCE_SUFFIX) and name[: -len(CONFIDENCE_SUFFIX)] in schema)
+    }
+    governed = {name for name in values if full_mode(name, schema)}
+    if governed or LINE_PROVENANCE in schema:
+        return frozenset(governed)
+    # Legacy endpoint: it declares no provenance at all, so CEG cannot tell the
+    # writers apart and every declared value field is one both may write.
+    return frozenset(values)
+
+
+def _shared_values_withheld(
+    fields: Mapping[str, Any], contract: GraphSyncContract
+) -> tuple[str, ...]:
+    """The names the unproven cut would withhold, when it would withhold a shared value.
+
+    Lane L5-GUARD-2: decided from ``fields`` and the endpoint's shared-field set
+    (:func:`_shared_fields_of`, the accessor the cut itself uses), never from a
+    literal list, and before any cut row is built. Empty when ``fields`` carry
+    no shared value (only ``line_provenance``, or nothing shared): such a row
+    loses no shared field and is still sent.
+    """
+    if not set(fields) & _shared_fields_of(contract):
+        return ()
+    _, withheld = _withhold_shared(fields, contract)
+    return withheld
+
+
+def shared_fields(
+    domain_spec: Mapping[str, Any], *, node_label: str | None = None
+) -> frozenset[str]:
+    """Property names of the domain's sync row that both writers own (lane L5-GUARD).
+
+    Read from the domain spec as the app loads it, never from a literal list:
+    the sync endpoint :func:`resolve_graph_sync_contract` selects for
+    ``node_label``, and its row declaration. On an endpoint that declares
+    provenance (full mode: ``X_provenance``, an item ``provenance`` or
+    ``line_provenance``), the shared fields are exactly the provenance-declared
+    value fields. On a legacy endpoint, which declares none, CEG cannot tell
+    the writers apart, so every declared value field is shared (on PlasticOS
+    0.6.2: ``processed_polymers`` and the Facility scalars). Never the id
+    property, a provenance or confidence companion, ``line_provenance`` or
+    ``sync_version``. Empty when no endpoint resolves.
+    """
+    contract = resolve_graph_sync_contract(dict(domain_spec), node_label=node_label)
+    if contract is None:
+        return frozenset()
+    return _shared_fields_of(contract)
+
+
+def _withhold_shared(
+    fields: Mapping[str, Any], contract: GraphSyncContract
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """``fields`` without the shared fields and their companions, and what was removed.
+
+    Each shared field ``X`` goes with ``X_provenance`` and ``X_confidence``;
+    ``line_provenance`` goes too (it labels the lines, a shared value). The
+    names are omitted, never sent as null or ``[]``.
+    """
+    shared = _shared_fields_of(contract)
+    if not shared:
+        return dict(fields), ()
+    held = (
+        set(shared)
+        | {provenance_property(name) for name in shared}
+        | {name + CONFIDENCE_SUFFIX for name in shared}
+        | {LINE_PROVENANCE}
+    )
+    kept = {k: v for k, v in fields.items() if k not in held}
+    return kept, tuple(sorted(k for k in fields if k in held))
+
+
 def _retry_allowed(exc: BaseException, *, has_idempotency_key: bool) -> bool:
     """Whether a second attempt cannot duplicate a domain effect.
 
@@ -912,6 +1141,7 @@ def project_graph_sync_row(
     fields: dict[str, Any],
     contract: GraphSyncContract,
     extensions_supported: bool = False,
+    withhold_shared: bool = False,
 ) -> GraphSyncRowProjection:
     """Project enriched fields onto one CEG sync row, by the endpoint's declared types.
 
@@ -936,7 +1166,16 @@ def project_graph_sync_row(
     row, without its ``X_provenance`` mark, only when ``extensions_supported``
     (CEG answered with A2 ``ack_extensions`` for this tenant) and the row carries
     a declared enriched value; see :func:`_keep_extension_keys`.
+
+    Lane L5-GUARD: with ``withhold_shared`` (the tenant's two-writer contract
+    is not proven live) the shared fields (:func:`shared_fields`) and their
+    companions are cut before anything else is projected, so the row carries
+    the identity and the non-shared declared fields only. This is the single
+    place a wire row is built, so no other path can send them.
     """
+    withheld: tuple[str, ...] = ()
+    if withhold_shared:
+        fields, withheld = _withhold_shared(fields, contract)
     schema = contract.row_schema
     if schema is None:
         return GraphSyncRowProjection(
@@ -961,7 +1200,7 @@ def project_graph_sync_row(
     # label, never on the wire), and the extension keys and their companions
     # (decided once the row's declared values are known).
     deferred = (
-        {contract.id_property, EXTENSION_ATTESTATION}
+        {contract.id_property, EXTENSION_ATTESTATION, COMPANION_STATE}
         | set(extensions)
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}
@@ -984,7 +1223,9 @@ def project_graph_sync_row(
             continue
         row[key] = encode_value(value, decl)
     if defects:
-        return GraphSyncRowProjection(row=None, defects=tuple(defects), dropped=tuple(dropped))
+        return GraphSyncRowProjection(
+            row=None, defects=tuple(defects), dropped=tuple(dropped), withheld=withheld
+        )
     row[contract.id_property] = encode_value(entity_id, id_decl)
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
     _keep_confidence_companions(row, fields, companions, dropped, schema)
@@ -999,6 +1240,7 @@ def project_graph_sync_row(
         extensions_pending=pending,
         extensions_overflow=overflow,
         extensions_rejected=rejected,
+        withheld=withheld,
     )
 
 
@@ -1503,6 +1745,121 @@ class PacketRouter:
         # Bumped by every answer that decides support, so a durable lookup that
         # started before a newer answer cannot overwrite it (lane L10-b).
         self._extension_support_generation: dict[str, int] = {}
+        # Lane L5-GUARD: tenants whose latest sync answer proved CEG's two-writer
+        # contract live. Process memory only: a restart starts every tenant
+        # unproven, and every answer re-decides (unknown is never live).
+        self._contract_live: set[str] = set()
+        # Ordering (pack #472, design 1): every demoting answer bumps the
+        # tenant's epoch; a promoting answer applies only when the epoch its
+        # request recorded at send time is still current.
+        self._demotion_epoch: dict[str, int] = {}
+        # Live -> unproven transitions per tenant; the re-probe backoff restarts
+        # at 2 s whenever this moves (design 3).
+        self._demotions: dict[str, int] = {}
+
+    def contract_live(self, tenant_id: str) -> bool:
+        """Whether ``tenant_id``'s latest sync answer proved the two-writer contract live."""
+        return tenant_id in self._contract_live
+
+    def contract_epoch(self, tenant_id: str) -> int:
+        """``tenant_id``'s demotion epoch: what a request records when it is sent."""
+        return self._demotion_epoch.get(tenant_id, 0)
+
+    def contract_demotions(self, tenant_id: str) -> int:
+        """How many times ``tenant_id`` moved from live to unproven in this process."""
+        return self._demotions.get(tenant_id, 0)
+
+    def _note_contract_answer(self, tenant_id: str, live: bool, *, cause: str, epoch: int) -> None:
+        """Record what one answer (or its absence) says about ``tenant_id`` (L5-GUARD).
+
+        ``epoch`` is :meth:`contract_epoch` as recorded when the request was
+        sent. A demoting answer (anything but ``live``) always applies: the
+        tenant is unproven at once and its epoch moves on. A promoting answer
+        applies only when its request's epoch is still the tenant's current
+        one, so an answer to a request sent before a refusal or an unproven
+        state never restores live, however answers interleave. Each transition
+        is logged with its cause.
+        """
+        was = tenant_id in self._contract_live
+        if live:
+            if epoch != self.contract_epoch(tenant_id):
+                logger.info(
+                    "graph_sync_contract_promotion_stale",
+                    tenant_id=tenant_id,
+                    cause=cause,
+                    sent_epoch=epoch,
+                    current_epoch=self.contract_epoch(tenant_id),
+                )
+                return
+            self._contract_live.add(tenant_id)
+        else:
+            self._demotion_epoch[tenant_id] = self.contract_epoch(tenant_id) + 1
+            self._contract_live.discard(tenant_id)
+            if was:
+                self._demotions[tenant_id] = self.contract_demotions(tenant_id) + 1
+        if live and not was:
+            logger.info("graph_sync_contract_live", tenant_id=tenant_id, cause=cause)
+        elif was and not live:
+            logger.warning(
+                "graph_sync_contract_unproven",
+                tenant_id=tenant_id,
+                cause=cause,
+                fix="shared fields are held back and their intents deferred until CEG's "
+                "two-writer flags and writer map are set for this tenant",
+            )
+
+    async def probe_graph_sync_contract(
+        self,
+        tenant_id: str,
+        *,
+        node_label: str | None = None,
+        correlation_id: str | None = None,
+        contract: GraphSyncContract | None = None,
+    ) -> bool:
+        """Ask CEG whether ``tenant_id``'s two-writer contract is live (lane L5-GUARD).
+
+        Sends one batch ``[{}]`` (no id, no field) to the tenant's sync
+        endpoint. A flags-off CEG refuses it as a row without its id (a failure
+        packet) before any Cypher: unproven. A writer-scoped CEG refuses it at
+        admission with a v1 ack: live, unless the refusal is
+        ``writer_node_unmapped``. CEG writes nothing either way. Sent without an
+        idempotency key, so the transport never repeats it after a timeout.
+        Returns whether the tenant is live; no contract resolving is unproven.
+        """
+        resolved = contract or self.graph_sync_contract(tenant_id, node_label=node_label)
+        contract = resolved
+        epoch = self.contract_epoch(tenant_id)
+        if contract is None:
+            self._note_contract_answer(tenant_id, False, cause="no_contract", epoch=epoch)
+            return False
+        try:
+            ack = await self.route(
+                NodeTarget.GRAPH,
+                "sync",
+                tenant_id,
+                {"entity_type": contract.entity_type, "batch": [{}]},
+                correlation_id,
+            )
+        except NodeUnreachableError as exc:
+            logger.info(
+                "graph_sync_contract_probe",
+                tenant_id=tenant_id,
+                entity_type=contract.entity_type,
+                live=False,
+                answer=f"route:{type(exc).__name__}",
+            )
+            self._note_contract_answer(tenant_id, False, cause="probe_failed", epoch=epoch)
+            return False
+        live = _reads_true(probe_answer_proves_contract, ack)
+        logger.info(
+            "graph_sync_contract_probe",
+            tenant_id=tenant_id,
+            entity_type=contract.entity_type,
+            live=live,
+            ack_schema=ack.get("ack_schema") if isinstance(ack, dict) else None,
+        )
+        self._note_contract_answer(tenant_id, live, cause="probe", epoch=epoch)
+        return self.contract_live(tenant_id)
 
     async def _extensions_supported(self, tenant_id: str) -> bool:
         """Whether EIE has seen CEG's A2 ``ack_extensions`` for ``tenant_id`` (L5-D2).
@@ -1716,7 +2073,8 @@ class PacketRouter:
                     )
                     raise NodeOperationFailedError(
                         f"Gate-routed {action!r} for {target.value} answered a failure "
-                        f"packet: {response.payload.get('error') or response.payload.get('code')}"
+                        f"packet: {response.payload.get('error') or response.payload.get('code')}",
+                        error=response.payload.get("error"),
                     )
                 data = dict(response.payload)
                 data["packet_id"] = str(response.header.packet_id)
@@ -1880,6 +2238,15 @@ class PacketRouter:
         the row property ``sync_version`` when the endpoint declares it, which
         replaces any value of that name in ``fields``; otherwise not sent
         (graph_sync_intents.md rule 6).
+
+        Lane L5-GUARD (graph_sync_intents.md *Two-writer guard*): a row bound
+        for a tenant whose two-writer contract is not proven live is preceded
+        by one probe (:meth:`probe_graph_sync_contract`); while the tenant stays
+        unproven the row omits its shared fields, and the outcome is DEFERRED
+        (``contract_unproven``) whenever the shared fields did not reach the
+        graph: withheld and acknowledged, refused ``writer_node_unmapped``, or
+        refused by CEG as ``TwoWriterContractNotLiveError``. Every answer
+        re-decides the tenant's liveness.
         """
 
         retried: list[bool] = []
@@ -1943,6 +2310,54 @@ class PacketRouter:
             contract=contract,
             extensions_supported=supported,
         )
+        # Lane L5-GUARD: a row that would be sent goes to an unproven tenant
+        # only after a probe; until an answer proves the tenant's two-writer
+        # contract live, the row carries no shared field. A row refused here
+        # (type defects, no declared row) sends nothing, so it probes nothing.
+        if (
+            projection.row is not None
+            and not self.contract_live(tenant_id)
+            and not await self.probe_graph_sync_contract(
+                tenant_id, correlation_id=correlation_id, contract=contract
+            )
+        ):
+            withheld = _shared_values_withheld(fields, contract)
+            if withheld:
+                # Lane L5-GUARD-2 (X-CEG-ROWREFUSE option 1): a row that would lose a
+                # shared field is never built, and nothing is sent. CEG makes every
+                # spec-required property an existence constraint, so a cut row
+                # (identity-only on a legacy endpoint) fails CEG's write for a
+                # subject it has not seen, and the bounded retry would end the whole
+                # intent failed_terminal. The whole intent is deferred instead and
+                # replays in order once the tenant is live (L5-GUARD-C hold).
+                logger.info(
+                    "graph_sync_shared_fields_withheld",
+                    tenant_id=tenant_id,
+                    entity_id=entity_id,
+                    entity_type=contract.entity_type,
+                    withheld=list(withheld),
+                    reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
+                )
+                self._defer_graph_sync(
+                    settle, tenant_id, entity_id, contract, "shared_fields_withheld", withheld
+                )
+                return None
+            projection = project_graph_sync_row(
+                entity_id=entity_id,
+                fields=fields,
+                contract=contract,
+                extensions_supported=supported,
+                withhold_shared=True,
+            )
+        if projection.withheld:
+            logger.info(
+                "graph_sync_shared_fields_withheld",
+                tenant_id=tenant_id,
+                entity_id=entity_id,
+                entity_type=contract.entity_type,
+                withheld=list(projection.withheld),
+                reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
+            )
         self._log_extension_projection(tenant_id, entity_id, contract, projection, supported)
         if projection.dropped:
             logger.info(
@@ -1985,6 +2400,7 @@ class PacketRouter:
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "row_type")
         batch = [row]
+        epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:
             ack = await self.route(
                 NodeTarget.GRAPH,
@@ -1997,20 +2413,39 @@ class PacketRouter:
             )
         except NodeUnreachableError as exc:
             logger.warning("graph_sync_failed", entity_id=entity_id, error=str(exc))
-            return settle(graph_sync_failure_kind(exc), f"route:{type(exc).__name__}")
+            # No v1 answer: the tenant is unproven until one proves it again.
+            self._note_contract_answer(
+                tenant_id, False, cause=f"route:{type(exc).__name__}", epoch=epoch
+            )
+            failure = graph_sync_failure_kind(exc)
+            if failure is GraphSyncOutcomeKind.DEFERRED:
+                self._defer_graph_sync(
+                    settle,
+                    tenant_id,
+                    entity_id,
+                    contract,
+                    "ceg_contract_not_live",
+                    projection.withheld,
+                )
+                return None
+            return settle(failure, f"route:{type(exc).__name__}")
+        self._note_contract_answer(
+            tenant_id,
+            _reads_true(sync_answer_proves_contract, ack),
+            cause="sync_answer",
+            epoch=epoch,
+        )
+        captured: tuple[str, ...] = ()
         if has_sync_ack_schema(ack):
             self._note_extension_support(tenant_id, ack)
             kind, reason = self._versioned_sync_outcome(ack, row, contract, entity_id, tenant_id)
-            return settle(
-                kind,
-                reason,
-                ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None,
-                sync_ack_captured_keys(ack),
-            )
-        # CEG answers synced_count == len(batch); an acknowledgment for any other
-        # count cannot be this request's and does not confirm this row.
-        if not graph_sync_acknowledged(
-            ack, entity_type=contract.entity_type, expected_count=len(batch)
+            captured = sync_ack_captured_keys(ack)
+        elif not graph_sync_acknowledged(
+            # CEG answers synced_count == len(batch); an acknowledgment for any other
+            # count cannot be this request's and does not confirm this row.
+            ack,
+            entity_type=contract.entity_type,
+            expected_count=len(batch),
         ):
             logger.warning(
                 "graph_sync_unacknowledged",
@@ -2020,8 +2455,51 @@ class PacketRouter:
                 entity_type=ack.get("entity_type"),
                 expected_entity_type=contract.entity_type,
             )
-            return settle(*_unconfirmed_outcome(ack, contract.entity_type))
-        return settle(GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged", ack)
+            kind, reason = _unconfirmed_outcome(ack, contract.entity_type)
+        else:
+            kind, reason = GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged"
+        if reason == f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}" or _reads_true(
+            _names_writer_node_unmapped, ack
+        ):
+            # The writer map is not set: the contract is not live for this tenant.
+            self._defer_graph_sync(
+                settle,
+                tenant_id,
+                entity_id,
+                contract,
+                SYNC_ACK_WRITER_NODE_UNMAPPED,
+                projection.withheld,
+            )
+            return None
+        return settle(
+            kind, reason, ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None, captured
+        )
+
+    @staticmethod
+    def _defer_graph_sync(
+        settle: Callable[[GraphSyncOutcomeKind, str], dict[str, Any] | None],
+        tenant_id: str,
+        entity_id: str,
+        contract: GraphSyncContract,
+        cause: str,
+        withheld: tuple[str, ...],
+    ) -> None:
+        """Report one row deferred as ``contract_unproven`` (lane L5-GUARD), logged and counted."""
+        logger.warning(
+            "graph_sync_deferred",
+            tenant_id=tenant_id,
+            entity_id=entity_id,
+            entity_type=contract.entity_type,
+            reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
+            cause=cause,
+            withheld=list(withheld),
+            fix="the durable intent keeps every field and is replayed once CEG's two-writer "
+            "flags and writer map are set for this tenant and an answer proves it",
+        )
+        _GRAPH_SYNC_DEFERRED.add(
+            1, {"tenant_id": tenant_id, "reason": GRAPH_SYNC_CONTRACT_UNPROVEN, "cause": cause}
+        )
+        settle(GraphSyncOutcomeKind.DEFERRED, GRAPH_SYNC_CONTRACT_UNPROVEN)
 
     @staticmethod
     def _versioned_sync_outcome(

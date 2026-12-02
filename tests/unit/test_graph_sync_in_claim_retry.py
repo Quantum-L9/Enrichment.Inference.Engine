@@ -22,6 +22,7 @@ from constellation_node_sdk.transport import create_transport_packet
 from app.engines.domain_yaml_reader import DomainYamlReader
 from app.engines.packet_router import GraphSyncOutcome, GraphSyncOutcomeKind, PacketRouter
 from app.services import pg_store, side_effect_coordinator
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -51,7 +52,11 @@ def _router(tmp_path: Path) -> PacketRouter:
     root = tmp_path / "domains"
     (root / TENANT).mkdir(parents=True)
     (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(SPEC), encoding="utf-8")
-    return PacketRouter(gate_url="https://gate-node:8080", domain_reader=DomainYamlReader(root))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url="https://gate-node:8080", domain_reader=DomainYamlReader(root)),
+        TENANT,
+    )
 
 
 def _answer(payload: dict[str, Any]) -> Any:

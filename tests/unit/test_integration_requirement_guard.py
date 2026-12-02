@@ -107,6 +107,7 @@ def test_ci_integration_job_runs_tests_integration_with_the_flag() -> None:
     for name in (
         "REDIS_URL",
         "NEO4J_TEST_URI",
+        "EIE_TEST_DATABASE_URL",
         "L9_SEAM_NEO4J_URI",
         "L9_SEAM_NEO4J_PASSWORD",
         "L9_SEAM_GATE_ROOT",
@@ -122,8 +123,28 @@ def test_ci_integration_job_runs_tests_integration_with_the_flag() -> None:
 def test_ci_integration_job_has_its_services_and_is_advisory() -> None:
     workflow = yaml.safe_load(_CI.read_text(encoding="utf-8"))
     job = workflow["jobs"]["integration"]
-    assert set(job["services"]) == {"redis", "neo4j"}
+    # PG-IN-CI: the tests/integration/*_pg.py modules need PostgreSQL here too.
+    assert set(job["services"]) == {"redis", "neo4j", "postgres"}
     assert job["services"]["neo4j"]["image"].startswith("neo4j:5.18-enterprise")
+    assert job["services"]["postgres"]["image"].startswith("postgres:16")
     assert job["permissions"] == {"contents": "read"}
     # Advisory: no fan-in gate waits on it.
     assert "integration" not in workflow["jobs"]["ci-gate"]["needs"]
+
+
+def test_ci_pg_integration_job_runs_the_pg_modules_and_is_required() -> None:
+    """PG-IN-CI: every *_pg.py module runs on every event and gates the merge."""
+    workflow = yaml.safe_load(_CI.read_text(encoding="utf-8"))
+    job = workflow["jobs"]["pg-integration"]
+    assert set(job["services"]) == {"postgres"}
+    assert job["services"]["postgres"]["image"].startswith("postgres:16")
+    assert job["permissions"] == {"contents": "read"}
+    # No event exclusion: ci-gate requires every job it needs to succeed.
+    assert "if" not in job
+    run = next(
+        step for step in job["steps"] if "pytest tests/integration/*_pg.py" in step.get("run", "")
+    )
+    assert run["env"][_ENV] == "1"
+    assert run["env"]["EIE_TEST_DATABASE_URL"]
+    # Required: the fan-in gate waits on it.
+    assert "pg-integration" in workflow["jobs"]["ci-gate"]["needs"]

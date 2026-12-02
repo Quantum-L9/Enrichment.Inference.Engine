@@ -34,6 +34,7 @@ from constellation_node_sdk.transport import create_transport_packet
 from app.engines.domain_yaml_reader import DomainYamlReader, validate_native_spec
 from app.engines.packet_router import PacketRouter
 from app.services.validation_engine import _coerce, validate_response
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -195,7 +196,10 @@ def _ack(entity_type: str = "facilities") -> object:
 
 
 def _router() -> PacketRouter:
-    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(ROOT / "domains"))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(ROOT / "domains")), "plasticos"
+    )
 
 
 async def _sync(fields: dict[str, Any]) -> tuple[dict[str, Any] | None, AsyncMock]:
@@ -218,7 +222,11 @@ async def test_list_of_maps_is_sent_as_a_list_of_maps() -> None:
     result, execute = await _sync(
         {
             "name": "Acme Recycling",
-            "processed_polymers": [{"code": "HDPE"}, {"code": "PET", "note": "undeclared"}],
+            # PlasticOS 0.6.3 keys every line on `line_id` (edgeidentity).
+            "processed_polymers": [
+                {"code": "HDPE", "line_id": "411"},
+                {"code": "PET", "line_id": "412", "note": "undeclared"},
+            ],
             "min_density": 0.94,
             "capacity_tons_month": 500,
         }
@@ -228,7 +236,10 @@ async def test_list_of_maps_is_sent_as_a_list_of_maps() -> None:
     assert row == {
         "facility_id": "fac-1",
         "name": "Acme Recycling",
-        "processed_polymers": [{"code": "HDPE"}, {"code": "PET"}],
+        "processed_polymers": [
+            {"code": "HDPE", "line_id": "411"},
+            {"code": "PET", "line_id": "412"},
+        ],
         "min_density": 0.94,
         "capacity_tons_month": 500.0,
     }
@@ -243,10 +254,15 @@ async def test_list_of_maps_is_sent_as_a_list_of_maps() -> None:
         (
             "processed_polymers",
             '[{"code": "HDPE"}]',
-            "list<map{code,line_id,direction,form}>",
+            "list<map{code,line_id,direction,form,provenance}>",
             "string",
         ),
-        ("processed_polymers", ["HDPE", "PET"], "map{code,line_id,direction,form}", "string"),
+        (
+            "processed_polymers",
+            ["HDPE", "PET"],
+            "map{code,line_id,direction,form,provenance}",
+            "string",
+        ),
         ("processed_polymers", [{"name": "HDPE"}], "string", "missing"),
         ("min_density", "high", "float", "string"),
         ("capacity_tons_month", True, "float", "bool"),

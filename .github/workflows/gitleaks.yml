@@ -34,13 +34,25 @@
 
 name: Gitleaks Secret Scan
 
+# Pull requests into the default branch do not run this scan (CI-DEDUP-EIE):
+# Core's required org CI runs its `gitleaks` check over the pull request's own
+# commit range there, with this repository's .gitleaks.toml allowlist merged
+# into Core's rules (Quantum-L9/l9-ci-core .github/workflows/org-ci.yml,
+# jobs.gitleaks). Core is attached by organization ruleset 21895545, which
+# targets ~DEFAULT_BRANCH only, so a pull request into any other base (a
+# stacked pull request) still runs this scan, as do pushes to main and develop.
 on:
   push:
     branches:
       - main
       - develop
+  # A trigger filter, not a job `if:`: on a pull request into main this
+  # workflow does not start, so no skipped scan reports success
+  # (tests/ci/test_secret_scan_truthfulness.py). main is the default branch.
   pull_request:
     types: [opened, synchronize, reopened]
+    branches-ignore:
+      - main
 
 permissions:
   contents: read
