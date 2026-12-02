@@ -294,6 +294,9 @@ def test_readiness_is_ready_when_registration_is_disabled(monkeypatch, registere
     """Switched off is not failed: a node that never registers is ready to serve."""
     monkeypatch.setattr(main_module, "_gate_registered", registered)
     monkeypatch.setenv("GATE_REGISTRATION_ENABLED", "false")
+    # A deployed node sets GATE_URL; without it the converge graph leg cannot
+    # send and readiness is withheld (L10-g, tests/unit/test_readiness_graph_leg.py).
+    monkeypatch.setenv("GATE_URL", GATE_URL)
     get_settings.cache_clear()
     try:
         client = TestClient(main_module.app)

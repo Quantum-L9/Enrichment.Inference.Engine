@@ -543,6 +543,27 @@ def _gate_registration_state(settings: Settings) -> str:
     return "not_attempted"
 
 
+#: L10-g (H8): why readiness is withheld while the converge graph leg is on.
+GRAPH_LEG_GATE_URL_UNSET = "graph_leg_enabled_gate_url_unset"
+
+
+def _graph_leg_unsendable(settings: Settings) -> str | None:
+    """Why the converge graph leg cannot send, or None when it can (lane L10-g, H8).
+
+    The graph leg (``converge_graph_sync_enabled``, default on) sends every
+    sync through Gate at ``GATE_URL`` and nowhere else. ``Settings.gate_url``
+    defaults to a localhost placeholder, so a deployment that never set
+    ``GATE_URL`` used to start Ready with a graph leg that could not send. A
+    ``GATE_URL`` the environment did not provide, or one that is blank, is
+    unset. With the graph leg off nothing is sent, so nothing is withheld.
+    """
+    if not settings.converge_graph_sync_enabled:
+        return None
+    if "gate_url" not in settings.model_fields_set or not settings.gate_url.strip():
+        return GRAPH_LEG_GATE_URL_UNSET
+    return None
+
+
 @app.get("/api/v1/health", response_model=HealthCheckResponse)
 async def health_check(settings: Annotated[Settings, Depends(get_settings)]):
     kb = _kb or KBResolver("/dev/null")
@@ -588,6 +609,12 @@ async def readiness_check(
     neither is Ready.
     `ReadinessResponse` carries no registry field (T5 schema); the state is in
     the status code and the startup log (`converge_module_configured`).
+
+    L10-g (H8): it also answers 503 while the converge graph leg is on and
+    ``GATE_URL`` is unset (``_graph_leg_unsendable``), since every graph sync
+    would fail. The reason is in the log (``readiness_graph_leg_unsendable``,
+    ``reason=graph_leg_enabled_gate_url_unset``), as for the registry state,
+    because the response schema is frozen (``additionalProperties: false``).
     """
     from .api.v1 import converge as converge_module
     from .services.effective_domain_registry import EffectiveDomainRegistry
@@ -600,10 +627,19 @@ async def readiness_check(
             logger.error("domain_readiness_integrity_failed", error=str(exc))
             effective_ok = False
     registration = _gate_registration_state(settings)
+    graph_leg = _graph_leg_unsendable(settings)
+    if graph_leg is not None:
+        logger.warning(
+            "readiness_graph_leg_unsendable",
+            reason=graph_leg,
+            fix="set GATE_URL to Gate's address, or set CONVERGE_GRAPH_SYNC_ENABLED=false "
+            "where the graph leg is not meant to run",
+        )
     ready = (
         registration not in GATE_REGISTRATION_DEGRADED
         and _domain_registry_state not in DOMAIN_REGISTRY_DEGRADED
         and effective_ok
+        and graph_leg is None
     )
     response.status_code = 200 if ready else 503
     return ReadinessResponse(

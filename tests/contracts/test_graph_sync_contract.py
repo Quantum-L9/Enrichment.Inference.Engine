@@ -46,6 +46,7 @@ from app.engines.packet_router import (
     resolve_graph_sync_contract,
 )
 from app.services.side_effect_coordinator import SideEffectCoordinator
+from tests.unit.l5_guard_live import make_contract_live
 
 GATE = "https://gate-node:8080"
 
@@ -133,6 +134,23 @@ BETA_SPEC: dict[str, Any] = {
 REPO_DOMAINS = Path(__file__).resolve().parents[2] / "domains"
 
 
+def _with_facility_name(spec: dict[str, Any]) -> dict[str, Any]:
+    """``spec`` whose Facility declares one value besides its id (EMPTY-CONVERGE).
+
+    A row of the identity alone is refused, never sent; the send-path tests below
+    need a row that carries a value.
+    """
+    facility = {
+        "label": "Facility",
+        "properties": [
+            {"name": "facility_id", "type": "string"},
+            {"name": "name", "type": "string"},
+        ],
+    }
+    nodes = [n for n in spec["ontology"]["nodes"] if n.get("label") != "Facility"]
+    return {**spec, "ontology": {**spec["ontology"], "nodes": [facility, *nodes]}}
+
+
 def _reader(tmp_path: Path, specs: dict[str, dict[str, Any]]) -> DomainYamlReader:
     root = tmp_path / "domains"
     for tenant, spec in specs.items():
@@ -195,8 +213,10 @@ def test_resolution_order_label_then_single_then_ontology() -> None:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_ack_is_checked_against_the_domains_resolved_endpoint(specs_reader) -> None:
-    router = PacketRouter(gate_url=GATE, domain_reader=specs_reader)
+async def test_ack_is_checked_against_the_domains_resolved_endpoint(tmp_path: Path) -> None:
+    reader = _reader(tmp_path, {"plastics": _with_facility_name(PLASTICS_SPEC)})
+    # L5-GUARD: live, so the Facility value is sent rather than withheld.
+    router = make_contract_live(PacketRouter(gate_url=GATE, domain_reader=reader), "plastics")
     other = {"status": "success", "entity_type": "polymerfamilies", "synced_count": 1}
     with patch.object(
         router._client, "execute", new_callable=AsyncMock, return_value=_ack(other)
@@ -204,7 +224,7 @@ async def test_ack_is_checked_against_the_domains_resolved_endpoint(specs_reader
         result = await router.notify_graph_sync(
             tenant_id="plastics",
             entity_id="fac-1",
-            fields={},
+            fields={"name": "Acme"},
             domain="plastics",
             node_label="Facility",
         )
@@ -214,13 +234,14 @@ async def test_ack_is_checked_against_the_domains_resolved_endpoint(specs_reader
     assert result is None, "an ack for another endpoint does not confirm this sync"
 
     matching = {"status": "success", "entity_type": "facilities", "synced_count": 1}
+    make_contract_live(router, "plastics")  # L5-GUARD: an OK without ack_schema demotes
     with patch.object(
         router._client, "execute", new_callable=AsyncMock, return_value=_ack(matching)
     ):
         confirmed = await router.notify_graph_sync(
             tenant_id="plastics",
             entity_id="fac-1",
-            fields={},
+            fields={"name": "Acme"},
             domain="plastics",
             node_label="Facility",
         )
@@ -385,15 +406,15 @@ async def test_traversal_tenant_sends_nothing_without_a_fallback(tmp_path: Path)
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_sync_contract_is_the_tenants_not_the_payload_domains(tmp_path: Path) -> None:
-    router = PacketRouter(
-        gate_url=GATE, domain_reader=_reader(tmp_path, {"alpha": ALPHA_SPEC, "beta": BETA_SPEC})
-    )
+    reader = _reader(tmp_path, {"alpha": ALPHA_SPEC, "beta": _with_facility_name(BETA_SPEC)})
+    # L5-GUARD: live, so the Facility value is sent rather than withheld.
+    router = make_contract_live(PacketRouter(gate_url=GATE, domain_reader=reader), "beta")
     ok = {"status": "success", "entity_type": "facilities", "synced_count": 1}
     with patch.object(
         router._client, "execute", new_callable=AsyncMock, return_value=_ack(ok)
     ) as execute:
         result = await router.notify_graph_sync(
-            tenant_id="beta", entity_id="f-1", fields={}, domain="alpha"
+            tenant_id="beta", entity_id="f-1", fields={"name": "Acme"}, domain="alpha"
         )
     sent = execute.await_args.kwargs["payload"]
     assert sent["entity_type"] == "facilities"
