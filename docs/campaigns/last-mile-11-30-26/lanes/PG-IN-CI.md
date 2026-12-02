@@ -56,3 +56,14 @@ same modules failed instead of running.
 ## Dependencies
 
 None. #473 (L5-GUARD) adds PG tests that this job then runs.
+
+## Result (CI on PR #483)
+
+- Supersedes the PR body's first Problem paragraph, written before the CTO
+  answer: the PR-side job is no longer pending; it is `pg-integration`
+  (option A, in `ci-gate` needs).
+- `pg-integration` at `549feca`: collected 59, 59 passed, 0 skipped
+  (`EIE_REQUIRE_INTEGRATION=1`); job wall time 38 s (03:15:21Z to
+  03:15:59Z), pytest 17.0 s. At `7726ba6`: 59 passed, 0 skipped, 41 s.
+- `ci-gate` now also waits on `pg-integration`; this changes what blocks a
+  merge. Required check names are unchanged.
