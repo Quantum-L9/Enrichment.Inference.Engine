@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **An echoed request line list is never sent as EIE's `enriched` lines
+  (2026-12-02, lane L5-C-F1, decision L5-C-F1-PREREQ).** On a two-writer row
+  (it declares `line_provenance`), `converge_graph_fields` drops each line of a
+  line field with a childsync `edgeidentity` (`processed_polymers` / `line_id`
+  on PlasticOS 0.6.3) that equals, identity and value, a line the request
+  entity itself carried: Odoo's `observed` contribution echoed by the
+  provider. Only lines EIE derived otherwise are sent, labelled `enriched`; a
+  line with an echoed `line_id` but another value is EIE's own claim and is
+  sent; when every line is an echo the field is omitted, never `[]`. The
+  converge answer is unchanged; domains without a two-writer line field, and
+  synthneutral, are unchanged. The PlasticOS witness now asserts no echoed line
+  is sent. Contract: `docs/contracts/data/graph_sync_intents.md` *Field set and
+  provenance*.
 - **The `enrich` action writes no graph row to a two-writer endpoint
   (2026-12-02, ENRICH-GRAPH-SKIP in #455, master ruling option B).** When the
   tenant's resolved graph-sync contract declares `line_provenance` (PlasticOS

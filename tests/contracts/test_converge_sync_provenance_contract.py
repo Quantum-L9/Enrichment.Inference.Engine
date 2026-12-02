@@ -144,7 +144,13 @@ async def test_plasticos_two_writer_witness_labels_every_line_enriched() -> None
         "entity": {
             "id": "facility:1",
             "processed_polymers": [
-                {"code": "HDPE", "capability_id": "line-1", "direction": "in", "form": "Regrind"}
+                {
+                    "code": "HDPE",
+                    "capability_id": "line-1",
+                    "line_id": "411",
+                    "direction": "in",
+                    "form": "Regrind",
+                }
             ],
         },
         "object_type": "facility",
@@ -174,3 +180,7 @@ async def test_plasticos_two_writer_witness_labels_every_line_enriched() -> None
         {k: v for k, v in line.items() if k != "provenance"} in shaped["processed_polymers"]
         for line in lines
     )
+    # L5-C-F1: the request carries the entity's own (Odoo-observed) list and
+    # targets processed_polymers; no echoed line is ever sent as EIE's.
+    echoed = shape_graph_fields("plasticos", payload["entity"])["processed_polymers"]
+    assert not any({k: v for k, v in line.items() if k != "provenance"} in echoed for line in lines)
