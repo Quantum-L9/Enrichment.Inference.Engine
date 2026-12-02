@@ -368,6 +368,11 @@ def label(
     return fields
 
 
+def _carries_companion(value: Any) -> bool:
+    """Whether a value can carry a row-level ``X_confidence`` (a scalar, not a container)."""
+    return not isinstance(value, Mapping | list)
+
+
 def apply_echo_guard(
     fields: Mapping[str, Any],
     provenance: Mapping[str, str],
@@ -405,7 +410,7 @@ def apply_echo_guard(
         if companion in kept and companion != LINE_PROVENANCE:
             current[companion] = kept[companion]
         settled_value = {k: v for k, v in known.items() if k not in (LINE_PROVENANCE, confidence)}
-        if provenance.get(name) == ENRICHED:
+        if provenance.get(name) == ENRICHED and _carries_companion(kept[name]):
             # M-L10C4-C: the settled companion state must be known and equal --
             # present with the same value, or absent on both sides. "Settled
             # present, current absent" and the reverse both resend.
@@ -432,7 +437,7 @@ def apply_echo_guard(
     state = {
         name: kept.get(confidence_property(name))
         for name, source in provenance.items()
-        if source == ENRICHED and name in kept
+        if source == ENRICHED and name in kept and _carries_companion(kept[name])
     }
     if state:
         kept[COMPANION_STATE] = state
