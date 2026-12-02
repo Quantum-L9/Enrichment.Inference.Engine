@@ -123,8 +123,18 @@ jobs:
               sys.exit(1)
           PY
 
+  # `Lint and Type Check` runs here on push to main, the nightly schedule and
+  # dispatch, not on pull requests (CI-DEDUP-EIE). On a pull request into main,
+  # Core's required `Analyze (central Core)` runs `make check`; on a pull
+  # request into another base, pr-pipeline.yml's `core-parity` does. Core does
+  # not run on push (main pushes 66f2b28, 59d617d, db983bd carry no Core
+  # check), so this job is main's only per-push lint and type check.
+  # `Semgrep Policy Check` runs here nightly and on dispatch only: its pull
+  # request and push owner is pr-pipeline.yml's (every base, push to main).
+  # docs/ci/CI-DEDUP-EIE.md.
   lint:
     name: Lint and Type Check
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: validate
@@ -162,6 +172,7 @@ jobs:
 
   semgrep:
     name: Semgrep Policy Check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: validate
@@ -728,24 +739,9 @@ jobs:
   #   dependency review -> supply-chain.yml `Dependency Review`
   #                 (fail-on-severity: high, unchanged).
 
-  sbom:
-    name: Generate SBOM
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: validate
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Generate Software Bill of Materials
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
-        with:
-          format: spdx-json
-          output-file: sbom.spdx.json
-          upload-artifact: true
-          upload-release-assets: false
+  # `Generate SBOM` (anchore, SPDX) was removed (CI-DEDUP-EIE): every event it
+  # ran on, supply-chain.yml's `CycloneDX SBOM (SOC 2 CC9.2)` also runs and
+  # publishes the SBOM the SOC 2 control names. One SBOM per revision.
 
   scorecard:
     name: OpenSSF Scorecard
@@ -783,6 +779,14 @@ jobs:
 
   sdk-channel:
     name: Gate_SDK Channel
+    # Not on pull requests (CI-DEDUP-EIE). On every pull request and merge
+    # group Core's required `Analyze (central Core)` runs `make setup` (Repo.mk
+    # repo-setup: `uv sync --locked`, which fails when uv.lock disagrees with
+    # pyproject.toml, as `uv lock --check` below does) and `make validate`
+    # (Repo.mk repo-validate: this same `scripts/validate_sdk_pin.py
+    # --verify-tag`). Push to main, the nightly schedule and dispatches still
+    # run it here, which is where a moved v1 tag is caught between changes.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -824,20 +828,21 @@ jobs:
       - semgrep
       - test
       - pg-integration
-      - sbom
       - scorecard
     permissions:
       contents: read
     steps:
       - name: Evaluate All Results
-        # Every job above is required and none has an event exclusion: all
-        # run on push, pull_request and workflow_dispatch. So each must
-        # conclude `success`; failure, cancelled or an unexpected skip fails
-        # the gate. sbom and scorecard used to be printed only, and a
-        # cancelled job passed. Results arrive through the environment, never
-        # interpolated into the script.
+        # Every job above is required. Each must conclude `success`; failure,
+        # cancelled or an unexpected skip fails the gate. Jobs confined to
+        # some events (CI-DEDUP-EIE, runs_on below) must report `skipped` on
+        # every other event: sdk-channel and lint leave pull requests to Core,
+        # semgrep is nightly and dispatch only. sbom left this list with its
+        # job (supply-chain.yml's CycloneDX SBOM). Results arrive through the
+        # environment, never interpolated.
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 - <<'PY'
           import json
@@ -845,12 +850,23 @@ jobs:
           import sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
+          # Jobs whose `if:` excludes this event; `skipped` is their only
+          # accepted result on it. Anything else they report fails the gate.
+          # Jobs confined by `if:` to some events, and the events they run on.
+          runs_on = {
+              "sdk-channel": {"push", "schedule", "workflow_dispatch"},
+              "lint": {"push", "schedule", "workflow_dispatch"},
+              "semgrep": {"schedule", "workflow_dispatch"},
+          }
+          event = os.environ["EVENT_NAME"]
+          excluded = {job for job, events in runs_on.items() if event not in events}
           print("CI Pipeline Results")
           bad = []
           for job, data in sorted(needs.items()):
               result = data.get("result")
               print(f"  {job:12} {result}")
-              if result != "success":
+              expected = "skipped" if job in excluded else "success"
+              if result != expected:
                   bad.append(f"{job}={result}")
           if not needs or bad:
               print("CI gate failed: " + (", ".join(bad) or "no job results"))
