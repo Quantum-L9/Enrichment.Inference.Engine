@@ -260,3 +260,17 @@ def test_semgrep_owner_runs_for_pull_requests_to_every_base() -> None:
     trigger = data.get("on", data.get(True))["pull_request"] or {}
     assert not {"branches", "branches-ignore", "paths", "paths-ignore"} & set(trigger)
     assert "semgrep" in data["jobs"]
+
+
+def test_a_default_base_pull_request_runs_make_test_fast_only_in_core() -> None:
+    """Audit of PR #487 at 32ed3d8f: exactly one run of test-fast per head.
+
+    On a pull request into the default branch Core's required `Analyze
+    (central Core)` runs `make test-fast` (Repo.mk repo-test-fast). A
+    repository job that also runs it there is the second run the lane removes;
+    the CTO's invariant for CI-DEDUP-EIE is "each check runs exactly once per
+    head on every base". What ci.yml `Test Suite` carries besides the run (the
+    pinned native CEG subject, coverage.xml for SonarCloud) has to reach that
+    head without a second `make test-fast`.
+    """
+    assert _pr_jobs_running(r"\bmake test-fast\b") == []
