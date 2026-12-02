@@ -40,7 +40,8 @@ same modules failed instead of running.
 - `.github/workflows/ci.yml`: the `pg-integration` job, the `integration`
   job's service and env, and the `ci-gate` needs list
 - `tests/unit/test_integration_requirement_guard.py`: its CI-shape
-  assertions, on CTO approval (CTO-QUESTION 2026-12-02)
+  assertions (CTO ANSWER 2026-12-02: approved; rule 95 test defect after the
+  intended contract change)
 - this file
 
 ## Acceptance criteria
