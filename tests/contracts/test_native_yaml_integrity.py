@@ -359,6 +359,43 @@ def test_the_single_pin_scan_skips_only_peer_checkouts(
         test_ceg_revision_is_the_single_pin()
 
 
+def test_audit_495_an_eie_checkout_under_a_ci_subjects_directory_is_still_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AUDIT #495: the exemption is ``ROOT/.ci-subjects``, not a component of ROOT's own path.
+
+    EIE checked out as another repository's peer (``<ws>/.ci-subjects/eie``) is
+    still EIE: a second copy of the pin in its own files must fail, never pass
+    because every path under ROOT carries ``.ci-subjects``.
+    """
+    module = sys.modules[__name__]
+    root = tmp_path / ".ci-subjects" / "eie"
+    _single_pin_tree(root)
+    owned = root / "docs/campaigns"
+    owned.mkdir(parents=True)
+    (owned / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", root)
+    with pytest.raises(AssertionError):
+        test_ceg_revision_is_the_single_pin()
+
+
+def test_audit_495_a_nested_ci_subjects_directory_is_eie_owned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AUDIT #495: only the peer checkouts CI clones at ``ROOT/.ci-subjects`` are skipped.
+
+    A directory of that name anywhere else in EIE holds EIE's own files.
+    """
+    module = sys.modules[__name__]
+    _single_pin_tree(tmp_path)
+    nested = tmp_path / "docs/.ci-subjects"
+    nested.mkdir(parents=True)
+    (nested / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    with pytest.raises(AssertionError):
+        test_ceg_revision_is_the_single_pin()
+
+
 def _compatible_ceg_bytes() -> bytes:
     """CEG's tenant spec as vendored in-repo (tests/fixtures/ceg), not a sibling checkout.
 
