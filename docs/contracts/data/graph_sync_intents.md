@@ -825,5 +825,18 @@ state. Structured logs: `graph_intent_recorded`, `graph_intents_claimed`,
 
 - Relationship evidence sync (`notify_relationship_sync`) is not backed by this
   table.
+- `enrichbatch` (`handlers.handle_enrichbatch`) has no graph leg, by design
+  (master ruling EB-DESIGN): it records no result row and no graph-sync
+  intent, so its results never reach the graph. Since #23 (`09d12d0`,
+  GAP-5/GAP-6, `app/engines/handlers.py:15-16`) persistence and graph sync run
+  after `enrich` and `converge` only. A caller that needs graph writes sends
+  `converge` per entity; under a two-writer contract only `converge` writes
+  the graph, because `enrich` skips its leg there (*Enrich graph leg on a
+  two-writer endpoint*, ENRICH-GRAPH-SKIP). Known inconsistency:
+  `docs/contracts/node.constitution.yaml:38-69` declares `enrichbatch` like
+  `enrich` (`mutation_class: enrich_only`, a PostgreSQL dependency with
+  degraded mode `persistence`) although it neither persists nor syncs; it is
+  corrected in RELEASE-3-0-0. Pinned by
+  `tests/unit/test_enrichbatch_no_graph_leg.py`.
 - The response packet's tenant is not checked by the Gate SDK client; an ack
   carries no tenant of its own.

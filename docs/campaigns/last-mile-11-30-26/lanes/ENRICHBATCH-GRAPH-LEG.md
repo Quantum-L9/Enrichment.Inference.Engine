@@ -1,6 +1,8 @@
 # Lane ENRICHBATCH-GRAPH-LEG — state whether enrichbatch has a graph leg
 
-- Requested by: EIE CTO (CTO ASSIGN B3, 2026-12-02); spec only, not dispatched
+- Requested by: EIE CTO (CTO ASSIGN B3, 2026-12-02)
+- Status: decided by design (master ruling EB-DESIGN, 2026-12-02 14:06Z); built on branch `enrich/enrichbatch-graph-leg`, PR open, awaiting audit
+- Status (wording): the sentence that landed in `docs/contracts/data/graph_sync_intents.md` *Not covered* supersedes the *Proposed sentence* below. A caller that needs graph writes sends `converge` per entity, not `enrich`: under a two-writer contract (the resolved row declares `line_provenance`) `enrich` skips its graph leg (ENRICH-GRAPH-SKIP), and only `converge` writes the graph
 - Merge method: squash, off `main`, not stacked
 
 ## Finding

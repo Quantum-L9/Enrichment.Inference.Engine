@@ -107,6 +107,7 @@ Found, not fixed:
 - `enrich-and-sync` (`orchestration_layer.py` `_make_enrich_and_sync_handler`)
   calls `handle_enrich(tenant, payload)` without `packet`, so its operation id
   (`packet.header.packet_id`, D-7) is lost on that path.
-- `enrich-and-sync` adds `side_effects: "coordinated"` to the returned dict
-  (`orchestration_layer.py:88-90`): a key outside `EnrichResponse`, which
-  `openapi.yaml` declares `additionalProperties: false` (`:300`).
+- `enrich-and-sync` added `side_effects: "coordinated"` to the returned dict:
+  a key outside `EnrichResponse`, which `openapi.yaml` declares
+  `additionalProperties: false` (`:300`). Fixed: #493 (`ab1847d`) removed the
+  key; the answer is exactly `EnrichResponse`.
