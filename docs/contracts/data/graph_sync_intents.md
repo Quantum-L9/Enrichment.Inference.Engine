@@ -588,17 +588,34 @@ or `sync_version`.
 
 **Unproven row.** `project_graph_sync_row(withhold_shared=True)`, the single
 wire-row choke point, cuts every shared field `X` with `X_provenance`,
-`X_confidence` and `line_provenance` before projecting: the row carries the
-identity and the non-shared declared fields only. A cut field is absent, never
-`null` or `[]`. Logged as `graph_sync_shared_fields_withheld`. When CEG
-acknowledges such a row, the outcome is DEFERRED, not ACKNOWLEDGED: the shared
-fields have not reached the graph.
+`X_confidence` and `line_provenance` before projecting. A cut field is absent,
+never `null` or `[]`. Logged as `graph_sync_shared_fields_withheld`.
+
+**Whole-intent deferral (lane L5-GUARD-2, X-CEG-ROWREFUSE option 1).** When the
+cut withholds any shared field (the endpoint's spec-derived shared set, the
+accessor above), the cut row is never sent: nothing but the probe reaches Gate,
+and the whole intent is deferred (`contract_unproven`, cause
+`shared_fields_withheld`), keeping its full pinned field set. No identity-only
+row is ever built for the wire. Reason: CEG makes every spec-required property
+an existence constraint on Neo4j Enterprise (`init_schema`), so a cut row for a
+subject CEG has not seen (PlasticOS: `Facility.name` is required and shared)
+fails CEG's write, and the bounded retry would end the whole intent
+`failed_terminal`. Once the tenant is live the intent replays whole, in its
+original order per subject, under the deferred hold (decision L5-GUARD-C) and
+the bounds below; `graph_intent_deferred_count`, the bounds and the deferral
+log lines report it unchanged. A row that loses no shared field (it carries
+none) is still sent while unproven. **Operational consequence:** between EIE's
+deploy and CEG's two-writer flags and writer map being set, no new EIE value
+reaches the graph for a guarded tenant from any intent that carries a shared
+field: such an intent sends nothing, its non-shared values included. On
+PlasticOS every Facility value field is shared, so no new EIE Facility value
+reaches the graph in that window. The owner controls it (order-A runbook).
 
 **Outcomes added or changed.**
 
 | Answer | Outcome | Reason | Settles as |
 |---|---|---|---|
-| a row with withheld shared fields, acknowledged | DEFERRED | `contract_unproven` | `deferred` |
+| (not sent) a row whose unproven cut withholds a shared field (L5-GUARD-2) | DEFERRED | `contract_unproven` | `deferred` |
 | any row refused `writer_node_unmapped` (well formed or not); supersedes the REFUSED row of the table above | DEFERRED | `contract_unproven` | `deferred` |
 | a failure packet whose payload `error` is exactly `"TwoWriterContractNotLiveError"` | DEFERRED | `contract_unproven` | `deferred` |
 | any other failure packet | RETRYABLE (unchanged) | `route:NodeOperationFailedError` | `pending` (backoff 2 s doubling to 300 s, 8 attempts) |
