@@ -439,3 +439,122 @@ def test_a_default_base_pull_request_runs_make_test_fast_only_in_core() -> None:
     head without a second `make test-fast`.
     """
     assert _pr_jobs_running(r"\bmake test-fast\b") == []
+
+
+# --- Audit of PR #487: the SonarCloud PR analysis is a gate (master ruling) ---
+#
+# The master ruled that the SonarCloud pull-request analysis with PR-fast
+# coverage is a gate, not a duplicate. On a pull request into main a Sonar scan
+# must therefore run, and a job it needs must write and upload the PR-fast
+# coverage report that scan imports, on that same event.
+
+_SONAR_TOKEN = re.compile(
+    r"\s*(?:(?P<s>'[^']*')|(?P<op>==|!=|&&|\|\||\(|\)|!)|(?P<ctx>[A-Za-z_][\w.\-]*(?:\(\))?))"
+)
+_MAIN_PR = {
+    "github.event_name": "pull_request",
+    "github.base_ref": "main",
+    "github.event.pull_request.base.ref": "main",
+    "github.event.repository.default_branch": "main",
+}
+
+
+def _sonar_evaluate(condition: object) -> bool:
+    """A narrow GitHub-expression evaluator for a pull request into main.
+
+    ==, !=, &&, ||, !, () over the contexts above; always() and success() are
+    true; an absent condition runs. An unknown token raises, so a condition
+    this model cannot read fails the test instead of passing it.
+    """
+    if condition is None:
+        return True
+    text = str(condition).strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    tokens: list[tuple[str, str]] = []
+    position = 0
+    while position < len(text.rstrip()):
+        match = _SONAR_TOKEN.match(text, position)
+        assert match and match.end() > position, f"unreadable condition: {condition!r}"
+        kind = match.lastgroup or ""
+        tokens.append((kind, match.group(kind)))
+        position = match.end()
+
+    def value(index: int) -> tuple[object, int]:
+        kind, token = tokens[index]
+        if token == "!":
+            inner, index = value(index + 1)
+            return not inner, index
+        if token == "(":
+            result, index = disjunction(index + 1)
+            assert tokens[index][1] == ")", condition
+            return result, index + 1
+        if kind == "s":
+            return token[1:-1], index + 1
+        if token in ("always()", "success()"):
+            return True, index + 1
+        if kind == "ctx" and token.startswith("needs."):
+            # A job output another job sets: on a pull request into main the
+            # deep-plan admission sets none, so it reads as the empty string.
+            return "", index + 1
+        assert kind == "ctx" and token in _MAIN_PR, f"unknown context {token!r}"
+        return _MAIN_PR[token], index + 1
+
+    def comparison(index: int) -> tuple[object, int]:
+        left, index = value(index)
+        if index < len(tokens) and tokens[index][1] in ("==", "!="):
+            operator = tokens[index][1]
+            right, index = value(index + 1)
+            return (left == right) == (operator == "=="), index
+        return left, index
+
+    def conjunction(index: int) -> tuple[object, int]:
+        result, index = comparison(index)
+        while index < len(tokens) and tokens[index][1] == "&&":
+            right, index = comparison(index + 1)
+            result = bool(result) and bool(right)
+        return result, index
+
+    def disjunction(index: int) -> tuple[object, int]:
+        result, index = conjunction(index)
+        while index < len(tokens) and tokens[index][1] == "||":
+            right, index = conjunction(index + 1)
+            result = bool(result) or bool(right)
+        return result, index
+
+    result, index = disjunction(0)
+    assert index == len(tokens), f"trailing tokens in {condition!r}"
+    return bool(result)
+
+
+def test_a_default_base_pull_request_runs_a_sonar_scan_with_coverage() -> None:
+    """Master ruling on #487: the Sonar PR analysis with PR-fast coverage is a gate."""
+    jobs = _load("ci.yml")["jobs"]
+    sonar = [
+        (job_id, job)
+        for job_id, job in jobs.items()
+        if str(job.get("uses") or "").endswith("/sonarcloud.yml") and _sonar_evaluate(job.get("if"))
+    ]
+    assert len(sonar) == 1, "no SonarCloud scan runs on a pull request into main"
+    job_id, job = sonar[0]
+    needs = job.get("needs") or []
+    needs = [needs] if isinstance(needs, str) else list(needs)
+    producers = []
+    for need in needs:
+        producer = jobs[need]
+        if not _sonar_evaluate(producer.get("if")):
+            continue
+        steps = [s for s in producer.get("steps", []) if _sonar_evaluate(s.get("if"))]
+        writes = any("coverage.xml" in str(s.get("run") or "") for s in steps)
+        uploads = any(
+            str(s.get("uses") or "").startswith("actions/upload-artifact@")
+            and (s.get("with") or {}).get("name") == "coverage-pr-fast"
+            for s in steps
+        )
+        if writes and uploads:
+            producers.append(need)
+    assert producers, (
+        f"{job_id}: no job it needs writes and uploads the PR-fast coverage.xml "
+        "(artifact coverage-pr-fast) on a pull request into main"
+    )
+    assert "coverage-pr-fast" in (WORKFLOWS / "sonarcloud.yml").read_text(encoding="utf-8")
