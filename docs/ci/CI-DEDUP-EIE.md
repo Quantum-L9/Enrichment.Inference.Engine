@@ -8,7 +8,9 @@ Campaign `ci-core-analyze-01`, lane CI-DEDUP-EIE. Owner directive (2026-12-02):
 On a `pull_request` or `merge_group` event, a test or analysis runs in exactly
 one job. Core's required `Analyze (central Core)` workflow owns everything it
 already runs; this repository's workflows keep only what Core does not run, and
-each of those keeps one pull-request job.
+each of those keeps one pull-request job. One stated exception: ci.yml `Test
+Suite` still runs `make test-fast` beside Core, because its coverage feeds the
+SonarCloud new-code gate (see "Test Suite and SonarCloud on pull requests").
 
 Core's owner surface (Quantum-L9/l9-ci-core `main` @ `c1f964d9`,
 `.github/workflows/org-ci.yml`):
@@ -135,42 +137,66 @@ Things that look doubled but are not:
 Core-owned command on a pull request fails it, and so does a second
 repository owner of a repository check.
 
-## Test Suite and SonarCloud on pull requests (CTO ruling)
+## Test Suite and SonarCloud on pull requests
 
-Ruling: on a pull request into main, `make test-fast` runs only in Core. The
-owner's direction was "No duplicate tests".
+ci.yml `Test Suite` and its SonarCloud scan are unchanged from main on every
+event: the job runs `make test-fast PR_FAST_COVERAGE_XML=coverage.xml`, and
+SonarCloud analyses each same-repository pull request with that coverage. The
+SonarCloud scan is a pull-request gate, not a duplicate. The project's
+quality gate ("Sonar way") fails `new_coverage < 80` on new code, and no other
+check judges a pull request's changed-line coverage (PR #486: `new_coverage`
+100.0 against 80, measured from this report).
 
-- **ci.yml `Test Suite`.** The job keeps its name. On a pull request it runs
-  only
-  `tests/contracts/test_native_yaml_integrity.py::test_pair_real_pinned_ceg_native_cli_and_compatibility`.
-  That is the one test Core cannot run, because it needs the pinned CEG
-  subject (Core 24 skipped vs 23 here on PR #480). The step fails if that test
-  skips. The full `make test-fast` with `PR_FAST_COVERAGE_XML=coverage.xml`,
-  and the coverage upload, run on push to main, the schedule and dispatch.
-  Main's coverage in SonarCloud therefore stays current.
-- **SonarCloud.** It analyses main on push and on the schedule, with that
-  run's coverage, and after a deep apply with full-catalog coverage. It does
-  not analyse pull requests: a pull request has no PR-fast coverage.xml.
-  sonarcloud.yml fails closed without one, and the project's quality gate
-  ("Sonar way") fails `new_coverage < 80`. Evidence: PR #486's gate shows
-  `new_coverage` 100.0 against an 80 threshold, measured from that report. A
-  PR scan without the report would read 0% on new Python lines. The gate and
-  its settings are unchanged.
-- **Stacked bases** keep pr-pipeline.yml's `core-parity` (Core's sequence
-  with the pinned CEG subject).
+This is the one `make test-fast` that still runs twice on a pull request into
+main: once in Core and once here. It stays until a Core lane
+(CORE-COVERAGE-ARTIFACT) hands SonarCloud Core's coverage for the same head.
+Core publishes no artifact today (Core Analyze run 46814023463 has none).
 
 `Analyze (python)` (143173044237, 83 s) has no workflow in this repository; it
 appears to be GitHub's CodeQL default setup, a third CodeQL. Turning it off is
 a repository setting, outside this PR.
+
+## PR-time gates before / after
+
+One row per check that judged a pull request into main before #487. Before:
+PR #480, head `60f96af`. After: PR #487, head `83c73d0`. Where the verdict
+source moved to Core, the last column gives the proving pair of runs.
+
+| Gate | Verdict source before | Verdict source after | Proving pair (before → after) |
+|---|---|---|---|
+| Core Analyze (`make setup/validate/check/test-fast`) | Core `Analyze (central Core)` (required) | unchanged | 143173053730 → 143353020545 |
+| Unit/contract tests (`make test-fast`) | Core + ci.yml `Test Suite` + pr-pipeline `Test` | Core + ci.yml `Test Suite` (Sonar coverage, below) | pr-pipeline 143173365993 → Core 143353020545 |
+| Sonar `new_coverage` ≥ 80 and new-code gate | ci.yml `SonarCloud` on `Test Suite` coverage | unchanged | — |
+| ruff / ruff format / mypy | Core `make check` + ci.yml `Lint and Type Check` + pr-pipeline `Lint` | Core `make check` | 143173148505, 143173164355 → 143353020545 |
+| Semgrep `.semgrep/` | ci.yml + pr-pipeline `Semgrep Policy Check` | pr-pipeline `Semgrep Policy Check` | 143173148563 → 143353018151 |
+| gitleaks | Core `gitleaks` + gitleaks.yml | Core `gitleaks` | 143173052115 → 143353018294 |
+| CodeQL | Core `CodeQL` + codeql.yml | Core `CodeQL` | 143173052174 → 143353020335 |
+| pip-audit | Core `pip-audit` | unchanged | — |
+| Contract manifest, audit, KB schema, C-21 | Core `make validate` + compliance.yml + pr-pipeline `Architecture Compliance` | Core `make validate` | 143173164388, 143173052241 → 143353020545 |
+| Terminology grep, FastAPI isolation | compliance.yml + pr-pipeline `Architecture Compliance` | compliance.yml `Architecture Compliance Gate` | 143173164388 → 143353021378 |
+| Node constitution | Core `make validate` + l9-constitution-gate `Constitution Verify` + pr-pipeline l9 | Core `make validate` | 143173052631 → 143353020545 |
+| Constitution + attestation | Core `make validate` + l9-contract-control + pr-pipeline l9 | Core `make validate` | 143173052597 → 143353020545 |
+| Tier 2 contract tests | Core `make test-fast` + l9-constitution-gate `Tier 2` | Core `make test-fast` | 143173141757 → 143353020545 |
+| Selected L9 gates | pr-pipeline l9 + l9-contract-control `Select and Run Gates` | pr-pipeline `L9 Constitution Gate` | 143173141884 → 143353022139 |
+| Contract-bound review signal | l9-contract-control `Review Signal` + pr-pipeline advisory step | l9-contract-control `Review Signal` | 143173164380 → 143353022059 |
+| Contract-bound change gate (prefix rules) | l9-constitution-gate | unchanged | — |
+| Gate_SDK channel, `uv.lock` agreement | Core `make validate`/`make setup` + ci.yml `Gate_SDK Channel` | Core | 143173053621 → 143353020545 |
+| Syntax + workflow YAML | ci.yml `Validate Structure` + pr-pipeline `Validate` | ci.yml `Validate Structure` | 143173052917 → 143353020321 |
+| Docs consistency + link check | pr-pipeline `Docs Consistency` (link check twice) | pr-pipeline `Docs Consistency` (once) | — |
+| PostgreSQL integration | ci.yml `PostgreSQL Integration Tests` | unchanged | — |
+| SBOM | ci.yml anchore SPDX + supply-chain CycloneDX | supply-chain CycloneDX | 143173148577 → supply-chain |
+
+"Unchanged" rows judge the PR exactly as before. No gate that judged a
+pull request into main before #487 is gone; each has at least one source after.
 
 ## Expected saving per pull request
 
 Baseline: median 24.2 runner-minutes on a final head (about 63 across all
 pushes). Measured on PR #480: 22.9 min of `github-actions` job time.
 
-Removed above: about 444 s, plus `Test Suite`'s full run 213 s and the PR
-SonarCloud scan 42 s, less the native CEG step that replaces it (about 60 s):
-about 640 s ≈ **10.7
-runner-minutes per head (≈46 %)** of job time against PR #480's 22.9. GitHub
-bills each job rounded up to a whole minute, so the 15 jobs that no longer
-start on a pull request into main save at least 15 billed minutes per head.
+Removed above: about 444 s ≈ **7.4 runner-minutes per head (≈32 %)** of
+job time against PR #480's 22.9. GitHub bills each job rounded up to a whole
+minute, so the 14 jobs that no longer start on a pull request into main save
+at least 14 billed minutes per head. Handing Sonar Core's coverage
+(CORE-COVERAGE-ARTIFACT) would remove the remaining duplicate `make test-fast`
+(213 s on PR #480), taking the saving to about 11 runner-minutes (≈47 %).

@@ -94,12 +94,8 @@ def test_only_approved_triggers_and_read_permissions_remain() -> None:
     assert caller["needs"] == "test"
     assert caller["secrets"] == {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}
     assert caller["permissions"] == {"contents": "read"}
-    # No deep-plan dispatch scan, and no pull-request scan: a pull request's
-    # Test Suite runs no `make test-fast`, so it has no PR-fast coverage
-    # (CI-DEDUP-EIE CTO ruling; Core owns `make test-fast` on pull requests).
-    assert caller["if"] == (
-        "${{ github.event_name != 'workflow_dispatch' && github.event_name != 'pull_request' }}"
-    )
+    # Same events as the old standalone workflow: no deep-plan dispatch scan.
+    assert caller["if"] == "${{ github.event_name != 'workflow_dispatch' }}"
     # Sonar is not a required check; ci-gate must not wait on it.
     assert "sonar" not in _ci_jobs()["ci-gate"]["needs"]
 
