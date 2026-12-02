@@ -418,7 +418,8 @@ async def test_a_pending_extension_rides_the_next_sync_and_the_current_value_win
 @pytest.mark.asyncio
 async def test_extension_keys_keep_their_row_enriched_when_the_echo_guard_settles_it() -> None:
     """CodeRabbit #454: a guard-emptied row would strand the extension pending forever."""
-    settled = {"city": {"city": "Austin", "city_provenance": "enriched"}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": None}}
     guarded_only = await _field_set(_v2(city=_admitted("Austin")), toggle=False, settled=settled)
     assert "city" not in guarded_only  # the guard still suppresses with no extension
     fields = await _field_set(

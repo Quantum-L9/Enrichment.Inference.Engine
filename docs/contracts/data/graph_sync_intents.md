@@ -357,10 +357,12 @@ is not.
   ("settled present, current absent" and the reverse both resend). Lane L10-c4
   (M-L10C4-C, M-XCONF-2): CEG clears a stored `X_confidence` when an enriched
   write re-sends X without one, so EIE derives the graph's companion state from
-  its own acknowledged writes. Each guarded field set records, under
-  `eie:companion_state`, the companion of every enriched value field it carries
-  (the value, or null for "sent without one"); the row projection drops that
-  record, so it never reaches the wire. An acknowledged intent settles that
+  its own acknowledged writes. `handlers.converge_graph_fields` records on the
+  guarded field set, right after the guard (`sync_field_set.record_companion_state`),
+  under `eie:companion_state`, the companion of every enriched scalar value
+  field it carries (the value, or null for "sent without one");
+  `project_graph_sync_row` skips that record like the extension attestation, so
+  it never reaches the wire and is never reported as an undeclared field dropped. An acknowledged intent settles that
   state for its fields; an intent without the record (written before L10-c4)
   leaves it unknown, and an unknown state, an unreadable history or an
   unacknowledged write always resends.

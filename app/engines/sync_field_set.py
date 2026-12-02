@@ -392,11 +392,11 @@ def apply_echo_guard(
     on both sides. The settled history carries ``X_confidence`` for the field
     only when an acknowledged intent recorded it (:data:`COMPANION_STATE`; None
     is "settled absent"); without that record the state is unknown and the
-    field is resent (fail toward re-send). The returned field set records the
-    companion state of every enriched value field it still carries.
+    field is resent (fail toward re-send). The record itself is written by
+    :func:`record_companion_state` on the guarded field set.
     """
     kept = dict(fields)
-    kept.pop(COMPANION_STATE, None)  # the guard is this record's only source
+    kept.pop(COMPANION_STATE, None)  # record_companion_state is this record's only source
     for name in provenance:
         known = settled.get(name)
         if known is None or name not in kept:
@@ -434,11 +434,27 @@ def apply_echo_guard(
         and kept[LINE_PROVENANCE] == ENRICHED
     ):
         return {}
+    return kept
+
+
+def record_companion_state(
+    fields: Mapping[str, Any], provenance: Mapping[str, str]
+) -> dict[str, Any]:
+    """``fields`` with the companion state of each enriched scalar it carries (L10-c4).
+
+    Called on the guarded field set (``handlers.converge_graph_fields``, right
+    after :func:`apply_echo_guard`): :data:`COMPANION_STATE` maps each enriched
+    scalar value field to its ``X_confidence``, or None when it is sent without
+    one. An acknowledged intent settles that state for the echo guard
+    (``pg_store.settled_graph_fields``). A field set with no such field is
+    returned unchanged; the row projection never sends the record.
+    """
+    recorded = {k: v for k, v in fields.items() if k != COMPANION_STATE}
     state = {
-        name: kept.get(confidence_property(name))
+        name: recorded.get(confidence_property(name))
         for name, source in provenance.items()
-        if source == ENRICHED and name in kept and _carries_companion(kept[name])
+        if source == ENRICHED and name in recorded and _carries_companion(recorded[name])
     }
     if state:
-        kept[COMPANION_STATE] = state
-    return kept
+        recorded[COMPANION_STATE] = state
+    return recorded

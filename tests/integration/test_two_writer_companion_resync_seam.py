@@ -12,8 +12,9 @@ real Gate, CEG and Neo4j processes:
 * an equal scored repeat is still suppressed: nothing is sent and the graph
   keeps ``v`` / 0.8.
 
-Each run's field set is built inside EIE's own interpreter by EIE's labeller
-and echo guard (``sync_field_set.label`` / ``apply_echo_guard``) against the
+Each run's field set is built inside EIE's own interpreter by EIE's labeller,
+echo guard and companion-state record (``sync_field_set.label`` /
+``apply_echo_guard`` / ``record_companion_state``) against the
 settled history of the earlier runs (``pg_store.settled_graph_fields`` over the
 field sets CEG acknowledged), and sent by EIE's own egress
 (``PacketRouter.notify_graph_sync``). The test asserts the stored ``name`` and
@@ -98,6 +99,7 @@ async def main():
     fields = sync_field_set.apply_echo_guard(
         fields, provenance, pg_store.settled_graph_fields(history)
     )
+    fields = sync_field_set.record_companion_state(fields, provenance)
     if "name" not in fields:
         out({"ok": True, "sent": False, "fields": fields})
         return

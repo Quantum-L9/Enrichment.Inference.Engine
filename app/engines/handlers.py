@@ -377,6 +377,9 @@ async def converge_graph_fields(
     if selection.provenance and entity_id and contract is not None:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
         fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
+        # L10-c4 (M-L10C4-C): the intent records each enriched value's companion
+        # state, so an acknowledged write settles it for the next guard.
+        fields = sync_field_set.record_companion_state(fields, selection.provenance)
     if include_graph_only and contract is not None and row_schema:
         fields = await _with_extension_keys(
             fields,
