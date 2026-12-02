@@ -119,6 +119,11 @@ def _pr_steps() -> list[tuple[str, str, dict]]:
             # A job confined to non-PR branches (refactor/**) is still a PR job
             # when its workflow triggers on pull_request: no exception here.
             for step in job.get("steps", []):
+                # A step whose condition excludes pull_request does not run on one.
+                if re.search(
+                    r"github\.event_name\s*!=\s*'pull_request'", str(step.get("if") or "")
+                ):
+                    continue
                 found.append((path.name, job_id, step))
     return found
 
