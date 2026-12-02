@@ -374,12 +374,10 @@ async def converge_graph_fields(
         label_confidences,
     )
     unguarded = fields
-    if selection.provenance and entity_id and contract is not None:
+    guarded = bool(selection.provenance and entity_id and contract is not None)
+    if guarded and contract is not None and entity_id:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
         fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
-        # L10-c4 (M-L10C4-C): the intent records each enriched value's companion
-        # state, so an acknowledged write settles it for the next guard.
-        fields = sync_field_set.record_companion_state(fields, selection.provenance)
     if include_graph_only and contract is not None and row_schema:
         fields = await _with_extension_keys(
             fields,
@@ -391,6 +389,11 @@ async def converge_graph_fields(
             from_graph=graph_origin_fields(result),
             confidences=label_confidences,
         )
+    if guarded:
+        # L10-c4 (M-L10C4-C): the intent records each enriched value's companion
+        # state, so an acknowledged write settles it for the next guard. Recorded
+        # on the final field set: the extension step may restore the unguarded one.
+        fields = sync_field_set.record_companion_state(fields, selection.provenance)
     return fields
 
 

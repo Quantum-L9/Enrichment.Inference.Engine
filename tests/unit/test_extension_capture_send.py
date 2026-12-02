@@ -432,6 +432,22 @@ async def test_extension_keys_keep_their_row_enriched_when_the_echo_guard_settle
 
 
 @pytest.mark.asyncio
+async def test_a_restored_unguarded_field_set_still_records_its_companion_state() -> None:
+    """L10-c4 (#485 review): the record survives the extension step's restore."""
+    from app.engines.sync_field_set import COMPANION_STATE
+
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": None}}
+    guarded = await _field_set(_v2(city=_admitted("Dallas")), toggle=False, settled=settled)
+    assert guarded[COMPANION_STATE] == {"city": None}, "the normal guarded case records"
+    restored = await _field_set(
+        _v2(city=_admitted("Austin"), fleet_size=_admitted(12)), toggle=True, settled=settled
+    )
+    assert restored["city"] == "Austin", "the guard-emptied row was restored for the extension"
+    assert restored[COMPANION_STATE] == {"city": None}, "the restored field set keeps its record"
+    assert "fleet_size" not in restored[COMPANION_STATE], "an extension key records nothing"
+
+
+@pytest.mark.asyncio
 async def test_a_key_on_a_row_ceg_refused_for_extensions_is_not_sent_again() -> None:
     with patch("app.engines.handlers.logger") as log:
         fields = await _field_set(
