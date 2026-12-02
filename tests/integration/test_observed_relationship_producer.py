@@ -385,6 +385,11 @@ class Seam:
             + "\n",
             encoding="utf-8",
         )
+        # The static registry Gate loads (GATE_REGISTRATION_ENABLED=false since
+        # Constellation.Gate #61), pointing at the CEG this seam starts.
+        self.registry_path = ctx.write_registry(
+            receipt_dir / "node_registry.seam.yaml", ceg_url=ctx.ceg.url
+        )
         self.gate = self._process(
             "constellation-gate",
             [
@@ -398,7 +403,7 @@ class Seam:
                 str(ctx.gate_port),
             ],
             ctx.gate_root,
-            ctx.gate_env(),
+            ctx.gate_env(port=ctx.gate_port, registry_path=self.registry_path),
             "gate.log",
         )
         self.ceg = self._process(
@@ -452,6 +457,9 @@ class Seam:
         }
 
     def start(self, *, gate: bool = True, ceg: bool = True, eie: bool = True) -> None:
+        # Gate runs with GATE_REGISTRATION_ENABLED=false (Constellation.Gate #61) and
+        # loads a static registry naming this CEG and EIE, written before Gate starts
+        # (as in test_l5_guard_seam.py and test_two_writer_companion_resync_seam.py).
         if gate:
             self.gate.start()
             self.gate.wait_http(f"{self.ctx.gate_url}/v1/health")
@@ -461,17 +469,28 @@ class Seam:
         if eie:
             self.eie.start()
             self.eie.wait_http(f"{self.ctx.eie.url}/api/v1/health", ok=(200, 503))
+        self._wait_registry()
+
+    def _wait_registry(self) -> None:
+        """Gate's static registry holds both nodes healthy, and each answers its health probe."""
         deadline = time.monotonic() + 60
+        snapshot: dict[str, Any] = {}
         while time.monotonic() < deadline:
-            registry = httpx.get(
+            snapshot = httpx.get(
                 f"{self.ctx.gate_url}/v1/registry",
                 headers={"X-Admin-Token": self.ctx.admin_token},
                 timeout=5.0,
             ).json()
-            if "enrichment-engine" in registry and "graph" in registry:
+            healthy = all(
+                isinstance(snapshot.get(n), dict) and snapshot[n].get("healthy")
+                for n in ("graph", "enrichment-engine")
+            )
+            if healthy and all(
+                p["status"] == 200 for p in self.h.probe_registry_health(snapshot).values()
+            ):
                 return
             time.sleep(1.0)
-        pytest.fail(f"nodes did not register with Gate: {list(registry)}")
+        pytest.fail(f"Gate at {self.ctx.gate_url} never saw both nodes healthy: {snapshot}")
 
     def stop(self) -> None:
         for proc in (self.eie, self.ceg, self.gate):
@@ -676,8 +695,8 @@ def test_e2e_repeated_delivery_neither_duplicates_nor_changes_the_score(seam: Se
 
 def test_e2e_replay_after_full_restart_is_answered_by_ceg_identity(seam: Seam) -> None:
     first = seam.produce(CAVE)
-    # Restart all three processes: a fresh Gate has neither its keyed cache nor any
-    # registration, and nodes register once at boot, so every node restarts.
+    # Restart all three processes: a fresh Gate has no keyed cache (it reloads only
+    # the static registry), so the replay is answered by CEG's own identity.
     seam.stop()
     seam.start()
     replay = seam.produce(CAVE)
