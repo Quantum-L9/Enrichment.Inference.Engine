@@ -39,7 +39,10 @@ GATE.
    `automatic_rollback` is `true` (DEPLOY-PROFILE iv).
 6. Delete the duplicate v0.0.1 release-drafter drafts (REL-DRAFTS).
 7. EnrichResponse.graph_sync optional field + openapi + x-returns note
-   (ENRICH-GRAPH-SKIP caller visibility).
+   (ENRICH-GRAPH-SKIP caller visibility). The field's values distinguish a
+   graph write that was skipped under ENRICH-GRAPH-SKIP from one that was
+   sent and from one that does not apply; the lane defines those values in
+   the model, the OpenAPI document and the `x-returns` note together.
 
 ## Excluded
 

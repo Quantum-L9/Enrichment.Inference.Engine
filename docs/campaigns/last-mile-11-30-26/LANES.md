@@ -137,7 +137,7 @@ New lane specs this update:
 | RELEASE-3-0-0 | [`lanes/RELEASE-3-0-0.md`](lanes/RELEASE-3-0-0.md) | GAP-RANK G1+G2, VERSION | LAST, on the master's GATE |
 | N1-CI-PROOF | [`lanes/N1-CI-PROOF.md`](lanes/N1-CI-PROOF.md) | GAP-RANK G4, H11 | GO after PG-IN-CI |
 | G6-ORDER-A-RUNBOOK | [`lanes/G6-ORDER-A-RUNBOOK.md`](lanes/G6-ORDER-A-RUNBOOK.md) | GAP-RANK G6 | GO as a docs lane on an idle slot |
-| SCAN-AUTH-hash-helper | [`lanes/SCAN-AUTH-hash-helper.md`](lanes/SCAN-AUTH-hash-helper.md) | H1 | specced; auditor chassis review gate |
+| SCAN-AUTH-hash-helper | `lanes/SCAN-AUTH-hash-helper.md` (ships in #488, SPEC-IN-PR) | H1 | code PR #488 open; auditor chassis review gate |
 | L10-g-readiness | [`lanes/L10-g-readiness.md`](lanes/L10-g-readiness.md) | H8 | before release, after order 1-3 |
 
 ### Pool (EIE CTO `session_0144YsS42BM2MRgUQBysZp71`, POOL-CAP)
