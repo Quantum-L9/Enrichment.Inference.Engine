@@ -1,6 +1,7 @@
 # Lane ENRICHBATCH-GRAPH-LEG — state whether enrichbatch has a graph leg
 
-- Requested by: EIE CTO (CTO ASSIGN B3, 2026-12-02); spec only, not dispatched
+- Requested by: EIE CTO (CTO ASSIGN B3, 2026-12-02)
+- Status: decided by design (master ruling EB-DESIGN, 2026-12-02 14:06Z); built on branch `enrich/enrichbatch-graph-leg`, PR open, awaiting audit
 - Merge method: squash, off `main`, not stacked
 
 ## Finding
