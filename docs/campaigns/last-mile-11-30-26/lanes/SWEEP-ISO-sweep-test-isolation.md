@@ -3,8 +3,9 @@
 - Campaign: LAST-MILE-MATCHING-2026-11-30
 - Status: dispatched off `main` `c0ac783`
 - C-13: touches no C-13 file (`app/engines/sweep_handlers.py` is not in the
-  C-13 set; it is the owner named in `docs/contracts/enrichment-sweep.md`,
-  whose action surface this lane leaves unchanged)
+  C-13 set). Its contract is `docs/contracts/enrichment-sweep.md`. The action
+  surface is unchanged, and §3 gains the poll-ownership statement as the
+  required lockstep.
 - Merge method: squash, off `main`, not stacked
 
 ## Objective
@@ -58,12 +59,29 @@ outlives the lifespan. Raised to the CTO as a question, not fixed here.
 
 `init_sweep(store=<injected>)` detaches the poll (`_detach_stale_sweep_poll`):
 it sets `_stale_poll` to `None` and cancels the task if it is still running on
-a live loop. A finished task, or a task on a closed loop, is just forgotten.
+a live loop. A finished task, or a task on a closed loop, is just forgotten. A
+cancelled poll is kept in `_detached_polls` until it is done, and
+`stop_stale_sweep_poll` awaits it, so shutdown never returns while it is still
+unwinding an in-flight close (review finding on #481).
+
+## Contract lockstep
+
+The Contract-Bound Change Gate and Review Signal require a contract change
+with any `app/engines/` change. Approved by the CTO (CTO ANSWER, 2026-12-02):
+`docs/contracts/enrichment-sweep.md` §3 states that only the production wiring
+runs the closing poll and that wiring an injected store ends a running one.
+`tests/contracts/tier2/test_enrichment_sweep_interrupted_contract.py` pins
+that statement and its behavior, and `CHANGELOG.md` records the fix under
+*Fixed*.
 
 ## Exclusive paths
 
 - `app/engines/sweep_handlers.py`
 - `tests/unit/test_sweep_interrupted.py`
+- `docs/contracts/enrichment-sweep.md` (added by CTO ANSWER, 2026-12-02)
+- `tests/contracts/tier2/test_enrichment_sweep_interrupted_contract.py`
+  (contract test of that lockstep)
+- `CHANGELOG.md` (one *Fixed* entry)
 - this file
 
 ## Acceptance
