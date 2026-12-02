@@ -47,22 +47,63 @@ def _runs_on_a_default_base_pull_request(job: dict) -> bool:
     condition = str(job.get("if") or "")
     if re.search(r"github\.event_name\s*!=\s*'pull_request'", condition):
         return False
+    # Confined to named non-PR events (`event_name == 'schedule' || ...`).
+    events = re.findall(r"github\.event_name\s*==\s*'([a-z_]+)'", condition)
+    if events and "||" in condition and not set(events) & PR_EVENTS:
+        return False
+    if events and "||" not in condition and "&&" not in condition and not set(events) & PR_EVENTS:
+        return False
     return NON_DEFAULT_BASE_ONLY not in condition
 
 
 DEFAULT_BRANCH = "main"
 
 
+def _glob(pattern: str, ref: str) -> bool:
+    """GitHub filter glob: `*` stops at `/`, `**` crosses it."""
+    regex = re.escape(pattern).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*")
+    return re.fullmatch(regex, ref) is not None
+
+
+def _admits(filters: list[str], ref: str) -> bool:
+    """Ordered GitHub branch filter: the last matching pattern decides; `!` negates."""
+    admitted = False
+    for pattern in filters:
+        if pattern.startswith("!"):
+            if _glob(pattern[1:], ref):
+                admitted = False
+        elif _glob(pattern, ref):
+            admitted = True
+    return admitted
+
+
 def _excludes_default_base(data: dict) -> bool:
-    """A pull_request trigger filtered away from the default branch."""
+    """A pull_request trigger whose branch filter does not admit the default branch."""
     on = data.get("on", data.get(True))
     if not isinstance(on, dict) or set(on) & PR_EVENTS != {"pull_request"}:
         return False
     trigger = on["pull_request"] or {}
-    if DEFAULT_BRANCH in (trigger.get("branches-ignore") or []):
-        return True
-    branches = trigger.get("branches")
-    return branches is not None and DEFAULT_BRANCH not in branches
+    if "branches-ignore" in trigger:
+        return any(_glob(p, DEFAULT_BRANCH) for p in trigger["branches-ignore"])
+    if "branches" in trigger:
+        return not _admits(trigger["branches"], DEFAULT_BRANCH)
+    return False
+
+
+@pytest.mark.parametrize(
+    ("trigger", "excluded"),
+    [
+        ({"branches": ["**"]}, False),
+        ({"branches": ["main"]}, False),
+        ({"branches": ["develop"]}, True),
+        ({"branches": ["**", "!main"]}, True),
+        ({"branches-ignore": ["main"]}, True),
+        ({"branches-ignore": ["l10/**"]}, False),
+        ({}, False),
+    ],
+)
+def test_branch_filter_semantics(trigger: dict, excluded: bool) -> None:
+    assert _excludes_default_base({"on": {"pull_request": trigger}}) is excluded
 
 
 def _pr_steps() -> list[tuple[str, str, dict]]:

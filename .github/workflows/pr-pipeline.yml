@@ -133,7 +133,53 @@ jobs:
       - name: make check
         run: make check
 
+      - name: Read pinned CEG revision
+        id: ceg_pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(python - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("tests/contracts/ceg_revision.py").read_text(encoding="utf-8")
+          found = re.search(r'^CEG_REVISION = "([0-9a-f]{40})"$', text, re.M)
+          if found is None:
+              raise SystemExit("CEG_REVISION is not one 40-character revision")
+          print(found.group(1))
+          PY
+          )
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "CEG_SUBJECT_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Checkout pinned native CEG subject
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: Quantum-L9/Cognitive.Engine.Graphs
+          ref: ${{ steps.ceg_pin.outputs.sha }}
+          path: .ci-subjects/ceg
+          token: ${{ secrets.SDK_TOKEN }}
+          persist-credentials: false
+
+      - name: Prepare native CEG validator
+        shell: bash
+        run: |
+          set -euo pipefail
+          subject="$GITHUB_WORKSPACE/.ci-subjects/ceg"
+          test "$(git -C "$subject" rev-parse HEAD)" = "$CEG_SUBJECT_SHA"
+          python -m venv "$RUNNER_TEMP/ceg-native-venv"
+          native_python="$RUNNER_TEMP/ceg-native-venv/bin/python"
+          # CEG's own hash-locked runtime profile (uv sync --locked against its
+          # uv.lock; uv itself bootstrapped with pip --require-hashes), as its
+          # production image installs it (CEG pins nothing outside uv.lock).
+          PYTHON="$native_python" bash "$subject/tools/deps/install_locked.sh" runtime
+          # Import/CLI only: no CEG service, graph connection, or approval.
+          "$native_python" "$subject/tools/validate_domain.py" --help
+          echo "L9_CEG_NATIVE_REPO=$subject" >> "$GITHUB_ENV"
+          echo "L9_CEG_NATIVE_PYTHON=$native_python" >> "$GITHUB_ENV"
+
       - name: make test-fast
+        # With the pinned CEG subject provisioned above, as ci.yml's Test Suite
+        # runs it for pull requests into main, so the native CEG validator test
+        # runs here instead of skipping.
         run: make test-fast
 
   # ────────────────────────────────────────────────────────────────────────
@@ -337,6 +383,8 @@ jobs:
 
     steps:
       - name: Evaluate all results
+        env:
+          PARITY_EXPECTED_ENV: ${{ (github.event_name == 'pull_request' && github.base_ref != github.event.repository.default_branch) && 'success' || 'skipped' }}
         run: |
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           echo "PR Pipeline Results (parity with make pr)"
@@ -353,11 +401,9 @@ jobs:
           FAILED=0
           # core-parity runs only on a pull request into a non-default base;
           # everywhere else `skipped` is its expected result.
-          if [[ "${{ github.event_name }}" == "pull_request" && "${{ github.base_ref }}" != "${{ github.event.repository.default_branch }}" ]]; then
-            PARITY_EXPECTED=success
-          else
-            PARITY_EXPECTED=skipped
-          fi
+          # The decision is an expression result passed through env: no branch
+          # name is interpolated into this script.
+          PARITY_EXPECTED="${PARITY_EXPECTED_ENV}"
           if [[ "${{ needs.core-parity.result }}" != "$PARITY_EXPECTED" ]]; then
             echo "❌ core-parity ${{ needs.core-parity.result }} (expected $PARITY_EXPECTED)"
             FAILED=1

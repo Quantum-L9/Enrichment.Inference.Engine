@@ -38,7 +38,9 @@ pull request: 11 of the last 100 here) gets no Core run. For that head the
 repository runs Core's checks once:
 
 - pr-pipeline.yml `Core checks (non-default base)`: `make setup` →
-  `make validate` → `make check` → `make test-fast`, the sequence Core runs.
+  `make validate` → `make check` → `make test-fast`, the sequence Core runs,
+  with the pinned native CEG subject that ci.yml's `Test Suite` provisions for
+  pull requests into main, so the native CEG validator test runs, not skips.
   `if:` confines it to `github.base_ref != github.event.repository.default_branch`.
   `PR Pipeline Gate` expects `skipped` everywhere else.
 - gitleaks.yml: `pull_request` with `branches-ignore: [main]`. It is a trigger
@@ -49,6 +51,22 @@ repository runs Core's checks once:
 
 So, for every base, each check runs once: in Core when the PR targets main,
 and in these jobs otherwise. The removals below are about PRs into main.
+
+Two limits, stated rather than hidden:
+- **CodeQL** does not run on a stacked pull request. It did not before this
+  change either (codeql.yml's `pull_request` trigger was `branches: [main]`).
+  Core's CodeQL judges the change when the stack reaches its pull request into
+  main.
+- **Retargeting** an open PR from main to another base emits only `edited`,
+  which pr-pipeline.yml and gitleaks.yml do not subscribe to. The next push
+  starts the non-default-base jobs. The common direction, a stacked PR
+  retargeted onto main after its parent merges, is covered: Core subscribes
+  to `edited`.
+
+Between pull requests, ci.yml keeps `Lint and Type Check` and `Semgrep Policy
+Check` on the nightly schedule and on dispatch, so main is still linted and
+scanned when nothing merges. `CI Gate` accepts `skipped` for them on
+pull_request and push only.
 
 ## Removed from pull-request events
 

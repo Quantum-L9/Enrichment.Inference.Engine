@@ -123,17 +123,80 @@ jobs:
               sys.exit(1)
           PY
 
-  # `Lint and Type Check` was removed (CI-DEDUP-EIE). Core's required
-  # `Analyze (central Core)` runs `make check` on every pull request and merge
-  # group: ruff check, the T20 print ban, ruff format --check and the strict
-  # `make type-check` mypy, a superset of the ruff + lenient-mypy steps this job
-  # ran. pr-pipeline.yml's `Lint (Ruff + Mypy)` was the third copy; it went too.
+  # `Lint and Type Check` and `Semgrep Policy Check` run here on the nightly
+  # schedule and on dispatch only (CI-DEDUP-EIE). On a pull request into main,
+  # Core's required `Analyze (central Core)` runs `make check`; on a pull
+  # request into another base, pr-pipeline.yml's `core-parity` does; Semgrep's
+  # one pull-request job is pr-pipeline.yml's (every base, and push to main).
   # docs/ci/CI-DEDUP-EIE.md.
+  lint:
+    name: Lint and Type Check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: validate
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            uv.lock
+            pyproject.toml
+      - name: Install Linting Tools
+        env:
+          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
+          bash tools/deps/install_locked.sh full
+      - name: Run Ruff Linter
+        run: ruff check . --output-format=github
+      - name: Run Ruff Formatter Check
+        run: ruff format --check .
+      - name: Run Mypy Type Checker
+        run: |
+          mypy ${{ env.SOURCE_DIR }} \
+            --show-error-codes \
+            --pretty \
+            --install-types \
+            --non-interactive \
+            --ignore-missing-imports
 
-  # `Semgrep Policy Check` moved to pr-pipeline.yml only (CI-DEDUP-EIE): both
-  # ran the same Core-locked Semgrep over .semgrep/ on every pull request.
-  # pr-pipeline.yml keeps it because it runs for pull requests to every base;
-  # this workflow's pull_request trigger is main-only.
+  semgrep:
+    name: Semgrep Policy Check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: validate
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # Semgrep is Core-owned: its version is Quantum-L9/l9-ci-core
+      # toolchain-lock.json's, installed hash-locked by Core's installer (on by
+      # default). The lock is built for CPython 3.12.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Core toolchain (Semgrep included)
+        id: core
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+      - name: Run Semgrep
+        env:
+          SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SEMGREP}" ]]; then
+            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
+            exit 1
+          fi
+          "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
 
   test:
     name: Test Suite
@@ -758,6 +821,8 @@ jobs:
     needs:
       - validate
       - sdk-channel
+      - lint
+      - semgrep
       - test
       - pg-integration
       - scorecard
@@ -766,13 +831,12 @@ jobs:
     steps:
       - name: Evaluate All Results
         # Every job above is required. Each must conclude `success`; failure,
-        # cancelled or an unexpected skip fails the gate. The one event
-        # exclusion is sdk-channel on pull_request, where Core owns its checks
-        # (CI-DEDUP-EIE): there, and only there, `skipped` is its expected
-        # result. scorecard used to be printed only, and a cancelled job
-        # passed. lint and sbom left this list with their jobs (Core `make
-        # check` and supply-chain.yml's CycloneDX SBOM own them). Results
-        # arrive through the environment, never interpolated into the script.
+        # cancelled or an unexpected skip fails the gate. Event exclusions
+        # (CI-DEDUP-EIE), where `skipped` is the only accepted result:
+        # sdk-channel on pull_request (Core owns its checks there), lint and
+        # semgrep on pull_request and push (nightly and dispatch only). sbom
+        # left this list with its job (supply-chain.yml's CycloneDX SBOM).
+        # Results arrive through the environment, never interpolated.
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
@@ -785,7 +849,11 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           # Jobs whose `if:` excludes this event; `skipped` is their only
           # accepted result on it. Anything else they report fails the gate.
-          excluded = {"pull_request": {"sdk-channel"}}.get(os.environ["EVENT_NAME"], set())
+          nightly = {"lint", "semgrep"}
+          excluded = {
+              "pull_request": {"sdk-channel"} | nightly,
+              "push": nightly,
+          }.get(os.environ["EVENT_NAME"], set())
           print("CI Pipeline Results")
           bad = []
           for job, data in sorted(needs.items()):
