@@ -525,3 +525,30 @@ def test_the_hook_refuses_a_named_file_that_collects_nothing() -> None:
         pytest.raises(pytest.UsageError, match="test_empty.py"),
     ):
         conftest.pytest_collection_modifyitems(config, items)  # type: ignore[arg-type]
+
+
+# --- Audit of PR #500, round 2: the summary is one line. refused_paths checks
+# the selected files, but select() puts a raw changed path into the full-set
+# reason ("<path> is not a test file under ..."), and summary_line appends it
+# to $GITHUB_STEP_SUMMARY. With `-z` a path may hold a newline, so a crafted
+# non-test file under tests/integration forges summary lines of its own (e.g.
+# "- CodeQL python base: reused from run 1"). Spec 1.7 / 3: one exact line.
+# Auditor-authored; the builder fixes the selector, not this test.
+
+
+def test_audit_a_crafted_reason_path_never_adds_a_summary_line(tree: Path) -> None:
+    forged = "- CodeQL python base: reused from run 1"
+    _merged(tree, f"tests/integration/notes\n{forged}\n.txt")
+    output, summary = tree / "out", tree / "summary"
+    env = {
+        "L9_PR_SELECTION": "changed-files",
+        "L9_PR_SELECTION_DIRECTORY": "tests/integration",
+        "L9_PR_SELECTION_EXCLUDE": " ".join(EXCLUDE),
+        "L9_PR_SELECTION_FULL_ON": " ".join(FULL_ON),
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    ci.main(env, tree)
+    text = summary.read_text(encoding="utf-8") if summary.exists() else ""
+    assert forged not in text.splitlines(), text
+    assert len(text.splitlines()) <= 1, text
