@@ -1,10 +1,12 @@
 # Lane SEAM-FIX — the L5-GUARD seam tests must set up and run (pin lane)
 
 - Decisions: SEAM-FIX (09:09Z), SEAM-PIN (09:30Z), SEAM-PIN-ENV (09:41Z),
-  SEAM-CEG-PIN (09:52Z), PR-A-DROP (10:43Z), master rulings 2026-12-02
+  SEAM-CEG-PIN (09:52Z), PR-A-DROP (10:43Z), master rulings 2026-12-02,
+  490-SEAM-CONFIG (11:36Z)
 - Merge method: squash, off `main` after #455 and #487 (merged: `main`
   `db1f0fe7`), not stacked
-- Workflow scope: the sanctioned exception for the pin lines in
+- Workflow scope: the sanctioned exception for the pin lines and, by
+  490-SEAM-CONFIG, the integration job's test steps in
   `.github/workflows/ci.yml` only (`.github/workflows` is otherwise owned by
   l9-ci-core, #487)
 
@@ -55,14 +57,14 @@ changed-integration job in EIE. It is not changed here.
 
 1. Gate pin: `ci.yml` `GATE_SUBJECT_SHA` → `9e4d94313c5b715310e4bb0908fd7bce5eeeed91`
    (Gate `main` at 2026-12-02 04:43Z, #112). The pin is `ci.yml:460`; every use reads that
-   one env value: checkout `:538-542`, HEAD checks `:577`, `:597`, `:670`.
+   one env value: checkout `:538-542`, HEAD checks `:577`, `:597`, `:773`.
 2. The rail input the new pin requires: at the target, the Gate Docker rail
    `constellation-gate/tests/e2e/docker/compose.yml:197` mounts
    `${L9E2E_CEG_PACK_ROOT:?…}`, which compose interpolates for the whole file;
    Gate's own `scripts/run_e2e.sh:56` sets it to CEG's
    `tests/fixtures/test_only_packs`. Gate #73 (`86dd3bd`) introduced it before
    #93, so no Gate commit with the needed harness avoids it. EIE's
-   "Run converge e2e" step (`ci.yml:673-679`) now sets it to the CEG peer checkout.
+   "Run converge e2e" step (`ci.yml:776-782`) now sets it to the CEG peer checkout.
 3. CEG pin: unchanged here. CEG stays at `296082d6`, set by #455 in
    `tests/contracts/ceg_revision.py` (the full sha lives only there), which
    already carries the TEST_ONLY packs the rail mounts: `TEST_ONLY.json`
@@ -84,6 +86,45 @@ changed-integration job in EIE. It is not changed here.
    (`5c1cfc2049b7d8d762d6a08289b465929d6f732e`, Gate
    `constellation-gate/requirements.lock:10`). Old rows are unchanged; no
    signed receipt is edited.
+
+5. Seam configuration passes (490-SEAM-CONFIG; Codex review
+   (chatgpt-codex-connector), P1 on ci.yml:460, confirmed). The Gate harness
+   picks its configuration from `L9_SEAM_CONFIGURATION` (`seam_configuration()`,
+   `harness.py:249-265`, values `default` and `two-writer`), and each
+   `test_l5_guard_seam.py` case skips unless the context matches its state
+   (`STATES` `:80-84`, skip `:298-302`). One run with one configuration
+   therefore skips one side, and `EIE_REQUIRE_INTEGRATION=1` turns that skip
+   into a failure (`tests/conftest.py:60-65`). The integration job now runs:
+   - "Run Integration Tests" (`ci.yml:636`): `tests/integration` with
+     `--ignore=tests/integration/test_l5_guard_seam.py`;
+   - "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=default)" (`:672`): `[flags-off]`;
+   - "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)" (`:720`):
+     `[unmapped]`, `[live]`.
+
+   Each pass echoes its name and selection, then counts collected items with a
+   `pytest_collection_finish` hook and fails unless exactly the expected
+   number (1, 2) is selected. Line counting was rejected because
+   `pytest.ini` verbosity shapes `--collect-only -q` output; checked locally:
+   the expected ids count 1 and 2, an unmatched id counts 0 and fails the step
+   (pytest exit 4). The run itself uses `set -euo pipefail`, so any nonzero
+   pytest exit, including 5, fails the step. `test_l5_guard_seam.py` and
+   `tests/conftest.py` are unchanged.
+
+   Two-writer bring-up: `L9_SEAM_CONFIGURATION=two-writer` alone drives it in
+   the harness: `build_context` generates the caller keys (`:662-708`),
+   `gate_env` adds the verifying keys and `L9_KEY_ALLOWED_ACTIONS_JSON`
+   (`:475-484`), and `ceg_env` applies `TWO_WRITER_CEG_FLAGS` (`:230-235`,
+   `:658`). One more input is required at the new pin for any live seam run:
+   `L9_SEAM_EIE_DATABASE_URL` (`:193-196`, Gate #82 `d828f21`, else
+   `SeamPreconditionError`). The job did not set it; all three steps now set it
+   to the job's postgres service (the `EIE_TEST_DATABASE_URL` database). Gate's
+   own nightly uses a dedicated `seam` database
+   (`live-seam-nightly.yml:163`); sharing the service database is a known
+   difference, not observed. Risk: CEG `296082d6` settings lack
+   `sync_enriched_extension_capture_enabled` (present at `1f849d23`); with
+   `extra="ignore"` that one of the four two-writer flags is silently
+   ignored. The other three exist (`engine/config/settings.py:475`, `:486`,
+   `:493`). Whether `[unmapped]` / `[live]` depend on it is NOT RUN.
 
 ## Evidence on the CEG contract
 
@@ -122,6 +163,7 @@ conflict.
 
 ## Exclusive paths
 
-- `.github/workflows/ci.yml` (`GATE_SUBJECT_SHA`, the converge-e2e env line)
+- `.github/workflows/ci.yml` (`GATE_SUBJECT_SHA`, the converge-e2e env line,
+  the integration job's test steps)
 - the three campaign docs above (new rows only)
 - this file

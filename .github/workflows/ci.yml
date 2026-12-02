@@ -649,6 +649,8 @@ jobs:
           L9_SEAM_NEO4J_URI: bolt://127.0.0.1:7687
           L9_SEAM_NEO4J_USER: neo4j
           L9_SEAM_NEO4J_PASSWORD: l9-test-password
+          # Required by the harness for any live seam run (Gate harness.py:193-196, Gate #82).
+          L9_SEAM_EIE_DATABASE_URL: postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres
           L9_SEAM_EIE_ROOT: ${{ github.workspace }}
           L9_SEAM_CEG_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer
           L9_SEAM_GATE_ROOT: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate
@@ -657,7 +659,108 @@ jobs:
           CEG_REPO: ${{ github.workspace }}/.ci-subjects/ceg-peer
           CEG_PYTHON: ${{ github.workspace }}/.ci-subjects/ceg-peer/.venv/bin/python
         run: |
+          # The L5-GUARD seam cases run in their own configuration passes below: in one
+          # pass, the other configuration's cases skip, which EIE_REQUIRE_INTEGRATION=1
+          # turns into failures (tests/conftest.py).
           PYTHONPATH=. .venv/bin/python -m pytest tests/integration \
+            --ignore=tests/integration/test_l5_guard_seam.py \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=default)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          # Constellation.Gate seam harness (L9_SEAM_GATE_ROOT at GATE_SUBJECT_SHA)
+          L9_SEAM_NEO4J_URI: bolt://127.0.0.1:7687
+          L9_SEAM_NEO4J_USER: neo4j
+          L9_SEAM_NEO4J_PASSWORD: l9-test-password
+          # Required by the harness for any live seam run (Gate harness.py:193-196, Gate #82).
+          L9_SEAM_EIE_DATABASE_URL: postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres
+          L9_SEAM_EIE_ROOT: ${{ github.workspace }}
+          L9_SEAM_CEG_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer
+          L9_SEAM_GATE_ROOT: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate
+          L9_SEAM_GATE_PYTHON: ${{ github.workspace }}/.ci-subjects/gate-peer/.venv/bin/python
+          L9_SEAM_CONFIGURATION: default
+        run: |
+          set -euo pipefail
+          echo "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): flags-off"
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[flags-off]"
+          )
+          # A selection that matches nothing must never pass green: count the
+          # collected items (not output lines, which pytest.ini's verbosity shapes)
+          # and fail unless exactly the expected cases are selected.
+          PYTHONPATH=. .venv/bin/python - 1 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::L5-GUARD seam pass default collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"L5-GUARD seam pass default: collected {Count.items} case(s)")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          # Constellation.Gate seam harness (L9_SEAM_GATE_ROOT at GATE_SUBJECT_SHA)
+          L9_SEAM_NEO4J_URI: bolt://127.0.0.1:7687
+          L9_SEAM_NEO4J_USER: neo4j
+          L9_SEAM_NEO4J_PASSWORD: l9-test-password
+          # Required by the harness for any live seam run (Gate harness.py:193-196, Gate #82).
+          L9_SEAM_EIE_DATABASE_URL: postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres
+          L9_SEAM_EIE_ROOT: ${{ github.workspace }}
+          L9_SEAM_CEG_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer
+          L9_SEAM_GATE_ROOT: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate
+          L9_SEAM_GATE_PYTHON: ${{ github.workspace }}/.ci-subjects/gate-peer/.venv/bin/python
+          L9_SEAM_CONFIGURATION: two-writer
+        run: |
+          set -euo pipefail
+          echo "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): unmapped, live"
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[unmapped]" \
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[live]"
+          )
+          # A selection that matches nothing must never pass green: count the
+          # collected items (not output lines, which pytest.ini's verbosity shapes)
+          # and fail unless exactly the expected cases are selected.
+          PYTHONPATH=. .venv/bin/python - 2 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::L5-GUARD seam pass two-writer collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"L5-GUARD seam pass two-writer: collected {Count.items} case(s)")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
             -p no:xdist \
             --timeout=300 \
             --tb=short \
