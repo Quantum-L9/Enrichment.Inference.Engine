@@ -96,6 +96,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no fallback; inferred and graph-seeded values send no companion; the
   labeller still omits and logs an invalid value. The v2 answer (`fields`,
   `field_evidence`, overall `confidence`) is unchanged.
+- **The echo guard resyncs a confidence companion (L10-c4, M-XCONF-2,
+  M-L10C4-C, 2026-12-02).** An unscored repeat of a scored value was suppressed
+  on value and provenance alone, so CEG's M-XCONF-2 cleanup never ran and the
+  graph kept a stale `X_confidence`; a score restored after a cleanup was
+  suppressed against a settled confidence the graph no longer held. Each
+  guarded field set now records its enriched scalars' companion state
+  (`eie:companion_state`, written by `handlers.converge_graph_fields` right
+  after the guard; `project_graph_sync_row` skips it, so it is never on the
+  wire nor logged as an undeclared field dropped), an acknowledged intent
+  settles it, and the guard suppresses an enriched field only when the companion state
+  matches too. History from before this change, an unreadable history and an
+  unacknowledged write resend. Unflagged (a correctness fix of the guard).
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
   from Core's nightly scan (issue #379), each classified with evidence.
   - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or

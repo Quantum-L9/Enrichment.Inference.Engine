@@ -181,7 +181,8 @@ def test_the_echo_guard_resends_a_value_whose_confidence_the_graph_does_not_hold
     fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 0.9})
     settled: dict[str, dict[str, Any]] = {"city": {"city": "Austin", "city_provenance": "enriched"}}
     if settled_confidence is not None:
-        settled["city_confidence"] = {"city_confidence": settled_confidence}
+        # L10-c4 (M-L10C4-C): the recorded companion state rides in the field's entry.
+        settled["city"]["city_confidence"] = settled_confidence
     kept = sync_field_set.apply_echo_guard(fields, {"city": "enriched"}, settled)
     if resent:
         assert kept == fields
@@ -192,8 +193,8 @@ def test_the_echo_guard_resends_a_value_whose_confidence_the_graph_does_not_hold
 def test_the_echo_guard_drops_the_companion_with_its_value() -> None:
     fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 0.9})
     settled = {
-        "city": {"city": "Austin", "city_provenance": "enriched"},
-        "city_confidence": {"city_confidence": 0.9},
+        # L10-c4 (M-L10C4-C): the recorded companion state rides in the field's entry.
+        "city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": 0.9},
     }
     assert sync_field_set.apply_echo_guard(fields, {"city": "enriched"}, settled) == {}
 
