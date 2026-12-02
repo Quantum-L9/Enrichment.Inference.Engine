@@ -497,10 +497,11 @@ def test_a_stale_entry_fails(universe: set[str], covered: dict[str, list[str]]) 
     entries["tests/integration/test_removed_long_ago.py"] = {}
     entries["tests/unit/test_audit_453_v2_graph_only.py"] = {}
     found = violations(universe, covered, entries)
+    gone = "listed as service-bound but no longer a tracked test file"
+    run = "listed as service-bound but a pull_request job runs it"
     assert found == [
-        "tests/integration/test_removed_long_ago.py: listed as service-bound but no longer "
-        "a tracked test file",
-        "tests/unit/test_audit_453_v2_graph_only.py: listed as service-bound but a pull_request job runs it",
+        f"tests/integration/test_removed_long_ago.py: {gone}",
+        f"tests/unit/test_audit_453_v2_graph_only.py: {run}",
     ]
 
 
