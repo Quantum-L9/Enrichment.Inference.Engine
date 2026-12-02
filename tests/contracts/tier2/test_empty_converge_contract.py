@@ -94,6 +94,28 @@ def test_converge_records_no_intent_for_an_empty_field_set() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "held",
+    [
+        {"eie:extension_held": {"fleet_size": {"fleet_size": 12}}},
+        {"eie:line_extension_held": {"processed_polymers": ["grade_hint"]}},
+    ],
+)
+def test_held_extension_values_keep_their_intent(held: dict[str, Any]) -> None:
+    """Held values live only in the intent (pg_store.extension_history): it is recorded."""
+    fields = {"line_provenance": "enriched", **held}
+    assert not carries_row_values(fields, None)  # the row is still the identity alone
+    with patch.object(handlers, "_GRAPH_WRITE_SKIPPED") as counter:
+        assert not handlers._no_fields_to_write(
+            "plasticos", "fac-1", fields, _plasticos(), "Facility"
+        )
+        assert (
+            handlers._writable_graph_fields("plasticos", "fac-1", fields, _plasticos(), "Facility")
+            == fields
+        )
+    counter.add.assert_not_called()
+
+
 async def test_the_router_refuses_an_identity_only_row_before_the_probe() -> None:
     router = PacketRouter(
         gate_url="https://gate-node:8080", domain_reader=DomainYamlReader(REPO / "domains")

@@ -839,6 +839,11 @@ guard*), and a line-only or delete-only row carries its line field.
    (`tenant`, `entity_id`, `node_label`, `reason`), with reason
    `no_fields_to_write`, and the counter `eie_graph_write_skipped_total`
    {`tenant`, `reason`}, the same counter as ENRICH-GRAPH-SKIP.
+   Exception: a field set that holds extension values (`eie:extension_held`,
+   `eie:line_extension_held`, L10-b2) records its intent. Those values live
+   only in the intent, and `pg_store.extension_history` reads them back as
+   pending for the next sync, whatever the intent's outcome. That intent's row
+   is the identity alone, so part 2 refuses it at the send.
 2. The router never sends a row that carries nothing but the identity.
    `project_graph_sync_row` still returns such a row, so L5-GUARD's projection
    contract is unchanged, and marks it `identity_only`.

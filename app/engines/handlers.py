@@ -1707,10 +1707,23 @@ def _no_fields_to_write(
     extension key, only metadata (``line_provenance``, ``sync_version``,
     companions) and EIE's marks, e.g. after the echo guard suppressed every
     value. Such a field set records no intent: its row would be the identity
-    alone. Logged and counted as ``no_fields_to_write``.
+    alone. Logged and counted as ``no_fields_to_write``. Not empty: a field set
+    holding extension values (``eie:extension_held``, ``eie:line_extension_held``),
+    whose intent is their only record.
     """
-    from app.engines.packet_router import carries_row_values, resolve_graph_sync_contract
+    from app.engines.packet_router import (
+        EXTENSION_HELD,
+        LINE_EXTENSION_HELD,
+        carries_row_values,
+        resolve_graph_sync_contract,
+    )
 
+    if graph_fields.get(EXTENSION_HELD) or graph_fields.get(LINE_EXTENSION_HELD):
+        # Extension values held while their history was unreadable live only in
+        # this intent; pg_store.extension_history reads them back as pending for
+        # the next sync, whatever this intent's outcome. The intent is recorded;
+        # its row, the identity alone, is refused at the send (identity_only_row).
+        return False
     contract = (
         resolve_graph_sync_contract(dict(domain_spec), node_label=node_label)
         if domain_spec
