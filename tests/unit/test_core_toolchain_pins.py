@@ -105,7 +105,14 @@ def test_pre_commit_names_no_core_tool_revision() -> None:
 
 def test_install_script_takes_core_tools_from_core() -> None:
     script = (ROOT / "tools" / "deps" / "install_locked.sh").read_text(encoding="utf-8")
-    assert 'CORE_REF="${L9_CI_CORE_REF:-v2}"' in script
+    # Pinned to the commit install-consumer-ci is pinned to; the override stays.
+    default = re.search(r'^CORE_REF="\$\{L9_CI_CORE_REF:-([^}]*)\}"$', script, re.M)
+    assert default, "CORE_REF must default from L9_CI_CORE_REF"
+    assert re.fullmatch(r"[0-9a-f]{40}", default.group(1)), f"CORE_REF={default.group(1)}"
+    workflows = "\n".join(
+        w.read_text(encoding="utf-8") for w in (ROOT / ".github" / "workflows").glob("*.y*ml")
+    )
+    assert f"install-consumer-ci@{default.group(1)}" in workflows
     assert _INSTALLER_PINS in script
     assert "--only-binary :all:" in script
     # Without --no-config, `uv pip` applies exclude-dependencies and installs nothing.
