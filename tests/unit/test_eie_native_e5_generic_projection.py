@@ -44,6 +44,7 @@ from app.engines.packet_router import (
 )
 from app.engines.polymer_capability import shape_graph_fields
 from app.engines.spec_types import node_properties, row_properties
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -507,6 +508,7 @@ async def test_g13_g14_sync_is_scoped_to_the_callers_tenant_and_one_endpoint(
     router = PacketRouter(
         gate_url=GATE, domain_reader=_reader(tmp_path, {"plasticos": PLASTICOS, "neutral": NEUTRAL})
     )
+    make_contract_live(router, "plasticos")  # L5-GUARD: the send path needs a live contract
     ok = {"status": "success", "entity_type": "facilities", "synced_count": 1}
     with patch.object(
         router._client, "execute", new_callable=AsyncMock, return_value=_ack(ok)
@@ -536,6 +538,7 @@ async def test_g19_second_tenant_projects_by_its_own_spec(tmp_path: Path) -> Non
     router = PacketRouter(
         gate_url=GATE, domain_reader=_reader(tmp_path, {"plasticos": PLASTICOS, "neutral": NEUTRAL})
     )
+    make_contract_live(router, "neutral")  # L5-GUARD: the send path needs a live contract
     ok = {"status": "success", "entity_type": "sites", "synced_count": 1}
     fields = {"processed_polymers": [{"polymer": "HDPE", "capability_id": 411}], "title": "S"}
     with patch.object(

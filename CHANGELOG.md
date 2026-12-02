@@ -10,6 +10,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **No shared field reaches a CEG whose two-writer contract is not live
+  (2026-12-01, lane L5-GUARD, M16, addendum A1.1).** Per tenant, EIE treats
+  CEG's two-writer contract as live only after a sync answer that is a
+  well-formed `l9.ceg.sync-ack/v1` block refusing no row
+  `writer_node_unmapped`; any other answer, and a restart, makes the tenant
+  unproven at once. An unproven tenant is probed with one batch `[{}]` (no id,
+  no field; CEG writes nothing) before a row is sent. Until it is live,
+  `project_graph_sync_row` cuts the shared fields (`packet_router.shared_fields`,
+  derived from the domain spec: the provenance-declared fields, or every value
+  field of a legacy endpoint such as PlasticOS 0.6.2) and the durable intent is
+  settled `deferred` (`contract_unproven`) with its full field set, spending no
+  attempt; a request that may still land (an earlier timed-out claim, or a
+  transport retry inside the deferred claim) keeps holding newer versions of
+  its subject for the max-apply window, also when the bound drops it. A
+  failure packet whose `error` is exactly
+  `TwoWriterContractNotLiveError` defers instead of retrying (the one GAR A5
+  carve-out); every other failure packet keeps the bounded retry. Deferred
+  intents are bounded per tenant by count and age
+  (`L9_GRAPH_SYNC_DEFERRED_MAX_COUNT`, `L9_GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS`); at the
+  bound the oldest is dropped with a log line and a counter. A deferred version
+  holds every newer version of its subject on every claim path (decision
+  L5-GUARD-C): none is sent, not even with its shared fields withheld, until
+  the deferred one is released (replayed first, so nothing is superseded) or
+  dropped at the bound; held versions are counted as `held_behind_deferred` on
+  `graph_intent_deferred_count`. An unproven tenant
+  holding deferred intents is re-probed at process start and then on the
+  recovery cycle with the retry backoff (2 s doubling to 300 s, restarted by a
+  demotion); once it is live every deferred intent is released and replayed in
+  its original order. A promoting answer applies only when the demotion epoch
+  its request recorded at send time is still current, so a late answer never
+  restores live after a refusal. No flag and no kill switch. **Behaviour change:** an
+  EIE deployed against a CEG whose two-writer flags are off writes no shared
+  field for that tenant until CEG's flags and writer map are set.
+  `graph_sync_intents.md` gains a *Two-writer guard* subsection.
 - **Admitted undeclared enriched values reach CEG as A2 extension keys
   (2026-12-01, lane L10-b).** With the run's graph-only toggle ON,
   `handlers.converge_graph_fields` adds each admitted, non-null scalar value

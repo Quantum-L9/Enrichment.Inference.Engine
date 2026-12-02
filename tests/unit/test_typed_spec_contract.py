@@ -34,6 +34,7 @@ from constellation_node_sdk.transport import create_transport_packet
 from app.engines.domain_yaml_reader import DomainYamlReader, validate_native_spec
 from app.engines.packet_router import PacketRouter
 from app.services.validation_engine import _coerce, validate_response
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -195,7 +196,10 @@ def _ack(entity_type: str = "facilities") -> object:
 
 
 def _router() -> PacketRouter:
-    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(ROOT / "domains"))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(ROOT / "domains")), "plasticos"
+    )
 
 
 async def _sync(fields: dict[str, Any]) -> tuple[dict[str, Any] | None, AsyncMock]:
