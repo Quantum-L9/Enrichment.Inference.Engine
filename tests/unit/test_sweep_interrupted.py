@@ -444,3 +444,88 @@ async def test_stop_forgets_a_pending_poll_of_a_closed_loop_without_raising() ->
         sweep_handlers._stale_poll = None
         sweep_handlers._detached_polls.discard(task)
         sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
+
+
+class _ClosingLoop:
+    """A loop stand-in that closes between `is_closed()` and the scheduling call."""
+
+    def __init__(self, *, closes: bool = True) -> None:
+        self.closed = False
+        self.closes = closes
+
+    def is_closed(self) -> bool:
+        return self.closed
+
+    def call_soon_threadsafe(self, callback: Any, *args: Any) -> None:
+        self.closed = self.closes
+        raise RuntimeError("Event loop is closed" if self.closes else "not a closed loop")
+
+
+class _PendingPoll:
+    """A pending poll stand-in owned by `loop`."""
+
+    def __init__(self, loop: Any) -> None:
+        self.loop = loop
+
+    def get_loop(self) -> Any:
+        return self.loop
+
+    def done(self) -> bool:
+        return False
+
+    def cancelling(self) -> int:
+        return 0
+
+    def add_done_callback(self, callback: Any) -> None:
+        raise AssertionError("never registered: its loop closed")
+
+    def cancel(self) -> bool:
+        raise AssertionError("never cancelled: its loop closed")
+
+
+def test_scheduling_on_another_loop_reports_a_closed_loop_and_raises_anything_else() -> None:
+    closed = asyncio.new_event_loop()
+    closed.close()
+    assert sweep_handlers._schedule_on_owner(closed, print) is False
+    assert sweep_handlers._schedule_on_owner(_ClosingLoop(), print) is False  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="not a closed loop"):
+        sweep_handlers._schedule_on_owner(_ClosingLoop(closes=False), print)  # type: ignore[arg-type]
+
+
+def test_a_poll_whose_loop_closes_while_tracked_or_cancelled_is_forgotten() -> None:
+    # No running loop here: both helpers take the other-loop path.
+    tracked = _PendingPoll(_ClosingLoop())
+    sweep_handlers._track_detached(tracked)  # type: ignore[arg-type]
+    assert tracked not in sweep_handlers._detached_polls
+
+    cancelled = _PendingPoll(_ClosingLoop())
+    with sweep_handlers._detached_lock:
+        sweep_handlers._detached_polls.add(cancelled)  # type: ignore[arg-type]
+    sweep_handlers._cancel_on_owner(cancelled)  # type: ignore[arg-type]
+    assert cancelled not in sweep_handlers._detached_polls
+
+
+@pytest.mark.asyncio
+async def test_stop_forgets_closed_loop_polls_and_skips_finished_ones() -> None:
+    dead = asyncio.new_event_loop()
+
+    async def idle() -> None:
+        await asyncio.Event().wait()
+
+    orphan = dead.create_task(idle())  # never run: pending on a loop that closes
+    dead.close()
+
+    async def nothing() -> None:
+        return None
+
+    finished = asyncio.get_running_loop().create_task(nothing())
+    await finished
+    with sweep_handlers._detached_lock:
+        sweep_handlers._detached_polls.update({orphan, finished})
+    try:
+        await sweep_handlers.stop_stale_sweep_poll()
+        assert orphan not in sweep_handlers._detached_polls
+        assert finished.done()
+    finally:
+        sweep_handlers._detached_polls.difference_update({orphan, finished})
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
