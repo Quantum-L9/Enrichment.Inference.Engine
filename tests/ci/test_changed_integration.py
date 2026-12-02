@@ -581,3 +581,9 @@ def test_audit_a_crafted_reason_path_never_adds_a_summary_line(tree: Path) -> No
     assert forged not in text.splitlines(), text
     assert len(text.splitlines()) <= 1, text
 
+
+def test_every_path_in_the_summary_is_one_inert_line() -> None:
+    nasty = "tests/integration/a\n::error::forged\r\x1b.py"
+    line = ci.summary_line("w", "tests/integration", "full", [], [nasty], f"{ci.inert(nasty)} is x")
+    assert "\n" not in line and "\r" not in line and "\x1b" not in line
+    assert "\\n::error::forged" in line
