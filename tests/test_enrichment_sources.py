@@ -11,6 +11,8 @@ Validates that each source adapter:
 
 from __future__ import annotations
 
+import secrets
+
 import httpx
 import pytest
 import respx
@@ -361,7 +363,7 @@ class TestLLMEnvelopeAndClientReuse:
         self, source_cls: type, name: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Raw model output must not reach the log; both clients embed it."""
-        secret = "PARTNER-CONFIDENTIAL-abc123"
+        secret = f"raw-model-output-{secrets.token_hex(8)}"  # generated per run
         captured: dict[str, object] = {}
 
         def _capture(event: str, **kwargs: object) -> None:
