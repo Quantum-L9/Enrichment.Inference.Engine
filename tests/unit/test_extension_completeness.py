@@ -610,10 +610,14 @@ async def test_audit_489_an_unsendable_item_key_never_defeats_the_echo_guard(pro
             "app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=history)
         ),
     ):
-        _, second = await _converge_v1(probes, True)
-    assert "handled_items" not in second, (
+        await handle_converge(TENANT, _body(True))
+        await probes["coordinator"].drain_graph_legs()
+    # EMPTY-CONVERGE: the guard suppressed every value, so the converge records no
+    # intent and sends nothing at all -- the suppressed list is never restored.
+    sync = probes["router"].notify_graph_sync
+    assert sync.await_count == 0, (
         f"the echo guard suppressed an unchanged list, restored for an unsendable key: "
-        f"{second.get('handled_items')}"
+        f"{sync.await_args}"
     )
 
 
