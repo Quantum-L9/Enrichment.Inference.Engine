@@ -73,3 +73,36 @@ passes and EIE sends only `enriched` values and lines.
 ## Dependencies
 
 L5-A, L5-A2, L5-B, L5-D merged; CEG #604 merged (GATE).
+
+## Amendment 2026-12-02 — ENRICH-GRAPH-SKIP (master ruling 10:21Z option B; field 10:32Z)
+
+Gate's live rail (two-writer cell `P6_eie_to_gate_to_ceg`, `TW_contract_live`)
+went red on #455: the `enrich` action's graph leg is unlabelled
+(`handlers._unlabelled_graph_fields`, L10-b / M-L10C-SCOPE), so a CEG two-writer
+endpoint refuses it `line_provenance_absent` and the intent settles
+`failed_terminal`. Production (Odoo) sends `converge` only.
+
+- Rule: when the tenant's resolved contract declares `line_provenance`, the
+  unlabelled leg (`_persist_and_sync`, `graph_fields` not supplied) records no
+  intent and sends nothing; log `graph_write_requires_converge`, counter
+  `eie_graph_write_skipped_total` {tenant, reason}. Persistence, event and score
+  invalidation unchanged; the stored `EnrichResponse` is byte-identical.
+- The caller sees it: the enrich answer gains
+  `graph_sync: {"status": "skipped", "reason": "graph_write_requires_converge"}`
+  after persistence; an absent key means the leg ran as before. Documented in
+  `openapi.yaml` (lands in API 3.0.0, `VERSIONING.md`).
+- Unresolved contract (router raises or returns None) is Unknown: the leg runs
+  as before; under a two-writer CEG that row is refused terminal and logged,
+  never silently lost.
+- `enrich-and-sync` calls `handle_enrich`, so it takes the same skip.
+  `converge` (labelled, `graph_origin: "converge"`) is untouched.
+- No migration: test stores may hold `failed_terminal` intents from this path;
+  production holds none, because production never ran two-writer.
+- Contract: `docs/contracts/data/graph_sync_intents.md` *Enrich graph leg on a
+  two-writer endpoint*; tests `tests/unit/test_enrich_graph_skip.py`,
+  `tests/contracts/tier2/test_enrich_graph_skip_contract.py`.
+
+Found, not fixed: `enrich-and-sync` (`orchestration_layer.py`
+`_make_enrich_and_sync_handler`) calls `handle_enrich(tenant, payload)` without
+`packet`, so its operation id (`packet.header.packet_id`, D-7) is lost on that
+path.

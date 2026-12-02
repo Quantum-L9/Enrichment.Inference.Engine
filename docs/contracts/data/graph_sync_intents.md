@@ -714,6 +714,47 @@ metrics leave by OTLP (`app/bootstrap/telemetry.py`). Read from outside:
 off, writer unmapped, live; Gate two-writer and default configurations) need a
 Neo4j and the pinned peers and run only in the deep plan.
 
+### Enrich graph leg on a two-writer endpoint (ENRICH-GRAPH-SKIP, #455)
+
+Only `converge` labels a row (`converge_graph_fields`). The `enrich` action, and
+`enrich-and-sync` which calls it, sync the unlabelled field set
+(`handlers._unlabelled_graph_fields`), which carries no `line_provenance` and
+no companion by design (L10-b, M-L10C-SCOPE). A CEG two-writer endpoint refuses
+such a row whole (`line_provenance_absent`) and the intent settles terminal.
+
+**Rule.** When the tenant's resolved graph-sync contract for the delivery label
+declares `line_provenance`, `handlers._persist_and_sync` does not ask for the
+unlabelled graph leg: **no intent row is recorded and nothing is sent**. The
+enrich result is persisted, evented and score-invalidated exactly as before,
+and the stored `EnrichResponse` is byte-identical. The decision is made only
+on the unlabelled path (`graph_fields` not supplied); `converge` (labelled,
+`graph_origin: "converge"`) never consults it.
+
+**The caller sees it.** The `enrich` (and `enrich-and-sync`) answer gains one
+key, added after persistence:
+
+```json
+"graph_sync": {"status": "skipped", "reason": "graph_write_requires_converge"}
+```
+
+`status` is the string `skipped`; `reason` is the string
+`graph_write_requires_converge` (the only reason defined). **An absent
+`graph_sync` key means the graph leg ran as before.** The key is never stored
+and never appears in a converge answer.
+
+**Unresolved contract.** When the router raises or resolves no contract, the
+endpoint is Unknown, not two-writer: the leg runs as before (logged
+`graph_write_skip_check_unresolved` when the router raises). Under a two-writer
+CEG that row is refused terminal and logged, never silently lost.
+
+**Signals.** `graph_write_requires_converge` (info log: `tenant`, `entity_id`,
+`node_label`, `entity_type`) and the OTLP counter
+`eie_graph_write_skipped_total` {`tenant`, `reason`}.
+
+**No migration.** Intents are not rewritten: a test store may hold
+`failed_terminal` intents from this path; production holds none, because
+production never ran two-writer.
+
 ## Operator view
 
 `pg_store.graph_intent_status_counts(tenant_id=None)` returns the count per

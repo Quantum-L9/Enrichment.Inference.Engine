@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The `enrich` action writes no graph row to a two-writer endpoint
+  (2026-12-02, ENRICH-GRAPH-SKIP in #455, master ruling option B).** When the
+  tenant's resolved graph-sync contract declares `line_provenance` (PlasticOS
+  0.6.3 Facility), `handlers._persist_and_sync` does not ask for the unlabelled
+  graph leg of `enrich` / `enrich-and-sync`: no durable intent, nothing sent
+  (CEG would refuse the row `line_provenance_absent`, terminal). The result is
+  persisted exactly as before; the answer gains `graph_sync: {"status":
+  "skipped", "reason": "graph_write_requires_converge"}` after persistence (an
+  absent key means the leg ran). Log `graph_write_requires_converge`, OTLP
+  counter `eie_graph_write_skipped_total` {`tenant`, `reason`}. Without
+  `line_provenance`, or with an unresolved contract, the leg runs as before;
+  `converge` is untouched. The key is documented in `openapi.yaml` and lands in
+  API 3.0.0 (`VERSIONING.md`). No migration: production never ran two-writer.
+  Contract: `docs/contracts/data/graph_sync_intents.md` *Enrich graph leg on a
+  two-writer endpoint*.
 - **No shared field reaches a CEG whose two-writer contract is not live
   (2026-12-01, lane L5-GUARD, M16, addendum A1.1).** Per tenant, EIE treats
   CEG's two-writer contract as live only after a sync answer that is a
