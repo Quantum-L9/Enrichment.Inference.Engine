@@ -149,3 +149,19 @@ New lane specs this update:
 | B3 | `session_0144YsS1yDgvJqLo2Nv7W5aJ` |
 | B4 | `session_0144YsS5JrUg74aLJB3Yx3PX` |
 | AUD | `session_0144YsS29WZukcnLzYVgdueD` |
+
+## Backlog (optional, not dispatched)
+
+| Item | Note |
+|---|---|
+| Regenerate `plasticos.pair.json` at CEG `main` with CEG's venv and a re-recorded approval | optional; EIE pin == live rail's CEG |
+
+## Pack update 12 (2026-12-02, docs only)
+
+| Lane | Spec | Status |
+|---|---|---|
+| ENRICH-SYNC-OPID | [`lanes/ENRICH-SYNC-OPID.md`](lanes/ENRICH-SYNC-OPID.md) | specced; not dispatched |
+| ENRICHBATCH-GRAPH-LEG | [`lanes/ENRICHBATCH-GRAPH-LEG.md`](lanes/ENRICHBATCH-GRAPH-LEG.md) | specced; not dispatched |
+
+Go-live checklist: three preconditions added to [`lanes/G6-ORDER-A-RUNBOOK.md`](lanes/G6-ORDER-A-RUNBOOK.md)
+(*Go-live checklist*). RELEASE-3-0-0 gains scope item 7 (ENRICH-GRAPH-SKIP caller visibility).

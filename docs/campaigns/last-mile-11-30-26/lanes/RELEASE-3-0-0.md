@@ -38,6 +38,8 @@ GATE.
 5. A statement that migrations stay expand-only while the deployment profile's
    `automatic_rollback` is `true` (DEPLOY-PROFILE iv).
 6. Delete the duplicate v0.0.1 release-drafter drafts (REL-DRAFTS).
+7. EnrichResponse.graph_sync optional field + openapi + x-returns note
+   (ENRICH-GRAPH-SKIP caller visibility).
 
 ## Excluded
 
