@@ -1,0 +1,342 @@
+"""DEEP-GUARD: a pull request runs the integration test files it changes.
+
+Record: docs/ci/CI-DEDUP-EIE.md "Changed integration tests". Spec:
+Quantum-L9/l9-ci-core docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md.
+
+These hold the selection rule (tools/changed_integration.py, the same rule as
+Core's expense judge), the two ci.yml jobs that carry it, CI Gate's handling of
+them, and the tests/integration/conftest.py hook that runs exactly the
+selection.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+CI = ROOT / ".github" / "workflows" / "ci.yml"
+sys.path.insert(0, str(ROOT / "tools"))
+
+import changed_integration as ci  # noqa: E402
+
+EXCLUDE = (
+    "tests/integration/*_pg.py",
+    "tests/integration/test_l5_guard_seam.py",
+    "tests/integration/test_two_writer_companion_resync_seam.py",
+)
+FULL_ON = ("tests/conftest.py", "pyproject.toml", "uv.lock", "tools/deps/**")
+SHARED = ("L9_PR_SELECTION", "L9_PR_SELECTION_EXCLUDE", "L9_PR_SELECTION_FULL_ON")
+
+
+def _write(root: Path, relative: str, text: str = "def test_ok():\n    pass\n") -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    for name in ("test_api.py", "test_seam_x.py", "test_store_pg.py", "test_l5_guard_seam.py"):
+        _write(tmp_path, f"tests/integration/{name}")
+    _write(tmp_path, "tests/integration/conftest.py", "")
+    return tmp_path
+
+
+def _select(root: Path, changed: tuple[str, ...] | None):
+    return ci.select(root, "tests/integration", EXCLUDE, FULL_ON, changed)
+
+
+# --- the rule -----------------------------------------------------------------
+
+
+def test_a_changed_integration_test_is_selected(tree: Path) -> None:
+    mode, selected, deleted, reason = _select(
+        tree, ("tests/integration/test_api.py", "app/engines/x.py")
+    )
+    assert (mode, selected, deleted, reason) == (
+        "changed",
+        ("tests/integration/test_api.py",),
+        (),
+        "",
+    )
+
+
+def test_pg_and_seam_modules_are_never_selected(tree: Path) -> None:
+    _, selected, _, _ = _select(
+        tree,
+        (
+            "tests/integration/test_store_pg.py",
+            "tests/integration/test_l5_guard_seam.py",
+        ),
+    )
+    assert selected == ()
+
+
+def test_an_engine_only_change_selects_nothing(tree: Path) -> None:
+    assert _select(tree, ("app/engines/x.py",)) == ("changed", (), (), "")
+
+
+def test_a_deleted_test_is_listed_and_not_run(tree: Path) -> None:
+    mode, selected, deleted, _ = _select(tree, ("tests/integration/test_gone.py",))
+    assert (mode, selected, deleted) == ("changed", (), ("tests/integration/test_gone.py",))
+
+
+def test_a_rename_selects_the_new_path(tree: Path) -> None:
+    _write(tree, "tests/integration/test_renamed.py")
+    _, selected, deleted, _ = _select(
+        tree, ("tests/integration/test_old.py", "tests/integration/test_renamed.py")
+    )
+    assert selected == ("tests/integration/test_renamed.py",)
+    assert deleted == ("tests/integration/test_old.py",)
+
+
+@pytest.mark.parametrize(
+    ("changed", "reason"),
+    [
+        (("tests/integration/conftest.py",), "is not a test file under"),
+        (("tests/integration/helpers/data.json",), "is not a test file under"),
+        (("tests/conftest.py",), "matches L9_PR_SELECTION_FULL_ON"),
+        (("tools/deps/install_locked.sh",), "matches L9_PR_SELECTION_FULL_ON"),
+        (None, "the pull request's diff is unreadable"),
+    ],
+)
+def test_shared_inputs_or_an_unreadable_diff_select_the_full_set(
+    tree: Path, changed: tuple[str, ...] | None, reason: str
+) -> None:
+    mode, selected, _, why = _select(tree, changed)
+    assert mode == "full"
+    assert reason in why
+    assert selected == ("tests/integration/test_api.py", "tests/integration/test_seam_x.py")
+
+
+def test_the_summary_line_is_exact_and_never_claims_full_coverage() -> None:
+    line = ci.summary_line(
+        "ci.yml:j:s", "tests/integration", "changed", ("tests/integration/test_api.py",), (), ""
+    )
+    assert line == (
+        "- Pull-request test selection (declared, `ci.yml:j:s`): changed under "
+        "`tests/integration`: 1 file(s): `tests/integration/test_api.py`; "
+        "deep suite not run: this is a changed-file selection, not full coverage"
+    )
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"L9_PR_SELECTION": "all", "L9_PR_SELECTION_DIRECTORY": "tests/integration"},
+        {"L9_PR_SELECTION": "changed-files", "L9_PR_SELECTION_DIRECTORY": "/abs"},
+        {
+            "L9_PR_SELECTION": "changed-files",
+            "L9_PR_SELECTION_DIRECTORY": "tests/integration",
+            "L9_PR_SELECTION_EXCLUDE": "../x.py",
+        },
+    ],
+)
+def test_a_malformed_declaration_fails_the_job_by_name(
+    tmp_path: Path, env: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert ci.main(env, tmp_path) == 1
+    assert "::error title=Changed integration selection::" in capsys.readouterr().out
+
+
+def test_main_writes_outputs_and_the_summary(tree: Path) -> None:
+    git = ["git", "-C", str(tree)]
+    identity = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], check=True, env=identity)
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    subprocess.run([*git, "switch", "-qc", "pr"], check=True, env=identity)
+    _write(tree, "tests/integration/test_api.py", "def test_ok():\n    assert 1\n")
+    subprocess.run([*git, "commit", "-qam", "pr"], check=True, env=identity)
+    subprocess.run([*git, "switch", "-q", "--detach", base], check=True, env=identity)
+    subprocess.run([*git, "merge", "-q", "--no-ff", "pr", "-m", "m"], check=True, env=identity)
+    output, summary = tree / "out", tree / "summary"
+    env = {
+        "L9_PR_SELECTION": "changed-files",
+        "L9_PR_SELECTION_DIRECTORY": "tests/integration",
+        "L9_PR_SELECTION_EXCLUDE": " ".join(EXCLUDE),
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    assert ci.main(env, tree) == 0
+    assert output.read_text(encoding="utf-8").splitlines() == [
+        "run=true",
+        "mode=changed",
+        "files=tests/integration/test_api.py",
+    ]
+    assert ci.DEEP_NOT_RUN in summary.read_text(encoding="utf-8")
+
+
+# --- ci.yml -------------------------------------------------------------------
+
+
+def _jobs() -> dict:
+    return yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+
+
+def _run_step() -> dict:
+    [step] = [
+        s
+        for s in _jobs()["changed-integration"]["steps"]
+        if s.get("name") == "Run the changed integration tests"
+    ]
+    return step
+
+
+def test_both_jobs_carry_one_declaration() -> None:
+    select_env = _jobs()["changed-select"]["env"]
+    run_env = _run_step()["env"]
+    for key in SHARED:
+        assert select_env[key] == run_env[key], key
+    assert select_env["L9_PR_SELECTION"] == "changed-files"
+    # The selection step itself carries no declaration: Core's judge reads a
+    # step-level L9_PR_SELECTION as "this step runs pytest on one directory".
+    for step in _jobs()["changed-select"]["steps"]:
+        assert "L9_PR_SELECTION" not in (step.get("env") or {})
+
+
+def test_the_test_step_is_one_literal_pytest_on_the_declared_directory() -> None:
+    [line] = [ln for ln in _run_step()["run"].splitlines() if " -m pytest " in ln]
+    words = shlex.split(line)
+    pytest_at = words.index("pytest")
+    positionals = [w for w in words[pytest_at + 1 :] if not w.startswith("-")]
+    positionals = [w for w in positionals if w not in {"no:xdist"}]
+    assert positionals == [_jobs()["changed-select"]["env"]["L9_PR_SELECTION_DIRECTORY"]]
+    assert "$" not in line
+    assert _run_step()["env"]["L9_CHANGED_INTEGRATION"] == (
+        "${{ needs.changed-select.outputs.files }}"
+    )
+    assert _run_step()["env"]["EIE_REQUIRE_INTEGRATION"] == "1"
+
+
+def test_the_integration_job_runs_only_on_a_selection() -> None:
+    jobs = _jobs()
+    assert jobs["changed-select"]["if"] == "github.event_name == 'pull_request'"
+    assert "services" not in jobs["changed-select"]
+    assert jobs["changed-integration"]["if"] == (
+        "github.event_name == 'pull_request' && needs.changed-select.outputs.run == 'true'"
+    )
+    deep = jobs["integration"]
+    assert set(jobs["changed-integration"]["services"]) == set(deep["services"])
+    # Neo4j Enterprise starts from the deep job's own step (per-run password,
+    # SCAN-WF), byte for byte.
+    name = "Start Neo4j Enterprise (per-run password)"
+    [mine] = [s for s in jobs["changed-integration"]["steps"] if s.get("name") == name]
+    [theirs] = [s for s in deep["steps"] if s.get("name") == name]
+    assert mine == theirs
+    assert jobs["changed-integration"]["env"]["GATE_SUBJECT_SHA"] == deep["env"]["GATE_SUBJECT_SHA"]
+
+
+def _gate(results: dict[str, str], event: str, run: str) -> int:
+    [step] = _jobs()["ci-gate"]["steps"]
+    script = step["run"].split("<<'PY'\n", 1)[1].rsplit("PY", 1)[0]
+    needs = {job: {"result": result} for job, result in results.items()}
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        env={
+            **os.environ,
+            "NEEDS_JSON": json.dumps(needs),
+            "EVENT_NAME": event,
+            "CHANGED_RUN": run,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return completed.returncode
+
+
+def test_ci_gate_requires_both_jobs_and_accepts_only_the_expected_skips() -> None:
+    assert {"changed-select", "changed-integration"} <= set(_jobs()["ci-gate"]["needs"])
+    others = {
+        "validate": "success",
+        "sdk-channel": "skipped",
+        "lint": "skipped",
+        "semgrep": "skipped",
+        "test": "success",
+        "pg-integration": "success",
+        "scorecard": "success",
+    }
+    pr = "pull_request"
+    selected = {**others, "changed-select": "success", "changed-integration": "success"}
+    none = {**others, "changed-select": "success", "changed-integration": "skipped"}
+    assert _gate(selected, pr, "true") == 0
+    assert _gate(none, pr, "false") == 0
+    assert _gate(none, pr, "true") == 1  # selected, but the tests never ran
+    assert _gate({**selected, "changed-integration": "failure"}, pr, "true") == 1
+    push = {**others, "sdk-channel": "success", "lint": "success"}
+    push.update({"changed-select": "skipped", "changed-integration": "skipped"})
+    assert _gate(push, "push", "") == 0
+
+
+# --- the conftest hook --------------------------------------------------------
+
+
+def _items(root: Path, *names: str) -> list[SimpleNamespace]:
+    return [SimpleNamespace(path=root / name) for name in names]
+
+
+def test_the_hook_keeps_exactly_the_selection() -> None:
+    from tests.integration import conftest
+
+    root = Path("/repo")
+    items = _items(root, "tests/integration/test_api.py", "tests/integration/test_other.py")
+    deselected = mock.Mock()
+    config = SimpleNamespace(rootpath=root, hook=SimpleNamespace(pytest_deselected=deselected))
+    with mock.patch.dict(os.environ, {"L9_CHANGED_INTEGRATION": "tests/integration/test_api.py"}):
+        conftest.pytest_collection_modifyitems(config, items)  # type: ignore[arg-type]
+    assert [item.path.name for item in items] == ["test_api.py"]
+    [call] = deselected.call_args_list
+    assert [item.path.name for item in call.kwargs["items"]] == ["test_other.py"]
+
+
+def test_the_hook_does_nothing_without_a_selection() -> None:
+    from tests.integration import conftest
+
+    root = Path("/repo")
+    items = _items(root, "tests/integration/test_api.py", "tests/integration/test_other.py")
+    deselected = mock.Mock()
+    config = SimpleNamespace(rootpath=root, hook=SimpleNamespace(pytest_deselected=deselected))
+    env = {k: v for k, v in os.environ.items() if k != "L9_CHANGED_INTEGRATION"}
+    with mock.patch.dict(os.environ, env, clear=True):
+        conftest.pytest_collection_modifyitems(config, items)  # type: ignore[arg-type]
+    assert len(items) == 2
+    deselected.assert_not_called()
+
+
+def test_every_setup_step_is_the_deep_jobs_own() -> None:
+    """The changed run prepares exactly what the deep plan prepares."""
+    jobs = _jobs()
+    deep = {s.get("name"): s for s in jobs["integration"]["steps"]}
+    shared = [s for s in jobs["changed-integration"]["steps"] if s.get("name") in deep]
+    assert [s["name"] for s in shared] == [
+        "Checkout Repository",
+        "Set up Python",
+        "Read pinned CEG revision",
+        "Checkout pinned Cognitive.Engine.Graphs peer",
+        "Checkout pinned Constellation.Gate peer",
+        "Start Neo4j Enterprise (per-run password)",
+        "Build EIE virtualenv (.venv)",
+        "Build peer virtualenvs",
+    ]
+    for step in shared:
+        assert step == deep[step["name"]], step["name"]

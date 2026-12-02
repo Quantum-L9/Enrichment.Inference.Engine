@@ -117,7 +117,9 @@ Core: `Analyze (central Core)`, gitleaks, CodeQL, pip-audit, npm-audit, Biome,
 actionlint, sha-pins, no-bytecode.
 
 This repository, one job each: ci.yml `Validate Structure`, `Test Suite`,
-`PostgreSQL Integration Tests`, `SonarCloud`, `OpenSSF Scorecard`, `CI Gate`;
+`PostgreSQL Integration Tests`, `Changed integration selection` and
+`Changed Integration Tests` (DEEP-GUARD, below), `SonarCloud`,
+`OpenSSF Scorecard`, `CI Gate`;
 pr-pipeline.yml `Semgrep Policy Check`, `L9 Constitution Gate` (selected gates),
 `Docs Consistency`, `PR Pipeline Gate`; compliance.yml (terminology grep,
 FastAPI isolation); l9-constitution-gate.yml `Contract-Bound Change Gate`;
@@ -200,3 +202,70 @@ minute, so the 14 jobs that no longer start on a pull request into main save
 at least 14 billed minutes per head. Handing Sonar Core's coverage
 (CORE-COVERAGE-ARTIFACT) would remove the remaining duplicate `make test-fast`
 (213 s on PR #480), taking the saving to about 11 runner-minutes (≈47 %).
+
+## Changed integration tests (DEEP-GUARD, 2026-12-02)
+
+Master ruling DEEP-GUARD = A. The spec is Quantum-L9/l9-ci-core
+[`docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md`](https://github.com/Quantum-L9/l9-ci-core/blob/main/docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md),
+merged with the Core change that declares this selection (l9-ci-core #419).
+
+**What changes on a pull request.** Before this, every `tests/integration`
+file except the `_pg` ones ran only in the deep plan, so a pull request that
+broke one passed. Now two `ci.yml` jobs run it:
+
+- **`changed-select`** (no services) runs `tools/changed_integration.py` over
+  the pull request's merge commit (`HEAD^1`..`HEAD^2`, the diff Core's judge
+  reads). It selects the changed `tests/integration/test_*.py` files that
+  exist at head, except the `_pg` files (`PostgreSQL Integration Tests` runs
+  those) and the two seam modules (below).
+- **It falls back to the full integration set** when the change touches a
+  non-test file under `tests/integration/`, or a `L9_PR_SELECTION_FULL_ON`
+  path:
+  - `tests/conftest.py`, `pyproject.toml`, `uv.lock`, `tools/deps/**`;
+  - the CEG pin;
+  - `ci.yml`;
+  - the selector.
+
+  It also falls back when the diff is unreadable.
+- **`changed-integration`** runs only when something was selected. It
+  prepares exactly what the deep job prepares:
+  - Redis and Postgres services;
+  - Neo4j Enterprise with a per-run password;
+  - the pinned CEG and Gate peers and their venvs.
+
+  `test_every_setup_step_is_the_deep_jobs_own` holds these steps equal. It
+  then runs one literal command, `pytest tests/integration`, under
+  `EIE_REQUIRE_INTEGRATION=1`, and the `tests/integration/conftest.py` hook
+  keeps only the selected files.
+- **Declared, never full coverage.** The test step declares the selection
+  (`L9_PR_SELECTION*`). Core's `Analyze` writes the exact files and "deep
+  suite not run" in its summary; `changed-select` writes the same line.
+  `CI Gate` requires `changed-integration` to succeed when a file was
+  selected, and to be skipped otherwise.
+
+**Still deep-only (residual):**
+- **Engine changes.** This would not have caught the CEG ValueError
+  regression at 1f849d23, because that came from an engine change with no
+  change to an integration test file.
+- **The two seam modules.** `test_l5_guard_seam.py` and
+  `test_two_writer_companion_resync_seam.py` run only in the deep job's
+  per-configuration passes. One plain pass turns the other configuration's
+  skips into failures.
+- **`tests/e2e`.**
+
+**Cost** (the last 20 pull requests, #473-#495):
+- 1 of 20 would select a file (#488: `test_converge_api.py`), and 0 of 20
+  would fall back to the full set. #473, #474 and #485 changed only the seam
+  modules or `_pg` files.
+- `changed-select` costs about 10-15 s on every pull request.
+- A selecting pull request adds about 1.5-2 min of runner time, in parallel:
+  setup about 70-90 s, measured on the deep job, plus the files.
+
+| Gate | Verdict source before | Verdict source after | Proving pair (before → after) |
+|---|---|---|---|
+| `tests/integration` non-`_pg`, non-seam files a PR changes | none on a pull request (deep plan only) | ci.yml `Changed Integration Tests`, declared in Core `Analyze` | — → this PR's own `changed-select` run (it changes `ci.yml`, so it selects the full set) |
+| `tests/integration/*_pg.py` | ci.yml `PostgreSQL Integration Tests` | unchanged | — |
+| Seam modules, `tests/e2e`, the full integration suite | deep plan only | unchanged (deep plan only) | — |
+
+`tests/ci/test_changed_integration.py` holds the rule, the two jobs, `CI Gate`
+and the hook.
