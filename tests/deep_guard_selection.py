@@ -11,8 +11,29 @@ tests (DEEP-GUARD)".
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Never import an unselected test module.
+
+    Deselecting after collection is not enough: pytest imports every module it
+    collects, so an unselected module that fails to import would stop the
+    selected run before it starts. With L9_CHANGED_INTEGRATION set, a
+    ``test_*.py`` file outside the selection is not collected at all.
+    Directories, conftest files and helpers are collected as usual.
+    """
+    raw = os.environ.get("L9_CHANGED_INTEGRATION")
+    name = collection_path.name
+    if raw is None or not (name.startswith("test_") and name.endswith(".py")):
+        return None
+    try:
+        relative = collection_path.relative_to(config.rootpath).as_posix()
+    except ValueError:
+        return None
+    return True if relative not in set(raw.split()) else None
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

@@ -601,3 +601,44 @@ def test_inert_escapes_every_control_and_line_separator(code: int) -> None:
 
 def test_inert_keeps_an_ordinary_non_ascii_name_readable() -> None:
     assert ci.inert("tests/integration/test_café.py") == "tests/integration/test_café.py"
+
+
+def test_an_unselected_module_that_cannot_import_never_stops_the_run(tmp_path: Path) -> None:
+    # pytest imports every module it collects; the plugin must not collect an
+    # unselected one, or its import error stops the selected run before it starts.
+    root = tmp_path
+    (root / "tests" / "integration").mkdir(parents=True)
+    (root / "tests" / "__init__.py").write_text("")
+    (root / "tests" / "integration" / "__init__.py").write_text("")
+    (root / "tests" / "integration" / "test_ok.py").write_text("def test_ok():\n    pass\n")
+    (root / "tests" / "integration" / "test_broken.py").write_text("raise ImportError('boom')\n")
+    plugin = Path(__file__).resolve().parents[1] / "deep_guard_selection.py"
+    (root / "deep_guard_selection.py").write_text(plugin.read_text(encoding="utf-8"))
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/integration",
+            "-p",
+            "deep_guard_selection",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:xdist",
+            "-q",
+            "-o",
+            "addopts=",
+        ],
+        cwd=root,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(root),
+            "L9_CHANGED_INTEGRATION": "tests/integration/test_ok.py",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "1 passed" in completed.stdout
