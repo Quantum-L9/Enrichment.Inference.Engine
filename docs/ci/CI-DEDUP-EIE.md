@@ -227,7 +227,14 @@ the deep plan, so a pull request that broke one passed.
   touches:
   - a non-test file under `tests/integration/`;
   - a `L9_PR_SELECTION_FULL_ON` path: `tests/conftest.py`, `pyproject.toml`,
-    `uv.lock`, `tools/deps/**`, the CEG pin, `ci.yml` or the selector.
+    `uv.lock`, `tools/deps/**` or the CEG pin (`tests/contracts/ceg_revision.py`).
+
+  `ci.yml`, the selector and its plugin are not on that list. A change to them
+  changes which tests run, not what an integration test needs, and
+  `tests/ci/test_changed_integration.py` (on every pull request, in Core's
+  `make test-fast`) covers them. Keeping them off also means a pull request
+  that changes only this machinery selects nothing, which is how condition (a)
+  is proven on this PR's own head.
 
   It also falls back when the diff is unreadable. The diff is read with
   `--no-renames`, so a shared file moved out of `tests/integration` still counts.
@@ -239,8 +246,9 @@ the deep plan, so a pull request that broke one passed.
 
   `test_every_setup_step_is_the_deep_jobs_own` holds these steps equal. It runs
   one literal command, `pytest tests/integration`, under
-  `EIE_REQUIRE_INTEGRATION=1`, and a hook in `tests/integration/conftest.py`
-  keeps only the selected files. A selected file that collects no test refuses
+  `EIE_REQUIRE_INTEGRATION=1`, and the plugin `tests/deep_guard_selection.py`
+  (loaded by that command only, with `-p tests.deep_guard_selection`) keeps
+  only the selected files. A selected file that collects no test refuses
   the run.
 - **Declared, never full coverage.** The test step declares the selection
   (`L9_PR_SELECTION*`). Core's `Analyze` writes the exact files and "deep
@@ -322,10 +330,10 @@ declared services and peers. DEEP-GUARD (c′) is that same targeted run, with
     `changed-integration` jobs and their comment block;
   - `.github/workflows/ci.yml` 1205 and 1236–1239: the `CI Gate` `needs` entry
     and the `runs_on` lines;
-  - `tests/integration/conftest.py` 72–103: the selection hook;
+  - `tests/deep_guard_selection.py` (whole file): the selection plugin;
   - `tools/changed_integration.py` (whole file);
   - from `tests/ci/test_changed_integration.py`, every test of the rule, the
-    jobs and the hook. A test that the declaration reaches Core's runner
+    jobs and the plugin. A test that the declaration reaches Core's runner
     replaces them.
 
 ### Residual
@@ -361,9 +369,9 @@ declared services and peers. DEEP-GUARD (c′) is that same targeted run, with
   between `pg-integration` and `sonar`), 1205 and 1236–1239 (`CI Gate`). It
   does not touch `test` (204–294) or `sonar` (582–598), which B5 owns.
   `git merge-tree` is clean against #502 (PR-FAST-COVERAGE) and #501.
-- **`tests/integration/conftest.py`.** This PR appends 32 lines at the end of
-  the file (72–103). B6 has no published branch, so there was nothing to run
-  merge-tree against.
+- **`tests/integration/conftest.py`.** Not touched; B6 owns it. The selection
+  plugin is the new file `tests/deep_guard_selection.py`, outside
+  `tests/integration`.
 
 ### PR-time gates before / after (for the auditor's signature)
 
@@ -377,4 +385,4 @@ declared services and peers. DEEP-GUARD (c′) is that same targeted run, with
 Auditor sign-off: _pending_.
 
 `tests/ci/test_changed_integration.py` holds the rule, the validation, the two
-jobs, `CI Gate` and the hook.
+jobs, `CI Gate` and the plugin.

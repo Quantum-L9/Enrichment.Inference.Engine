@@ -5,7 +5,7 @@ Quantum-L9/l9-ci-core docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md.
 
 These hold the selection rule (tools/changed_integration.py, the same rule as
 Core's expense judge), the two ci.yml jobs that carry it, CI Gate's handling of
-them, and the tests/integration/conftest.py hook that runs exactly the
+them, and the tests/deep_guard_selection.py plugin that runs exactly the
 selection.
 """
 
@@ -219,8 +219,10 @@ def test_the_test_step_is_one_literal_pytest_on_the_declared_directory() -> None
     words = shlex.split(line)
     pytest_at = words.index("pytest")
     positionals = [w for w in words[pytest_at + 1 :] if not w.startswith("-")]
-    positionals = [w for w in positionals if w not in {"no:xdist"}]
+    positionals = [w for w in positionals if w not in {"no:xdist", "tests.deep_guard_selection"}]
     assert positionals == [_jobs()["changed-select"]["env"]["L9_PR_SELECTION_DIRECTORY"]]
+    # The selection plugin is loaded by this run only, never by a conftest.
+    assert words[words.index("tests.deep_guard_selection") - 1] == "-p"
     assert "$" not in line
     assert _run_step()["env"]["L9_CHANGED_INTEGRATION"] == (
         "${{ needs.changed-select.outputs.files }}"
@@ -294,7 +296,7 @@ def _items(root: Path, *names: str) -> list[SimpleNamespace]:
 
 
 def test_the_hook_keeps_exactly_the_selection() -> None:
-    from tests.integration import conftest
+    from tests import deep_guard_selection as conftest
 
     root = Path("/repo")
     items = _items(root, "tests/integration/test_api.py", "tests/integration/test_other.py")
@@ -308,7 +310,7 @@ def test_the_hook_keeps_exactly_the_selection() -> None:
 
 
 def test_the_hook_does_nothing_without_a_selection() -> None:
-    from tests.integration import conftest
+    from tests import deep_guard_selection as conftest
 
     root = Path("/repo")
     items = _items(root, "tests/integration/test_api.py", "tests/integration/test_other.py")
@@ -514,7 +516,7 @@ def test_a_shared_file_moved_out_of_the_directory_selects_the_full_set(tree: Pat
 
 
 def test_the_hook_refuses_a_named_file_that_collects_nothing() -> None:
-    from tests.integration import conftest
+    from tests import deep_guard_selection as conftest
 
     root = Path("/repo")
     items = _items(root, "tests/integration/test_api.py")

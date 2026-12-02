@@ -369,7 +369,7 @@ jobs:
       L9_PR_SELECTION: changed-files
       L9_PR_SELECTION_DIRECTORY: tests/integration
       L9_PR_SELECTION_EXCLUDE: "tests/integration/*_pg.py tests/integration/test_l5_guard_seam.py tests/integration/test_two_writer_companion_resync_seam.py"
-      L9_PR_SELECTION_FULL_ON: "tests/conftest.py pyproject.toml uv.lock tools/deps/** tests/contracts/ceg_revision.py .github/workflows/ci.yml tools/changed_integration.py"
+      L9_PR_SELECTION_FULL_ON: "tests/conftest.py pyproject.toml uv.lock tools/deps/** tests/contracts/ceg_revision.py"
       L9_PR_SELECTION_WHERE: "ci.yml:changed-integration:Run the changed integration tests"
     outputs:
       run: ${{ steps.select.outputs.run }}
@@ -551,7 +551,7 @@ jobs:
         env:
           L9_PR_SELECTION: changed-files
           L9_PR_SELECTION_EXCLUDE: "tests/integration/*_pg.py tests/integration/test_l5_guard_seam.py tests/integration/test_two_writer_companion_resync_seam.py"
-          L9_PR_SELECTION_FULL_ON: "tests/conftest.py pyproject.toml uv.lock tools/deps/** tests/contracts/ceg_revision.py .github/workflows/ci.yml tools/changed_integration.py"
+          L9_PR_SELECTION_FULL_ON: "tests/conftest.py pyproject.toml uv.lock tools/deps/** tests/contracts/ceg_revision.py"
           L9_CHANGED_INTEGRATION: ${{ needs.changed-select.outputs.files }}
           EIE_REQUIRE_INTEGRATION: '1'
           TESTING: "true"
@@ -572,7 +572,7 @@ jobs:
           # As the deep job: the Gate seam harness takes the job's postgres
           # service from EIE_TEST_DATABASE_URL, so no credential is declared twice.
           export L9_SEAM_EIE_DATABASE_URL="$EIE_TEST_DATABASE_URL"
-          PYTHONPATH=. .venv/bin/python -m pytest tests/integration -p no:xdist --timeout=300 --tb=short -rfEs -v
+          PYTHONPATH=. .venv/bin/python -m pytest tests/integration -p tests.deep_guard_selection -p no:xdist --timeout=300 --tb=short -rfEs -v
 
   # SonarCloud analysis. It reads the coverage the Test Suite job above
   # measured, so it runs after it in this workflow (it was a separate
