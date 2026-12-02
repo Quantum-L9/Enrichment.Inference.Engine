@@ -126,6 +126,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed readiness fields stays `readiness_malformed`.
 
 ### Changed
+- **One API-key hashing path (2026-12-02, SCAN-AUTH, H1).** `app/core/auth.py`
+  gains `hash_api_key()`, a pure extraction of the hashing `verify_api_key` did
+  inline (SHA-256, UTF-8, lowercase hex, compared with `hmac.compare_digest`);
+  authentication behaviour is unchanged. The three tests that stored a
+  precomputed key digest now generate their key per run and derive the
+  configured hash through the helper, so no digest literal remains in them.
+  CodeQL `py/weak-sensitive-data-hashing` on `auth.py` stays open: the key is
+  a high-entropy random credential, and the alert is not dismissed.
 - **Enriched values carry `X_confidence` (2026-12-01, L10-c).** Under CEG
   addendum A2 (b), `handlers.converge_graph_fields` passes each admitted
   field's `field_evidence` confidence to `sync_field_set.label`, which adds

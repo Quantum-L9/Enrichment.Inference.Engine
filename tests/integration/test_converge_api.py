@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import os
+import secrets
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,17 +17,14 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import yaml
 
+from app.core.auth import hash_api_key
 from app.core.config import get_settings
 
-_TEST_API_KEY = "pass"
-# Precomputed sha256(_TEST_API_KEY) — the same literal digest already used by
-# tests/test_api.py, tests/test_rate_limiter.py and tests/services/
-# test_gate_registration.py. Stored rather than computed so no hashing call
-# exists here at all: hashing a fixture key inline is what CodeQL flags as
-# py/weak-sensitive-data-hashing (SHA-256 is not a computationally expensive
-# password hash), and usedforsecurity=False does not suppress that query.
-# app/core/auth.py still does the real comparison via hmac.compare_digest.
-_TEST_API_KEY_HASH = "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1"
+_TEST_API_KEY = secrets.token_urlsafe(32)  # generated per run
+# The configured hash is derived through the application's one hashing path,
+# so no digest literal lives in the tests and the fixture cannot drift from
+# how app/core/auth.py hashes the inbound key (lane SCAN-AUTH).
+_TEST_API_KEY_HASH = hash_api_key(_TEST_API_KEY)
 AUTH = {"X-API-Key": _TEST_API_KEY}
 
 
