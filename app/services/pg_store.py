@@ -1707,21 +1707,37 @@ def settled_graph_fields(
     acknowledged and every intent carrying it that was ever sent (claimed at
     least once) ended acknowledged: an unacknowledged sent intent may still be
     applied by CEG later, so its field is never suppressed.
+
+    Lane L10-c4 (M-L10C4-C): ``X_confidence`` travels with its value X, never as
+    a field of its own. A field's settled companion state is the one its latest
+    intent recorded (``sync_field_set.COMPANION_STATE``): ``X_confidence`` is
+    that value, or None when X was sent without one -- CEG then cleared any
+    stored companion (M-XCONF-2). An intent with no record (written before this
+    lane) leaves the state unknown: ``X_confidence`` is absent from the field's
+    entry, and the echo guard resends X.
     """
+    from app.engines.sync_field_set import COMPANION_STATE, CONFIDENCE_SUFFIX
+
     latest: dict[str, dict[str, Any]] = {}
     latest_acked: dict[str, bool] = {}
     uncertain: set[str] = set()
     for state, attempts, fields in intents:
         acked = state == GRAPH_INTENT_ACKNOWLEDGED
+        recorded = fields.get(COMPANION_STATE)
+        companions = recorded if isinstance(recorded, Mapping) else {}
         for name, value in fields.items():
-            if name == "eie:extension_keys":
-                continue  # the labeller's attestation (packet_router), not a value
-            if name.endswith("_provenance") and name[: -len("_provenance")] in fields:
+            if name in ("eie:extension_keys", COMPANION_STATE):
+                continue  # EIE's own records (packet_router, sync_field_set), not values
+            if name.endswith(("_provenance", CONFIDENCE_SUFFIX)) and (
+                name.rsplit("_", 1)[0] in fields
+            ):
                 continue  # a companion travels with its value field
             labelled = {name: value}
             companion = f"{name}_provenance"
             if companion in fields:
                 labelled[companion] = fields[companion]
+            if name in companions and _companion_state_valid(companions[name]):
+                labelled[f"{name}{CONFIDENCE_SUFFIX}"] = companions[name]
             latest[name], latest_acked[name] = labelled, acked
             if attempts > 0 and not acked:
                 uncertain.add(name)
@@ -1730,6 +1746,11 @@ def settled_graph_fields(
         for name, labelled in latest.items()
         if latest_acked[name] and name not in uncertain
     }
+
+
+def _companion_state_valid(state: Any) -> bool:
+    """A recorded companion state: None (sent without one) or a confidence number."""
+    return state is None or (isinstance(state, int | float) and not isinstance(state, bool))
 
 
 async def graph_sync_settled_fields(

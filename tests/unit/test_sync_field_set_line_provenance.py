@@ -153,7 +153,8 @@ def test_echo_guard_keeps_line_provenance_when_suppressing_a_list() -> None:
 
 
 def test_echo_guard_keeps_line_provenance_when_suppressing_a_scalar() -> None:
-    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED, "grade_confidence": None}}
     _, fields = _fields(DECLARED, admitted={"grade": "A", "lines": LINES}, settled=settled)
     assert "grade" not in fields and "grade_provenance" not in fields
     assert fields[fs.LINE_PROVENANCE] == fs.ENRICHED
@@ -224,7 +225,8 @@ def test_scalar_whose_companion_is_line_provenance_stays_legacy() -> None:
 
 def test_echo_guard_never_drops_line_provenance_with_a_value_left() -> None:
     schema = {**DECLARED, "line": {"name": "line", "type": "string"}}
-    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED, "grade_confidence": None}}
     _, fields = _fields(schema, admitted={"grade": "A", "line": "adm"}, settled=settled)
     assert fields == {"line": "adm", fs.LINE_PROVENANCE: fs.ENRICHED}
 
@@ -290,7 +292,8 @@ def test_residual_undeclared_legacy_value_alone_after_suppression_is_dropped() -
     # ``line_provenance`` exists only where a spec declares it as row metadata.
     # Closing it would widen into handlers.py (C-13 lockstep). Pinned so a
     # change to this behaviour is deliberate.
-    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED, "grade_confidence": None}}
     _, fields = _fields(
         BASE, admitted={"grade": "A", fs.LINE_PROVENANCE: fs.ENRICHED}, settled=settled
     )
@@ -300,7 +303,8 @@ def test_residual_undeclared_legacy_value_alone_after_suppression_is_dropped() -
 def test_undeclared_key_left_after_suppression_sends_no_row() -> None:
     # The undeclared key would be dropped at wire projection, leaving only the
     # stamp: the guard must see the projected row and send nothing.
-    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"grade": {"grade": "A", "grade_provenance": fs.ENRICHED, "grade_confidence": None}}
     _, fields = _fields(DECLARED, admitted={"grade": "A", "not_declared": 1}, settled=settled)
     assert fields == {}
 

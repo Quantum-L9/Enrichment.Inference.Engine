@@ -73,6 +73,7 @@ from app.engines.spec_types import (
     value_defects,
 )
 from app.engines.sync_field_set import (
+    COMPANION_STATE,
     CONFIDENCE_SUFFIX,
     ENRICHED,
     LINE_PROVENANCE,
@@ -1199,7 +1200,7 @@ def project_graph_sync_row(
     # label, never on the wire), and the extension keys and their companions
     # (decided once the row's declared values are known).
     deferred = (
-        {contract.id_property, EXTENSION_ATTESTATION}
+        {contract.id_property, EXTENSION_ATTESTATION, COMPANION_STATE}
         | set(extensions)
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}

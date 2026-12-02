@@ -132,7 +132,8 @@ def test_a_single_map_and_a_scalar_are_labelled_by_the_convention() -> None:
 def test_echo_guard_drops_only_a_settled_identical_full_mode_field() -> None:
     fields = {"band": "B2", "band_provenance": "enriched", "title": "T"}
     provenance = {"band": "enriched"}
-    settled = {"band": {"band": "B2", "band_provenance": "enriched"}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"band": {"band": "B2", "band_provenance": "enriched", "band_confidence": None}}
     assert fs.apply_echo_guard(fields, provenance, settled) == {"title": "T"}
     changed = {"band": {"band": "B1", "band_provenance": "enriched"}}
     assert fs.apply_echo_guard(fields, provenance, changed) == fields
