@@ -34,17 +34,46 @@ def _load(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
+NON_DEFAULT_BASE_ONLY = "github.base_ref != github.event.repository.default_branch"
+
+
+def _runs_on_a_default_base_pull_request(job: dict) -> bool:
+    """Whether a job can run on a pull request into the default branch.
+
+    That is where Core's org CI runs (ruleset 21895545 targets ~DEFAULT_BRANCH),
+    so it is the event on which a repository copy of a Core check is a
+    duplicate. A job confined to other bases is the only run for its event.
+    """
+    condition = str(job.get("if") or "")
+    if re.search(r"github\.event_name\s*!=\s*'pull_request'", condition):
+        return False
+    return NON_DEFAULT_BASE_ONLY not in condition
+
+
+DEFAULT_BRANCH = "main"
+
+
+def _excludes_default_base(data: dict) -> bool:
+    """A pull_request trigger filtered away from the default branch."""
+    on = data.get("on", data.get(True))
+    if not isinstance(on, dict) or set(on) & PR_EVENTS != {"pull_request"}:
+        return False
+    trigger = on["pull_request"] or {}
+    if DEFAULT_BRANCH in (trigger.get("branches-ignore") or []):
+        return True
+    branches = trigger.get("branches")
+    return branches is not None and DEFAULT_BRANCH not in branches
+
+
 def _pr_steps() -> list[tuple[str, str, dict]]:
-    """Every step of every job that can run on a pull-request event."""
+    """Every step of every job that can run on a pull request into the default branch."""
     found = []
     for path in sorted(WORKFLOWS.glob("*.yml")):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not _triggers(data) & PR_EVENTS:
+        if not _triggers(data) & PR_EVENTS or _excludes_default_base(data):
             continue
         for job_id, job in (data.get("jobs") or {}).items():
-            condition = str(job.get("if") or "")
-            # A job whose condition excludes pull_request cannot run on one.
-            if re.search(r"github\.event_name\s*!=\s*'pull_request'", condition):
+            if not _runs_on_a_default_base_pull_request(job):
                 continue
             # A job confined to non-PR branches (refactor/**) is still a PR job
             # when its workflow triggers on pull_request: no exception here.
@@ -126,11 +155,20 @@ def test_each_repository_check_has_one_pull_request_owner(command: str, owner: s
 
 
 @pytest.mark.parametrize("workflow", ["codeql.yml", "gitleaks.yml"])
-def test_core_owned_scans_keep_their_default_branch_runs_only(workflow: str) -> None:
-    triggers = _triggers(_load(workflow))
-    assert not triggers & PR_EVENTS, triggers
-    on = _load(workflow).get("on", _load(workflow).get(True))
+def test_core_owned_scans_skip_default_base_pull_requests(workflow: str) -> None:
+    data = _load(workflow)
+    if _triggers(data) & PR_EVENTS and not _excludes_default_base(data):
+        assert all(not _runs_on_a_default_base_pull_request(job) for job in data["jobs"].values())
+    on = data.get("on", data.get(True))
     assert "main" in on["push"]["branches"]
+
+
+def test_core_parity_job_runs_only_where_core_does_not() -> None:
+    job = _load("pr-pipeline.yml")["jobs"]["core-parity"]
+    assert NON_DEFAULT_BASE_ONLY in job["if"]
+    runs = [step.get("run") or "" for step in job["steps"]]
+    for target in ("make setup", "make validate", "make check", "make test-fast"):
+        assert any(target in run for run in runs), target
 
 
 def test_codeql_still_runs_on_its_schedule() -> None:

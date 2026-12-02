@@ -30,6 +30,26 @@ verify-constitution` and `verify-attestation`, and the workflow YAML parse.
 disagrees with `pyproject.toml`. `make check` is ruff check, the T20 print ban,
 ruff format --check and the strict `make type-check` mypy.
 
+## Pull requests into another base
+
+Core is attached by organization ruleset 21895545, whose `ref_name` condition
+includes `~DEFAULT_BRANCH` only. A pull request into another base (a stacked
+pull request: 11 of the last 100 here) gets no Core run. For that head the
+repository runs Core's checks once:
+
+- pr-pipeline.yml `Core checks (non-default base)`: `make setup` →
+  `make validate` → `make check` → `make test-fast`, the sequence Core runs.
+  `if:` confines it to `github.base_ref != github.event.repository.default_branch`.
+  `PR Pipeline Gate` expects `skipped` everywhere else.
+- gitleaks.yml: `pull_request` with `branches-ignore: [main]`. It is a trigger
+  filter, so a PR into main starts no scan rather than reporting a skipped one
+  as passed.
+- Semgrep, the selected L9 gates, docs and compliance already run on every
+  base.
+
+So, for every base, each check runs once: in Core when the PR targets main,
+and in these jobs otherwise. The removals below are about PRs into main.
+
 ## Removed from pull-request events
 
 Evidence is EIE PR #480, head `60f96af067c145efe9e03117691fec91aaee4367`; the
@@ -46,7 +66,7 @@ figures are that head's job durations.
 | compliance.yml · KB schema, audit `--strict`, `verify_contracts.py`, Python setup + full install | Core `make validate` | Core | ~12 |
 | ci.yml · `Generate SBOM` (anchore SPDX, 143173148577) | supply-chain.yml `CycloneDX SBOM (SOC 2 CC9.2)` (143173052764), all of the same events | supply-chain.yml (the SBOM the SOC 2 control names) | 8 |
 | codeql.yml · `pull_request` trigger (143173052174) | Core `CodeQL` (143173053818) | Core on PRs; codeql.yml keeps push to main + weekly schedule (SARIF to code scanning) | 101 |
-| gitleaks.yml · `pull_request` trigger (143173052115) | Core `gitleaks` (143173053866). Core's rules cover all ten `.gitleaks.toml` rules: eight as `l9-*` Core rules, AWS and SendGrid as gitleaks defaults | Core on PRs; gitleaks.yml keeps push to main/develop | 11 |
+| gitleaks.yml · PRs into main (143173052115) | Core `gitleaks` (143173053866). Core's rules cover all ten `.gitleaks.toml` rules: eight as `l9-*` Core rules, AWS and SendGrid as gitleaks defaults | Core on PRs; gitleaks.yml keeps push to main/develop | 11 |
 | l9-constitution-gate.yml · `Constitution Verify` (143173052631) | Core `make validate` (`verify_node_constitution.py`, log 6377) | Core; push still runs it | 11 |
 | l9-constitution-gate.yml · `Tier 2 Constitution + Attestation Tests` (143173141757) | Core `make test-fast` runs `tests/contracts/tier2/` (log 6671) | Core; push still runs it | 17 |
 | l9-contract-control.yml · `Constitution + Attestation` (143173052597) | Core `make validate` (log 6382–6383) | Core; push still runs it | 10 |
