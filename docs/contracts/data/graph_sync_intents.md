@@ -811,6 +811,45 @@ CEG that row is refused terminal and logged, never silently lost.
 `failed_terminal` intents from this path; production holds none, because
 production never ran two-writer.
 
+### Empty field set (EMPTY-CONVERGE)
+
+A converge whose final field set carries no value still built an intent, and
+the router sent it as the identity alone, `{<id property>}`. The echo guard
+suppressing every value is the common case. On an unproven tenant the probe
+was sent first, and L5-GUARD-2 did not hold the row, because it withheld no
+shared field. CEG MERGEs such a row. On Neo4j Enterprise it fails the
+required-property constraints for a subject CEG has not seen and retries to
+`failed_terminal`. On a flags-off (Community) CEG it creates a stub node.
+
+**Value.** `packet_router.carries_row_values(fields, contract)` is the one
+definition, for a field set and for a projected row. The following are not
+values: the id property, `line_provenance`, `sync_version`, a declared
+`X_provenance`, the `X_confidence` companion of a value named in the schema or
+in the field set, and EIE's own marks (`eie:*`). Everything else is a value: a
+declared field (a `None` clear included), a line list (an empty one included,
+since it is a write), and an A2 extension key. No legitimate identity-only
+entity row exists. The probe is a different packet (`[{}]`, *Two-writer
+guard*), and a line-only or delete-only row carries its line field.
+
+**Rule (both parts).**
+
+1. `handlers._run_canonical_converge` records **no intent** for a field set
+   without a value. The result is persisted and answered exactly as before,
+   and nothing is sent. Signals: the info log `converge_graph_write_skipped`
+   (`tenant`, `entity_id`, `node_label`, `reason`), with reason
+   `no_fields_to_write`, and the counter `eie_graph_write_skipped_total`
+   {`tenant`, `reason`}, the same counter as ENRICH-GRAPH-SKIP.
+2. The router never sends a row that carries nothing but the identity. Such a
+   row is refused before the probe and before Gate. The outcome is
+   **refused**, reason `identity_only_row`, logged as
+   `graph_sync_refused_identity_only_row`. This holds for every caller,
+   whether or not part 1 ran.
+
+**C-13 lockstep.** `handlers.py` and `packet_router.py` are in the transport
+bundle. This subsection, the tier-2 test
+`tests/contracts/tier2/test_empty_converge_contract.py` and the CHANGELOG
+entry change together with them.
+
 ## Operator view
 
 `pg_store.graph_intent_status_counts(tenant_id=None)` returns the count per

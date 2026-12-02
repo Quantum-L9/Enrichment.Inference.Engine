@@ -170,6 +170,8 @@ class GraphSyncRowProjection:
     """``(key, defect)`` of extension keys outside A2's bounds (never sent)."""
     extensions_by_item: tuple[str, ...] = ()
     """Lane L10-b2: each line-item key sent, per item: ``<field>[<identity>].<key>``."""
+    identity_only: bool = False
+    """Lane EMPTY-CONVERGE: refused because the row would carry nothing but the identity."""
     withheld: tuple[str, ...] = ()
     """Shared fields (and their companions) held back by the two-writer guard (L5-GUARD).
 
@@ -363,6 +365,11 @@ class GraphSyncOutcomeKind(StrEnum):
 #: Lane L5-GUARD: the outcome reason of a row held back because its tenant's
 #: two-writer contract is not proven live.
 GRAPH_SYNC_CONTRACT_UNPROVEN = "contract_unproven"
+#: Lane EMPTY-CONVERGE: the outcome reason of a row refused because it would
+#: carry nothing but the identity (graph_sync_intents.md *Empty field set*). On a
+#: flags-off CEG such a row creates a stub node; on Enterprise it fails the
+#: required-property constraints for a subject CEG has not seen.
+GRAPH_SYNC_IDENTITY_ONLY_ROW = "identity_only_row"
 #: CEG's refusal of an enriched batch while its two-writer contract is not live
 #: (CEG guard, default on): the failure packet's payload ``error``, frozen. The
 #: one worker class name entity sync reads (GAR A5 carve-out, see
@@ -1105,6 +1112,47 @@ EXTENSION_HELD = "eie:extension_held"
 #: edge properties (``SET rel +=``), so the captured value stays. Never on the wire.
 LINE_EXTENSION_SETTLED = "eie:line_extension_settled"
 
+#: Keys of a field set or row that are never a value of their own: the row's
+#: metadata and EIE's own marks (lane EMPTY-CONVERGE).
+_ROW_METADATA = frozenset(
+    {
+        LINE_PROVENANCE,
+        SYNC_VERSION,
+        COMPANION_STATE,
+        EXTENSION_ATTESTATION,
+        LINE_EXTENSION_ATTESTATION,
+        LINE_EXTENSION_HELD,
+        LINE_EXTENSION_SETTLED,
+        EXTENSION_HELD,
+    }
+)
+
+
+def carries_row_values(fields: Mapping[str, Any], contract: GraphSyncContract | None) -> bool:
+    """Whether ``fields`` (a field set or a projected row) carries a value beyond the identity.
+
+    Lane EMPTY-CONVERGE. Not a value: the id property, ``line_provenance``,
+    ``sync_version``, a declared ``X_provenance``, the ``X_confidence``
+    companion of a value named in the schema or in ``fields``, and EIE's own
+    marks (never on the wire). Anything else is a value: a declared field
+    (a ``None`` clear included), a line list (an empty one included: it is a
+    write), and an A2 extension key. With no contract, only the metadata and
+    the marks are excluded.
+    """
+    schema = (contract.row_schema or {}) if contract is not None else {}
+    meta = set(_ROW_METADATA) | set(provenance_properties(schema))
+    if contract is not None:
+        meta.add(contract.id_property)
+    for key in fields:
+        if key in meta:
+            continue
+        if key.endswith(CONFIDENCE_SUFFIX):
+            base = key[: -len(CONFIDENCE_SUFFIX)]
+            if base in schema or base in fields:
+                continue
+        return True
+    return False
+
 
 def settled_line_extensions(fields: Mapping[str, Any]) -> frozenset[str]:
     """The item refs :data:`LINE_EXTENSION_SETTLED` names; empty when it names none.
@@ -1425,6 +1473,24 @@ def project_graph_sync_row(
     sent, pending, overflow, rejected = _keep_extension_keys(
         row, fields, extensions, schema, supported=extensions_supported
     )
+    if not carries_row_values(row, contract):
+        # Lane EMPTY-CONVERGE: a row of the identity alone (with at most its
+        # metadata) writes nothing of EIE's. CEG MERGEs it: a stub node on a
+        # flags-off CEG, a required-property failure on Enterprise. Refused.
+        return GraphSyncRowProjection(
+            row=None,
+            defects=(
+                TypeDefect(
+                    contract.id_property,
+                    "a value beyond the identity",
+                    "identity only",
+                    GRAPH_SYNC_IDENTITY_ONLY_ROW,
+                ),
+            ),
+            dropped=tuple(dropped),
+            withheld=withheld,
+            identity_only=True,
+        )
     return GraphSyncRowProjection(
         row=row,
         dropped=tuple(dropped),
@@ -2574,6 +2640,19 @@ class PacketRouter:
                 "CEG refuses a row with an unkeyed item (line_id_absent)",
             )
         row = projection.row
+        if projection.identity_only:
+            # Lane EMPTY-CONVERGE: nothing but the identity is never sent (and no
+            # probe preceded it: the probe follows only a row that would be sent).
+            logger.warning(
+                "graph_sync_refused_identity_only_row",
+                tenant_id=tenant_id,
+                entity_id=entity_id,
+                entity_type=contract.entity_type,
+                reason=GRAPH_SYNC_IDENTITY_ONLY_ROW,
+                fix="a sync row must carry a value beyond the identity; an empty field set "
+                "creates no intent (graph_sync_intents.md *Empty field set*)",
+            )
+            return settle(GraphSyncOutcomeKind.REFUSED, GRAPH_SYNC_IDENTITY_ONLY_ROW)
         if row is None:
             logger.warning(
                 "graph_sync_refused_row_type",

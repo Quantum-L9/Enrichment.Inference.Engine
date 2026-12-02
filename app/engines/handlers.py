@@ -91,12 +91,16 @@ logger = structlog.get_logger("handlers")
 #: *Enrich graph leg on a two-writer endpoint*). Only `converge` labels a row.
 GRAPH_WRITE_REQUIRES_CONVERGE = "graph_write_requires_converge"
 
-#: ENRICH-GRAPH-SKIP: enrich-path graph writes not attempted, per tenant and
-#: reason (no-op without a meter provider).
+#: EMPTY-CONVERGE: the reason a converge records no graph intent: its final
+#: field set carries no value (graph_sync_intents.md *Empty field set*).
+NO_FIELDS_TO_WRITE = "no_fields_to_write"
+
+#: ENRICH-GRAPH-SKIP and EMPTY-CONVERGE: graph writes not attempted, per tenant
+#: and reason (no-op without a meter provider).
 _GRAPH_WRITE_SKIPPED = metrics.get_meter("eie.graph_sync").create_counter(
     "eie_graph_write_skipped_total",
     unit="1",
-    description="Enrich-path graph writes not attempted, per tenant and reason",
+    description="Graph writes not attempted, per tenant and reason",
 )
 
 # One operation budget for converge: Odoo waits 30 s on the Gate hop.
@@ -1628,6 +1632,13 @@ async def _run_canonical_converge(
                 delivery_node_label=persist_payload.get("node_label") or request.object_type,
                 confidences=_admitted_confidences(result, field_confidences),
             )
+        if graph_fields is not None and _no_fields_to_write(
+            tenant, entity_id, graph_fields, domain_spec, node_label
+        ):
+            # EMPTY-CONVERGE: no intent is recorded and nothing is sent; the
+            # result is persisted and answered exactly as before.
+            defer_graph = False
+            graph_fields = None
         try:
             report = await _persist_and_sync(
                 tenant,
@@ -1665,6 +1676,44 @@ async def _run_canonical_converge(
         remaining_s=round(deadline.remaining(), 3),
     )
     return result
+
+
+def _no_fields_to_write(
+    tenant: str,
+    entity_id: str | None,
+    graph_fields: Mapping[str, Any],
+    domain_spec: Mapping[str, Any] | None,
+    node_label: str | None,
+) -> bool:
+    """Whether the converge graph leg's final field set carries no value (EMPTY-CONVERGE).
+
+    Empty is :func:`packet_router.carries_row_values` false against the
+    endpoint the field set was built for: no declared value, line list or
+    extension key, only metadata (``line_provenance``, ``sync_version``,
+    companions) and EIE's marks, e.g. after the echo guard suppressed every
+    value. Such a field set records no intent: its row would be the identity
+    alone. Logged and counted as ``no_fields_to_write``.
+    """
+    from app.engines.packet_router import carries_row_values, resolve_graph_sync_contract
+
+    contract = (
+        resolve_graph_sync_contract(dict(domain_spec), node_label=node_label)
+        if domain_spec
+        else None
+    )
+    if carries_row_values(graph_fields, contract):
+        return False
+    _GRAPH_WRITE_SKIPPED.add(1, {"tenant": tenant, "reason": NO_FIELDS_TO_WRITE})
+    logger.info(
+        "converge_graph_write_skipped",
+        tenant=tenant,
+        entity_id=entity_id,
+        node_label=node_label,
+        reason=NO_FIELDS_TO_WRITE,
+        fix="the converge's final field set carries no value (every value already "
+        "settled, or none admitted); no intent is recorded and nothing is sent",
+    )
+    return True
 
 
 def _graph_leg_starter(key: str, settings: Any) -> Callable[[], None]:
