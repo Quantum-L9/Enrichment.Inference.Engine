@@ -53,8 +53,9 @@ REPO_WORKFLOW = ROOT / ".l9" / "repo-workflow.json"
 CORE_REQUIRED_CHECK = "Analyze (central Core)"
 PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 
-#: The service-bound files when the list was taken (main 9ff115e3, 2026-12-02).
-#: An entry may leave the list; none may join it.
+#: The service-bound files. The list must equal this set exactly, so changing
+#: it is an edit here a reviewer sees. Taken at main 9ff115e3 (2026-12-02); a
+#: file only ever leaves: it moves to RETIRED_SERVICE_BOUND, never back.
 FROZEN_SERVICE_BOUND = frozenset(
     {
         "tests/e2e/gate_loop/test_gate_loop.py",
@@ -67,6 +68,9 @@ FROZEN_SERVICE_BOUND = frozenset(
         "tests/integration/test_two_writer_companion_resync_seam.py",
     }
 )
+#: Tombstones: files that left the service-bound list. Each must run in a
+#: pull_request job (or no longer exist) and may never be listed again.
+RETIRED_SERVICE_BOUND: frozenset[str] = frozenset()
 
 # pytest options that consume the next argument (so it is not a path).
 _VALUE_OPTIONS = frozenset(
@@ -180,10 +184,17 @@ def load_make_graph(makefile: Path) -> MakeGraph:
 
 @dataclass(frozen=True)
 class Run:
-    """One pytest invocation: the repo-relative paths (or globs) it collects."""
+    """One pytest invocation.
+
+    ``paths`` are whole-file or directory selections (or globs); ``nodes`` are the
+    files of ``file::test`` selections, which run only part of a file and so never
+    count as covering it; ``ignores`` are ``--ignore`` paths.
+    """
 
     paths: tuple[str, ...]
     origin: str
+    nodes: tuple[str, ...] = ()
+    ignores: tuple[str, ...] = ()
 
 
 def _norm(path: str) -> str:
@@ -198,16 +209,26 @@ def _pytest_run(tokens: list[str], origin: str) -> Run | None:
         if not (as_module or as_binary):
             continue
         paths: list[str] = []
+        nodes: list[str] = []
+        ignores: list[str] = []
         args = tokens[index + 1 :]
-        skip = False
+        skip: str | None = None
         for arg in args:
-            if skip:
-                skip = False
+            if skip is not None:
+                if skip == "--ignore":
+                    ignores.append(_norm(arg))
+                skip = None
+            elif arg.startswith("--ignore="):
+                ignores.append(_norm(arg.split("=", 1)[1]))
             elif arg in _VALUE_OPTIONS:
-                skip = True
-            elif not arg.startswith("-") and "$" not in arg:
+                skip = arg
+            elif arg.startswith("-") or "$" in arg:
+                continue
+            elif "::" in arg:
+                nodes.append(_norm(arg))
+            else:
                 paths.append(_norm(arg))
-        return Run(tuple(paths or ["."]), origin)
+        return Run(tuple(paths if paths or nodes else ["."]), origin, tuple(nodes), tuple(ignores))
     return None
 
 
@@ -231,6 +252,7 @@ def _make_targets(tokens: list[str]) -> list[str] | None:
 
 class Deriver:
     def __init__(self, root: Path = ROOT) -> None:
+        self.root = root
         self.graph = load_make_graph(root / "Makefile")
 
     def make_runs(self, targets: Iterable[str], origin: str, seen: set[str]) -> list[Run]:
@@ -246,14 +268,34 @@ class Deriver:
         return runs
 
     def script_runs(self, script: str, origin: str, seen: set[str] | None = None) -> list[Run]:
+        """pytest runs of a shell script: make calls and ``bash <repo script>`` are
+        followed, and a bash array (``cases=( ... )``) expands at ``"${cases[@]}"``."""
         seen = set() if seen is None else seen
         runs: list[Run] = []
         heredoc: str | None = None
+        arrays: dict[str, list[str]] = {}
+        collecting: tuple[str, list[str]] | None = None
         for line in _logical_lines(script):
             text = line.strip()
             if heredoc is not None:
                 if text == heredoc:
                     heredoc = None
+                continue
+            if collecting is not None:
+                body, closed, _rest = text.partition(")")
+                collecting[1].extend(shlex.split(body, comments=True))
+                if closed:
+                    arrays[collecting[0]] = collecting[1]
+                    collecting = None
+                continue
+            array = re.match(r"^(\w+)=\((.*)$", text)
+            if array:
+                body, closed, _rest = array.group(2).partition(")")
+                items = shlex.split(body, comments=True)
+                if closed:
+                    arrays[array.group(1)] = items
+                else:
+                    collecting = (array.group(1), items)
                 continue
             marker = re.search(r"<<-?\s*['\"]?(\w+)['\"]?", text)
             if marker:
@@ -262,9 +304,13 @@ class Deriver:
                 continue
             for segment in re.split(r"\s*(?:&&|\|\||;|\|)\s*", text):
                 try:
-                    tokens = shlex.split(segment, comments=True)
+                    raw = shlex.split(segment, comments=True)
                 except ValueError:
                     continue
+                tokens: list[str] = []
+                for token in raw:
+                    expanded = re.fullmatch(r"\$\{(\w+)\[@\]\}", token)
+                    tokens += arrays.get(expanded.group(1), []) if expanded else [token]
                 while tokens and re.match(r"^\w+=", tokens[0]):
                     tokens = tokens[1:]
                 if not tokens:
@@ -272,6 +318,13 @@ class Deriver:
                 targets = _make_targets(tokens)
                 if targets is not None:
                     runs += self.make_runs(targets, origin, seen)
+                    continue
+                if tokens[0] in ("bash", "sh") and len(tokens) > 1:
+                    called = self.root / tokens[1]
+                    if tokens[1] not in seen and called.is_file():
+                        seen.add(tokens[1])
+                        text_of = called.read_text(encoding="utf-8")
+                        runs += self.script_runs(text_of, f"{origin} -> {tokens[1]}", seen)
                     continue
                 found = _pytest_run(tokens, origin)
                 if found:
@@ -399,11 +452,25 @@ def _selects(target: str, path: str) -> bool:
     return target == "." or path == target or path.startswith(target.rstrip("/") + "/")
 
 
+def _ignored(run: Run, path: str) -> bool:
+    return any(_selects(ignore, path) for ignore in run.ignores)
+
+
+def runs_whole_file(run: Run, path: str) -> bool:
+    """True when *run* collects every test in *path* (a node selection does not)."""
+    return any(_selects(target, path) for target in run.paths) and not _ignored(run, path)
+
+
+def runs_any_of(run: Run, path: str) -> bool:
+    """True when *run* collects at least one test in *path*."""
+    return (runs_whole_file(run, path) or path in run.nodes) and not _ignored(run, path)
+
+
 def covered_by(runs: Iterable[Run], universe: Iterable[str]) -> dict[str, list[str]]:
     covered: dict[str, list[str]] = {}
     for run in runs:
         for path in universe:
-            if any(_selects(target, path) for target in run.paths):
+            if runs_whole_file(run, path):
                 covered.setdefault(path, []).append(run.origin)
     return covered
 
@@ -455,19 +522,63 @@ def test_every_test_file_runs_on_pull_requests_or_is_service_bound(
     assert not violations(universe, covered, service_bound())
 
 
-def test_service_bound_list_only_shrinks() -> None:
-    assert set(service_bound()) <= FROZEN_SERVICE_BOUND
+def test_service_bound_list_only_shrinks(universe: set[str], covered: dict[str, list[str]]) -> None:
+    listed = set(service_bound())
+    assert listed == FROZEN_SERVICE_BOUND, "change FROZEN_SERVICE_BOUND with the list"
+    assert not FROZEN_SERVICE_BOUND & RETIRED_SERVICE_BOUND, "a retired file is never relisted"
+    for path in sorted(RETIRED_SERVICE_BOUND):
+        assert path not in universe or path in covered, f"{path}: retired but not PR-run"
 
 
-def test_every_entry_names_its_owner_service_and_reason() -> None:
+def owner_runs(owner: dict[str, Any], deriver: Deriver | None = None) -> list[Run]:
+    """The pytest runs of an entry's owner steps, derived from their scripts."""
+    deriver = deriver or Deriver()
+    document = yaml.safe_load((ROOT / owner["workflow"]).read_text(encoding="utf-8"))
+    job = document["jobs"][owner["job"]]
+    steps = {step.get("name"): step for step in job.get("steps", [])}
+    runs: list[Run] = []
+    for name in owner["steps"]:
+        assert name in steps, f"{owner['workflow']}:{owner['job']} has no step {name!r}"
+        runs += deriver.script_runs(str(steps[name].get("run", "")), f"{owner['job']}:{name}")
+    return runs
+
+
+def test_every_entry_is_run_by_its_owner_steps() -> None:
+    deriver = Deriver()
     for path, entry in service_bound().items():
         owner = entry["owner"]
         document = yaml.safe_load((ROOT / owner["workflow"]).read_text(encoding="utf-8"))
         job = document["jobs"][owner["job"]]
-        names = {step.get("name") for step in job.get("steps", [])}
-        assert owner["steps"] and set(owner["steps"]) <= names, path
         assert not triggers_on_pull_request(document) or not runs_on_pull_request(job.get("if"))
+        runs = owner_runs(owner, deriver)
+        assert owner["steps"] and any(runs_any_of(run, path) for run in runs), (
+            f"{path}: no owner step {owner['steps']} selects it"
+        )
         assert entry["service"].strip() and entry["reason"].strip(), path
+
+
+def test_owner_check_follows_ignores_arrays_and_scripts() -> None:
+    script = """
+    cases=(
+      "tests/a/test_x.py::test_one[p]" \\
+      "tests/a/test_y.py"
+    )
+    python -m pytest tests/b --ignore=tests/b/test_skip.py -q
+    python -m pytest "${cases[@]}" -q
+    """
+    runs = Deriver().script_runs(script, "synthetic")
+    assert not any(runs_any_of(r, "tests/b/test_skip.py") for r in runs)
+    assert any(runs_any_of(r, "tests/b/test_kept.py") for r in runs)
+    assert any(runs_any_of(r, "tests/a/test_x.py") for r in runs)
+    assert not any(runs_whole_file(r, "tests/a/test_x.py") for r in runs)  # node only
+    assert any(runs_whole_file(r, "tests/a/test_y.py") for r in runs)
+    e2e = Deriver().script_runs("bash tests/e2e/run_converge_e2e.sh", "synthetic")
+    assert any(runs_whole_file(r, "tests/e2e/test_converge_through_gate.py") for r in e2e)
+
+
+def test_a_node_only_selection_does_not_cover_the_file() -> None:
+    (run,) = Deriver().script_runs("pytest tests/x/test_f.py::test_smoke", "synthetic")
+    assert covered_by([run], {"tests/x/test_f.py"}) == {}
 
 
 def test_make_test_fast_is_followed_to_its_literal_paths(covered: dict[str, list[str]]) -> None:
