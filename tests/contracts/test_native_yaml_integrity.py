@@ -312,11 +312,19 @@ def test_ceg_revision_is_the_single_pin() -> None:
         "e9e6ceb669d37bd75dc9bded206105b5875a9c60",
         "5d06649ed5587463c11b02594ce26b5ef4ad1733",
     )
-    # .ci-subjects holds the peer checkouts CI clones inside ROOT (ci.yml): their
-    # files are Gate's and CEG's, not EIE's, and may cite the pin as evidence.
-    skip_dirs = {".git", ".venv", "__pycache__", ".ci-subjects"}
+    skip_dirs = {".git", ".venv", "__pycache__"}
+    # ROOT/.ci-subjects holds the peer checkouts CI clones inside ROOT (ci.yml):
+    # their files are Gate's and CEG's, not EIE's, and may cite the pin as
+    # evidence. Only that directory is exempt: parts are matched relative to
+    # ROOT, so ROOT's own location and a nested .ci-subjects stay EIE's.
+    peer_checkouts = (".ci-subjects",)
     for path in ROOT.rglob("*"):
-        if not path.is_file() or any(part in skip_dirs for part in path.parts):
+        parts = path.relative_to(ROOT).parts
+        if (
+            not path.is_file()
+            or parts[:1] == peer_checkouts
+            or any(part in skip_dirs for part in parts)
+        ):
             continue
         if path.suffix not in {".py", ".yml", ".yaml", ".json", ".md"}:
             continue

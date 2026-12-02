@@ -31,8 +31,18 @@ defect: no EIE file holds a second copy of the pin.
 
 ## Change
 
-- `skip_dirs` gains `.ci-subjects`. The assertion, the allowlist and the
-  workflow check are unchanged.
+- The scan exempts `ROOT/.ci-subjects` only. Each path is matched on its parts
+  relative to `ROOT`: the exemption is a first part of `.ci-subjects`, and the
+  existing `skip_dirs` names are matched on the same relative parts. The
+  assertion, the allowlist and the workflow check are unchanged.
+- AUDIT FAIL at `099b5447`: the first version matched `.ci-subjects` anywhere in
+  the absolute path. That skipped everything when EIE itself is checked out
+  under a `.ci-subjects` directory, and it exempted a nested EIE-owned
+  `.ci-subjects`. The auditor's tests
+  `test_audit_495_an_eie_checkout_under_a_ci_subjects_directory_is_still_scanned`
+  and `test_audit_495_a_nested_ci_subjects_directory_is_eie_owned` (AUDIT-PATCH
+  `7825650a`) fail there and pass with the ROOT-anchored skip. Those tests
+  are unedited.
 - New test `test_the_single_pin_scan_skips_only_peer_checkouts` builds a tmp
   tree with a `ROOT` monkeypatch, so no tracked file carries the sha. It checks
   that the scan passes with the pin cited under `.ci-subjects/gate-peer`, and
@@ -42,7 +52,8 @@ defect: no EIE file holds a second copy of the pin.
 
 ## Proof
 
-- Both `-k single_pin` tests pass. `ruff check` and `ruff format --check` are
+- All 4 single-pin tests pass (2 lane, 2 audit), and
+  `tests/contracts/test_native_yaml_integrity.py` passes whole. `ruff check` and `ruff format --check` are
   clean on the test file.
 - The deep run on `main` after merge is the CTO's dispatch.
 
