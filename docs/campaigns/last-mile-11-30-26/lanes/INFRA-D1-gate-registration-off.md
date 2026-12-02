@@ -56,7 +56,7 @@ whose `Dockerfile.prod` runs uvicorn directly. Needs a follow-up approval.
 +    GATE_REGISTRATION_ENABLED: "false"
 ```
 
-Nothing else in that file changes.
+The only other change in that file is edit 2, the lines 43-47 comment.
 
 ## Consequences
 
@@ -84,4 +84,5 @@ file under `.l9/`, `infra/` (`infra/k8s/**` is deferred, K8S-DEFER),
 - `git diff origin/main` touches only the lines above.
 - No test reads `.l9/deployment.yaml` (`tests/unit/test_deployment_topology.py`
   reads only the kustomize and helm manifests), so no test changes.
-- CI green; the auditor confirms the diff is that one line.
+- CI green; the auditor confirms the diff is exactly the four edits above in
+  their approved paths, plus this file and the `CHANGELOG.md` entry.
