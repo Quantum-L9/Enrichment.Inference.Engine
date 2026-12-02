@@ -43,7 +43,7 @@ from app.engines.packet_router import PacketRouter
 from app.services import pg_store
 from app.services.side_effect_coordinator import SideEffectCoordinator
 from tests.integration.test_graph_intent_store_pg import TENANT, _save, _spec, db
-from tests.integration.test_l5_guard_deferral_pg import drain
+from tests.integration.test_l5_guard_deferral_pg import _park_behind_deferred, drain
 from tests.unit.test_l5_guard import (
     GATE,
     PROBE_FLAGS_OFF,
@@ -82,6 +82,10 @@ async def _defer(
         contract_digest=pin.contract_digest,
     )
     await _save(spec, entity_id=entity_id)
+    # Decision L5-GUARD-C: a version behind a deferred older one is held, never
+    # claimed; setup parks it deferred without a claim.
+    if await _park_behind_deferred(key):
+        return
     (claimed,) = await pg_store.claim_graph_intents(
         owner="w1", lease_seconds=30, tenant_id=TENANT, effect_key=key
     )

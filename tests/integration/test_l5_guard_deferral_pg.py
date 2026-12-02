@@ -46,9 +46,61 @@ pytestmark = pytest.mark.integration
 __all__ = ["db"]  # the shared PostgreSQL fixture
 
 
+async def _park_behind_deferred(key: str, *, now: datetime | None = None) -> bool:
+    """Park ``key`` deferred when an older version of its subject is deferred; whether it did.
+
+    Decision L5-GUARD-C (store-level hold): a deferred version holds every newer
+    version of its subject, so the newer one can no longer be claimed to be
+    deferred. Fixture setup only: it constructs the state a never-sent deferral
+    leaves (``settle_graph_intent(outcome="deferred")`` after a refunded first
+    claim: ``deferred``, ``contract_unproven``, no attempt, no lease, no
+    ``resolved_at``), the state several deferred versions of one subject are in
+    whatever made them so. It never claims the newer version.
+    """
+    from sqlalchemy import select, update
+
+    row = pg_store.GraphSyncIntent
+    async with pg_store.get_session() as session:
+        intent = (
+            await session.execute(select(row).where(row.tenant_id == TENANT, row.effect_key == key))
+        ).scalar_one()
+        older_deferred = (
+            await session.execute(
+                select(row.id).where(
+                    row.tenant_id == TENANT,
+                    row.entity_id == intent.entity_id,
+                    row.endpoint == intent.endpoint,
+                    row.seq < intent.seq,
+                    row.state == pg_store.GRAPH_INTENT_DEFERRED,
+                )
+            )
+        ).first()
+        if older_deferred is None:
+            return False
+        parked = await session.execute(
+            update(row)
+            .where(row.id == intent.id, row.state == pg_store.GRAPH_INTENT_PENDING)
+            .values(
+                state=pg_store.GRAPH_INTENT_DEFERRED,
+                last_error="contract_unproven",
+                updated_at=now or datetime.now(UTC),
+            )
+            .returning(row.id)
+        )
+        if parked.first() is None:
+            raise RuntimeError(f"fixture could not park {key!r} deferred")
+    return True
+
+
 async def _defer(key: str, *, entity_id: str = "d-1", now: datetime | None = None) -> None:
-    """Commit an intent, claim it and settle it ``deferred`` as the guard does."""
+    """Commit an intent, claim it and settle it ``deferred`` as the guard does.
+
+    A version behind a deferred older one is held (decision L5-GUARD-C), so it
+    is parked deferred without a claim (``_park_behind_deferred``).
+    """
     await _save(_spec(key, entity_id=entity_id), entity_id=entity_id)
+    if await _park_behind_deferred(key, now=now):
+        return
     (claimed,) = await pg_store.claim_graph_intents(
         owner="w1", lease_seconds=30, tenant_id=TENANT, effect_key=key, now=now
     )
