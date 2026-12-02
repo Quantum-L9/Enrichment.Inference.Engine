@@ -23,8 +23,10 @@
   2. Merge #471 (ready at `9faec330d949c4a63c8a054095c8dd308957d7a0`) with `stack_safe_merge.py`.
   3. Finish #473: classify the intermittent `test_production_wiring` failure, resolve its review threads,
      full re-audit at the final head, merge together with #474.
-  4. Only then #455 (its final proof first).
-  5. Gate's four-cell acceptance run (lane 4n, order A) on the master's GATE.
+  4. Build L10-c4 (echo guard and companion resync; red tests #469, retargeted onto its lane branch). M-L10C4
+     requires it before #455's final proof.
+  5. Only then #455 (its final proof first).
+  6. Gate's four-cell acceptance run (lane 4n, order A) on the master's GATE.
 
 ## Session record
 
