@@ -486,8 +486,9 @@ def _without_echoed_lines(
     A line is an echo when the request entity, shaped the same way, carries a
     line with the same edge identity and the same value; a line with an echoed
     identity but another value is EIE's own claim and is sent. When every line
-    is an echo the field is omitted, never sent as ``[]`` (Q-L5-1). Any other
-    row, field or domain is returned unchanged.
+    is an echo the field is omitted, never sent as ``[]`` (Q-L5-1); a field
+    whose admitted value was already ``[]`` (no echo removed) is sent as ``[]``.
+    Any other row, field or domain is returned unchanged.
     """
     from app.engines import sync_field_set
 
@@ -519,6 +520,8 @@ def _without_echoed_lines(
                 and seen.get(line.get(identity)) == line
             )
         ]
+        if len(kept) == len(lines):
+            continue  # nothing was an echo: an admitted `[]` stays `[]` (it clears EIE's lines)
         if kept:
             out[name] = kept
         else:

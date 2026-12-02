@@ -245,7 +245,8 @@ data. When it is declared:
   (`line_provenance_mismatch`). A line of such a field with a childsync
   `edgeidentity` that equals, identity and value, a line the request entity
   itself carried is the consumer's `observed` echo and is not sent; when every
-  line is an echo the field is omitted, never sent as `[]` (lane L5-C-F1,
+  line is an echo the field is omitted, never sent as `[]`; an admitted `[]`
+  removes no echo and is still sent as `[]` (lane L5-C-F1,
   `handlers._without_echoed_lines`).
 - G4 never suppresses `line_provenance` while the row still carries a value,
   and never treats it as a field's companion: a declared scalar whose companion

@@ -117,6 +117,14 @@ async def test_no_row_carries_observed_provenance() -> None:
 
 
 @pytest.mark.asyncio
+async def test_an_admitted_empty_list_is_still_sent_as_empty() -> None:
+    """``[]`` removes no echo: it still says "EIE has no lines" and clears EIE's own."""
+    entity = {"id": "F-1", "processed_polymers": ODOO}
+    fields = await _graph({"fields": {"processed_polymers": []}}, entity)
+    assert fields["processed_polymers"] == []
+
+
+@pytest.mark.asyncio
 async def test_no_request_list_means_nothing_is_an_echo() -> None:
     fields = await _graph({"fields": {"processed_polymers": ODOO}}, {"id": "F-1"})
     assert _ids(fields) == ["411", "412"]
