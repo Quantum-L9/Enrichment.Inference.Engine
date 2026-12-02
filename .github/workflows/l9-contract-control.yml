@@ -7,6 +7,12 @@ on:
       - main
       - master
 
+# SCAN-WF (code scanning actions/missing-workflow-permissions): every job here
+# reads the checkout and writes only $GITHUB_STEP_SUMMARY / $GITHUB_OUTPUT /
+# $GITHUB_ENV, none of which uses the GITHUB_TOKEN. Read-only token.
+permissions:
+  contents: read
+
 jobs:
   constitution-and-attestation:
     name: Constitution + Attestation

@@ -101,10 +101,25 @@ def main() -> int:
         print("✅ No gates selected for the changed files — nothing to run")
         return 0
 
+    # The gates file only selects which declared commands run, and in what
+    # order. The argv handed to subprocess is split from the CI gate
+    # contract's own string (``candidate``), so no byte of the gates file, or
+    # of the path named on the command line, reaches the process (SCAN-WF,
+    # semgrep dangerous-subprocess-use-tainted-env-args).
+    declared = sorted(declared_gate_commands())
     failures: list[str] = []
     for command in commands:
         print(f"\n▶ {command}")
-        result = subprocess.run(shlex.split(command), cwd=REPO_ROOT)
+        argv: list[str] | None = None
+        for candidate in declared:
+            if candidate == command:
+                argv = shlex.split(candidate)
+                break
+        if argv is None:
+            # _undeclared_commands above already refused this; never run it.
+            print(f"❌ command not declared in the CI gate contract: {command}")
+            return 2
+        result = subprocess.run(argv, cwd=REPO_ROOT)
         if result.returncode != 0:
             failures.append(command)
             print(f"❌ gate command failed (exit {result.returncode}): {command}")
