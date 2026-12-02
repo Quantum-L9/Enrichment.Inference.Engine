@@ -394,9 +394,10 @@ def _item_history(*attempts: tuple[dict[str, Any], Any]) -> Any:
     declared = frozenset(contract.row_schema) | {contract.id_property}
 
     def sent_keys(fields: Any) -> Any:
-        return project_graph_sync_row(
+        projection = project_graph_sync_row(
             entity_id=ENTITY_ID, fields=dict(fields), contract=contract, extensions_supported=True
-        ).extensions
+        )
+        return projection.extensions + projection.extensions_by_item
 
     return pg_store.extension_history(
         attempts, declared, ENTITY_ID, sent_keys, dict(contract.child_identities)
@@ -486,3 +487,56 @@ async def test_review_an_unreadable_history_holds_line_item_keys(probes):
     assert held["eie:line_extension_held"] == {"handled_items": ["grade_hint"]}
     history = _item_history((held, ACK))
     assert history.item_pending == {("handled_items", "l-1"): {"grade_hint": "A"}}
+
+
+def test_review_a_sibling_items_capture_never_settles_a_key_the_bound_withheld():
+    """CodeRabbit (98dcd29d): ``l-1``'s ``z_hint`` over its 32-key bound stays pending."""
+    full = {f"k_{i:02d}": i for i in range(32)}
+    sent = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", **full, "z_hint": "A"},
+        {"code": "PE", "line_id": "l-2", "provenance": "enriched", "z_hint": "B"},
+        attested=[*sorted(full), "z_hint"],
+    )
+    projection = _project(sent)
+    first, second = projection.row["handled_items"]
+    assert "z_hint" not in first and second["z_hint"] == "B"
+    history = _item_history((sent, _captured_ack("handled_items[].z_hint")))
+    assert history.item_pending[("handled_items", "l-1")]["z_hint"] == "A", "withheld: pending"
+    assert ("handled_items", "l-2", "z_hint") in history.item_captured
+    assert ("handled_items", "l-1", "z_hint") not in history.item_captured
+
+
+async def test_review_a_suppressed_list_with_a_pending_value_its_item_dropped_is_restored(probes):
+    """CodeRabbit (98dcd29d): a toggle-OFF sync settled the list; the value is still pending."""
+    sent = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"},
+        attested=["grade_hint"],
+    )
+    history = _item_history((sent, ACK))
+    plain = [{"code": "PP", "line_id": "l-1", "provenance": "enriched"}]
+    settled = {
+        "handled_items": {"handled_items": plain},
+        "capacity": {
+            "capacity": 2.5,
+            "capacity_provenance": "enriched",
+            "capacity_confidence": None,
+        },
+    }
+    probes["state"]["answer"] = EnrichResponse(
+        fields={"capacity": 2.5, "handled_items": [{"code": "PP", "line_id": "l-1"}]},
+        confidence=0.9,
+        pass_count=1,
+        state="completed",
+        inferences=[],
+    )
+    with (
+        patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value=settled)),
+        patch(
+            "app.engines.handlers._pending_graph_extensions",
+            new=AsyncMock(return_value=history),
+        ),
+    ):
+        _, fields = await _converge_v1(probes, True)
+    (item,) = fields["handled_items"]
+    assert item["grade_hint"] == "A", "the pending value rides its restored item"
+    assert len(fields["handled_items"]) == 1, "no item is ever added"

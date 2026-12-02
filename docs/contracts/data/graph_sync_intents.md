@@ -484,12 +484,15 @@ refused row quarantines the item keys it carried exactly like row keys.
 Retention is per item, identified by its field and edge identity value
 (`pg_store.extension_history`: `item_pending`, `item_captured`): a key is
 captured once an answer that settles the row reports `<field>[].<key>` for an
-intent that sent it; until then its latest value is pending. A pending value
+intent that sent it on that very item (the projection records each item's sent
+key as `<field>[<identity>].<key>`, so a sibling item's capture never settles a
+key the 32-key bound withheld); until then its latest value is pending. A pending value
 rejoins the item with the same edge identity in the next run's list when that
 item does not carry the key itself; an item absent from the next list keeps it
 pending (a line list is never extended, since a writer-scoped list removes the
-writer's other lines). While an item carries a key CEG has not captured, a line
-field the echo guard suppressed is restored from the unguarded field set. With
+writer's other lines). While an item carries a key CEG has not captured, or has
+a pending value for a key it no longer carries, a line field the echo guard
+suppressed is restored from the unguarded field set. With
 an unreadable history the item keys are held, not attested
 (`eie:line_extension_held`), and read back as pending.
 

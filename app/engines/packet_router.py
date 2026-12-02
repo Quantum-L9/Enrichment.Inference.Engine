@@ -168,6 +168,8 @@ class GraphSyncRowProjection:
     """Extension keys over the 32-key bound, in name order (not sent)."""
     extensions_rejected: tuple[tuple[str, str], ...] = ()
     """``(key, defect)`` of extension keys outside A2's bounds (never sent)."""
+    extensions_by_item: tuple[str, ...] = ()
+    """Lane L10-b2: each line-item key sent, per item: ``<field>[<identity>].<key>``."""
     withheld: tuple[str, ...] = ()
     """Shared fields (and their companions) held back by the two-writer guard (L5-GUARD).
 
@@ -1144,12 +1146,18 @@ def item_declared_keys(declaration: Mapping[str, Any]) -> frozenset[str] | None:
     )
 
 
+def item_extension_ref(field_name: str, identity: str, key: str) -> str:
+    """One item's sent key: ``<field>[<identity value>].<key>`` (lane L10-b2)."""
+    return f"{field_name}[{identity}].{key}"
+
+
 @dataclass(frozen=True, slots=True)
 class _ItemExtensions:
     sent: tuple[str, ...] = ()
     pending: tuple[str, ...] = ()
     overflow: tuple[str, ...] = ()
     rejected: tuple[tuple[str, str], ...] = ()
+    by_item: tuple[str, ...] = ()
 
 
 def _keep_line_extension_keys(
@@ -1184,6 +1192,7 @@ def _keep_line_extension_keys(
     if not supported or row.get(LINE_PROVENANCE) != ENRICHED:
         return _ItemExtensions(pending=tuple(names))
     sent: set[str] = set()
+    by_item: set[str] = set()
     overflow: set[str] = set()
     rejected: dict[str, str] = {}
     for field_name in sorted(attested):
@@ -1223,10 +1232,12 @@ def _keep_line_extension_keys(
                 out[key] = item[key]
                 budget -= 1
                 sent.add(reported)
+                by_item.add(item_extension_ref(field_name, str(out[identity]), key))
     return _ItemExtensions(
         sent=tuple(sorted(sent)),
         overflow=tuple(sorted(overflow - sent)),
         rejected=tuple(sorted(rejected.items())),
+        by_item=tuple(sorted(by_item)),
     )
 
 
@@ -1399,6 +1410,7 @@ def project_graph_sync_row(
         extensions_pending=pending + items.pending,
         extensions_overflow=overflow + items.overflow,
         extensions_rejected=rejected + items.rejected,
+        extensions_by_item=items.by_item,
         withheld=withheld,
     )
 

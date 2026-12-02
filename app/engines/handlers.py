@@ -630,24 +630,28 @@ def _restore_uncaptured_lines(
     The echo guard suppresses a line field the graph holds unchanged, but a
     line-item extension key sent before CEG support was seen never reached it:
     while any attestable key of an enriched, keyed item is not in
-    ``history.item_captured``, the field (and ``line_provenance``) is restored
-    from the unguarded field set.
+    ``history.item_captured``, or the item has a pending value for a key it no
+    longer carries (``history.item_pending``), the field (and
+    ``line_provenance``) is restored from the unguarded field set. No item is
+    ever added to the list.
     """
     from app.engines.sync_field_set import LINE_PROVENANCE
 
     attestable = _line_extension_attestation(unguarded, schema, history.refused)
     restored = dict(fields)
-    for name, keys in attestable.items():
-        identity = identities.get(name)
-        if name in fields or identity is None:
+    for name, identity in identities.items():
+        keys = attestable.get(name, [])
+        if name in fields or not isinstance(unguarded.get(name), list):
             continue
-        for item in unguarded.get(name) or []:
+        for item in unguarded[name]:
             ref = item.get(identity) if isinstance(item, Mapping) else None
             if ref is None or item.get("provenance") != "enriched":
                 continue
-            if any(
+            pending = history.item_pending.get((name, str(ref))) or {}
+            uncaptured = any(
                 key in item and (name, str(ref), key) not in history.item_captured for key in keys
-            ):
+            )
+            if uncaptured or any(key not in item for key in pending):
                 restored[name] = unguarded[name]
                 if LINE_PROVENANCE in unguarded:
                     restored[LINE_PROVENANCE] = unguarded[LINE_PROVENANCE]
@@ -821,9 +825,11 @@ async def _pending_graph_extensions(
     from app.engines.packet_router import project_graph_sync_row
 
     def sent_keys(fields: Mapping[str, Any]) -> tuple[str, ...]:
-        return project_graph_sync_row(
+        projection = project_graph_sync_row(
             entity_id=entity_id, fields=dict(fields), contract=contract, extensions_supported=True
-        ).extensions
+        )
+        # Row and line-item names, plus each item's own sent key (lane L10-b2).
+        return projection.extensions + projection.extensions_by_item
 
     try:
         from app.services import pg_store

@@ -1937,13 +1937,19 @@ def _refused_on_row(
 
 def _line_keys_sent(
     fields: Mapping[str, Any], sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None
-) -> frozenset[str]:
-    """The line-item extension keys the projection put on this intent's row (lane L10-b2)."""
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The line-item keys the projection put on this intent's row (lane L10-b2).
+
+    ``(names, per_item)``: ``<field>[].<key>`` as the ack reports them, and each
+    item's own ``<field>[<identity>].<key>``.
+    """
     from app.engines.packet_router import attested_line_extensions
 
     if sent_keys is None or not attested_line_extensions(fields):
-        return frozenset()
-    return frozenset(key for key in sent_keys(fields) if "[]." in key)
+        return frozenset(), frozenset()
+    sent = frozenset(sent_keys(fields))
+    names = frozenset(key for key in sent if "[]." in key)
+    return names, frozenset(key for key in sent - names if "[" in key and "]." in key)
 
 
 def _item_extension_values(
@@ -2009,7 +2015,7 @@ def extension_history(
         on_row = _refused_on_row(fields, names, rejected, sent_keys)
         # Lane L10-b2: line-item keys (``<field>[].<key>``) the projection put on
         # this row are quarantined like row keys, and cleared once captured.
-        items = _line_keys_sent(fields, sent_keys)
+        items, items_sent = _line_keys_sent(fields, sent_keys)
         refused |= items if rejected else frozenset()
         refused -= items & reported
         # Lane L10-b2: values held while the history was unreadable were never
@@ -2024,7 +2030,9 @@ def extension_history(
         ):
             name = f"{field_name}[].{key}"
             slot = item_pending.setdefault((field_name, ref), {})
-            if not held and name in reported and name in items:
+            # Captured only where this item's own key was sent: a sibling item that
+            # sent the same name does not settle one the 32-key bound withheld.
+            if not held and name in reported and f"{field_name}[{ref}].{key}" in items_sent:
                 item_captured.add((field_name, ref, key))
                 slot.pop(key, None)
             elif not (rejected and name in items):
