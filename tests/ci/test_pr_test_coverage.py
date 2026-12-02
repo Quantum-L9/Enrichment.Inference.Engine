@@ -344,6 +344,7 @@ def triggers_on_pull_request(document: dict[Any, Any]) -> bool:
 
 _EVENT_CMP = re.compile(r"github\.event_name\s*(==|!=)\s*'([^']*)'")
 _OPERATORS = re.compile(r"(&&|\|\||!(?!=)|\(|\))")
+_CALL = re.compile(r"\b[A-Za-z_]\w*\([^()]*\)")
 
 
 def _evaluate(tokens: list[str]) -> bool | None:
@@ -386,7 +387,8 @@ def _evaluate(tokens: list[str]) -> bool | None:
             return value
         return {"True": True, "False": False}.get(token or "")
 
-    return disjunction()
+    value = disjunction()
+    return value if position == len(tokens) else None  # unparsed rest: unknown
 
 
 def runs_on_pull_request(condition: Any) -> bool:
@@ -397,6 +399,11 @@ def runs_on_pull_request(condition: Any) -> bool:
         return False
     text = re.sub(r"^\$\{\{\s*|\s*\}\}$", "", str(condition).strip())
     text = _EVENT_CMP.sub(lambda m: str((m.group(1) == "==") == (m.group(2) in PR_EVENTS)), text)
+    # A function call (always(), contains(a, b), ...) is one unknown term, so its
+    # parentheses are never read as grouping and evaluation reaches what follows.
+    previous = None
+    while previous != text:
+        previous, text = text, _CALL.sub(" CALL ", text)
     tokens: list[str] = []
     for part in _OPERATORS.split(text):
         part = part.strip()
@@ -626,6 +633,9 @@ def test_a_stale_entry_fails(universe: set[str], covered: dict[str, list[str]]) 
         ("github.event_name == 'push' || needs.plan.outputs.run == 'true'", True),
         ("!(github.event_name == 'pull_request')", False),
         ("needs.validate.result == 'success'", True),
+        ("always() && github.event_name != 'pull_request'", False),
+        ("${{ !cancelled() && github.event_name != 'pull_request' }}", False),
+        ("contains(github.ref, 'x') || github.event_name == 'pull_request'", True),
     ],
 )
 def test_event_conditions(condition: object, expected: bool) -> None:
