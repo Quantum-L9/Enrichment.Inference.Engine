@@ -395,7 +395,7 @@ def _main_outputs(tree: Path) -> tuple[int, dict[str, str]]:
 
 
 def _kept_by_the_hook(files: str, *paths: str) -> list[str]:
-    from tests.integration import conftest
+    from tests import deep_guard_selection as conftest
 
     root = Path("/repo")
     items = _items(root, *paths)
