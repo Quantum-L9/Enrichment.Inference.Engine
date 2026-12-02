@@ -2,7 +2,8 @@
 
 - Decisions: SEAM-FIX (09:09Z), SEAM-PIN (09:30Z), SEAM-PIN-ENV (09:41Z),
   SEAM-CEG-PIN (09:52Z), PR-A-DROP (10:43Z), master rulings 2026-12-02
-- Merge method: squash, off `main` after #455 and #487, not stacked
+- Merge method: squash, off `main` after #455 and #487 (merged: `main`
+  `db1f0fe7`), not stacked
 - Workflow scope: the sanctioned exception for the pin lines in
   `.github/workflows/ci.yml` only (`.github/workflows` is otherwise owned by
   l9-ci-core, #487)
@@ -20,7 +21,7 @@ merged through #473, and had never executed.
 
 The fixture call is correct against Gate `main`. The integration job checks
 Gate out at `GATE_SUBJECT_SHA: b451b68b98b315f57f0c4f9b99090a437e9dac23`
-(`.github/workflows/ci.yml:449`, checkout `:527-531`), a 2026-11-15 commit.
+(`.github/workflows/ci.yml:449` before #487, `:460` after; checkout `:538-542`), a 2026-11-15 commit.
 That commit's seam harness (`constellation-gate/tests/e2e/seam/harness.py`) has
 `SeamContext` at `:169` and `ceg_env(self, spec_path)` at `:256`, but no
 `ceg_spec`. `ceg_spec` arrived in Gate #93 (`7e18eb4`, 2026-12-01). At the pin,
@@ -38,13 +39,13 @@ the test proves, so the fix is the pin. `test_l5_guard_seam.py` is unchanged.
 ## Root cause: no PR-time job collects the seam tests
 
 - The integration job's `if` excludes `pull_request` and `push`
-  (`.github/workflows/ci.yml:440`), and `deep-admit` admits only the default
-  branch (`:395-397`).
+  (`.github/workflows/ci.yml:451`), and `deep-admit` admits only the default
+  branch (`:406-407`). Line numbers are at `main` `db1f0fe7` (after #487).
 - Test Suite runs `make test-fast`, which selects `tests/unit`,
   `tests/contracts`, `tests/ci` and three named files, never
   `tests/integration` (`Repo.mk:137-143`).
 - `pg-integration` runs only `tests/integration/*_pg.py`
-  (`.github/workflows/ci.yml:330`).
+  (`.github/workflows/ci.yml:341`).
 
 So the seam tests merged green without executing, and a stale pin had no
 PR-time path to surface. This gap is ruled DEEP-GUARD A: l9-ci-core adds a
@@ -53,15 +54,15 @@ changed-integration job in EIE. It is not changed here.
 ## Change
 
 1. Gate pin: `ci.yml` `GATE_SUBJECT_SHA` → `9e4d94313c5b715310e4bb0908fd7bce5eeeed91`
-   (Gate `main` at 2026-12-02 04:43Z, #112). Every use of the pin reads that
-   one env value: checkout `:527-531`, HEAD checks `:566`, `:586`, `:659`.
+   (Gate `main` at 2026-12-02 04:43Z, #112). The pin is `ci.yml:460`; every use reads that
+   one env value: checkout `:538-542`, HEAD checks `:577`, `:597`, `:670`.
 2. The rail input the new pin requires: at the target, the Gate Docker rail
    `constellation-gate/tests/e2e/docker/compose.yml:197` mounts
    `${L9E2E_CEG_PACK_ROOT:?…}`, which compose interpolates for the whole file;
    Gate's own `scripts/run_e2e.sh:56` sets it to CEG's
    `tests/fixtures/test_only_packs`. Gate #73 (`86dd3bd`) introduced it before
    #93, so no Gate commit with the needed harness avoids it. EIE's
-   "Run converge e2e" step now sets it to the CEG peer checkout.
+   "Run converge e2e" step (`ci.yml:673-679`) now sets it to the CEG peer checkout.
 3. CEG pin: `tests/contracts/ceg_revision.py` `CEG_REVISION` 296082d6 (#455) →
    `1f849d233f244419ac1b7599f812bb89a232f6d9` (CEG `main`, 2026-12-01), with
    the snapshot header's commit line and `plasticos.spec.provenance.json`'s
@@ -72,8 +73,9 @@ changed-integration job in EIE. It is not changed here.
    rail mounts are `TEST_ONLY.json` `ae0835b9ac2b3c8294d073441f8e01a80a4a854c`
    and `plasticos/spec.yaml` `a74371611900573fef4f5cbcc8b88246609b5094`.
    (The original pin 26206e1b had no `test_only_packs`; the earliest CEG commit
-   with them is `92435dab` (#538).) Every CI site reads `ceg_revision.py`, so no
-   workflow line names the CEG sha.
+   with them is `92435dab` (#538).) Every CI site reads `ceg_revision.py`
+   (`ci.yml:236`, `:521`; `pr-pipeline.yml:144`, `:273`;
+   `l9-contract-control.yml:162`), so no workflow line names the CEG sha.
 4. New rows in `docs/campaigns/eie-ceg-gate/A1_CONTRACT_MATRIX.md`,
    `A7_TRUST_POLICY_MATRIX.md` and `UPSTREAM_REPAIR_REQUEST.md` for both
    coordinates, including Gate's Gate_SDK lock move v1.3.2 → v1.3.4
