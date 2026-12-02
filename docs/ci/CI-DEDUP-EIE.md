@@ -208,64 +208,171 @@ at least 14 billed minutes per head. Handing Sonar Core's coverage
 Master ruling DEEP-GUARD = A. The spec is Quantum-L9/l9-ci-core
 [`docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md`](https://github.com/Quantum-L9/l9-ci-core/blob/main/docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md),
 merged with the Core change that declares this selection (l9-ci-core #419).
+Master's provisional ruling (2026-12-02): ship as an **advisory interim**, under
+conditions (a)–(d) below.
 
-**What changes on a pull request.** Before this, every `tests/integration`
-file except the `_pg` ones ran only in the deep plan, so a pull request that
-broke one passed. Now two `ci.yml` jobs run it:
+### What runs on a pull request
 
-- **`changed-select`** (no services) runs `tools/changed_integration.py` over
-  the pull request's merge commit (`HEAD^1`..`HEAD^2`, the diff Core's judge
-  reads). It selects the changed `tests/integration/test_*.py` files that
-  exist at head, except the `_pg` files (`PostgreSQL Integration Tests` runs
-  those) and the two seam modules (below).
-- **It falls back to the full integration set** when the change touches a
-  non-test file under `tests/integration/`, or a `L9_PR_SELECTION_FULL_ON`
-  path:
-  - `tests/conftest.py`, `pyproject.toml`, `uv.lock`, `tools/deps/**`;
-  - the CEG pin;
-  - `ci.yml`;
-  - the selector.
+Before this, every `tests/integration` file except the `_pg` ones ran only in
+the deep plan, so a pull request that broke one passed.
+
+- **`changed-select`** (`Changed integration selection`; no services; about
+  6 s) runs `tools/changed_integration.py` over the merge commit
+  (`HEAD^1`..`HEAD^2`, read with `git diff -z`, the diff Core's judge reads).
+  It selects the changed `tests/integration/test_*.py` files that exist at
+  head. It excludes:
+  - the `_pg` files (`PostgreSQL Integration Tests` runs them);
+  - the two seam modules (see Residual below).
+- **The selection falls back to the full integration set** when the change
+  touches:
+  - a non-test file under `tests/integration/`;
+  - a `L9_PR_SELECTION_FULL_ON` path: `tests/conftest.py`, `pyproject.toml`,
+    `uv.lock`, `tools/deps/**`, the CEG pin, `ci.yml` or the selector.
 
   It also falls back when the diff is unreadable.
-- **`changed-integration`** runs only when something was selected. It
-  prepares exactly what the deep job prepares:
+- **`changed-integration`** (`Changed Integration Tests`) runs only when
+  something was selected. It prepares exactly what the deep job prepares:
   - Redis and Postgres services;
   - Neo4j Enterprise with a per-run password;
   - the pinned CEG and Gate peers and their venvs.
 
-  `test_every_setup_step_is_the_deep_jobs_own` holds these steps equal. It
-  then runs one literal command, `pytest tests/integration`, under
-  `EIE_REQUIRE_INTEGRATION=1`, and the `tests/integration/conftest.py` hook
+  `test_every_setup_step_is_the_deep_jobs_own` holds these steps equal. It runs
+  one literal command, `pytest tests/integration`, under
+  `EIE_REQUIRE_INTEGRATION=1`, and a hook in `tests/integration/conftest.py`
   keeps only the selected files.
 - **Declared, never full coverage.** The test step declares the selection
   (`L9_PR_SELECTION*`). Core's `Analyze` writes the exact files and "deep
-  suite not run" in its summary; `changed-select` writes the same line.
-  `CI Gate` requires `changed-integration` to succeed when a file was
-  selected, and to be skipped otherwise.
+  suite not run" in its summary, and `changed-select` writes the same line.
 
-**Still deep-only (residual):**
+### Required or advisory, and what it costs
+
+**`Changed Integration Tests` is ADVISORY.**
+- It is not a required status check: EIE's ruleset requires only Core's
+  `Analyze (central Core)`.
+- `CI Gate` does not list it in `needs` and never reads its result
+  (`test_ci_gate_requires_the_selection_and_leaves_the_run_advisory`).
+- A red run is visible on the pull request, but it blocks nothing.
+- `Changed integration selection` *is* in `CI Gate`. A malformed declaration
+  or a refused path fails the gate.
+
+Measured wall-clock, every run on this PR's own heads:
+
+| Changed integration files | Selection job | Integration job | Run |
+|---|---|---|---|
+| 0 | ~6 s | **skipped: no runner, no service containers** (job-level `if:`) | NOT RUN: no PR carrying this workflow has had an empty selection yet |
+| 1 | ~6 s | NOT RUN | |
+| several | ~6 s | NOT RUN | |
+| full set (this PR changes `ci.yml`; 210 tests) | 6 s | 2 m 27 s to 2 m 54 s: containers 15–20 s, Neo4j 27–39 s, venvs 22–26 s, pytest 52–80 s | jobs 143556452318, 143563633000, 143566642552 |
+
+**Why 0 changed boots nothing.**
+- `changed-integration`'s gate is the job's own `if:`
+  (`needs.changed-select.outputs.run == 'true'`).
+- GitHub evaluates a job `if:` before it assigns a runner, so a false `if:`
+  never reaches "Initialize containers". The job-level `services:` boot only
+  in a job that runs.
+- The run id that proves it can come only from a pull request whose head
+  carries this workflow and changes no integration file. Every head of this PR
+  changes `ci.yml`, so it always selects the full set.
+- Condition (a) stays open until such a run exists.
+
+### Conditions of the advisory interim
+
+- **(a) 0 changed boots no services.** The structure is shown above. The
+  run id is pending (NOT RUN).
+- **(b) Convergence is not a separate PR.** Deleting this job body rides the
+  same EIE PR that adopts Core's targeted runner (one lane, one PR, §6.2.20).
+- **(c) Nothing here is copied to another consumer.** Others get this only
+  through Core. DEEP-GUARD's CEG part classifies CEG's 74+2 files by running
+  them, and adds no CEG copy of this job (Cognitive.Engine.Graphs #646).
+- **(d) The diff-derived selection is validated and travels by env.**
+  - Each selected path passes `refused_paths`: letters, digits and `_ - . /`
+    only; under `tests/integration/`; `.py`; no `..`; a regular file at head,
+    not a symlink. Anything else fails `changed-select` by name.
+  - The list reaches pytest only as the env value `L9_CHANGED_INTEGRATION`. No
+    `${{ }}` and no unquoted variable appears in either job's `run:`.
+  - `test_an_injection_shaped_changed_path_is_refused_by_name` covers
+    `$(…)`, `;`, backticks, quotes and `${{ }}`. The audit tests cover a
+    non-ASCII name (selected intact) and a path with a space (refused).
+
+### Convergence with NIGHTLY-UPSTREAM
+
+NIGHTLY-UPSTREAM defines a Core-owned deep runner with a validated `select`
+input. A selected run is a targeted run: named tests only, with the consumer's
+declared services and peers. DEEP-GUARD (c′) is that same targeted run, with
+`select` computed from the pull request's diff.
+
+- **Stays with EIE (consumer-specific):**
+  - the declaration: which directory holds the integration tests, the
+    `_pg`/seam exclusions, and the `FULL_ON` paths;
+  - EIE's services and pinned peers: Redis, Postgres, Neo4j Enterprise, the
+    CEG and Gate pins.
+- **Becomes Core's:**
+  - the selection computation (today `tools/changed_integration.py`, the same
+    rule as Core's `pr_expense_guard.changed_selection`);
+  - the runner;
+  - the verdict;
+  - the summary line.
+- **The follow-up.** Once Core's targeted runner lands, the same EIE PR that
+  adopts it replaces this job body with a call to that runner, with
+  `select` = the diff-derived list. EIE keeps only its declaration. That PR
+  deletes:
+  - `.github/workflows/ci.yml` 348–576: the `changed-select` and
+    `changed-integration` jobs and their comment block;
+  - `.github/workflows/ci.yml` 1205 and 1236–1239: the `CI Gate` `needs` entry
+    and the `runs_on` lines;
+  - `tests/integration/conftest.py` 72–97: the selection hook;
+  - `tools/changed_integration.py` (whole file);
+  - from `tests/ci/test_changed_integration.py`, every test of the rule, the
+    jobs and the hook. A test that the declaration reaches Core's runner
+    replaces them.
+
+### Residual
+
 - **Engine changes.** This would not have caught the CEG ValueError
   regression at 1f849d23, because that came from an engine change with no
   change to an integration test file.
-- **The two seam modules.** `test_l5_guard_seam.py` and
-  `test_two_writer_companion_resync_seam.py` run only in the deep job's
-  per-configuration passes. One plain pass turns the other configuration's
-  skips into failures.
+- **The two seam modules** are deep-only:
+  - `tests/integration/test_l5_guard_seam.py`;
+  - `tests/integration/test_two_writer_companion_resync_seam.py`.
+
+  Their owner is the deep job `integration`, in its steps "Seam pass: default"
+  and "Seam pass: two-writer". Each case runs under its own
+  `L9_SEAM_CONFIGURATION`. In one plain pass the other configuration's cases
+  skip, and `EIE_REQUIRE_INTEGRATION=1` turns those skips into failures. Their
+  pull-request route is NIGHTLY-UPSTREAM's targeted mode (select = the seam
+  steps), not a follow-up to this job.
 - **`tests/e2e`.**
+- **A failure this job exposed.** `test_observed_relationship_producer.py`
+  (16 tests) errors in this job: the pinned Gate peer cannot find
+  `node_registry.seam.yaml`. `main` fails the same way, in the same 16 tests:
+  deep run 46905160344 at `9ff115e`, job 143545452437, "Run Integration
+  Tests". The fix is #501 (OBS-PRODUCER-REGISTRY), not this PR.
 
 **Cost** (the last 20 pull requests, #473-#495):
-- 1 of 20 would select a file (#488: `test_converge_api.py`), and 0 of 20
-  would fall back to the full set. #473, #474 and #485 changed only the seam
-  modules or `_pg` files.
-- `changed-select` costs about 10-15 s on every pull request.
-- A selecting pull request adds about 1.5-2 min of runner time, in parallel:
-  setup about 70-90 s, measured on the deep job, plus the files.
+- 1 of 20 would select a file (#488: `test_converge_api.py`).
+- 0 of 20 would fall back to the full set.
+- #473, #474 and #485 changed only the seam modules or `_pg` files.
 
-| Gate | Verdict source before | Verdict source after | Proving pair (before → after) |
+### Overlap with lanes in flight
+
+- **`.github/workflows/ci.yml`.** This PR adds lines 348–576 (two new jobs
+  between `pg-integration` and `sonar`), 1205 and 1236–1239 (`CI Gate`). It
+  does not touch `test` (204–294) or `sonar` (582–598), which B5 owns.
+  `git merge-tree` is clean against #502 (PR-FAST-COVERAGE) and #501.
+- **`tests/integration/conftest.py`.** This PR appends 26 lines at the end of
+  the file (72–97). B6 has no published branch, so there was nothing to run
+  merge-tree against.
+
+### PR-time gates before / after (for the auditor's signature)
+
+| Gate | Verdict source before | Verdict source after | Blocks a merge? |
 |---|---|---|---|
-| `tests/integration` non-`_pg`, non-seam files a PR changes | none on a pull request (deep plan only) | ci.yml `Changed Integration Tests`, declared in Core `Analyze` | — → this PR's own `changed-select` run (it changes `ci.yml`, so it selects the full set) |
-| `tests/integration/*_pg.py` | ci.yml `PostgreSQL Integration Tests` | unchanged | — |
+| `tests/integration` non-`_pg`, non-seam files a PR changes | none on a pull request (deep plan only) | ci.yml `Changed Integration Tests`, declared in Core `Analyze` | no: advisory |
+| The selection itself (malformed declaration, refused path) | — | ci.yml `Changed integration selection`, in `CI Gate` | only as far as `CI Gate` does (not a required check) |
+| `tests/integration/*_pg.py` | ci.yml `PostgreSQL Integration Tests` | unchanged | unchanged |
 | Seam modules, `tests/e2e`, the full integration suite | deep plan only | unchanged (deep plan only) | — |
 
-`tests/ci/test_changed_integration.py` holds the rule, the two jobs, `CI Gate`
-and the hook.
+Auditor sign-off: _pending_.
+
+`tests/ci/test_changed_integration.py` holds the rule, the validation, the two
+jobs, `CI Gate` and the hook.

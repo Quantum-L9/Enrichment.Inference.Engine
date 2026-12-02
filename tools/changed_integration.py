@@ -23,8 +23,8 @@ it fails closed to more tests, never to none.
 
 Writes ``run``, ``mode`` and ``files`` to ``$GITHUB_OUTPUT`` and one line, the
 judge's line, to ``$GITHUB_STEP_SUMMARY``. Always exits 0 unless the
-declaration itself is malformed, or a selected path holds whitespace (the
-space-separated ``files`` cannot carry it), which fails the job by name.
+declaration itself is malformed, or a selected path fails ``refused_paths``
+(characters, place, ``.py``, a regular file), which fails the job by name.
 """
 
 from __future__ import annotations
@@ -109,14 +109,30 @@ def changed_files(root: Path) -> tuple[str, ...] | None:
     return tuple(name for name in names.split("\0") if name)
 
 
-def untransportable(paths: Sequence[str]) -> tuple[str, ...]:
-    """Selected paths the space-separated ``files`` output cannot carry intact.
+PATH_PUNCTUATION = frozenset("_-./")
 
-    ``files`` is one space-separated line and the conftest hook splits it on
-    whitespace, so a path holding whitespace would be deselected: the run
-    would not be the declared selection. Such a path is refused by name.
+
+def refused_paths(root: Path, directory: str, paths: Sequence[str]) -> tuple[str, ...]:
+    """Selected paths that may not reach the run, each refused by name.
+
+    A selected path comes from the pull request's diff, so it is untrusted. It
+    travels to pytest in one space-separated env value (never interpolated
+    into a command), and it must be:
+
+    * made of letters, digits and ``_ - . /`` only: no whitespace, quote,
+      ``$``, backtick, ``;`` or other shell or YAML syntax;
+    * a ``.py`` file under ``directory``, with no ``..`` segment;
+    * a regular file at head, not a symlink.
     """
-    return tuple(path for path in paths if any(ch.isspace() for ch in path))
+    prefix = directory + "/"
+    refused: list[str] = []
+    for path in paths:
+        allowed = all(ch.isalnum() or ch in PATH_PUNCTUATION for ch in path)
+        placed = path.startswith(prefix) and path.endswith(".py") and ".." not in path.split("/")
+        target = root / path
+        if not (allowed and placed and target.is_file() and not target.is_symlink()):
+            refused.append(path)
+    return tuple(refused)
 
 
 def select(
@@ -191,11 +207,11 @@ def main(env: Mapping[str, str] | None = None, root: Path | None = None) -> int:
         print(f"::error title=Changed integration selection::{error}")
         return 1
     mode, selected, deleted, reason = select(root, directory, exclude, full_on, changed_files(root))
-    refused = untransportable(selected)
+    refused = refused_paths(root, directory, selected)
     if refused:
         names = ", ".join(repr(path) for path in refused)
         print(
-            f"::error title=Changed integration selection::a selected test path holds whitespace: {names}"
+            f"::error title=Changed integration selection::selected test path(s) refused: {names}"
         )
         return 1
     line = summary_line(

@@ -350,7 +350,7 @@ jobs:
   # A pull request runs the integration test files it changes, with the deep
   # plan's services and pinned peers; the full integration suite stays deep-only.
   # changed-select chooses the files (tools/changed_integration.py) and starts no
-  # service; changed-integration runs only when it chose something. The test
+  # service; changed-integration (ADVISORY: not in CI Gate) runs only when it chose something. The test
   # step declares its selection to Core's expense judge (L9_PR_SELECTION*), which
   # writes the same exact file list and "deep suite not run" in Analyze's
   # summary. Both steps carry the same declaration;
@@ -1203,7 +1203,6 @@ jobs:
       - test
       - pg-integration
       - changed-select
-      - changed-integration
       - scorecard
     permissions:
       contents: read
@@ -1219,7 +1218,6 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
-          CHANGED_RUN: ${{ needs.changed-select.outputs.run }}
         run: |
           python3 - <<'PY'
           import json
@@ -1235,14 +1233,12 @@ jobs:
               "lint": {"push", "schedule", "workflow_dispatch"},
               "semgrep": {"schedule", "workflow_dispatch"},
           }
-          # DEEP-GUARD: both run on pull requests only, and changed-integration
-          # only when changed-select chose a file.
+          # DEEP-GUARD: changed-select runs on pull requests only. Its
+          # changed-integration job is ADVISORY (master ruling, 2026-12-02): it
+          # is not in `needs`, so its result never decides this gate.
           runs_on["changed-select"] = {"pull_request"}
-          runs_on["changed-integration"] = {"pull_request"}
           event = os.environ["EVENT_NAME"]
           excluded = {job for job, events in runs_on.items() if event not in events}
-          if os.environ.get("CHANGED_RUN") != "true":
-              excluded.add("changed-integration")
           print("CI Pipeline Results")
           bad = []
           for job, data in sorted(needs.items()):

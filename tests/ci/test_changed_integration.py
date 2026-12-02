@@ -246,18 +246,13 @@ def test_the_integration_job_runs_only_on_a_selection() -> None:
     assert jobs["changed-integration"]["env"]["GATE_SUBJECT_SHA"] == deep["env"]["GATE_SUBJECT_SHA"]
 
 
-def _gate(results: dict[str, str], event: str, run: str) -> int:
+def _gate(results: dict[str, str], event: str) -> int:
     [step] = _jobs()["ci-gate"]["steps"]
     script = step["run"].split("<<'PY'\n", 1)[1].rsplit("PY", 1)[0]
     needs = {job: {"result": result} for job, result in results.items()}
     completed = subprocess.run(
         [sys.executable, "-c", script],
-        env={
-            **os.environ,
-            "NEEDS_JSON": json.dumps(needs),
-            "EVENT_NAME": event,
-            "CHANGED_RUN": run,
-        },
+        env={**os.environ, "NEEDS_JSON": json.dumps(needs), "EVENT_NAME": event},
         capture_output=True,
         text=True,
         check=False,
@@ -265,8 +260,14 @@ def _gate(results: dict[str, str], event: str, run: str) -> int:
     return completed.returncode
 
 
-def test_ci_gate_requires_both_jobs_and_accepts_only_the_expected_skips() -> None:
-    assert {"changed-select", "changed-integration"} <= set(_jobs()["ci-gate"]["needs"])
+def test_ci_gate_requires_the_selection_and_leaves_the_run_advisory() -> None:
+    # changed-integration is ADVISORY (master ruling 2026-12-02): CI Gate never
+    # waits on it or reads its result. changed-select is required: a malformed
+    # declaration or a refused path fails the gate.
+    gate = _jobs()["ci-gate"]
+    assert "changed-select" in gate["needs"]
+    assert "changed-integration" not in gate["needs"]
+    assert "changed-integration" not in json.dumps(gate["steps"][0]["env"])
     others = {
         "validate": "success",
         "sdk-channel": "skipped",
@@ -277,15 +278,12 @@ def test_ci_gate_requires_both_jobs_and_accepts_only_the_expected_skips() -> Non
         "scorecard": "success",
     }
     pr = "pull_request"
-    selected = {**others, "changed-select": "success", "changed-integration": "success"}
-    none = {**others, "changed-select": "success", "changed-integration": "skipped"}
-    assert _gate(selected, pr, "true") == 0
-    assert _gate(none, pr, "false") == 0
-    assert _gate(none, pr, "true") == 1  # selected, but the tests never ran
-    assert _gate({**selected, "changed-integration": "failure"}, pr, "true") == 1
+    assert _gate({**others, "changed-select": "success"}, pr) == 0
+    assert _gate({**others, "changed-select": "failure"}, pr) == 1
+    assert _gate({**others, "changed-select": "skipped"}, pr) == 1
     push = {**others, "sdk-channel": "success", "lint": "success"}
-    push.update({"changed-select": "skipped", "changed-integration": "skipped"})
-    assert _gate(push, "push", "") == 0
+    assert _gate({**push, "changed-select": "skipped"}, "push") == 0
+    assert _gate({**push, "changed-select": "success"}, "push") == 1
 
 
 # --- the conftest hook --------------------------------------------------------
@@ -428,3 +426,40 @@ def test_audit_the_hook_runs_exactly_the_declared_selection_for_any_path(
     assert sorted(_kept_by_the_hook(values["files"], spaced, plain)) == sorted(
         p for p in declared if p in (spaced, plain)
     ), values
+
+
+# --- Builder: a diff-derived path is validated before it reaches the run (CTO
+# condition (d)). The selection is untrusted input from the pull request.
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "tests/integration/test_$(touch pwned).py",
+        "tests/integration/test_a;b.py",
+        "tests/integration/test_`id`.py",
+        "tests/integration/test_quote'.py",
+        "tests/integration/test_${{ github.token }}.py",
+    ],
+)
+def test_an_injection_shaped_changed_path_is_refused_by_name(tree: Path, name: str, capsys) -> None:
+    _merged(tree, name)
+    code, values = _main_outputs(tree)
+    assert code == 1
+    assert values == {}
+    assert repr(name) in capsys.readouterr().out
+
+
+def test_only_existing_py_files_under_the_directory_pass_validation(tree: Path) -> None:
+    _write(tree, "tests/integration/test_ok.py")
+    _write(tree, "tests/integration/helper.txt")
+    (tree / "tests/integration/test_link.py").symlink_to(tree / "tests/integration/test_ok.py")
+    paths = [
+        "tests/integration/test_ok.py",
+        "tests/integration/helper.txt",
+        "tests/integration/test_link.py",
+        "tests/integration/test_gone.py",
+        "tests/integration/../conftest.py",
+        "tests/other/test_ok.py",
+    ]
+    assert ci.refused_paths(tree, "tests/integration", paths) == tuple(paths[1:])
