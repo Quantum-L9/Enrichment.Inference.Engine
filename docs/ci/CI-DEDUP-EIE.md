@@ -121,27 +121,34 @@ Things that look doubled but are not:
 Core-owned command on a pull request fails it, and so does a second
 repository owner of a repository check.
 
-## Open (CTO)
+## Test Suite and SonarCloud on pull requests
 
-- **Test Suite and Sonar coverage.** ci.yml `Test Suite` is still a second
-  `make test-fast` beside Core's. It is kept for now because it carries two
-  things Core does not: (a) the pinned native CEG subject, so one test,
-  `tests/contracts/test_native_yaml_integrity.py:391`, runs here and skips in
-  Core (Core 24 skipped vs 23 here); and (b) `coverage.xml` for the SonarCloud
-  quality gate. The decision is pending with the CTO.
-- **`Analyze (python)`** (143173044237, 83 s) has no workflow in this
-  repository. It appears to be GitHub's CodeQL default setup, a third CodeQL.
-  Removing it is a repository setting, outside this PR.
+ci.yml `Test Suite` was a second `make test-fast` beside Core's (143173148373,
+213 s). It no longer runs on pull requests. What it carried:
+
+- **The native CEG pair test.**
+  `tests/contracts/test_native_yaml_integrity.py::test_pair_real_pinned_ceg_native_cli_and_compatibility`
+  skips in Core, which has no pinned CEG subject (Core 24 skipped vs 23 here).
+  ci.yml `Native CEG Validator` provisions the subject and runs that one test
+  on pull requests. It fails if the test skips.
+- **coverage.xml for SonarCloud.** Core publishes no artifact, so PR-fast
+  coverage cannot reach a pull request's Sonar scan without a second test run.
+  SonarCloud therefore no longer analyses pull requests. It analyses main on
+  every push, with that push's PR-fast coverage, and after a deep apply with
+  full-catalog coverage. Sonar was never a required check.
+
+`Analyze (python)` (143173044237, 83 s) has no workflow in this repository; it
+appears to be GitHub's CodeQL default setup, a third CodeQL. Turning it off is
+a repository setting, outside this PR.
 
 ## Expected saving per pull request
 
 Baseline: median 24.2 runner-minutes on a final head (about 63 across all
 pushes). Measured on PR #480: 22.9 min of `github-actions` job time.
 
-Removed above: about 444 s ≈ **7.3 runner-minutes per head (≈32 %)** of job
-time. GitHub bills each job rounded up to a whole minute, so the 14 jobs that
-no longer start on a pull request save at least 14 billed minutes per head.
-
-If the `Test Suite` decision removes the second `make test-fast` (213 s), the
-saving is about 10 min per head (≈44 %), clearing the 40 % target. Without it,
-duration alone is about 32 %.
+Removed above: about 444 s, plus `Test Suite` 213 s and the PR SonarCloud
+scan 42 s, less the native CEG job (about 60 s): about 640 s ≈ **10.7
+runner-minutes per head (≈46 %)** of job time against PR #480's 22.9. GitHub
+bills each job rounded up to a whole minute, so the 15 jobs that no longer
+start on a pull request into main, net of the one added, save at least 14
+billed minutes per head.

@@ -200,6 +200,13 @@ jobs:
 
   test:
     name: Test Suite
+    # Not on pull requests (CI-DEDUP-EIE). On a pull request into main, Core's
+    # required `Analyze (central Core)` runs `make test-fast`; on one into
+    # another base, pr-pipeline.yml's `core-parity` does, with the pinned CEG
+    # subject. The one test that needs that subject runs for pull requests in
+    # `native-ceg` below. Push to main, the schedule and dispatch still run
+    # this job, and its coverage still feeds the SonarCloud analysis of main.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: validate
@@ -283,6 +290,98 @@ jobs:
           path: coverage.xml
           if-no-files-found: error
           retention-days: 3
+
+  # The one PR-fast test Core cannot run: Core's runner has no pinned CEG
+  # subject, so tests/contracts/test_native_yaml_integrity.py's real-CLI pair
+  # test skips there (Core 24 skipped vs 23 here on PR #480). This job runs
+  # that test alone, on pull requests only: no second `make test-fast`
+  # (CI-DEDUP-EIE). Elsewhere `test` runs it inside `make test-fast`.
+  native-ceg:
+    name: Native CEG Validator
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: validate
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            uv.lock
+            pyproject.toml
+      - name: Install Dependencies
+        env:
+          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
+          bash tools/deps/install_locked.sh full
+      - name: Read pinned CEG revision
+        id: ceg_pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(python - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("tests/contracts/ceg_revision.py").read_text(encoding="utf-8")
+          found = re.search(r'^CEG_REVISION = "([0-9a-f]{40})"$', text, re.M)
+          if found is None:
+              raise SystemExit("CEG_REVISION is not one 40-character revision")
+          print(found.group(1))
+          PY
+          )
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "CEG_SUBJECT_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Checkout pinned native CEG subject
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: Quantum-L9/Cognitive.Engine.Graphs
+          ref: ${{ steps.ceg_pin.outputs.sha }}
+          path: .ci-subjects/ceg
+          token: ${{ secrets.SDK_TOKEN }}
+          persist-credentials: false
+      - name: Prepare native CEG validator
+        shell: bash
+        run: |
+          set -euo pipefail
+          subject="$GITHUB_WORKSPACE/.ci-subjects/ceg"
+          test "$(git -C "$subject" rev-parse HEAD)" = "$CEG_SUBJECT_SHA"
+          python -m venv "$RUNNER_TEMP/ceg-native-venv"
+          native_python="$RUNNER_TEMP/ceg-native-venv/bin/python"
+          # CEG's own hash-locked runtime profile (uv sync --locked against its
+          # uv.lock; uv itself bootstrapped with pip --require-hashes), as its
+          # production image installs it (CEG pins nothing outside uv.lock).
+          PYTHON="$native_python" bash "$subject/tools/deps/install_locked.sh" runtime
+          # Import/CLI only: no CEG service, graph connection, or approval.
+          "$native_python" "$subject/tools/validate_domain.py" --help
+          echo "L9_CEG_NATIVE_REPO=$subject" >> "$GITHUB_ENV"
+          echo "L9_CEG_NATIVE_PYTHON=$native_python" >> "$GITHUB_ENV"
+      - name: Run the native CEG pair test
+        # -rs and the skip check: this job exists to run the test, so a skip
+        # (subject missing) fails it rather than passing silently.
+        env:
+          TESTING: "true"
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. python -m pytest \
+            "tests/contracts/test_native_yaml_integrity.py::test_pair_real_pinned_ceg_native_cli_and_compatibility" \
+            -p no:xdist --timeout=300 --tb=short -rs -q --junitxml=native-ceg.xml
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("native-ceg.xml").getroot()
+          suites = list(root.iter("testsuite")) or [root]
+          ran = sum(int(s.get("tests") or 0) for s in suites)
+          skipped = sum(int(s.get("skipped") or 0) for s in suites)
+          if ran != 1 or skipped:
+              raise SystemExit(f"native CEG pair test: tests={ran} skipped={skipped}; expected 1 run, 0 skipped")
+          print("native CEG pair test ran")
+          PY
 
   # Every tests/integration/*_pg.py module, on every event (PG-IN-CI). Only a
   # disposable PostgreSQL service; Neo4j, Redis and the peers stay in the deep
@@ -824,6 +923,7 @@ jobs:
       - lint
       - semgrep
       - test
+      - native-ceg
       - pg-integration
       - scorecard
     permissions:
@@ -831,12 +931,13 @@ jobs:
     steps:
       - name: Evaluate All Results
         # Every job above is required. Each must conclude `success`; failure,
-        # cancelled or an unexpected skip fails the gate. Event exclusions
-        # (CI-DEDUP-EIE), where `skipped` is the only accepted result:
-        # sdk-channel on pull_request (Core owns its checks there), lint and
-        # semgrep on pull_request and push (nightly and dispatch only). sbom
-        # left this list with its job (supply-chain.yml's CycloneDX SBOM).
-        # Results arrive through the environment, never interpolated.
+        # cancelled or an unexpected skip fails the gate. Jobs confined to
+        # some events (CI-DEDUP-EIE, runs_on below) must report `skipped` on
+        # every other event: sdk-channel and test leave pull requests to Core,
+        # lint and semgrep are nightly and dispatch only, native-ceg runs on
+        # pull requests only. sbom left this list with its job
+        # (supply-chain.yml's CycloneDX SBOM). Results arrive through the
+        # environment, never interpolated.
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
@@ -849,11 +950,16 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           # Jobs whose `if:` excludes this event; `skipped` is their only
           # accepted result on it. Anything else they report fails the gate.
-          nightly = {"lint", "semgrep"}
-          excluded = {
-              "pull_request": {"sdk-channel"} | nightly,
-              "push": nightly,
-          }.get(os.environ["EVENT_NAME"], set())
+          # Jobs confined by `if:` to some events, and the events they run on.
+          runs_on = {
+              "sdk-channel": {"push", "schedule", "workflow_dispatch"},
+              "lint": {"schedule", "workflow_dispatch"},
+              "semgrep": {"schedule", "workflow_dispatch"},
+              "test": {"push", "schedule", "workflow_dispatch"},
+              "native-ceg": {"pull_request"},
+          }
+          event = os.environ["EVENT_NAME"]
+          excluded = {job for job, events in runs_on.items() if event not in events}
           print("CI Pipeline Results")
           bad = []
           for job, data in sorted(needs.items()):
