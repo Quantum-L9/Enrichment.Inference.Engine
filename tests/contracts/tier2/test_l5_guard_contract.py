@@ -93,13 +93,19 @@ def _row(row_id: str, reason: str) -> dict[str, Any]:
 # ── shared fields come from the spec the app loads ───────────────────────────
 
 
-def test_plasticos_shared_fields_are_every_facility_value_field_of_the_legacy_endpoint() -> None:
-    """PlasticOS 0.6.2 declares no provenance: every declared Facility value field is shared."""
+def test_plasticos_shared_fields_are_every_provenance_declared_facility_value_field() -> None:
+    """PlasticOS 0.6.3 is full mode: every provenance-declared Facility value field is shared."""
+    from app.engines import sync_field_set
+
     spec = _plasticos_raw_spec()
     contract = resolve_graph_sync_contract(spec, node_label="Facility")
     assert contract is not None and contract.row_schema is not None
     shared = shared_fields(spec, node_label="Facility")
-    assert shared == frozenset(contract.row_schema) - {contract.id_property}
+    row_schema = contract.row_schema
+    meta = {contract.id_property, sync_field_set.SYNC_VERSION, sync_field_set.LINE_PROVENANCE}
+    meta |= sync_field_set.provenance_properties(row_schema)
+    declared = {n for n in row_schema if n not in meta and sync_field_set.full_mode(n, row_schema)}
+    assert shared == frozenset(declared)
     assert "processed_polymers" in shared
     assert {"name", "min_density", "capacity_tons_month", "tier"} <= shared
     assert "facility_id" not in shared
