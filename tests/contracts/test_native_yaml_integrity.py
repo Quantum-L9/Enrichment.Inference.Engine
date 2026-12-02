@@ -259,7 +259,6 @@ def ceg_native_subject() -> tuple[Path, Path, bytes]:
     ("workflow_name", "job_name"),
     [
         ("ci.yml", "test"),
-        ("pr-pipeline.yml", "test"),
         ("pr-pipeline.yml", "l9"),
         ("l9-contract-control.yml", "select-and-run-gates"),
     ],

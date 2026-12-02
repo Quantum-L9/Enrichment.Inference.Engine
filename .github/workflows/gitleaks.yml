@@ -34,13 +34,17 @@
 
 name: Gitleaks Secret Scan
 
+# No pull_request trigger (CI-DEDUP-EIE). Core's required org CI runs its
+# `gitleaks` check over the pull request's own commit range on every
+# pull_request and merge_group, with this repository's .gitleaks.toml
+# allowlist merged into Core's rules (Quantum-L9/l9-ci-core
+# .github/workflows/org-ci.yml, jobs.gitleaks). Pushes to main and develop
+# still run this scan.
 on:
   push:
     branches:
       - main
       - develop
-  pull_request:
-    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read

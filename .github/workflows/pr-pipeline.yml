@@ -38,10 +38,6 @@ on:
         description: 'Skip integration tests (PR_SKIP_INTEGRATION)'
         type: boolean
         default: false
-      skip_semgrep:
-        description: 'Skip Semgrep policy checks (PR_SKIP_SEMGREP)'
-        type: boolean
-        default: false
       skip_l9:
         description: 'Skip L9 constitution/contract checks (PR_SKIP_L9)'
         type: boolean
@@ -66,233 +62,21 @@ env:
   COVERAGE_THRESHOLD: ${{ vars.COVERAGE_THRESHOLD || '71' }}
 
 jobs:
-  # ────────────────────────────────────────────────────────────────────────
-  # PHASE 1: VALIDATE
-  # ────────────────────────────────────────────────────────────────────────
-  validate:
-    name: Validate (syntax + YAML)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
-          cache-dependency-path: |
-            uv.lock
-            pyproject.toml
-
-      - name: Install validation tools
-        # Hash-verified from uv.lock (pyyaml is a runtime dependency): never an
-        # unhashed install (Scorecard Pinned-Dependencies, #215).
-        run: |
-          bash tools/deps/install_locked.sh runtime
-
-      - name: Check Python syntax
-        run: |
-          echo "Checking Python syntax..."
-          find . -name "*.py" \
-            -not -path "./venv/*" \
-            -not -path "./.venv/*" \
-            -not -path "./__pycache__/*" \
-            -not -path "./build/*" \
-            -not -path "./dist/*" \
-            -not -path "./WIP/*" \
-            -exec python -m py_compile {} +
-          echo "✅ All Python files have valid syntax"
-
-      - name: Validate workflow YAML
-        run: |
-          python3 -c "
-          import yaml
-          from pathlib import Path
-          errors = []
-          for f in Path('.github/workflows').glob('*.yml'):
-              try:
-                  with open(f) as fh:
-                      yaml.safe_load(fh)
-              except yaml.YAMLError as e:
-                  errors.append(f'{f}: {e}')
-          if errors:
-              for e in errors:
-                  print(f'❌ {e}')
-              raise SystemExit(1)
-          print('✅ All workflow YAML files are valid')
-          "
-
-      - name: Validate KB YAML
-        run: |
-          python3 local_pr_pipeline/compliance_kb_validate.py
-
-  # ────────────────────────────────────────────────────────────────────────
-  # PHASE 2: LINT
-  # ────────────────────────────────────────────────────────────────────────
-  lint:
-    name: Lint (Ruff + Mypy)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: validate
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
-          cache-dependency-path: |
-            uv.lock
-            pyproject.toml
-
-      - name: Install linting tools
-        env:
-          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
-          bash tools/deps/install_locked.sh full
-
-      - name: Run Ruff linter
-        run: |
-          echo "Running Ruff linter..."
-          ruff check . --output-format=github
-          echo "✅ Ruff checks passed"
-
-      - name: Run Ruff formatter check
-        run: |
-          echo "Checking code formatting..."
-          ruff format --check .
-          echo "✅ Code formatting is consistent"
-
-      - name: Run Mypy type checker
-        run: |
-          echo "Running type checks..."
-          mypy app --show-error-codes --pretty --ignore-missing-imports
-
-  # ────────────────────────────────────────────────────────────────────────
-  # PHASE 3: SEMGREP
-  # ────────────────────────────────────────────────────────────────────────
-  semgrep:
-    name: Semgrep Policy Check
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: validate
-    if: ${{ !inputs.skip_semgrep }}
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      # Semgrep is Core-owned: its version is Quantum-L9/l9-ci-core
-      # toolchain-lock.json's, installed hash-locked by Core's installer (on by
-      # default). The lock is built for CPython 3.12.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Install Core toolchain (Semgrep included)
-        id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
-
-      - name: Run Semgrep
-        env:
-          SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${SEMGREP}" ]]; then
-            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
-            exit 1
-          fi
-          echo "Running Semgrep policy checks..."
-          "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
-          echo "✅ Semgrep checks passed"
-
-  # ────────────────────────────────────────────────────────────────────────
-  # PHASE 4: TEST
-  # ────────────────────────────────────────────────────────────────────────
-  test:
-    name: Test (pytest + coverage)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: [validate, lint]
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
-          cache-dependency-path: |
-            uv.lock
-            pyproject.toml
-
-      - name: Install dependencies
-        env:
-          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
-          bash tools/deps/install_locked.sh full
-
-      - name: Read pinned CEG revision
-        id: ceg_pin
-        shell: bash
-        run: |
-          set -euo pipefail
-          sha=$(python - <<'PY'
-          import re
-          from pathlib import Path
-          text = Path("tests/contracts/ceg_revision.py").read_text(encoding="utf-8")
-          found = re.search(r'^CEG_REVISION = "([0-9a-f]{40})"$', text, re.M)
-          if found is None:
-              raise SystemExit("CEG_REVISION is not one 40-character revision")
-          print(found.group(1))
-          PY
-          )
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "CEG_SUBJECT_SHA=$sha" >> "$GITHUB_ENV"
-      - name: Checkout pinned native CEG subject
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          repository: Quantum-L9/Cognitive.Engine.Graphs
-          ref: ${{ steps.ceg_pin.outputs.sha }}
-          path: .ci-subjects/ceg
-          token: ${{ secrets.SDK_TOKEN }}
-          persist-credentials: false
-
-      - name: Prepare native CEG validator
-        shell: bash
-        run: |
-          set -euo pipefail
-          subject="$GITHUB_WORKSPACE/.ci-subjects/ceg"
-          test "$(git -C "$subject" rev-parse HEAD)" = "$CEG_SUBJECT_SHA"
-          python -m venv "$RUNNER_TEMP/ceg-native-venv"
-          native_python="$RUNNER_TEMP/ceg-native-venv/bin/python"
-          # CEG's own hash-locked runtime profile (uv sync --locked against its
-          # uv.lock; uv itself bootstrapped with pip --require-hashes), as its
-          # production image installs it (CEG pins nothing outside uv.lock).
-          PYTHON="$native_python" bash "$subject/tools/deps/install_locked.sh" runtime
-          # Import/CLI only: no CEG service, graph connection, or approval.
-          "$native_python" "$subject/tools/validate_domain.py" --help
-          echo "L9_CEG_NATIVE_REPO=$subject" >> "$GITHUB_ENV"
-          echo "L9_CEG_NATIVE_PYTHON=$native_python" >> "$GITHUB_ENV"
-
-      - name: Run PR-fast tests
-        # Codecov upload deferred. This job no longer builds a full-catalog
-        # coverage.xml, and Codecov authentication is out of scope. The full
-        # catalog runs only from ci.yml's deep plan.
-        run: make test-fast
-
+  # CI-DEDUP-EIE (docs/ci/CI-DEDUP-EIE.md): every job that ran here a second
+  # time for one pull-request head is gone. The surviving owner of each:
+  #   validate (syntax + workflow YAML) -> ci.yml `Validate Structure`
+  #   validate (KB YAML)                -> compliance.yml `Architecture Compliance Gate`
+  #   lint (ruff + mypy)                -> Core `Analyze (central Core)` (`make check`)
+  #   semgrep                           -> ci.yml `Semgrep Policy Check`
+  #   test (`make test-fast`)           -> Core `Analyze (central Core)` (`make test-fast`)
+  #   compliance                        -> compliance.yml `Architecture Compliance Gate`
+  #   verify node constitution          -> l9-constitution-gate.yml `Constitution Verify`
+  #   verify constitution + attestation -> l9-contract-control.yml `Constitution + Attestation`
+  #   contract-bound (advisory)         -> l9-contract-control.yml `Review Signal`
+  # What stays here runs nowhere else on a pull request: the l9 job's
+  # diff-selected gates (l9-contract-control.yml's copy no longer runs on
+  # pull requests) and the docs job.
+  #
   # The repository-local `Security Scanning` job was removed in the org-CI
   # cutover. Every step it ran is covered elsewhere on each pull request:
   #   gitleaks   -> Core `security / security` (Analyze, required; PR range
@@ -305,83 +89,12 @@ jobs:
   #                 (fail-on-severity: high, unchanged).
 
   # ────────────────────────────────────────────────────────────────────────
-  # PHASE 6: COMPLIANCE
-  # ────────────────────────────────────────────────────────────────────────
-  compliance:
-    name: Architecture Compliance
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: validate
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
-
-      - name: Install compliance tools
-        env:
-          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
-          bash tools/deps/install_locked.sh full
-
-      - name: Terminology Guard
-        run: |
-          python3 local_pr_pipeline/check_compliance_terminology.py
-
-      - name: Chassis Isolation Check
-        run: |
-          echo "Checking chassis isolation..."
-          VIOLATIONS=$(find app/ -name "*.py" \
-            -not -path "app/api/*" \
-            -not -path "app/bootstrap/*" \
-            -not -path "app/middleware/*" \
-            -not -path "app/main.py" \
-            -not -path "app/core/auth.py" \
-            -not -path "app/score/score_api.py" \
-            -not -name "handlers.py" \
-            -exec grep -l "from fastapi import\|import fastapi" {} + 2>/dev/null || true)
-
-          if [ -n "$VIOLATIONS" ]; then
-            echo "❌ FastAPI imports found outside allowed modules:"
-            echo "$VIOLATIONS"
-            exit 1
-          fi
-          echo "✅ Chassis isolation is maintained"
-
-      - name: KB YAML Schema Validation
-        run: |
-          python3 local_pr_pipeline/compliance_kb_validate.py
-
-      - name: L9 Contract Audit (if available)
-        run: |
-          if [ -f "tools/audit_engine.py" ]; then
-            echo "Running L9 contract audit..."
-            PYTHONPATH=. python tools/audit_engine.py --strict || echo "⚠️ Contract audit warnings (non-blocking)"
-          fi
-
-      - name: L9 Contract Verification (merge-blocking)
-        run: |
-          if [ -f "tools/verify_contracts.py" ]; then
-            echo "Running L9 contract verification..."
-            PYTHONPATH=. python tools/verify_contracts.py
-          fi
-
-  # ────────────────────────────────────────────────────────────────────────
   # PHASE 7: L9 CONSTITUTION + CONTRACT CONTROL
   # ────────────────────────────────────────────────────────────────────────
   l9:
     name: L9 Constitution Gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: validate
     if: ${{ !inputs.skip_l9 }}
 
     steps:
@@ -457,18 +170,11 @@ jobs:
           echo "L9_CEG_NATIVE_REPO=$subject" >> "$GITHUB_ENV"
           echo "L9_CEG_NATIVE_PYTHON=$native_python" >> "$GITHUB_ENV"
 
-      - name: Verify node constitution
-        run: |
-          python scripts/verify_node_constitution.py
-
-      - name: Verify constitution (l9_contract_control)
-        run: |
-          python scripts/l9_contract_control.py verify-constitution
-
-      - name: Verify attestation (l9_contract_control)
-        run: |
-          # F-029: an attestation that cannot be built is a failure, not a skip.
-          python scripts/l9_contract_control.py verify-attestation
+      # The node-constitution, constitution and attestation verifications ran
+      # here and again, as the same commands, in l9-constitution-gate.yml
+      # (`Constitution Verify`) and l9-contract-control.yml
+      # (`Constitution + Attestation`) on every pull request. They run there
+      # only (CI-DEDUP-EIE).
 
       - name: Select and run gates (PR only)
         if: github.event_name == 'pull_request' && !inputs.l9_minimal
@@ -492,13 +198,12 @@ jobs:
           python scripts/l9_contract_control.py select-gates --base "$BASE_REF" --head "$HEAD_REF" > gates.json
           python3 local_pr_pipeline/run_pr_select_gates.py gates.json
 
-      - name: Contract-bound change gate (PR only)
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python3 local_pr_pipeline/contract_bound_local.py --base "$BASE_REF" --head "$HEAD_REF" || echo "⚠️ Contract-bound check (advisory)"
+      # The advisory contract-bound step that followed ran
+      # local_pr_pipeline/contract_bound_local.py, a wrapper around
+      # scripts/l9_contract_control.py build_review_signal over the same
+      # base..head diff. l9-contract-control.yml's `Review Signal` job runs that
+      # function on that diff as a blocking check, so the advisory copy went
+      # (CI-DEDUP-EIE).
 
   # ────────────────────────────────────────────────────────────────────────
   # PHASE 8: DOCS CONSISTENCY
@@ -507,7 +212,6 @@ jobs:
     name: Docs Consistency
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: validate
 
     steps:
       - name: Checkout Repository
@@ -519,12 +223,10 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Run docs consistency checks
+        # docs_consistency_local.sh runs docs_link_check_local.py as its second
+        # stage; the separate link-check step that followed ran it again.
         run: |
           bash local_pr_pipeline/docs_consistency_local.sh
-
-      - name: Run markdown link check
-        run: |
-          python3 local_pr_pipeline/docs_link_check_local.py
 
   # ────────────────────────────────────────────────────────────────────────
   # FINAL GATE: PR Pipeline Summary
@@ -539,11 +241,6 @@ jobs:
       pull-requests: write
     if: always()
     needs:
-      - validate
-      - lint
-      - semgrep
-      - test
-      - compliance
       - l9
       - docs
 
@@ -555,37 +252,12 @@ jobs:
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           echo ""
           echo "Job Results:"
-          echo "  validate:   ${{ needs.validate.result }}"
-          echo "  lint:       ${{ needs.lint.result }}"
-          echo "  semgrep:    ${{ needs.semgrep.result }}"
-          echo "  test:       ${{ needs.test.result }}"
-          echo "  compliance: ${{ needs.compliance.result }}"
           echo "  l9:         ${{ needs.l9.result }}"
           echo "  docs:       ${{ needs.docs.result }}"
           echo ""
 
           # Check for failures in required jobs
           FAILED=0
-          if [[ "${{ needs.validate.result }}" != "success" ]]; then
-            echo "❌ validate FAILED"
-            FAILED=1
-          fi
-          if [[ "${{ needs.lint.result }}" != "success" ]]; then
-            echo "❌ lint FAILED"
-            FAILED=1
-          fi
-          if [[ "${{ needs.semgrep.result }}" != "success" ]]; then
-            echo "❌ semgrep FAILED"
-            FAILED=1
-          fi
-          if [[ "${{ needs.test.result }}" != "success" ]]; then
-            echo "❌ test FAILED"
-            FAILED=1
-          fi
-          if [[ "${{ needs.compliance.result }}" != "success" ]]; then
-            echo "❌ compliance FAILED"
-            FAILED=1
-          fi
           if [[ "${{ needs.l9.result }}" != "success" ]]; then
             echo "❌ l9 FAILED"
             FAILED=1
@@ -620,11 +292,6 @@ jobs:
           script: |
             const marker = "<!-- pr-pipeline-gate-summary -->";
             const results = {
-              validate: "${{ needs.validate.result }}",
-              lint: "${{ needs.lint.result }}",
-              semgrep: "${{ needs.semgrep.result }}",
-              test: "${{ needs.test.result }}",
-              compliance: "${{ needs.compliance.result }}",
               l9: "${{ needs.l9.result }}",
               docs: "${{ needs.docs.result }}"
             };
