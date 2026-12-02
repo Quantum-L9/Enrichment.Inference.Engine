@@ -12,14 +12,17 @@ The helpers are the lane's own, from ``tests/unit/test_extension_completeness.py
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from app.engines import handlers, packet_router
-from tests.unit.test_extension_completeness import (
+from tests.unit.test_extension_completeness import (  # noqa: F401 - probes is a fixture
     LINE_EXTENSION_ATTESTATION,
     _captured_ack,
+    _converge_v1,
     _item_history,
     _project,
     _row_fields,
+    probes,
 )
 
 LINE_EXTENSION_SETTLED = "eie:line_extension_settled"
@@ -110,3 +113,54 @@ def test_a_type_only_change_of_a_captured_key_is_sent_again():
     assert second[LINE_EXTENSION_SETTLED] == ["handled_items[l-1].c"]
     (item,) = _project(second).row["handled_items"]
     assert item["a"] is True and type(item["b"]) is float and "c" not in item
+
+
+def test_an_applied_list_that_removes_an_edge_forgets_its_captures():
+    """CodeRabbit (781ceeb6): a recreated edge is sent its value again."""
+    first = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"},
+        attested=["grade_hint"],
+    )
+    captured = (first, _captured_ack("handled_items[].grade_hint"))
+    emptied = {**_row_fields(attested=[]), "handled_items": []}
+    history = _item_history(captured, (emptied, _captured_ack()))
+    assert ("handled_items", "l-1", "grade_hint") not in history.item_captured
+    again = _with_settled(first, history)
+    assert LINE_EXTENSION_SETTLED not in again, "the recreated edge is sent the value"
+    (item,) = _project(again).row["handled_items"]
+    assert item["grade_hint"] == "A"
+
+
+def test_a_list_the_intent_did_not_carry_keeps_its_captures():
+    first = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"},
+        attested=["grade_hint"],
+    )
+    without_list = {"capacity": 3.0, "capacity_provenance": "enriched"}
+    history = _item_history(
+        (first, _captured_ack("handled_items[].grade_hint")), (without_list, _captured_ack())
+    )
+    assert history.item_captured[("handled_items", "l-1", "grade_hint")] == "A"
+
+
+async def test_held_item_values_survive_a_guard_suppressed_list(probes):  # noqa: F811
+    """CodeRabbit (781ceeb6): an unreadable history holds item values the guard hid."""
+    items = [{"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"}]
+    settled = {
+        "handled_items": {"handled_items": items, "line_provenance": "enriched"},
+        "capacity": {
+            "capacity": 2.5,
+            "capacity_provenance": "enriched",
+            "capacity_confidence": None,
+        },
+    }
+    with (
+        patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value=settled)),
+        patch("app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=None)),
+    ):
+        _, held = await _converge_v1(probes, True)
+    assert held["eie:line_extension_held"] == {"handled_items": ["grade_hint"]}
+    assert held["handled_items"][0]["grade_hint"] == "A", "the held value stays in the intent"
+    assert LINE_EXTENSION_ATTESTATION not in held, "never attested"
+    history = _item_history((held, _captured_ack()))
+    assert history.item_pending == {("handled_items", "l-1"): {"grade_hint": "A"}}

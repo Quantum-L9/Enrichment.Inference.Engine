@@ -1962,6 +1962,32 @@ def _line_keys_sent(
     return names, frozenset(key for key in sent - names if "[" in key and "]." in key)
 
 
+def _settles_row(ack: Any, entity_id: str) -> bool:
+    """CEG's answer applied this entity's row (lane L10-b2)."""
+    from app.engines.packet_router import sync_ack_settles_row
+
+    return ack is not None and sync_ack_settles_row(ack, entity_id)
+
+
+def _forget_removed_edges(
+    item_captured: dict[tuple[str, str, str], Any],
+    fields: Mapping[str, Any],
+    identities: Mapping[str, str],
+) -> None:
+    """Drop, in place, captures of items an applied line list no longer names (L10-b2)."""
+    for field_name, identity in identities.items():
+        items = fields.get(field_name)
+        if not isinstance(items, list):
+            continue
+        present = {
+            str(item[identity])
+            for item in items
+            if isinstance(item, Mapping) and item.get(identity) is not None
+        }
+        for captured in [c for c in item_captured if c[0] == field_name and c[1] not in present]:
+            del item_captured[captured]
+
+
 def _item_extension_values(
     fields: Mapping[str, Any],
     identities: Mapping[str, str],
@@ -2051,6 +2077,11 @@ def extension_history(
         for name, entry in _held_entries(fields, declared).items():
             captured.pop(name, None)
             pending[name] = entry
+        # A writer-scoped list CEG applied removes the edges it no longer names,
+        # and the values captured on them with it: a recreated edge is sent its
+        # values again. A list this intent did not carry removes nothing.
+        if _settles_row(ack, entity_id) and not rejected:
+            _forget_removed_edges(item_captured, fields, child_identities or {})
         # Line-item values, per item: captured once an answer settling the row
         # reports ``<field>[].<key>``; until then the latest value is pending.
         for field_name, ref, key, value, held in _item_extension_values(

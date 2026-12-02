@@ -551,7 +551,11 @@ async def _with_extension_keys(
         # declared values, so none is sent. The values are held in the intent's own
         # field set (one durable write), pending for the next readable sync.
         held = _held_extensions(admitted, confidences, declared | from_graph)
-        held_lines = _line_extension_attestation(fields, schema, frozenset())
+        # Lane L10-b2: read item keys from the unguarded field set, and keep a line
+        # field the echo guard suppressed whose items carry one, so the held
+        # values stay in this intent (never attested, never sent as extensions).
+        held_lines = _line_extension_attestation(unguarded, schema, frozenset())
+        fields = _with_held_lines(fields, unguarded, held_lines)
         if held or held_lines:
             logger.info(
                 "graph_sync_extension_values_held",
@@ -623,6 +627,23 @@ async def _with_extension_keys(
     if settled:
         out[LINE_EXTENSION_SETTLED] = settled
     return out
+
+
+def _with_held_lines(
+    fields: dict[str, Any], unguarded: Mapping[str, Any], held_lines: Mapping[str, list[str]]
+) -> dict[str, Any]:
+    """``fields`` with each guard-suppressed line field whose item keys are held (L10-b2)."""
+    from app.engines.sync_field_set import LINE_PROVENANCE
+
+    missing = [name for name in held_lines if name not in fields and name in unguarded]
+    if not missing:
+        return fields
+    restored = dict(fields)
+    for name in missing:
+        restored[name] = unguarded[name]
+    if LINE_PROVENANCE in unguarded:
+        restored[LINE_PROVENANCE] = unguarded[LINE_PROVENANCE]
+    return restored
 
 
 def _restore_uncaptured_lines(

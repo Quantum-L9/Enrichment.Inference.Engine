@@ -496,7 +496,10 @@ the wire), the projection leaves it off the item, and it spends none of the
 captured. CEG merges line-edge properties (`SET rel +=`), so the captured value
 stays; a changed value is not settled and is sent. Aggregate names are matched
 from the attested `(field, key)` pairs, never by substring, so an edge identity
-may contain `[].`. A pending value
+may contain `[].`. A line list CEG applied (an answer that settles the row)
+removes the edges it no longer names, so EIE forgets the captures of items it
+omits and a recreated edge is sent its values again; a list the intent did not
+carry removes nothing. A pending value
 rejoins the item with the same edge identity in the next run's list when that
 item does not carry the key itself; an item absent from the next list keeps it
 pending (a line list is never extended, since a writer-scoped list removes the
@@ -504,7 +507,9 @@ writer's other lines). While an item carries a key CEG has not captured, or has
 a pending value for a key it no longer carries, a line field the echo guard
 suppressed is restored from the unguarded field set. With
 an unreadable history the item keys are held, not attested
-(`eie:line_extension_held`), and read back as pending. As for rows, only keys
+(`eie:line_extension_held`), and read back as pending; a line field the echo
+guard suppressed whose items carry a held key is kept in that intent, so the
+held value is not lost. As for rows, only keys
 within A2's bounds are attested or held, and a pending item value whose key the
 item now declares, or that is outside A2's bounds, is dropped: it never
 rejoins an item and never restores a guarded line.
