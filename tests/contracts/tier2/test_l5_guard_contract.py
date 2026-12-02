@@ -613,7 +613,8 @@ def test_the_contract_states_the_whole_intent_deferral() -> None:
     doc = " ".join(GRAPH_SYNC_INTENTS_DOC.read_text(encoding="utf-8").split())
     assert "**Whole-intent deferral (lane L5-GUARD-2, X-CEG-ROWREFUSE option 1).**" in doc
     assert "No identity-only row is ever built for the wire." in doc
-    assert "no new EIE value reaches the graph for a guarded tenant" in doc
+    assert "no new EIE value reaches the graph for a guarded tenant from any intent" in doc
+    assert "such an intent sends nothing, its non-shared values included" in doc
 
 
 def test_a_row_carrying_a_shared_value_is_the_deferral_trigger() -> None:

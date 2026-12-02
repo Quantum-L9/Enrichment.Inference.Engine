@@ -606,8 +606,10 @@ the bounds below; `graph_intent_deferred_count`, the bounds and the deferral
 log lines report it unchanged. A row that loses no shared field (it carries
 none) is still sent while unproven. **Operational consequence:** between EIE's
 deploy and CEG's two-writer flags and writer map being set, no new EIE value
-reaches the graph for a guarded tenant; the owner controls that window
-(order-A runbook).
+reaches the graph for a guarded tenant from any intent that carries a shared
+field: such an intent sends nothing, its non-shared values included. On
+PlasticOS every Facility value field is shared, so no new EIE Facility value
+reaches the graph in that window. The owner controls it (order-A runbook).
 
 **Outcomes added or changed.**
 

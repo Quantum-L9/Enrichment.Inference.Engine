@@ -144,7 +144,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order once live, under the L5-GUARD-C hold and the deferral bounds.
   **Operational consequence:** between EIE's deploy and CEG's two-writer flags
   and writer map being set, no new EIE value reaches the graph for a guarded
-  tenant; the owner controls that window (order-A runbook).
+  tenant from any intent that carries a shared field (on PlasticOS every
+  Facility value field is shared); the owner controls that window (order-A
+  runbook).
 
 ### Changed
 - **Deploy profile turns Gate self-registration off (2026-12-02, INFRA-D1,
