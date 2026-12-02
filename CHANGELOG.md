@@ -122,6 +122,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sends them. The three *As built* limits of L10-b are removed.
 
 ### Fixed
+- **An empty converge writes nothing to the graph (2026-12-02, lane
+  EMPTY-CONVERGE, master ruling X-CEG-ROWREFUSE again).** A converge whose
+  final field set carries no value, for example when the echo guard
+  suppressed every value, no longer records an intent. It is logged as
+  `converge_graph_write_skipped` and counted in `eie_graph_write_skipped_total`
+  with reason `no_fields_to_write`. The router also refuses any row that
+  carries nothing but the identity, before the probe and before Gate. That
+  refusal is reason `identity_only_row`, logged as
+  `graph_sync_refused_identity_only_row`. Before this fix, such a row was sent
+  as `{<id property>}`: on Community it created a stub node, and on Enterprise
+  it failed the required-property constraints and retried to
+  `failed_terminal`. Contract: `docs/contracts/data/graph_sync_intents.md`
+  *Empty field set*.
 - **The stale-sweep poll never outlives a rewiring to an injected store
   (SWEEP-ISO, 2026-12-02).** `sweep_handlers.init_sweep(store=...)` left a
   poll that an earlier production wiring had started in place. While it ran,

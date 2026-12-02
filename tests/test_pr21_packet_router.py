@@ -291,8 +291,27 @@ async def test_graph_sync_fallback_is_labeled_and_only_used_without_a_spec_contr
 @pytest.mark.asyncio
 async def test_acknowledgment_is_checked_against_the_domains_own_endpoint(tmp_path):
     """The ack must name the endpoint the domain spec resolved, not a global default."""
-    reader = DomainYamlReader(_domains_dir(tmp_path, {"plastics": _PLASTICS_SPEC_WITH_FAMILIES}))
-    router = PacketRouter(gate_url="https://gate-node:8080", domain_reader=reader)
+    # EMPTY-CONVERGE: PolymerFamily gains one declared value, so the row is more than
+    # its identity, and the tenant is live, so that value is not withheld (L5-GUARD).
+    families = {
+        **_PLASTICS_SPEC_WITH_FAMILIES,
+        "ontology": {
+            "nodes": [
+                *_PLASTICS_SPEC["ontology"]["nodes"],
+                {
+                    "label": "PolymerFamily",
+                    "properties": [
+                        {"name": "code", "type": "string"},
+                        {"name": "name", "type": "string"},
+                    ],
+                },
+            ]
+        },
+    }
+    reader = DomainYamlReader(_domains_dir(tmp_path, {"plastics": families}))
+    router = make_contract_live(
+        PacketRouter(gate_url="https://gate-node:8080", domain_reader=reader), "plastics"
+    )
     acked_for_other_endpoint = {"status": "success", "entity_type": "facilities", "synced_count": 1}
     with patch.object(
         router._client,
@@ -303,7 +322,7 @@ async def test_acknowledgment_is_checked_against_the_domains_own_endpoint(tmp_pa
         result = await router.notify_graph_sync(
             tenant_id="plastics",
             entity_id="pf-1",
-            fields={},
+            fields={"name": "Polyethylene"},
             domain="plastics",
             node_label="PolymerFamily",
         )
@@ -585,7 +604,11 @@ async def test_notify_graph_sync_returns_none_on_worker_failure_packet(plastics_
         router._client, "execute", new_callable=AsyncMock, return_value=_ceg_failure_packet()
     ) as mock_exec:
         result = await router.notify_graph_sync(
-            tenant_id="plastics", entity_id="ent-001", fields={"x": 1}, domain="plastics"
+            tenant_id="plastics",
+            entity_id="ent-001",
+            # EMPTY-CONVERGE: a declared value; an identity-only row is never sent.
+            fields={"material_type": "HDPE"},
+            domain="plastics",
         )
         assert mock_exec.await_count == 1
         kwargs = mock_exec.await_args.kwargs
@@ -643,7 +666,11 @@ async def test_notify_graph_sync_returns_the_confirmed_acknowledgment(plastics_r
         router._client, "execute", new_callable=AsyncMock, return_value=_ceg_response(ok)
     ):
         result = await router.notify_graph_sync(
-            tenant_id="plastics", entity_id="ent-001", fields={}, domain="plastics"
+            tenant_id="plastics",
+            entity_id="ent-001",
+            # EMPTY-CONVERGE: a declared value; an identity-only row is never sent.
+            fields={"material_type": "HDPE"},
+            domain="plastics",
         )
     assert result is not None
     assert result["status"] == "success"
