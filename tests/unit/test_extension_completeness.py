@@ -540,3 +540,97 @@ async def test_review_a_suppressed_list_with_a_pending_value_its_item_dropped_is
     (item,) = fields["handled_items"]
     assert item["grade_hint"] == "A", "the pending value rides its restored item"
     assert len(fields["handled_items"]) == 1, "no item is ever added"
+
+
+# ── audit #489 (auditor tests, AUDIT-FLOW): defects found at 13dd9985 ─────────
+
+
+async def test_audit_489_a_pending_item_value_of_a_now_declared_key_never_breaks_the_row(probes):
+    """A pending line-item extension value whose key the endpoint now declares is
+    never sent as a declared value, and never makes the row unprojectable."""
+    sent = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"},
+        attested=["grade_hint"],
+    )
+    history = _item_history((sent, ACK))  # uncaptured: pending per item
+    spec2 = copy.deepcopy(SPEC)
+    items = spec2["ontology"]["nodes"][0]["properties"][4]["items"]["properties"]
+    items.append({"name": "grade_hint", "type": "float"})
+    probes["state"]["answer"] = EnrichResponse(
+        fields={"capacity": 2.5, "handled_items": [{"code": "PP", "line_id": "l-1"}]},
+        confidence=0.9,
+        pass_count=1,
+        state="completed",
+        inferences=[],
+    )
+    with (
+        patch(
+            "app.engines.handlers._load_domain_converge_bundle",
+            new=AsyncMock(return_value=({}, [], spec2, "Depot")),
+        ),
+        patch(
+            "app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=history)
+        ),
+    ):
+        _, fields = await _converge_v1(probes, True)
+    contract2 = resolve_graph_sync_contract(spec2, node_label="Depot")
+    projection = project_graph_sync_row(
+        entity_id=ENTITY_ID, fields=dict(fields), contract=contract2, extensions_supported=True
+    )
+    assert projection.row is not None, f"row refused: {projection.defects}"
+    (item,) = projection.row["handled_items"]
+    assert "grade_hint" not in item, f"a stale extension value sent as declared: {item}"
+
+
+async def test_audit_489_an_unsendable_item_key_never_defeats_the_echo_guard(probes):
+    """An item key outside A2's bounds is never sent, so never captured; it must not
+    restore the guard-suppressed line field on every later sync."""
+    items = [{"code": "PP", "line_id": "l-1", "rating": {"nested": 1}}]
+    probes["state"]["answer"] = EnrichResponse(
+        fields={"capacity": 2.5, "handled_items": copy.deepcopy(items)},
+        confidence=0.9,
+        pass_count=1,
+        state="completed",
+        inferences=[],
+    )
+    _, first = await _converge_v1(probes, True)
+    assert "rating" not in _project(first).row["handled_items"][0], "never sent (non_scalar)"
+    history = _item_history((first, _captured_ack()))
+    settled = {
+        "handled_items": {"handled_items": first["handled_items"]},
+        "capacity": {
+            "capacity": 2.5,
+            "capacity_provenance": "enriched",
+            "capacity_confidence": None,
+        },
+    }
+    with (
+        patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value=settled)),
+        patch(
+            "app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=history)
+        ),
+    ):
+        _, second = await _converge_v1(probes, True)
+    assert "handled_items" not in second, (
+        f"the echo guard suppressed an unchanged list, restored for an unsendable key: "
+        f"{second.get('handled_items')}"
+    )
+
+
+async def test_audit_489_held_line_keys_are_within_bounds(probes):
+    """Rows hold only keys within A2's bounds (_held_extensions); line items must too."""
+    probes["state"]["answer"] = EnrichResponse(
+        fields={
+            "capacity": 2.5,
+            "handled_items": [
+                {"code": "PP", "line_id": "l-1", "rating": {"nested": 1}, "Bad Name": "x"}
+            ],
+        },
+        confidence=0.9,
+        pass_count=1,
+        state="completed",
+        inferences=[],
+    )
+    with patch("app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=None)):
+        _, held = await _converge_v1(probes, True)
+    assert "eie:line_extension_held" not in held, held.get("eie:line_extension_held")
