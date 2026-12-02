@@ -57,14 +57,14 @@ changed-integration job in EIE. It is not changed here.
 
 1. Gate pin: `ci.yml` `GATE_SUBJECT_SHA` → `9e4d94313c5b715310e4bb0908fd7bce5eeeed91`
    (Gate `main` at 2026-12-02 04:43Z, #112). The pin is `ci.yml:460`; every use reads that
-   one env value: checkout `:538-542`, HEAD checks `:577`, `:597`, `:773`.
+   one env value: checkout `:538-542`, HEAD checks `:577`, `:597`, `:758`.
 2. The rail input the new pin requires: at the target, the Gate Docker rail
    `constellation-gate/tests/e2e/docker/compose.yml:197` mounts
    `${L9E2E_CEG_PACK_ROOT:?…}`, which compose interpolates for the whole file;
    Gate's own `scripts/run_e2e.sh:56` sets it to CEG's
    `tests/fixtures/test_only_packs`. Gate #73 (`86dd3bd`) introduced it before
    #93, so no Gate commit with the needed harness avoids it. EIE's
-   "Run converge e2e" step (`ci.yml:776-782`) now sets it to the CEG peer checkout.
+   "Run converge e2e" step (`ci.yml:761-767`) now sets it to the CEG peer checkout.
 3. CEG pin: unchanged here. CEG stays at `296082d6`, set by #455 in
    `tests/contracts/ceg_revision.py` (the full sha lives only there), which
    already carries the TEST_ONLY packs the rail mounts: `TEST_ONLY.json`
@@ -97,8 +97,8 @@ changed-integration job in EIE. It is not changed here.
    into a failure (`tests/conftest.py:60-65`). The integration job now runs:
    - "Run Integration Tests" (`ci.yml:636`): `tests/integration` with
      `--ignore=tests/integration/test_l5_guard_seam.py`;
-   - "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=default)" (`:672`): `[flags-off]`;
-   - "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)" (`:720`):
+   - "L5-GUARD seam pass: default (L9_SEAM_CONFIGURATION=default)" (`:675`): `[flags-off]`;
+   - "L5-GUARD seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)" (`:714`):
      `[unmapped]`, `[live]`.
 
    Each pass echoes its name and selection, then counts collected items with a
@@ -116,8 +116,14 @@ changed-integration job in EIE. It is not changed here.
    (`:475-484`), and `ceg_env` applies `TWO_WRITER_CEG_FLAGS` (`:230-235`,
    `:658`). One more input is required at the new pin for any live seam run:
    `L9_SEAM_EIE_DATABASE_URL` (`:193-196`, Gate #82 `d828f21`, else
-   `SeamPreconditionError`). The job did not set it; all three steps now set it
-   to the job's postgres service (the `EIE_TEST_DATABASE_URL` database). Gate's
+   `SeamPreconditionError`). The job did not set it; "Run Integration Tests"
+   now sets it to the job's postgres service (the `EIE_TEST_DATABASE_URL`
+   database). That step declares every `L9_SEAM_*` input once and appends them
+   to `$GITHUB_ENV`, so each pass sets only `L9_SEAM_CONFIGURATION`. Copying
+   the block into both passes repeated the Neo4j test password literal, which
+   the Core gitleaks rule `l9-neo4j-password-assignment` flagged (2 findings on
+   `44e66fb9`); the literal now stays only on its existing line. A pass runs only
+   when the main step succeeds (the default `success()` condition). Gate's
    own nightly uses a dedicated `seam` database
    (`live-seam-nightly.yml:163`); sharing the service database is a known
    difference, not observed. Risk: CEG `296082d6` settings lack
