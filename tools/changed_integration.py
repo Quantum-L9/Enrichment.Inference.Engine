@@ -94,9 +94,11 @@ def changed_files(root: Path) -> tuple[str, ...] | None:
     ``-z`` gives each path verbatim, NUL-terminated. Without it git C-quotes a
     path holding a non-ASCII byte (``"tests/integration/test_caf\\303\\251.py"``),
     which then fails the directory prefix and is silently dropped.
+    ``--no-renames`` lists a move as its old and its new path, so a shared file
+    moved out of the directory still selects the full set.
     """
     completed = subprocess.run(  # noqa: S603 - fixed git argv
-        ["git", "-C", str(root), "diff", "--name-only", "-z", "HEAD^1", "HEAD^2"],  # noqa: S607
+        ["git", "-C", str(root), "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD^2"],  # noqa: S607
         capture_output=True,
         check=False,
     )

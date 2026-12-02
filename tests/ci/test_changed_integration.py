@@ -463,3 +463,65 @@ def test_only_existing_py_files_under_the_directory_pass_validation(tree: Path) 
         "tests/other/test_ok.py",
     ]
     assert ci.refused_paths(tree, "tests/integration", paths) == tuple(paths[1:])
+
+
+def test_a_whitespace_path_is_refused_by_name(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spaced = "tests/integration/test_a b.py"
+    _merged(tree, spaced)
+    code, values = _main_outputs(tree)
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "selected test path(s) refused" in out
+    assert repr(spaced) in out
+    assert values == {}
+
+
+def test_a_shared_file_moved_out_of_the_directory_selects_the_full_set(tree: Path) -> None:
+    # With rename detection, `git diff --name-only` names only the destination of
+    # a move, so the shared helper's old path under tests/integration would be lost.
+    _write(tree, "tests/integration/test_ok.py")
+    _write(tree, "tests/integration/helpers.py", "VALUE = 1\n" * 20)
+    git = ["git", "-C", str(tree)]
+    identity = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], check=True, env=identity)
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    subprocess.run([*git, "switch", "-qc", "pr"], check=True, env=identity)
+    (tree / "app").mkdir()
+    subprocess.run(
+        [*git, "mv", "tests/integration/helpers.py", "app/helpers.py"], check=True, env=identity
+    )
+    subprocess.run([*git, "commit", "-qm", "move"], check=True, env=identity)
+    subprocess.run([*git, "switch", "-q", "--detach", base], check=True, env=identity)
+    subprocess.run([*git, "merge", "-q", "--no-ff", "pr", "-m", "m"], check=True, env=identity)
+    changed = ci.changed_files(tree)
+    assert changed is not None
+    assert "tests/integration/helpers.py" in changed
+    mode, selected, _, reason = ci.select(tree, "tests/integration", EXCLUDE, FULL_ON, changed)
+    assert mode == "full"
+    assert "tests/integration/helpers.py" in reason
+    assert "tests/integration/test_ok.py" in selected
+
+
+def test_the_hook_refuses_a_named_file_that_collects_nothing() -> None:
+    from tests.integration import conftest
+
+    root = Path("/repo")
+    items = _items(root, "tests/integration/test_api.py")
+    config = SimpleNamespace(rootpath=root, hook=SimpleNamespace(pytest_deselected=mock.Mock()))
+    named = "tests/integration/test_api.py tests/integration/test_empty.py"
+    with (
+        mock.patch.dict(os.environ, {"L9_CHANGED_INTEGRATION": named}),
+        pytest.raises(pytest.UsageError, match="test_empty.py"),
+    ):
+        conftest.pytest_collection_modifyitems(config, items)  # type: ignore[arg-type]
