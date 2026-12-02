@@ -407,7 +407,12 @@ jobs:
             };
 
             const icon = (r) => r === "success" ? "✅" : r === "skipped" ? "⏭️" : r === "failure" ? "❌" : "⚠️";
-            const allPassed = Object.values(results).every(r => r === "success");
+            // core-parity runs only on a pull request into a non-default base;
+            // there `success` is expected, everywhere else `skipped` (as in
+            // the gate step above).
+            const parityExpected = context.payload.pull_request.base.ref !== context.payload.repository.default_branch ? "success" : "skipped";
+            const expected = (job) => job === "core-parity" ? parityExpected : "success";
+            const allPassed = Object.entries(results).every(([job, r]) => r === expected(job));
 
             let body = `${marker}\n## PR Pipeline Gate Summary\n\n`;
             body += `| Phase | Status |\n|-------|--------|\n`;
