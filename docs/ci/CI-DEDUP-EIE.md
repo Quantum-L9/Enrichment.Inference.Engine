@@ -40,7 +40,7 @@ figures are that head's job durations.
 | ci.yml · `Lint and Type Check` (143173148505) | Core `make check` (143173053730) | Core | 24 |
 | pr-pipeline.yml · `Lint (Ruff + Mypy)` (143173164355) | same | Core | 27 |
 | pr-pipeline.yml · `Test (pytest + coverage)` = `make test-fast` (143173365993: 4305 collected) | Core `make test-fast` (143173053730: 4305 collected) | Core | 112 |
-| pr-pipeline.yml · `Semgrep Policy Check` (143173164418) | ci.yml `Semgrep Policy Check` (143173148563), same Core 1.171.0 lock and `--config .semgrep/` | ci.yml `semgrep` | 49 |
+| ci.yml · `Semgrep Policy Check` (143173148563) | pr-pipeline.yml `Semgrep Policy Check` (143173164418), same Core 1.171.0 lock and `--config .semgrep/` | pr-pipeline.yml `semgrep` (its pull_request trigger covers every base; ci.yml's is main-only, so stacked PRs keep the scan) | 56 |
 | pr-pipeline.yml · `Validate (syntax + YAML)` (py_compile, workflow YAML, KB YAML) | ci.yml `Validate Structure` (py_compile, workflow YAML); Core `make validate` (KB rules) | ci.yml `validate`, Core | 14 |
 | pr-pipeline.yml · `Architecture Compliance` (143173164388) | compliance.yml `Architecture Compliance Gate` (143173052241); Core `make validate` | compliance.yml (terminology grep, FastAPI isolation), Core (the rest) | 16 |
 | compliance.yml · KB schema, audit `--strict`, `verify_contracts.py`, Python setup + full install | Core `make validate` | Core | ~12 |
@@ -62,9 +62,9 @@ figures are that head's job durations.
 Core: `Analyze (central Core)`, gitleaks, CodeQL, pip-audit, npm-audit, Biome,
 actionlint, sha-pins, no-bytecode.
 
-This repository, one job each: ci.yml `Validate Structure`, `Semgrep Policy
-Check`, `Test Suite`, `PostgreSQL Integration Tests`, `SonarCloud`, `OpenSSF
-Scorecard`, `CI Gate`; pr-pipeline.yml `L9 Constitution Gate` (selected gates),
+This repository, one job each: ci.yml `Validate Structure`, `Test Suite`,
+`PostgreSQL Integration Tests`, `SonarCloud`, `OpenSSF Scorecard`, `CI Gate`;
+pr-pipeline.yml `Semgrep Policy Check`, `L9 Constitution Gate` (selected gates),
 `Docs Consistency`, `PR Pipeline Gate`; compliance.yml (terminology grep,
 FastAPI isolation); l9-constitution-gate.yml `Contract-Bound Change Gate`;
 l9-contract-control.yml `Review Signal`; supply-chain.yml; docker-build.yml;
@@ -100,7 +100,7 @@ repository owner of a repository check.
 Baseline: median 24.2 runner-minutes on a final head (about 63 across all
 pushes). Measured on PR #480: 22.9 min of `github-actions` job time.
 
-Removed above: about 437 s ≈ **7.3 runner-minutes per head (≈32 %)** of job
+Removed above: about 444 s ≈ **7.3 runner-minutes per head (≈32 %)** of job
 time. GitHub bills each job rounded up to a whole minute, so the 14 jobs that
 no longer start on a pull request save at least 14 billed minutes per head.
 

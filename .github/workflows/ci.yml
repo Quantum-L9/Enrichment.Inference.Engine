@@ -130,35 +130,10 @@ jobs:
   # ran. pr-pipeline.yml's `Lint (Ruff + Mypy)` was the third copy; it went too.
   # docs/ci/CI-DEDUP-EIE.md.
 
-  semgrep:
-    name: Semgrep Policy Check
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: validate
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      # Semgrep is Core-owned: its version is Quantum-L9/l9-ci-core
-      # toolchain-lock.json's, installed hash-locked by Core's installer (on by
-      # default). The lock is built for CPython 3.12.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install Core toolchain (Semgrep included)
-        id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
-      - name: Run Semgrep
-        env:
-          SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${SEMGREP}" ]]; then
-            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
-            exit 1
-          fi
-          "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
+  # `Semgrep Policy Check` moved to pr-pipeline.yml only (CI-DEDUP-EIE): both
+  # ran the same Core-locked Semgrep over .semgrep/ on every pull request.
+  # pr-pipeline.yml keeps it because it runs for pull requests to every base;
+  # this workflow's pull_request trigger is main-only.
 
   test:
     name: Test Suite
@@ -783,7 +758,6 @@ jobs:
     needs:
       - validate
       - sdk-channel
-      - semgrep
       - test
       - pg-integration
       - scorecard
