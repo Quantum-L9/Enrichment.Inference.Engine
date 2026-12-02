@@ -1,0 +1,109 @@
+# CI-DEDUP-EIE — one run of each check per pull-request head
+
+Campaign `ci-core-analyze-01`, lane CI-DEDUP-EIE. Owner directive (2026-12-02):
+"No duplicate tests."
+
+## Rule
+
+On a `pull_request` or `merge_group` event, a test or analysis runs in exactly
+one job. Core's required `Analyze (central Core)` workflow owns everything it
+already runs; this repository's workflows keep only what Core does not run, and
+each of those keeps one pull-request job.
+
+Core's owner surface (Quantum-L9/l9-ci-core `main` @ `c1f964d9`,
+`.github/workflows/org-ci.yml`):
+
+| Core check | Where | Triggers |
+|---|---|---|
+| `make setup` → `make validate` → `make check` → `make test-fast` | `Analyze (central Core)` (L1744–1748), via `run-repository-verification`; EIE PR #480 job 143173053730, log lines 396, 538, 6387, 6403 | `pull_request` (opened, synchronize, reopened, edited) + `merge_group` (L62–65) |
+| gitleaks over the PR range, defaults + Core rules + this repo's `[allowlist]` | job `gitleaks` (L160–) | same |
+| CodeQL, python + actions, `security-extended`, build-mode none, fails a new high result | job `codeql` (L1116–1135) | same |
+| pip-audit | job `pip-audit` (L505–) | same |
+
+`make validate` (Repo.mk `repo-validate`) runs: `tools/verify_contracts.py`, the
+payload contract compiler, `scripts/validate_sdk_pin.py --verify-tag`,
+`tools/audit_engine.py --strict`, `tools/validate_kb_rules.py`, the C-21 guard
+(`local_pr_pipeline/check_compliance_terminology.py`),
+`scripts/verify_node_constitution.py`, `l9_contract_control.py
+verify-constitution` and `verify-attestation`, and the workflow YAML parse.
+`make setup` installs with `uv sync --locked`, which fails when `uv.lock`
+disagrees with `pyproject.toml`. `make check` is ruff check, the T20 print ban,
+ruff format --check and the strict `make type-check` mypy.
+
+## Removed from pull-request events
+
+Evidence is EIE PR #480, head `60f96af067c145efe9e03117691fec91aaee4367`; the
+figures are that head's job durations.
+
+| Removed (workflow · job/step) | Duplicate of (job id on PR #480) | Surviving owner | s |
+|---|---|---|---|
+| ci.yml · `Lint and Type Check` (143173148505) | Core `make check` (143173053730) | Core | 24 |
+| pr-pipeline.yml · `Lint (Ruff + Mypy)` (143173164355) | same | Core | 27 |
+| pr-pipeline.yml · `Test (pytest + coverage)` = `make test-fast` (143173365993: 4305 collected) | Core `make test-fast` (143173053730: 4305 collected) | Core | 112 |
+| pr-pipeline.yml · `Semgrep Policy Check` (143173164418) | ci.yml `Semgrep Policy Check` (143173148563), same Core 1.171.0 lock and `--config .semgrep/` | ci.yml `semgrep` | 49 |
+| pr-pipeline.yml · `Validate (syntax + YAML)` (py_compile, workflow YAML, KB YAML) | ci.yml `Validate Structure` (py_compile, workflow YAML); Core `make validate` (KB rules) | ci.yml `validate`, Core | 14 |
+| pr-pipeline.yml · `Architecture Compliance` (143173164388) | compliance.yml `Architecture Compliance Gate` (143173052241); Core `make validate` | compliance.yml (terminology grep, FastAPI isolation), Core (the rest) | 16 |
+| compliance.yml · KB schema, audit `--strict`, `verify_contracts.py`, Python setup + full install | Core `make validate` | Core | ~12 |
+| ci.yml · `Generate SBOM` (anchore SPDX, 143173148577) | supply-chain.yml `CycloneDX SBOM (SOC 2 CC9.2)` (143173052764), all of the same events | supply-chain.yml (the SBOM the SOC 2 control names) | 8 |
+| codeql.yml · `pull_request` trigger (143173052174) | Core `CodeQL` (143173053818) | Core on PRs; codeql.yml keeps push to main + weekly schedule (SARIF to code scanning) | 101 |
+| gitleaks.yml · `pull_request` trigger (143173052115) | Core `gitleaks` (143173053866). Core's rules cover all ten `.gitleaks.toml` rules: eight as `l9-*` Core rules, AWS and SendGrid as gitleaks defaults | Core on PRs; gitleaks.yml keeps push to main/develop | 11 |
+| l9-constitution-gate.yml · `Constitution Verify` (143173052631) | Core `make validate` (`verify_node_constitution.py`, log 6377) | Core; push still runs it | 11 |
+| l9-constitution-gate.yml · `Tier 2 Constitution + Attestation Tests` (143173141757) | Core `make test-fast` runs `tests/contracts/tier2/` (log 6671) | Core; push still runs it | 17 |
+| l9-contract-control.yml · `Constitution + Attestation` (143173052597) | Core `make validate` (log 6382–6383) | Core; push still runs it | 10 |
+| l9-contract-control.yml · `Select and Run Gates` (143173141884) | pr-pipeline.yml `L9 Constitution Gate` select step (143173164380): same `select_gates()` over the same base..head diff | pr-pipeline.yml `l9`. It has the stricter runner: undeclared commands are refused and every failing gate is reported. Push still runs this one. | 18 |
+| pr-pipeline.yml · l9 step `Contract-bound change gate` (advisory) | l9-contract-control.yml `Review Signal` (143173142050): same `build_review_signal()` over the same diff, blocking | l9-contract-control.yml `review-signal` | <1 |
+| pr-pipeline.yml · l9 steps: node constitution, verify-constitution, verify-attestation | Core `make validate` | Core | ~2 |
+| pr-pipeline.yml · docs step `Run markdown link check` | the same script, run by `docs_consistency_local.sh` stage 2/2 in the step before it | pr-pipeline.yml `docs` | ~1 |
+| ci.yml · `Gate_SDK Channel` (143173053621) | Core `make validate` (`validate_sdk_pin.py --verify-tag`, log 576–578) + `make setup` (`uv sync --locked`) | Core on PRs; push, schedule and dispatch still run it (that is where a moved `v1` tag is caught between changes). `CI Gate` accepts `skipped` for it on `pull_request` only. | 7 |
+| refactoring-validation.yml · `pull_request` trigger | Core `make check` (ruff + mypy is all it ran) | Core; pushes to `refactor/**` still run it | 0 here (refactor/ heads only) |
+
+## What still runs on a pull request
+
+Core: `Analyze (central Core)`, gitleaks, CodeQL, pip-audit, npm-audit, Biome,
+actionlint, sha-pins, no-bytecode.
+
+This repository, one job each: ci.yml `Validate Structure`, `Semgrep Policy
+Check`, `Test Suite`, `PostgreSQL Integration Tests`, `SonarCloud`, `OpenSSF
+Scorecard`, `CI Gate`; pr-pipeline.yml `L9 Constitution Gate` (selected gates),
+`Docs Consistency`, `PR Pipeline Gate`; compliance.yml (terminology grep,
+FastAPI isolation); l9-constitution-gate.yml `Contract-Bound Change Gate`;
+l9-contract-control.yml `Review Signal`; supply-chain.yml; docker-build.yml;
+docs-consistency.yml; gitguardian.yml (vendor scan, a different engine from
+gitleaks); audit-pr-review.yml; pr-review-enforcement.yml; governance.yml.
+
+Things that look doubled but are not:
+- **Sonar.** `SonarCloud Code Analysis` (sonarqubecloud app) is the quality-gate
+  report of ci.yml's scan, not a second scan. Automatic Analysis is off;
+  otherwise the CI scan would fail.
+- **Scorecard and CodeQL.** The `Scorecard` and `CodeQL` checks from
+  github-advanced-security are code-scanning reports of uploaded SARIF, not
+  separate runs.
+
+`tests/ci/test_ci_dedup.py` holds this map. A repository job that reruns a
+Core-owned command on a pull request fails it, and so does a second
+repository owner of a repository check.
+
+## Open (CTO)
+
+- **Test Suite and Sonar coverage.** ci.yml `Test Suite` is still a second
+  `make test-fast` beside Core's. It is kept for now because it carries two
+  things Core does not: (a) the pinned native CEG subject, so one test,
+  `tests/contracts/test_native_yaml_integrity.py:391`, runs here and skips in
+  Core (Core 24 skipped vs 23 here); and (b) `coverage.xml` for the SonarCloud
+  quality gate. The decision is pending with the CTO.
+- **`Analyze (python)`** (143173044237, 83 s) has no workflow in this
+  repository. It appears to be GitHub's CodeQL default setup, a third CodeQL.
+  Removing it is a repository setting, outside this PR.
+
+## Expected saving per pull request
+
+Baseline: median 24.2 runner-minutes on a final head (about 63 across all
+pushes). Measured on PR #480: 22.9 min of `github-actions` job time.
+
+Removed above: about 437 s ≈ **7.3 runner-minutes per head (≈32 %)** of job
+time. GitHub bills each job rounded up to a whole minute, so the 14 jobs that
+no longer start on a pull request save at least 14 billed minutes per head.
+
+If the `Test Suite` decision removes the second `make test-fast` (213 s), the
+saving is about 10 min per head (≈44 %), clearing the 40 % target. Without it,
+duration alone is about 32 %.
