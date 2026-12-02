@@ -242,7 +242,12 @@ data. When it is declared:
   `syncobserved: false`: only an admitted, non-graph-origin value is sent, as
   `enriched`. Every item's `provenance` therefore equals the row's
   `line_provenance`. CEG refuses the whole row when they differ
-  (`line_provenance_mismatch`).
+  (`line_provenance_mismatch`). A line of such a field with a childsync
+  `edgeidentity` that equals, identity and value, a line the request entity
+  itself carried is the consumer's `observed` echo and is not sent; when every
+  line is an echo the field is omitted, never sent as `[]`; an admitted `[]`
+  removes no echo and is still sent as `[]` (lane L5-C-F1,
+  `handlers._without_echoed_lines`).
 - G4 never suppresses `line_provenance` while the row still carries a value,
   and never treats it as a field's companion: a declared scalar whose companion
   would be `line_provenance` syncs in legacy mode, and an item-provenance field
@@ -770,6 +775,41 @@ metrics leave by OTLP (`app/bootstrap/telemetry.py`). Read from outside:
 **Seam proof.** The seam tests that pin the CEG node count after a probe (flags
 off, writer unmapped, live; Gate two-writer and default configurations) need a
 Neo4j and the pinned peers and run only in the deep plan.
+
+### Enrich graph leg on a two-writer endpoint (ENRICH-GRAPH-SKIP, #455)
+
+Only `converge` labels a row (`converge_graph_fields`). The `enrich` action, and
+`enrich-and-sync` which calls it, sync the unlabelled field set
+(`handlers._unlabelled_graph_fields`), which carries no `line_provenance` and
+no companion by design (L10-b, M-L10C-SCOPE). A CEG two-writer endpoint refuses
+such a row whole (`line_provenance_absent`) and the intent settles terminal.
+
+**Rule.** When the tenant's resolved graph-sync contract for the delivery label
+declares `line_provenance`, `handlers._persist_and_sync` does not ask for the
+unlabelled graph leg: **no intent row is recorded and nothing is sent**. The
+enrich result is persisted, evented and score-invalidated exactly as before,
+and the stored `EnrichResponse` is byte-identical. The decision is made only
+on the unlabelled path (`graph_fields` not supplied); `converge` (labelled,
+`graph_origin: "converge"`) never consults it.
+
+**Visibility.** The `enrich` and `enrich-and-sync` answers are unchanged and
+the stored `EnrichResponse` is byte-identical: until 3.0.0 the skip is visible in logs and metrics only; the enrich response does not carry it.
+The Gate SDK takes a handler's return as the packet payload only
+(`constellation_node_sdk.runtime.execution._extract_payload`), so there is no
+envelope field to carry it either.
+
+**Unresolved contract.** When the router raises or resolves no contract, the
+endpoint is Unknown, not two-writer: the leg runs as before (logged
+`graph_write_skip_check_unresolved` when the router raises). Under a two-writer
+CEG that row is refused terminal and logged, never silently lost.
+
+**Signals.** `graph_write_requires_converge` (info log: `tenant`, `entity_id`,
+`node_label`, `entity_type`) and the OTLP counter
+`eie_graph_write_skipped_total` {`tenant`, `reason`}.
+
+**No migration.** Intents are not rewritten: a test store may hold
+`failed_terminal` intents from this path; production holds none, because
+production never ran two-writer.
 
 ## Operator view
 

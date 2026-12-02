@@ -9,9 +9,11 @@ the deterministic provider; the persistence/sync sink is captured.
   request entity's ``handled_kinds`` syncs ``observed``, item-labelled.
 - Legacy mode (the same cartridge without its provenance declarations): exactly
   ``admitted_fields`` as before -- no observed value, no label.
-- PlasticOS stays legacy here and is the single-writer witness: the field set is
-  byte-identical to ``shape_graph_fields(domain, admitted_fields(result))``, one
-  ``processed_polymers`` list.
+- PlasticOS 0.6.3 is the two-writer witness (CEG two-writer contract v1, operator
+  decision D1): ``processed_polymers`` syncs in full mode -- the one shaped list
+  ``shape_graph_fields(domain, admitted_fields(result))`` with every line labelled
+  ``enriched`` -- and its governed scalar fields are full mode with
+  ``syncobserved: false`` (M-F11): admitted values only, labelled ``enriched``.
 
 L9_META:
   tier: 2
@@ -133,7 +135,8 @@ async def test_legacy_mode_is_admitted_fields_with_no_observed_value(tmp_path: P
     assert not any(name.endswith("_provenance") for name in sink["graph_fields"])
 
 
-async def test_plasticos_single_writer_witness_is_byte_identical() -> None:
+async def test_plasticos_two_writer_witness_labels_every_line_enriched() -> None:
+    """Was ``test_plasticos_single_writer_witness_is_byte_identical`` (0.6.2, legacy)."""
     from app.engines.handlers import admitted_fields
     from app.engines.polymer_capability import shape_graph_fields
 
@@ -141,7 +144,13 @@ async def test_plasticos_single_writer_witness_is_byte_identical() -> None:
         "entity": {
             "id": "facility:1",
             "processed_polymers": [
-                {"code": "HDPE", "capability_id": "line-1", "direction": "in", "form": "Regrind"}
+                {
+                    "code": "HDPE",
+                    "capability_id": "line-1",
+                    "line_id": "411",
+                    "direction": "in",
+                    "form": "Regrind",
+                }
             ],
         },
         "object_type": "facility",
@@ -154,7 +163,24 @@ async def test_plasticos_single_writer_witness_is_byte_identical() -> None:
     result, sink = await _converge(REPO / "domains", "plasticos", payload)
 
     assert result["state"] == "completed"
-    expected = shape_graph_fields("plasticos", admitted_fields(result))
-    assert sink["graph_fields"] == expected
-    assert isinstance(sink["graph_fields"].get("processed_polymers"), list)
-    assert not any(name.endswith("_provenance") for name in sink["graph_fields"])
+    shaped = shape_graph_fields("plasticos", admitted_fields(result))
+    fields = sink["graph_fields"]
+    # Governed scalars are full mode too (M-F11): the admitted value, labelled
+    # `enriched`. No value EIE sends is ever labelled `observed` (A1.1).
+    assert fields["capacity_tons_month"] == shaped["capacity_tons_month"]
+    assert fields["capacity_tons_month_provenance"] == "enriched"
+    assert all(v == "enriched" for n, v in fields.items() if n.endswith("_provenance"))
+    # Lines are full mode: any line EIE sends is its own, labelled `enriched`.
+    lines = fields.get("processed_polymers", [])
+    assert isinstance(lines, list)
+    assert all(line["provenance"] == "enriched" for line in lines)
+    # Each line sent is one of the shaped lines, unchanged but for its label (an
+    # unkeyed line may be left out: CEG keys lines on edgeidentity line_id).
+    assert all(
+        {k: v for k, v in line.items() if k != "provenance"} in shaped["processed_polymers"]
+        for line in lines
+    )
+    # L5-C-F1: the request carries the entity's own (Odoo-observed) list and
+    # targets processed_polymers; no echoed line is ever sent as EIE's.
+    echoed = shape_graph_fields("plasticos", payload["entity"])["processed_polymers"]
+    assert not any({k: v for k, v in line.items() if k != "provenance"} in echoed for line in lines)

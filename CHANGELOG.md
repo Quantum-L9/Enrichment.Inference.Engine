@@ -10,6 +10,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **An echoed request line list is never sent as EIE's `enriched` lines
+  (2026-12-02, lane L5-C-F1, decision L5-C-F1-PREREQ).** On a two-writer row
+  (it declares `line_provenance`), `converge_graph_fields` drops each line of a
+  line field with a childsync `edgeidentity` (`processed_polymers` / `line_id`
+  on PlasticOS 0.6.3) that equals, identity and value, a line the request
+  entity itself carried: Odoo's `observed` contribution echoed by the
+  provider. Only lines EIE derived otherwise are sent, labelled `enriched`; a
+  line with an echoed `line_id` but another value is EIE's own claim and is
+  sent; when every line is an echo the field is omitted, never `[]`. The
+  converge answer is unchanged; domains without a two-writer line field, and
+  synthneutral, are unchanged. The PlasticOS witness now asserts no echoed line
+  is sent. Contract: `docs/contracts/data/graph_sync_intents.md` *Field set and
+  provenance*.
+- **The `enrich` action writes no graph row to a two-writer endpoint
+  (2026-12-02, ENRICH-GRAPH-SKIP in #455, master ruling option B).** When the
+  tenant's resolved graph-sync contract declares `line_provenance` (PlasticOS
+  0.6.3 Facility), `handlers._persist_and_sync` does not ask for the unlabelled
+  graph leg of `enrich` / `enrich-and-sync`: no durable intent, nothing sent
+  (CEG would refuse the row `line_provenance_absent`, terminal). The result is
+  persisted exactly as before and the answer and stored result are unchanged:
+  until 3.0.0 the skip is visible in logs and metrics only. Log
+  `graph_write_requires_converge`, OTLP counter `eie_graph_write_skipped_total`
+  {`tenant`, `reason`}. Without `line_provenance`, or with an unresolved
+  contract, the leg runs as before; `converge` is untouched.
+  No migration: production never ran two-writer.
+  Contract: `docs/contracts/data/graph_sync_intents.md` *Enrich graph leg on a
+  two-writer endpoint*.
 - **No shared field reaches a CEG whose two-writer contract is not live
   (2026-12-01, lane L5-GUARD, M16, addendum A1.1).** Per tenant, EIE treats
   CEG's two-writer contract as live only after a sync answer that is a
@@ -264,6 +291,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Campaign LAST-MILE-MATCHING-2026-11-30, M-NIGHTLY, M-NIGHTLY-2.
 
 ### Added
+- **PlasticOS 0.6.3: buyer lines in full mode under CEG's two-writer contract
+  (2026-11-30, L5).** **#455 never deploys without L5-GUARD #473; deploy order
+  option A: EIE (#455 + #473) → CEG flags + writer map → Odoo sync shadow then
+  live; CEG guard #639 is merged at 4bbd5bfc.** **Deploy status: requires L5-GUARD in the same deploy;
+  requires CEG's unlive-contract refusal on the target CEG; CEG flags may
+  follow.** This change is not safe without L5-GUARD: against a CEG whose
+  two-writer flags are off, EIE's enriched values overwrite Odoo's observed
+  values and the legacy keyed delete removes Odoo's PROCESSES lines.
+  With both guards merged, Odoo's data is protected in any order: L5-GUARD
+  sends no shared field to a CEG that has not proven the contract live, and
+  CEG's default-on refusal rejects any enriched batch while precedence is off.
+  The orders differ only in what enrichment is lost. Recommended order (A):
+  EIE with this change and L5-GUARD, then CEG's flags and writer map, then
+  Odoo-to-graph sync; nothing is lost within L5-GUARD's deferral bound.
+  Alternative (B), CEG flags first: each legacy (0.6.2) row is refused once
+  (`line_provenance_absent`), and its intent becomes `failed_terminal` after
+  that one attempt and is never re-driven (`packet_router.py`,
+  `side_effect_coordinator.py`, `pg_store.py`). The bound, as built in L5-GUARD #473:
+  per tenant at most 10,000 deferred intents
+  (`L9_GRAPH_SYNC_DEFERRED_MAX_COUNT`, default 10000) and none older than 30
+  days (`L9_GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS`, default 30.0), set in
+  `app/core/config.py`. Past either bound the oldest intent is dropped as
+  `failed_terminal` with `deferral_bound:count` or `deferral_bound:age`. The
+  operator reads the OTel counters `eie_graph_sync_deferred_total` and
+  `eie_graph_sync_deferred_dropped_total` (meter `eie.graph_sync`, attributes
+  tenant and reason) and the log events `graph_intent_deferred_count` (per
+  tenant: deferred, dropped, oldest_seq, oldest_age_seconds),
+  `graph_intent_deferred_dropped` (warning) and `graph_intent_deferred_replayed`. Not covered: intents
+  already `failed_terminal` before the upgrade are not replayed. The supported
+  re-drive is a new converge per affected entity; no bulk re-drive exists
+  (`POST /v1/converge/batch` runs the convergence loop only and does not reach
+  the graph-sync leg). Known exception until lane L5-C-F1 merges (it is held
+  until after this change): when a converge request targets
+  `processed_polymers`, the provider can echo the request entity's own list,
+  and that admitted list is sent as EIE lines labelled `enriched`; L5-GUARD
+  does not block that path. Operator decision D1: Odoo and EIE both write buyer lines
+  to CEG. Revision `55e337c9` (published through `scripts.domain_spec_operator`)
+  declares on the Facility row `sync_version: int` and `line_provenance:
+  enum[observed, enriched]` (EIE always sends `enriched`); on
+  `processed_polymers` items `provenance: enum[observed, enriched]`; the
+  `F_provenance` companion of every governed Facility field EIE sends; and on
+  the facilities childsync `edgeidentity: line_id` and `edgeproperties:
+  [line_id, direction, form, provenance]`, exactly as CEG declares them. Every
+  governed field declares `syncobserved: false`: for PlasticOS only, EIE never
+  sends an observed value (decision M-F11 reverses the observed fallback of
+  2026-11-24; other domains keep it), so a row never carries `observed`.
+  Pinned to CEG `296082d69f7c` (#612, `Facility.line_provenance`); the pair
+  check passes, and `tests/fixtures/ceg/plasticos.pair.json` records it as a
+  diagnostic compatibility verdict only (exit 2, CEG approval Unknown, not
+  release-ready until CEG's reviewed receipt exists).
+  Tests pinning 0.6.2 now pin the full-mode behaviour;
+  `tests/unit/test_plasticos_full_mode_two_writer.py` witnesses the row EIE
+  hands the Gate SDK.
 - **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**
   Under CEG's FROZEN two-writer contract v1 (operator decision D1), when an
   endpoint's row schema declares the row property `line_provenance`,

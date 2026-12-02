@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import aiofiles
 import structlog
 import yaml
+from opentelemetry import metrics
 
 if TYPE_CHECKING:
     from ..services.pg_store import ExtensionHistory
@@ -84,6 +85,19 @@ from ..services.simulation_bridge import (
 )
 
 logger = structlog.get_logger("handlers")
+
+#: ENRICH-GRAPH-SKIP: the reason the `enrich` action's graph leg is not run for
+#: a two-writer endpoint (docs/contracts/data/graph_sync_intents.md
+#: *Enrich graph leg on a two-writer endpoint*). Only `converge` labels a row.
+GRAPH_WRITE_REQUIRES_CONVERGE = "graph_write_requires_converge"
+
+#: ENRICH-GRAPH-SKIP: enrich-path graph writes not attempted, per tenant and
+#: reason (no-op without a meter provider).
+_GRAPH_WRITE_SKIPPED = metrics.get_meter("eie.graph_sync").create_counter(
+    "eie_graph_write_skipped_total",
+    unit="1",
+    description="Enrich-path graph writes not attempted, per tenant and reason",
+)
 
 # One operation budget for converge: Odoo waits 30 s on the Gate hop.
 DEFAULT_CONVERGE_TIMEOUT_SECONDS = CANONICAL_CONVERGE_BUDGET_SECONDS
@@ -160,9 +174,16 @@ async def _persist_and_sync(
 
     node_label = payload.get("node_label") or object_type
     if graph_fields is None and (graph_sync or defer_graph_sync):
-        graph_fields = _unlabelled_graph_fields(
-            tenant, response_dict.get("fields") or {}, node_label, settings
-        )
+        if _enrich_graph_skip_reason(tenant, entity_id, node_label, settings) is not None:
+            # No intent is recorded and nothing is sent; persistence, the event
+            # and score invalidation run exactly as before. Until API 3.0.0 the
+            # skip is visible in logs and metrics only.
+            graph_sync = False
+            defer_graph_sync = False
+        else:
+            graph_fields = _unlabelled_graph_fields(
+                tenant, response_dict.get("fields") or {}, node_label, settings
+            )
     return await get_side_effect_coordinator().commit_after_enrich(
         tenant=tenant,
         entity_id=entity_id,
@@ -180,6 +201,47 @@ async def _persist_and_sync(
         graph_fields=graph_fields,
         graph_origin=graph_origin,
     )
+
+
+def _enrich_graph_skip_reason(
+    tenant: str, entity_id: str, node_label: str, settings: Any
+) -> str | None:
+    """Why the unlabelled (``enrich``) graph leg must not run, or None to run it.
+
+    A two-writer endpoint (its row declares ``line_provenance``) takes a row only
+    from a writer that names itself; only ``converge`` labels one
+    (``converge_graph_fields``). The unlabelled field set carries no
+    ``line_provenance`` (``_unlabelled_graph_fields``), so CEG would refuse the
+    row (``line_provenance_absent``) and the intent would settle terminal. The
+    leg is not attempted instead: ``GRAPH_WRITE_REQUIRES_CONVERGE``.
+
+    An unresolved contract (the router raises or returns None) is Unknown, not
+    two-writer: the leg runs as before. Under a two-writer CEG that row is
+    refused terminal and logged, never silently lost.
+    """
+    from app.engines.packet_router import get_router
+    from app.engines.sync_field_set import declares_line_provenance
+
+    try:
+        contract = get_router(settings).graph_sync_contract(tenant, node_label=node_label)
+    except Exception as exc:  # noqa: BLE001 — unresolved: the leg runs as before
+        logger.warning(
+            "graph_write_skip_check_unresolved", tenant=tenant, entity_id=entity_id, error=str(exc)
+        )
+        return None
+    if contract is None or not declares_line_provenance(contract.row_schema):
+        return None
+    _GRAPH_WRITE_SKIPPED.add(1, {"tenant": tenant, "reason": GRAPH_WRITE_REQUIRES_CONVERGE})
+    logger.info(
+        GRAPH_WRITE_REQUIRES_CONVERGE,
+        tenant=tenant,
+        entity_id=entity_id,
+        node_label=node_label,
+        entity_type=contract.entity_type,
+        fix="this endpoint declares line_provenance (two writers): its graph rows are "
+        "written by the converge action, which labels them; the enrich result is persisted",
+    )
+    return GRAPH_WRITE_REQUIRES_CONVERGE
 
 
 def _unlabelled_graph_fields(
@@ -372,8 +434,17 @@ async def converge_graph_fields(
             "it is not synced, the other fields are",
         )
     label_confidences = _label_confidences(result, confidences)
+    shaped = shape(domain, selection.values)
+    if contract is not None:
+        shaped = _without_echoed_lines(
+            shaped,
+            request_entity=request_entity,
+            contract=contract,
+            provenance=selection.provenance,
+            shape=lambda values: shape(domain, values),
+        )
     fields = sync_field_set.label(
-        shape(domain, selection.values),
+        shaped,
         selection.provenance,
         row_schema,
         label_confidences,
@@ -435,6 +506,59 @@ def _undeclared_candidates(
         and not isinstance(value, Mapping | list | tuple | set)
     }
     return _without_companion_values(kept, bases=names)
+
+
+def _without_echoed_lines(
+    shaped: Mapping[str, Any],
+    *,
+    request_entity: Mapping[str, Any] | None,
+    contract: GraphSyncContract,
+    provenance: Mapping[str, str],
+    shape: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """``shaped`` without the lines the request entity itself carried (lane L5-C-F1).
+
+    On a two-writer row (it declares ``line_provenance``) a line field with a
+    CEG ``edgeidentity`` (``contract.child_identities``; ``processed_polymers``
+    / ``line_id`` on PlasticOS 0.6.3) is sent as EIE's own ``enriched`` lines.
+    The request entity's lines are the consumer's ``observed`` contribution: a
+    provider that returns them (an echo) must not have them sent back as EIE's.
+    A line is an echo when the request entity, shaped the same way, carries a
+    line with the same edge identity and the same value; a line with an echoed
+    identity but another value is EIE's own claim and is sent. When every line
+    is an echo the field is omitted, never sent as ``[]`` (Q-L5-1); a field
+    whose admitted value was already ``[]`` (no echo removed) is sent as ``[]``.
+    Any other row, field or domain is returned unchanged.
+    """
+    from app.engines import sync_field_set
+
+    row_schema = contract.row_schema or {}
+    if not sync_field_set.declares_line_provenance(row_schema) or not request_entity:
+        return dict(shaped)
+    out = dict(shaped)
+    for name, identity in contract.child_identities:
+        lines = out.get(name)
+        carried = request_entity.get(name)
+        if provenance.get(name) != sync_field_set.ENRICHED or carried is None:
+            continue
+        if not isinstance(lines, list) or not lines:
+            continue  # an admitted `[]` stays `[]`: it says EIE has no lines
+        echoed = shape({name: carried}).get(name)
+        # Every keyed request line, duplicates included; membership is by equality,
+        # so no identity is ever hashed (a non-scalar identity is just unequal).
+        keyed = [
+            line
+            for line in (echoed if isinstance(echoed, list) else [])
+            if isinstance(line, Mapping) and line.get(identity) not in (None, "")
+        ]
+        kept = [line for line in lines if line not in keyed]
+        if len(kept) == len(lines):
+            continue
+        if kept:
+            out[name] = kept
+        else:
+            del out[name]
+    return out
 
 
 def _without_companion_values(

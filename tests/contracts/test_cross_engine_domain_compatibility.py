@@ -87,7 +87,10 @@ def test_checked_in_plasticos_spec_matches_cegs_typed_row_contract() -> None:
 
 def test_row_contract_carries_the_typed_childsync_field() -> None:
     summary = row_contract_summary(_eie(), "Facility", eie=True)
-    assert summary["processed_polymers"] == "list<map{code,line_id,direction,form}>"
+    # 0.6.3 full mode: each line carries its writer, as CEG's two-writer contract v1 asks.
+    assert summary["processed_polymers"] == "list<map{code,line_id,direction,form,provenance}>"
+    assert summary["sync_version"] == "int"
+    assert summary["line_provenance"] == "enum"
     assert summary["min_density"] == "float"
     # EIE-only evidence never rides a sync row.
     assert "city" not in summary and "material_grade" not in summary

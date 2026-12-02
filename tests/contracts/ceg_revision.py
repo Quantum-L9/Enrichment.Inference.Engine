@@ -11,5 +11,5 @@ L9_META:
   authority: ceg-w peer pin
 """
 
-CEG_REVISION = "26206e1b41fb27304b158bb6a42cd287aa2a7350"
+CEG_REVISION = "296082d69f7cda1f633a9f1d11b6366bbc976be4"
 CEG_SPECIMEN = "tests/fixtures/design_packs/plasticos/spec.yaml"

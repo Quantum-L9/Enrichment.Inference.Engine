@@ -440,18 +440,23 @@ def test_t12_conflicting_list_of_map_observations_keep_the_conflict_policy() -> 
     ]
 
 
-def _members_schema(*, item_provenance: bool) -> dict[str, Any]:
-    """A row schema whose childsync `members` does or does not declare item provenance."""
+def _members_schema(*, item_provenance: bool, syncobserved: bool = True) -> dict[str, Any]:
+    """A row schema whose childsync `members` does or does not declare item provenance.
+
+    ``syncobserved=False`` is the two-writer opt-out PlasticOS 0.6.3 declares on
+    its buyer lines: the consumer writes its own observed lines to the graph.
+    """
     props: list[dict[str, Any]] = [{"name": "code", "type": "string", "required": True}]
     if item_provenance:
         props.append({"name": "provenance", "type": "enum", "values": ["observed", "enriched"]})
-    return {
-        "members": {
-            "name": "members",
-            "type": "list",
-            "items": {"type": "map", "properties": props},
-        }
+    members: dict[str, Any] = {
+        "name": "members",
+        "type": "list",
+        "items": {"type": "map", "properties": props},
     }
+    if not syncobserved:
+        members["syncobserved"] = False
+    return {"members": members}
 
 
 def test_t13_observation_only_field_is_evidence_and_never_projected() -> None:
@@ -481,6 +486,16 @@ def test_t13_observation_only_field_is_evidence_and_never_projected() -> None:
         row_schema=_members_schema(item_provenance=False),
     )
     assert legacy.values == {} and legacy.provenance == {}
+    # Full mode with the two-writer opt-out (PlasticOS 0.6.3 processed_polymers):
+    # the consumer writes its observed lines itself, so EIE sends nothing here.
+    two_writer = sync_field_set.select(
+        admitted=admitted_fields(result),
+        observed=observed,
+        graph_origin=(),
+        conflicting=conflicting,
+        row_schema=_members_schema(item_provenance=True, syncobserved=False),
+    )
+    assert two_writer.values == {} and two_writer.provenance == {}
 
 
 # ── T14 [F11] unknown or unadmitted evidence is not a graph fact ─────────────
@@ -514,6 +529,17 @@ def test_t14_only_admitted_evidence_reaches_the_graph_fields() -> None:
     )
     assert full.values == {"members": [{"code": "A1"}]}
     assert full.provenance == {"members": "enriched"}
+    # The two-writer opt-out withholds observations only: admitted evidence is
+    # still EIE's own and syncs `enriched` (PlasticOS 0.6.3 processed_polymers).
+    two_writer = sync_field_set.select(
+        admitted=admitted_fields(result),
+        observed=observed,
+        graph_origin=(),
+        conflicting=conflicting,
+        row_schema=_members_schema(item_provenance=True, syncobserved=False),
+    )
+    assert two_writer.values == {"members": [{"code": "A1"}]}
+    assert two_writer.provenance == {"members": "enriched"}
 
 
 # ── T15 [F21] an evidence-only field stays in evidence, off the row ──────────
