@@ -11,6 +11,7 @@ This is **main-baseline evidence** for the CTO, not a final verdict. The rail is
 | Process | Image revision | Image id | SDK version | SDK code digest |
 |---|---|---|---|---|
 | gate | `b451b68b98b3` | `939257c7bc22` | 1.3.2 | `ecd911d5ab28d6d7b246e6b93ab48a2ad0fb2293f1f53c26a900bb42a995f929` (50 files) |
+| gate (CI peer pin, 2026-12-02, decision SEAM-PIN (EIE CI peer pins; not a frozen-seam or observed-run coordinate); not observed in this run) | `9e4d94313c5b` | — | 1.3.4 (`5c1cfc2049b7d8d762d6a08289b465929d6f732e` (v1.3.4, Gate #52 `7903fa7`), Gate `requirements.lock:10`) | not measured |
 | eie | `aabf855f3f02` | `a5c2a50de8bb` | 1.3.2 | `ecd911d5ab28d6d7b246e6b93ab48a2ad0fb2293f1f53c26a900bb42a995f929` (50 files) |
 | ceg | `9d17d01b1367` | `e53854fc2e56` | 1.3.2 | `ecd911d5ab28d6d7b246e6b93ab48a2ad0fb2293f1f53c26a900bb42a995f929` (50 files) |
 
