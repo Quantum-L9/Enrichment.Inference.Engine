@@ -66,7 +66,10 @@ Builder re-check at `7ba8843e` (main after #487, CI-DEDUP-EIE, `db1f0fe`). The
 code-scanning API still answers 403, so locations come from a local CodeQL
 2.27.4 run (`codeql/actions-queries` 0.6.39, `actions-security-extended`) over
 main's `.github/`, and a local `semgrep` run of the named registry rule. #487
-moved lines but removed no alert.
+moved lines but removed no alert. Re-checked at `22fe0b81` (main after #484,
+#490 and #492): every location below is unchanged. Those merges changed
+`GATE_SUBJECT_SHA` (`ci.yml:460`) and added the seam-pass steps after "Run
+Integration Tests" (from `ci.yml:660`); no alert sits on those lines.
 
 | Alert | Rule | Location on `7ba8843e` | This PR |
 |---|---|---|---|

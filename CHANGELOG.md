@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **An echoed request line list is never sent as EIE's `enriched` lines
+  (2026-12-02, lane L5-C-F1, decision L5-C-F1-PREREQ).** On a two-writer row
+  (it declares `line_provenance`), `converge_graph_fields` drops each line of a
+  line field with a childsync `edgeidentity` (`processed_polymers` / `line_id`
+  on PlasticOS 0.6.3) that equals, identity and value, a line the request
+  entity itself carried: Odoo's `observed` contribution echoed by the
+  provider. Only lines EIE derived otherwise are sent, labelled `enriched`; a
+  line with an echoed `line_id` but another value is EIE's own claim and is
+  sent; when every line is an echo the field is omitted, never `[]`. The
+  converge answer is unchanged; domains without a two-writer line field, and
+  synthneutral, are unchanged. The PlasticOS witness now asserts no echoed line
+  is sent. Contract: `docs/contracts/data/graph_sync_intents.md` *Field set and
+  provenance*.
 - **The `enrich` action writes no graph row to a two-writer endpoint
   (2026-12-02, ENRICH-GRAPH-SKIP in #455, master ruling option B).** When the
   tenant's resolved graph-sync contract declares `line_provenance` (PlasticOS
@@ -89,6 +102,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the router and the extension history read a mark only for an attested name,
   so a stored intent no labeller wrote, replayed by the recovery loop or
   written before this lane, yields no extension key (re-audit at `0c8471f`).
+- **A2 extension keys from line items, cut values and an unreadable history
+  (2026-12-02, lane L10-b2, M-L10-GO D10-1, M-A2, M-L10B-SCOPE).** With the
+  run's graph-only toggle ON: an admitted undeclared scalar on a keyed line item
+  of an enriched row travels flat on that item once CEG support is seen
+  (attested as `eie:line_extension_keys`; A2 bounds per item, an offending key
+  dropped and logged, never the item; pending per item by edge identity until
+  CEG reports it captured, a guard-suppressed line restored meanwhile, no
+  nested confidence trusted; only keys within A2's bounds attested or held,
+  and a pending item value never rejoins under a key the item now declares;
+  a key CEG captured unchanged is not sent again (`eie:line_extension_settled`)
+  and frees its share of the 32-key bound, until an applied list removes its
+  edge); an admitted undeclared scalar the
+  request schema cut is captured before the cut, on v1 and v2, and becomes an
+  extension candidate while the answer is cut exactly as before; and when the
+  extension history cannot be read the run still sends no extension key but
+  holds its extension values in the intent's own field set
+  (`eie:extension_held`), read back as pending, so the next readable sync
+  sends them. The three *As built* limits of L10-b are removed.
 
 ### Fixed
 - **The stale-sweep poll never outlives a rewiring to an injected store

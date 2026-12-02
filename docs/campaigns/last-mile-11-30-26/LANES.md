@@ -1,6 +1,6 @@
 # Lane matrix
 
-Updated 2026-12-01 ~19:45Z. The five N-1 pair tests fail on `main` until #455 merges (M-N1-RED); that is not a regression.
+Updated 2026-12-02 (pack update 11, at the end of this file). Earlier: 2026-12-01 ~19:45Z. The five N-1 pair tests fail on `main` until #455 merges (M-N1-RED); that is not a regression.
 Decisions: [`DECISIONS.md`](DECISIONS.md).
 
 | Lane | Spec | PR | Full head | Proof | Auditor verdict | Status |
@@ -113,3 +113,55 @@ Cursor-Governance #1337 lands. Detail per PR (40-character heads, CI, verdicts, 
 | L10-c4 | red tests only | #469 @ `4155485b7786a49234610dab42b9f894592e0805` |
 | L10-b2, L5-C-F1 | not started | — |
 | Handoff | this pack update | #476 |
+
+## Pack update 11 (2026-12-02, live `gh api` read ~03:30Z)
+
+| PR | Lane | Spec | Head | State | Audit |
+|---|---|---|---|---|---|
+| #473 | L5-GUARD | [`lanes/L5-GUARD-two-writer-live.md`](lanes/L5-GUARD-two-writer-live.md) | `bed1fa9b53961b102eb78d033f00b2674da7a78d` | open; CI 52 success, 0 failed; GitHub `blocked` | FAIL @ `1ff43d18` (EVIDENCE.md); this head not yet audited; L5-GUARD-C requires a full re-audit at the final head |
+| #474 | L5-GUARD auditor tests | (into #473) | `c20cb32ec9ce4dbf2defc89418bbf8304939e325` | merged into the lane branch `3af5602` | auditor-authored |
+| #475 | L-SEMGREP-EIE PR 1 | [`lanes/L-SEMGREP-EIE.md`](lanes/L-SEMGREP-EIE.md) | `f3b35fea563e6ec80528fe862fc01594e63cc977` | closed unmerged; replaced by #480 | FAIL @ `f3b35fea` |
+| #480 | L-SEMGREP-EIE PR 1 (replacement) | [`lanes/L-SEMGREP-EIE.md`](lanes/L-SEMGREP-EIE.md) | `60f96af067c145efe9e03117691fec91aaee4367` | merged `7702425f` | PASS @ `60f96af0` |
+| #481 | SWEEP-ISO | `lanes/SWEEP-ISO-sweep-test-isolation.md` (in #481) | `b7c1d076af6aac7caf28de92d70f547d36a500d6` | open; CI red at this head (`Test (pytest + coverage)`, `PR Pipeline Gate`); review rounds in progress | none posted |
+| #482 | INFRA-D1 + DEPLOY-PROFILE | `lanes/INFRA-D1-gate-registration-off.md` (in #482) | `0537b59b818f2474b932c4e0550f6b958fe4ca98` | open; CI green; GitHub `clean`; ready-to-merge | PASS on content @ `0537b59b` |
+| #483 | PG-IN-CI | `lanes/PG-IN-CI.md` (in #483) | `7aa7a1e589c21eeba6f2c37f48a2600dd16d3382` | open; CI running | none posted |
+| #455 | L5-C | [`lanes/L5-C-plasticos-0-6-3.md`](lanes/L5-C-plasticos-0-6-3.md) | `e20ee0e8fc9f3f352d0d37769194cd4f09fc5fd1` | open; CI green (1 cancelled run superseded); GitHub `clean`; must not merge before #473, and not before PG-IN-CI merges with #473's PG tests green in CI on `main` (PG-IN-CI) | PASS @ `e20ee0e8` (delta re-audit) |
+| #469 | L10-c4 red tests | [`lanes/L10-c4-echo-guard-companion-resync.md`](lanes/L10-c4-echo-guard-companion-resync.md) | `4155485b7786a49234610dab42b9f894592e0805` | open, red by design | auditor-authored |
+
+New lane specs this update:
+
+| Lane | Spec | Decision | Status |
+|---|---|---|---|
+| SCAN-WF | [`lanes/SCAN-WF.md`](lanes/SCAN-WF.md) | SCAN-55 | GO after PG-IN-CI (shared `ci.yml`) |
+| SCAN-TEST | [`lanes/SCAN-TEST.md`](lanes/SCAN-TEST.md) | SCAN-55 | after L-SEMGREP-EIE settles; not release-blocking |
+| RELEASE-3-0-0 | [`lanes/RELEASE-3-0-0.md`](lanes/RELEASE-3-0-0.md) | GAP-RANK G1+G2, VERSION | LAST, on the master's GATE |
+| N1-CI-PROOF | [`lanes/N1-CI-PROOF.md`](lanes/N1-CI-PROOF.md) | GAP-RANK G4, H11 | GO after PG-IN-CI |
+| G6-ORDER-A-RUNBOOK | [`lanes/G6-ORDER-A-RUNBOOK.md`](lanes/G6-ORDER-A-RUNBOOK.md) | GAP-RANK G6 | GO as a docs lane on an idle slot |
+| SCAN-AUTH-hash-helper | `lanes/SCAN-AUTH-hash-helper.md` (ships in #488, SPEC-IN-PR) | H1 | code PR #488 open; auditor chassis review gate |
+| L10-g-readiness | [`lanes/L10-g-readiness.md`](lanes/L10-g-readiness.md) | H8 | before release, after order 1-3 |
+
+### Pool (EIE CTO `session_0144YsS42BM2MRgUQBysZp71`, POOL-CAP)
+
+| Slot | Session |
+|---|---|
+| B1 | `session_0144YsS2n5k3a2CMkpVpV1Rf` |
+| B2 | `session_0144YsS5eEJGH8uk55URNBwo` |
+| B3 | `session_0144YsS1yDgvJqLo2Nv7W5aJ` |
+| B4 | `session_0144YsS5JrUg74aLJB3Yx3PX` |
+| AUD | `session_0144YsS29WZukcnLzYVgdueD` |
+
+## Backlog (optional, not dispatched)
+
+| Item | Note |
+|---|---|
+| Regenerate `plasticos.pair.json` at CEG `main` with CEG's venv and a re-recorded approval | optional; EIE pin == live rail's CEG |
+
+## Pack update 12 (2026-12-02, docs only)
+
+| Lane | Spec | Status |
+|---|---|---|
+| ENRICH-SYNC-OPID | [`lanes/ENRICH-SYNC-OPID.md`](lanes/ENRICH-SYNC-OPID.md) | specced; not dispatched |
+| ENRICHBATCH-GRAPH-LEG | [`lanes/ENRICHBATCH-GRAPH-LEG.md`](lanes/ENRICHBATCH-GRAPH-LEG.md) | specced; not dispatched |
+
+Go-live checklist: three preconditions added to [`lanes/G6-ORDER-A-RUNBOOK.md`](lanes/G6-ORDER-A-RUNBOOK.md)
+(*Go-live checklist*). RELEASE-3-0-0 gains scope item 7 (ENRICH-GRAPH-SKIP caller visibility).

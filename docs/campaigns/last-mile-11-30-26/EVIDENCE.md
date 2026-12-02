@@ -97,3 +97,18 @@ Remaining: 4 TRUE hardcoded-credential rows (`tests/integration/test_converge_ap
 `tests/test_pr22_fields_endpoint.py:30`) and 7 refused rows (`tests/e2e/gate_loop/driver/gate_loop_driver.py:180` ×2,
 `tests/e2e/gate_loop/rail.py:1701, :1717, :1729`, `tests/services/test_gate_registration.py:73, :141`). EIE's nightly
 scan reflects it only after Core's SDK pin advances to `e9407b71`.
+
+## Pack update 11 (2026-12-02)
+
+- #480 (L-SEMGREP-EIE PR 1, replaces #475): head `60f96af067c145efe9e03117691fec91aaee4367`,
+  merged `7702425f2327712edd23412f7efa6a91f1ec87e5`; CI at the head 49 success, 0 failed;
+  audit PASS: https://github.com/Quantum-L9/Enrichment.Inference.Engine/pull/480#issuecomment-7333294780
+- #455 (L5-C) N-1 pair tests against CEG `1f849d2`: 8/8 pass on the lane branch at
+  `e20ee0e8fc9f3f352d0d37769194cd4f09fc5fd1`; 4/8 on `main` `c0ac783` (`KeyError 'approvals'`);
+  delta audit PASS: https://github.com/Quantum-L9/Enrichment.Inference.Engine/pull/455#issuecomment-7333139941
+- G8 split source: Core nightly issue #379, night commit `3e502294`; the live code-scanning API refuses
+  this campaign (403), so SCAN-WF and SCAN-TEST copy their alert lists from the issue body.
+- Required Semgrep re-run (`l9-ci`, Core `02f74d277f62`, `ci_fast`, no waivers) over 1056 files at
+  `main` `c0ac783`: 12 blocking (the 4 TRUE hardcoded-credential rows, the 7 refused rows, and
+  `test_gate_registration.py:92`, which clears once Core's SDK pin reaches `e9407b71`); at #480's head
+  11, 0 new (the marker row gone).
