@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
 from app import main as main_module
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 GATE_URL = "http://gate.test:8080"
 #: Registration off, so only the graph-leg check can withhold readiness. No
@@ -34,7 +34,12 @@ _MODULE_ENV = {"GATE_REGISTRATION_ENABLED": "false"}
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """This module's environment, with no GATE_URL and no graph-leg override."""
+    """This module's environment, with no GATE_URL and no graph-leg override.
+
+    ``Settings`` also reads ``.env`` and ``.env.local``; a developer's dotenv
+    file must not decide these cases, so no dotenv file is read here.
+    """
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
     with patch.dict(os.environ, _MODULE_ENV):
         monkeypatch.delenv("GATE_URL", raising=False)
         monkeypatch.delenv("CONVERGE_GRAPH_SYNC_ENABLED", raising=False)
