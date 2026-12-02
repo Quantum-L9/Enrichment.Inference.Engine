@@ -1613,7 +1613,7 @@ async def _run_canonical_converge(
         if defer_graph:
             from app.engines.polymer_capability import shape_graph_fields
 
-            graph_fields = await converge_graph_fields(
+            labelled = await converge_graph_fields(
                 tenant=tenant,
                 entity_id=entity_id,
                 domain=resolve_cartridge_id(
@@ -1632,13 +1632,12 @@ async def _run_canonical_converge(
                 delivery_node_label=persist_payload.get("node_label") or request.object_type,
                 confidences=_admitted_confidences(result, field_confidences),
             )
-        if graph_fields is not None and _no_fields_to_write(
-            tenant, entity_id, graph_fields, domain_spec, node_label
-        ):
-            # EMPTY-CONVERGE: no intent is recorded and nothing is sent; the
-            # result is persisted and answered exactly as before.
-            defer_graph = False
-            graph_fields = None
+            # EMPTY-CONVERGE: a field set without a value records no intent and
+            # sends nothing; the result is persisted and answered exactly as before.
+            graph_fields = _writable_graph_fields(
+                tenant, entity_id, labelled, domain_spec, node_label
+            )
+            defer_graph = graph_fields is not None
         try:
             report = await _persist_and_sync(
                 tenant,
@@ -1676,6 +1675,22 @@ async def _run_canonical_converge(
         remaining_s=round(deadline.remaining(), 3),
     )
     return result
+
+
+def _writable_graph_fields(
+    tenant: str,
+    entity_id: str | None,
+    graph_fields: dict[str, Any],
+    domain_spec: Mapping[str, Any] | None,
+    node_label: str | None,
+) -> dict[str, Any] | None:
+    """``graph_fields``, or None when they carry no value (EMPTY-CONVERGE).
+
+    None means the converge records no graph intent; see :func:`_no_fields_to_write`.
+    """
+    if _no_fields_to_write(tenant, entity_id, graph_fields, domain_spec, node_label):
+        return None
+    return graph_fields
 
 
 def _no_fields_to_write(
