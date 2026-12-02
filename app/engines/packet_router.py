@@ -1087,6 +1087,10 @@ EXTENSION_ATTESTATION = "eie:extension_keys"
 #: ``handlers.converge_graph_fields`` only when the run's graph-only toggle is
 #: ON. Never on the wire.
 LINE_EXTENSION_ATTESTATION = "eie:line_extension_keys"
+#: Lane L10-b2: line-item extension keys held while the extension history could
+#: not be read (same shape as :data:`LINE_EXTENSION_ATTESTATION`). Never sent;
+#: ``pg_store.extension_history`` reads them as pending. Never on the wire.
+LINE_EXTENSION_HELD = "eie:line_extension_held"
 #: Lane L10-b2: extension values held while the extension history could not be
 #: read (``{name: {name: value, name_confidence: c}}``). Never sent by the
 #: intent that holds them; ``pg_store.extension_history`` reads them as pending,
@@ -1099,13 +1103,16 @@ def item_extension_name(field_name: str, key: str) -> str:
     return f"{field_name}[].{key}"
 
 
-def attested_line_extensions(fields: Mapping[str, Any]) -> dict[str, frozenset[str]]:
+def attested_line_extensions(
+    fields: Mapping[str, Any], record: str = LINE_EXTENSION_ATTESTATION
+) -> dict[str, frozenset[str]]:
     """The line-item extension names the labeller attested, per line field; empty when none.
 
-    Anything but a mapping of field name to a list of strings is no attestation
-    (L9-UNKNOWN-001).
+    ``record`` is :data:`LINE_EXTENSION_ATTESTATION` (sent) or
+    :data:`LINE_EXTENSION_HELD` (held). Anything but a mapping of field name to
+    a list of strings is no attestation (L9-UNKNOWN-001).
     """
-    attested = fields.get(LINE_EXTENSION_ATTESTATION)
+    attested = fields.get(record)
     if not isinstance(attested, Mapping):
         return {}
     found: dict[str, frozenset[str]] = {}
@@ -1160,12 +1167,15 @@ def _keep_line_extension_keys(
     breaks the bounds. So a key goes on its item only when CEG support was seen,
     the row is enriched, the item is labelled ``enriched``, the name is not one
     the item declares, the attestation names it, and it passes
-    :func:`extension_key_defect`; each item's undeclared keys, companions
-    included, stay within 32 (name order). An offending key is dropped and
-    reported, never the item. Reported as ``<field>[].<key>``.
+    :func:`extension_key_defect`; each item's undeclared keys stay within 32
+    (name order). An offending key is dropped and reported, never the item. An
+    item without its edge identity is dropped whole by :func:`_drop_unkeyed_items`,
+    so none of its keys is sent or reported. A line-item key carries no
+    ``X_confidence``: the labeller labels none. Reported as ``<field>[].<key>``.
     """
     attested = attested_line_extensions(fields)
-    keyed = {name for name, _identity in child_identities}
+    identities = dict(child_identities)
+    keyed = set(identities)
     if not attested:
         return _ItemExtensions()
     names = sorted(
@@ -1187,11 +1197,14 @@ def _keep_line_extension_keys(
             or len(source) != len(encoded)
         ):
             continue
+        identity = identities[field_name]
         for item, out in zip(source, encoded, strict=True):
             if not isinstance(item, Mapping) or not isinstance(out, dict):
                 continue
             if item.get("provenance") != ENRICHED:
                 continue  # an observed item never carries one (A2: dropped and counted)
+            if not _has_identity(out, identity):
+                continue  # dropped whole by _drop_unkeyed_items: nothing of it is sent
             budget = EXTENSION_MAX_KEYS - sum(1 for key in out if key not in declared)
             for key in sorted(attested[field_name] & set(item)):
                 reported = item_extension_name(field_name, key)
@@ -1201,15 +1214,14 @@ def _keep_line_extension_keys(
                 if defect is not None:
                     rejected[reported] = defect
                     continue
-                companion = as_confidence(item.get(key + CONFIDENCE_SUFFIX))
-                cost = 1 if companion is None else 2
-                if cost > budget:
+                # No companion: the labeller is the only X_confidence source, and it
+                # labels no line-item extension key (a provider's nested
+                # `<key>_confidence` is never trusted).
+                if budget < 1:
                     overflow.add(reported)
                     continue
                 out[key] = item[key]
-                if companion is not None:
-                    out[key + CONFIDENCE_SUFFIX] = companion
-                budget -= cost
+                budget -= 1
                 sent.add(reported)
     return _ItemExtensions(
         sent=tuple(sorted(sent)),
@@ -1340,6 +1352,7 @@ def project_graph_sync_row(
             contract.id_property,
             EXTENSION_ATTESTATION,
             LINE_EXTENSION_ATTESTATION,
+            LINE_EXTENSION_HELD,
             EXTENSION_HELD,
             COMPANION_STATE,
         }

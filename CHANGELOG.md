@@ -80,7 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run's graph-only toggle ON: an admitted undeclared scalar on a keyed line item
   of an enriched row travels flat on that item once CEG support is seen
   (attested as `eie:line_extension_keys`; A2 bounds per item, an offending key
-  dropped and logged, never the item); an admitted undeclared scalar the
+  dropped and logged, never the item; pending per item by edge identity until
+  CEG reports it captured, a guard-suppressed line restored meanwhile, no
+  nested confidence trusted); an admitted undeclared scalar the
   request schema cut is captured before the cut, on v1 and v2, and becomes an
   extension candidate while the answer is cut exactly as before; and when the
   extension history cannot be read the run still sends no extension key but

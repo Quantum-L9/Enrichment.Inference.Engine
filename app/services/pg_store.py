@@ -1817,11 +1817,18 @@ class ExtensionHistory:
     pending: dict[str, dict[str, Any]]
     refused: frozenset[str]
     captured: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Lane L10-b2: line-item extension values not yet captured, per item
+    #: ``(field, edge identity value)`` -> ``{key: value}``.
+    item_pending: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
+    #: Lane L10-b2: ``(field, edge identity value, key)`` CEG reported captured.
+    item_captured: frozenset[tuple[str, str, str]] = frozenset()
 
 
 #: EIE's own records in a durable field set (lane L10-b2), never a value:
 #: ``packet_router.LINE_EXTENSION_ATTESTATION`` and ``EXTENSION_HELD``.
-_FIELD_SET_RECORDS = frozenset({"eie:line_extension_keys", "eie:extension_held"})
+_FIELD_SET_RECORDS = frozenset(
+    {"eie:line_extension_keys", "eie:line_extension_held", "eie:extension_held"}
+)
 
 
 def _held_entries(fields: Mapping[str, Any], declared: frozenset[str]) -> dict[str, dict[str, Any]]:
@@ -1939,11 +1946,43 @@ def _line_keys_sent(
     return frozenset(key for key in sent_keys(fields) if "[]." in key)
 
 
+def _item_extension_values(
+    fields: Mapping[str, Any], identities: Mapping[str, str]
+) -> Iterator[tuple[str, str, str, Any, bool]]:
+    """``(field, identity value, key, value, held)`` of every attested or held item key.
+
+    Only an item labelled ``enriched`` that carries its edge identity counts
+    (lane L10-b2); ``held`` marks keys held while the history was unreadable.
+    """
+    from app.engines.packet_router import (
+        LINE_EXTENSION_ATTESTATION,
+        LINE_EXTENSION_HELD,
+        attested_line_extensions,
+    )
+
+    for record, held in ((LINE_EXTENSION_ATTESTATION, False), (LINE_EXTENSION_HELD, True)):
+        for field_name, keys in attested_line_extensions(fields, record).items():
+            identity = identities.get(field_name)
+            items = fields.get(field_name)
+            if identity is None or not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, Mapping) or item.get("provenance") != "enriched":
+                    continue
+                ref = item.get(identity)
+                if ref is None or (isinstance(ref, str) and not ref.strip()):
+                    continue
+                for key in sorted(keys & set(item)):
+                    if item[key] is not None:
+                        yield field_name, str(ref), key, item[key], held
+
+
 def extension_history(
     intents: Iterable[ExtensionAttempt],
     declared: frozenset[str],
     entity_id: str,
     sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None = None,
+    child_identities: Mapping[str, str] | None = None,
 ) -> ExtensionHistory:
     """:class:`ExtensionHistory` of one subject's recorded attempts in ``seq`` order.
 
@@ -1960,6 +1999,8 @@ def extension_history(
     pending: dict[str, dict[str, Any]] = {}
     refused: set[str] = set()
     captured: dict[str, dict[str, Any]] = {}
+    item_pending: dict[tuple[str, str], dict[str, Any]] = {}
+    item_captured: set[tuple[str, str, str]] = set()
     for attempt in intents:
         fields, ack = attempt[0], attempt[1]
         last_error = attempt[2] if len(attempt) > 2 else None
@@ -1976,6 +2017,19 @@ def extension_history(
         for name, entry in _held_entries(fields, declared).items():
             captured.pop(name, None)
             pending[name] = entry
+        # Line-item values, per item: captured once an answer settling the row
+        # reports ``<field>[].<key>``; until then the latest value is pending.
+        for field_name, ref, key, value, held in _item_extension_values(
+            fields, child_identities or {}
+        ):
+            name = f"{field_name}[].{key}"
+            slot = item_pending.setdefault((field_name, ref), {})
+            if not held and name in reported and name in items:
+                item_captured.add((field_name, ref, key))
+                slot.pop(key, None)
+            elif not (rejected and name in items):
+                item_captured.discard((field_name, ref, key))
+                slot[key] = value
         for name in names:
             pending.pop(name, None)
             if name in on_row:
@@ -1987,7 +2041,13 @@ def extension_history(
                 # A newer value waiting to be sent supersedes what CEG captured.
                 captured.pop(name, None)
                 pending[name] = _extension_entry(fields, name)
-    return ExtensionHistory(pending=pending, refused=frozenset(refused), captured=captured)
+    return ExtensionHistory(
+        pending=pending,
+        refused=frozenset(refused),
+        captured=captured,
+        item_pending={ref: values for ref, values in item_pending.items() if values},
+        item_captured=frozenset(item_captured),
+    )
 
 
 def pending_extension_values(
@@ -2005,6 +2065,7 @@ async def graph_sync_extension_history(
     endpoint: str,
     declared: frozenset[str],
     sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None = None,
+    child_identities: Mapping[str, str] | None = None,
 ) -> ExtensionHistory:
     """:func:`extension_history` for one subject (tenant, entity, endpoint)."""
     stmt = (
@@ -2019,7 +2080,11 @@ async def graph_sync_extension_history(
     async with get_session() as session:
         rows = (await session.execute(stmt)).all()
     return extension_history(
-        ((dict(f or {}), ack, err) for f, ack, err in rows), declared, entity_id, sent_keys
+        ((dict(f or {}), ack, err) for f, ack, err in rows),
+        declared,
+        entity_id,
+        sent_keys,
+        child_identities,
     )
 
 

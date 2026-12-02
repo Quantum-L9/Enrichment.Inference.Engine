@@ -180,7 +180,8 @@ def test_a_line_items_attested_key_rides_its_enriched_item_once_supported() -> N
     )
     assert projection.row is not None
     (item,) = projection.row["lines"]
-    assert (item["shift"], item["shift_confidence"]) == ("night", 0.7)
+    assert item["shift"] == "night"
+    assert "shift_confidence" not in item, "a provider's nested companion is never trusted"
     assert projection.extensions == ("lines[].shift",)
     pending = project_graph_sync_row(
         entity_id="s-1", fields=fields, contract=ITEM_CONTRACT, extensions_supported=False

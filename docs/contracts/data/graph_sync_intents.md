@@ -475,9 +475,23 @@ on its item only once CEG support is seen and the row carries
 `line_provenance: enriched`; A2's bounds apply per item (at most 32 undeclared
 keys including companions, scalar, at most 4 KiB, EIE's name rule) and an
 offending key is dropped and logged, never the item, so a line item never makes
-CEG refuse its row. Keys are reported as `<field>[].<key>` (as CEG's ack names
-them): sent, pending, over the bound or rejected, in the same logs as row keys,
-and a refused row quarantines the item keys it carried exactly like row keys.
+CEG refuse its row. An item without its edge identity is dropped whole, so none
+of its keys is sent or reported. A line-item key carries no `X_confidence`:
+the labeller labels none, and a provider's nested `<key>_confidence` is never
+trusted. Keys are reported as `<field>[].<key>` (as CEG's ack names them):
+sent, pending, over the bound or rejected, in the same logs as row keys, and a
+refused row quarantines the item keys it carried exactly like row keys.
+Retention is per item, identified by its field and edge identity value
+(`pg_store.extension_history`: `item_pending`, `item_captured`): a key is
+captured once an answer that settles the row reports `<field>[].<key>` for an
+intent that sent it; until then its latest value is pending. A pending value
+rejoins the item with the same edge identity in the next run's list when that
+item does not carry the key itself; an item absent from the next list keeps it
+pending (a line list is never extended, since a writer-scoped list removes the
+writer's other lines). While an item carries a key CEG has not captured, a line
+field the echo guard suppressed is restored from the unguarded field set. With
+an unreadable history the item keys are held, not attested
+(`eie:line_extension_held`), and read back as pending.
 
 **Values the request schema cut (lane L10-b2).** With the toggle ON, every
 admitted, non-null value outside the request schema is captured before the cut

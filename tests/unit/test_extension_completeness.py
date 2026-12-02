@@ -347,3 +347,142 @@ async def test_3_a_failing_history_read_is_unreadable_never_empty():
 def test_the_record_names_are_the_routers():
     assert getattr(packet_router, "LINE_EXTENSION_ATTESTATION", None) == LINE_EXTENSION_ATTESTATION
     assert getattr(packet_router, "EXTENSION_HELD", None) == EXTENSION_HELD
+
+
+# ── #489 review: identity, nested confidence, item pending, guard restore ─────
+
+
+def _row_fields(*items: dict[str, Any], attested: list[str]) -> dict[str, Any]:
+    return {
+        "capacity": 2.5,
+        "capacity_provenance": "enriched",
+        "line_provenance": "enriched",
+        "handled_items": [dict(item) for item in items],
+        LINE_EXTENSION_ATTESTATION: {"handled_items": attested},
+    }
+
+
+def test_review_an_item_without_its_edge_identity_reports_no_key():
+    fields = _row_fields(
+        {"code": "PP", "provenance": "enriched", "grade_hint": "A"},
+        {"code": "PE", "line_id": "l-2", "provenance": "enriched"},
+        attested=["grade_hint"],
+    )
+    projection = _project(fields)
+    (item,) = projection.row["handled_items"]
+    assert item["line_id"] == "l-2" and "grade_hint" not in item
+    assert projection.extensions == (), "the dropped item's key was never sent"
+
+
+def test_review_a_nested_item_confidence_is_never_sent():
+    fields = _row_fields(
+        {
+            "code": "PP",
+            "line_id": "l-1",
+            "provenance": "enriched",
+            "grade_hint": "A",
+            "grade_hint_confidence": 0.99,
+        },
+        attested=["grade_hint"],
+    )
+    (item,) = _project(fields).row["handled_items"]
+    assert item["grade_hint"] == "A" and "grade_hint_confidence" not in item
+
+
+def _item_history(*attempts: tuple[dict[str, Any], Any]) -> Any:
+    contract = _contract()
+    declared = frozenset(contract.row_schema) | {contract.id_property}
+
+    def sent_keys(fields: Any) -> Any:
+        return project_graph_sync_row(
+            entity_id=ENTITY_ID, fields=dict(fields), contract=contract, extensions_supported=True
+        ).extensions
+
+    return pg_store.extension_history(
+        attempts, declared, ENTITY_ID, sent_keys, dict(contract.child_identities)
+    )
+
+
+def _captured_ack(*names: str) -> dict[str, Any]:
+    return {
+        "status": "success",
+        "entity_type": "depots",
+        "synced_count": 1,
+        "ack_schema": "l9.ceg.sync-ack/v1",
+        "rows": [],
+        "rows_truncated": False,
+        "lines": {},
+        "ack_extensions": "l9.ceg.sync-ack/v1.1",
+        "extensions": {"captured": dict.fromkeys(names, 1), "rejected_rows": 0},
+    }
+
+
+def test_review_an_uncaptured_item_value_stays_pending_per_item_until_captured():
+    sent = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"},
+        attested=["grade_hint"],
+    )
+    uncaptured = _item_history((sent, ACK))
+    assert uncaptured.item_pending == {("handled_items", "l-1"): {"grade_hint": "A"}}
+    captured = _item_history((sent, _captured_ack("handled_items[].grade_hint")))
+    assert captured.item_pending == {}
+    assert ("handled_items", "l-1", "grade_hint") in captured.item_captured
+
+
+async def test_review_a_pending_item_value_rejoins_its_item_on_the_next_sync(probes):
+    sent = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"},
+        attested=["grade_hint"],
+    )
+    history = _item_history((sent, ACK))
+    probes["state"]["answer"] = EnrichResponse(
+        fields={"capacity": 2.5, "handled_items": [{"code": "PP", "line_id": "l-1"}]},
+        confidence=0.9,
+        pass_count=1,
+        state="completed",
+        inferences=[],
+    )
+    with patch(
+        "app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=history)
+    ):
+        _, fields = await _converge_v1(probes, True)
+    (item,) = fields["handled_items"]
+    assert item["grade_hint"] == "A", "the pending value rides its item again"
+    assert fields[LINE_EXTENSION_ATTESTATION] == {"handled_items": ["grade_hint"]}
+
+
+async def test_review_a_guard_suppressed_line_with_an_uncaptured_key_is_restored(probes):
+    sent = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"},
+        attested=["grade_hint"],
+    )
+    history = _item_history((sent, ACK))
+    settled_items = [{"code": "PP", "line_id": "l-1", "provenance": "enriched", "grade_hint": "A"}]
+    settled = {
+        "handled_items": {"handled_items": settled_items},
+        "capacity": {
+            "capacity": 2.5,
+            "capacity_provenance": "enriched",
+            "capacity_confidence": None,
+        },
+    }
+    probes["state"]["answer"] = _v1_answer()
+    with (
+        patch("app.engines.handlers._settled_graph_fields", new=AsyncMock(return_value=settled)),
+        patch(
+            "app.engines.handlers._pending_graph_extensions",
+            new=AsyncMock(return_value=history),
+        ),
+    ):
+        _, fields = await _converge_v1(probes, True)
+    assert fields["handled_items"][0]["grade_hint"] == "A", "the suppressed line is restored"
+    assert fields["line_provenance"] == "enriched"
+
+
+async def test_review_an_unreadable_history_holds_line_item_keys(probes):
+    with patch("app.engines.handlers._pending_graph_extensions", new=AsyncMock(return_value=None)):
+        _, held = await _converge_v1(probes, True)
+    assert LINE_EXTENSION_ATTESTATION not in held
+    assert held["eie:line_extension_held"] == {"handled_items": ["grade_hint"]}
+    history = _item_history((held, ACK))
+    assert history.item_pending == {("handled_items", "l-1"): {"grade_hint": "A"}}

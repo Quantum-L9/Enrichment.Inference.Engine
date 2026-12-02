@@ -458,6 +458,7 @@ def _without_companion_values(
         EXTENSION_ATTESTATION,
         EXTENSION_HELD,
         LINE_EXTENSION_ATTESTATION,
+        LINE_EXTENSION_HELD,
     )
     from app.engines.sync_field_set import (
         CONFIDENCE_SUFFIX,
@@ -465,7 +466,13 @@ def _without_companion_values(
         ROW_PROVENANCE_SUFFIX,
     )
 
-    records = (LINE_PROVENANCE, EXTENSION_ATTESTATION, LINE_EXTENSION_ATTESTATION, EXTENSION_HELD)
+    records = (
+        LINE_PROVENANCE,
+        EXTENSION_ATTESTATION,
+        LINE_EXTENSION_ATTESTATION,
+        LINE_EXTENSION_HELD,
+        EXTENSION_HELD,
+    )
 
     present = frozenset(values) if bases is None else bases
 
@@ -523,6 +530,7 @@ async def _with_extension_keys(
         EXTENSION_ATTESTATION,
         EXTENSION_HELD,
         LINE_EXTENSION_ATTESTATION,
+        LINE_EXTENSION_HELD,
         enriched_row,
         extension_key_defect,
     )
@@ -540,16 +548,22 @@ async def _with_extension_keys(
         # declared values, so none is sent. The values are held in the intent's own
         # field set (one durable write), pending for the next readable sync.
         held = _held_extensions(admitted, confidences, declared | from_graph)
-        if held:
+        held_lines = _line_extension_attestation(fields, schema, frozenset())
+        if held or held_lines:
             logger.info(
                 "graph_sync_extension_values_held",
                 tenant=tenant,
                 entity_id=entity_id,
                 keys=sorted(held),
+                line_keys=dict(sorted(held_lines.items())),
                 reason="extension_history_unavailable",
             )
-            return {**fields, EXTENSION_HELD: held}
-        return fields
+        kept_out = dict(fields)
+        if held:
+            kept_out[EXTENSION_HELD] = held
+        if held_lines:
+            kept_out[LINE_EXTENSION_HELD] = held_lines
+        return kept_out
     values, evidence = _extension_candidates(history, admitted, confidences, declared | from_graph)
     kept: dict[str, Any] = {}
     for name in sorted(values):
@@ -571,11 +585,21 @@ async def _with_extension_keys(
             "name, and not on a row CEG refused with extension_property_rejected; "
             "the value is not sent as an extension key",
         )
+    # Lane L10-b2: a line field the echo guard suppressed is restored while one of
+    # its items carries an extension key CEG has not captured; pending item values
+    # rejoin the items they were admitted on (matched by edge identity).
+    identities = dict(contract.child_identities)
+    fields = _restore_uncaptured_lines(fields, unguarded, schema, identities, history)
+    fields = _with_pending_item_values(fields, identities, history)
     line = _line_extension_attestation(fields, schema, history.refused)
     if not kept and not line:
         return fields
     if not enriched_row(fields, schema) and enriched_row(unguarded, schema):
-        fields = unguarded
+        fields = _with_pending_item_values(
+            _restore_uncaptured_lines(unguarded, unguarded, schema, identities, history),
+            identities,
+            history,
+        )
         line = _line_extension_attestation(fields, schema, history.refused)
     out: dict[str, Any] = dict(fields)
     if kept:
@@ -591,6 +615,70 @@ async def _with_extension_keys(
         out[EXTENSION_ATTESTATION] = sorted(kept)
     if line:
         out[LINE_EXTENSION_ATTESTATION] = line
+    return out
+
+
+def _restore_uncaptured_lines(
+    fields: dict[str, Any],
+    unguarded: Mapping[str, Any],
+    schema: Mapping[str, Any],
+    identities: Mapping[str, str],
+    history: ExtensionHistory,
+) -> dict[str, Any]:
+    """``fields`` with each guard-suppressed line field whose item keys CEG lacks (L10-b2).
+
+    The echo guard suppresses a line field the graph holds unchanged, but a
+    line-item extension key sent before CEG support was seen never reached it:
+    while any attestable key of an enriched, keyed item is not in
+    ``history.item_captured``, the field (and ``line_provenance``) is restored
+    from the unguarded field set.
+    """
+    from app.engines.sync_field_set import LINE_PROVENANCE
+
+    attestable = _line_extension_attestation(unguarded, schema, history.refused)
+    restored = dict(fields)
+    for name, keys in attestable.items():
+        identity = identities.get(name)
+        if name in fields or identity is None:
+            continue
+        for item in unguarded.get(name) or []:
+            ref = item.get(identity) if isinstance(item, Mapping) else None
+            if ref is None or item.get("provenance") != "enriched":
+                continue
+            if any(
+                key in item and (name, str(ref), key) not in history.item_captured for key in keys
+            ):
+                restored[name] = unguarded[name]
+                if LINE_PROVENANCE in unguarded:
+                    restored[LINE_PROVENANCE] = unguarded[LINE_PROVENANCE]
+                break
+    return restored
+
+
+def _with_pending_item_values(
+    fields: Mapping[str, Any], identities: Mapping[str, str], history: ExtensionHistory
+) -> dict[str, Any]:
+    """``fields`` with pending line-item extension values rejoined to their items (L10-b2).
+
+    A pending value is carried by the item of the same field and edge identity
+    value in this run's list, when this run's item does not carry the key itself
+    (the current value wins). An item absent from this run's list keeps its
+    values pending: a line list is never extended here, since a writer-scoped
+    list removes the writer's other lines.
+    """
+    out = dict(fields)
+    for name, identity in identities.items():
+        items = out.get(name)
+        if not isinstance(items, list):
+            continue
+        merged = []
+        for item in items:
+            ref = item.get(identity) if isinstance(item, Mapping) else None
+            pending = history.item_pending.get((name, str(ref))) if ref is not None else None
+            if pending and item.get("provenance") == "enriched":
+                item = {**{k: v for k, v in pending.items() if k not in item}, **item}
+            merged.append(item)
+        out[name] = merged
     return out
 
 
@@ -743,7 +831,12 @@ async def _pending_graph_extensions(
         if pg_store._engine is None:
             return _no_extension_history()
         return await pg_store.graph_sync_extension_history(
-            tenant, entity_id, contract.entity_type, declared, sent_keys
+            tenant,
+            entity_id,
+            contract.entity_type,
+            declared,
+            sent_keys,
+            dict(contract.child_identities),
         )
     # Unknown refusal history is not an empty one: fail closed (see the caller).
     except Exception as exc:  # noqa: BLE001
