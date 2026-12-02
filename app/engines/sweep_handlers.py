@@ -102,17 +102,21 @@ def _track_detached(task: asyncio.Task[None]) -> None:
     loop's non-thread-safe `call_soon`, so another loop's task is registered
     from that loop.
     """
+    owner = task.get_loop()
+    if owner.is_closed():
+        # A poll of a closed loop has nothing left to unwind, and nothing may
+        # be scheduled on that loop: it is never tracked.
+        return
     with _detached_lock:
         _detached_polls.add(task)
-    owner = task.get_loop()
     try:
         running = asyncio.get_running_loop()
     except RuntimeError:
         running = None
     if owner is running:
         task.add_done_callback(_forget_detached)
-    else:
-        owner.call_soon_threadsafe(task.add_done_callback, _forget_detached)
+    elif not _schedule_on_owner(owner, task.add_done_callback, _forget_detached):
+        _forget_detached(task)  # the loop closed meanwhile: forget it
 
 
 def _forget_detached(task: asyncio.Task[None]) -> None:
@@ -180,8 +184,25 @@ def _cancel_on_owner(task: asyncio.Task[None]) -> None:
     owner = task.get_loop()
     if owner is running:
         cancel_once()
-    else:
-        owner.call_soon_threadsafe(cancel_once)
+    elif not _schedule_on_owner(owner, cancel_once):
+        _forget_detached(task)  # a closed loop's poll has nothing to unwind
+
+
+def _schedule_on_owner(owner: asyncio.AbstractEventLoop, callback: Any, *args: Any) -> bool:
+    """Queue `callback` on another thread's loop; False when that loop is closed.
+
+    `call_soon_threadsafe` raises `RuntimeError` on a closed loop, which can
+    close between any check and the call, so the refusal is the closed signal.
+    """
+    if owner.is_closed():
+        return False
+    try:
+        owner.call_soon_threadsafe(callback, *args)
+    except RuntimeError:
+        if owner.is_closed():
+            return False
+        raise
+    return True
 
 
 def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -> bool:
@@ -215,7 +236,7 @@ async def stop_stale_sweep_poll() -> None:
     global _stale_poll
     task, _stale_poll = _stale_poll, None
     if task is not None and not task.done():
-        _track_detached(task)
+        _track_detached(task)  # never tracks a poll whose loop is closed
     loop = asyncio.get_running_loop()
     local: list[asyncio.Task[None]] = []
     # Iterate a snapshot: a poll of another loop's thread removes itself from
