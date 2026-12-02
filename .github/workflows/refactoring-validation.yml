@@ -22,12 +22,12 @@
 
 name: Refactoring Safety Gate
 
+# No pull_request trigger (CI-DEDUP-EIE). On a pull request this job ran only
+# ruff check, ruff format --check and mypy, which Core's required `Analyze
+# (central Core)` runs on every pull request as `make check` (strict
+# `make type-check`, a superset of the mypy command below). Pushes to
+# refactor/** branches and manual dispatch still run it.
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - '**/*.py'
   push:
     branches:
       - 'refactor/**'
