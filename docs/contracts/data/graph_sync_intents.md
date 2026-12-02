@@ -350,10 +350,22 @@ is not.
   the domain spec declares it, only when X is a scalar in the same row labelled
   `enriched` (`X_provenance`) and the value is valid. Any other
   `*_confidence` of a declared X is dropped.
-- **Echo guard (G4).** A field carrying `X_confidence` is suppressed only when
-  the settled history holds the same confidence; an absent or different
-  settled confidence resends the field with its companion. A suppressed field's
-  companion is dropped with it.
+- **Echo guard (G4).** An enriched field X is suppressed only when its value,
+  `X_provenance` and companion state all match the settled history; a
+  suppressed field's companion is dropped with it. The companion state is
+  `X_confidence` present with an equal value, or absent on both sides
+  ("settled present, current absent" and the reverse both resend). Lane L10-c4
+  (M-L10C4-C, M-XCONF-2): CEG clears a stored `X_confidence` when an enriched
+  write re-sends X without one, so EIE derives the graph's companion state from
+  its own acknowledged writes. `handlers.converge_graph_fields` records on the
+  guarded field set, right after the guard (`sync_field_set.record_companion_state`),
+  under `eie:companion_state`, the companion of every enriched scalar value
+  field it carries (the value, or null for "sent without one");
+  `project_graph_sync_row` skips that record like the extension attestation, so
+  it never reaches the wire and is never reported as an undeclared field dropped. An acknowledged intent settles that
+  state for its fields; an intent without the record (written before L10-c4)
+  leaves it unknown, and an unknown state, an unreadable history or an
+  unacknowledged write always resends.
 
 ### Extension keys (undeclared enriched values, CEG addendum A2 (a))
 
@@ -536,6 +548,171 @@ because `[]` means "this writer has no lines". A field that was `[]` before the
 drop is sent as `[]`. A declared `edgeidentity` enters the pinned contract
 digest; a contract without one keeps its digest. No shipped spec declares
 `edgeidentity` yet, so this is inert until it does.
+
+### Two-writer guard (lane L5-GUARD, M16, addendum A1.1)
+
+Odoo writes `observed`, EIE writes `enriched`. Until a CEG proves for a tenant
+that its two-writer contract is live, EIE sends that tenant **no shared field**.
+With CEG's two-writer flags off, the last write wins and a present
+`processed_polymers` list deletes every `PROCESSES` line not in it, so an EIE
+row carrying a shared field would overwrite or delete Odoo's observed data.
+There is no flag and no kill switch.
+
+**Live, per tenant** (`PacketRouter.contract_live`, process memory only). A
+tenant is live once a sync answer is a well-formed `l9.ceg.sync-ack/v1` block
+(v1.1 extensions included) that refuses no row `writer_node_unmapped`
+(`packet_router.sync_answer_proves_contract`). Every answer re-decides: an
+answer without `ack_schema` (a legacy ack), a malformed v1 block, a
+`writer_node_unmapped` refusal, a failure packet or a transport failure makes
+the tenant unproven at once. A restart starts every tenant unproven; unknown is
+never live (L9-UNKNOWN-001). Transitions are logged as
+`graph_sync_contract_live` and `graph_sync_contract_unproven`.
+
+**Ordering (pack #472, design 1).** Each tenant carries a demotion epoch
+(`PacketRouter.contract_epoch`) that every demoting answer increments. A
+request (probe or row) records the epoch when it is sent. A demoting answer
+always applies; a promoting answer applies only when its request's recorded
+epoch is still current, else it is logged as
+`graph_sync_contract_promotion_stale` and ignored. So an answer to a request
+sent before a refusal or an unproven state never restores live, even with
+several rows of one tenant in flight.
+
+**Probe.** Before a row that would be sent goes to an unproven tenant,
+`probe_graph_sync_contract` sends one batch `[{}]` (no id, no field, no
+idempotency key) to the tenant's endpoint. A flags-off CEG refuses it as
+`SyncRowRejectedError` ("row 0 facility_id: expected string (required id), got
+missing") before any Cypher: unproven. A writer-scoped CEG refuses it at
+admission with a v1 ack: live, unless the refusal is `writer_node_unmapped`
+(`probe_answer_proves_contract`; the probe's refusal entry has an empty `id`
+and no versions). CEG writes nothing either way. The identity-only row
+`{<id property>}` is never a probe: on a flags-off CEG it creates a stub node.
+Accepted residuals: the packet-audit pair and its logs. A row refused locally
+(type defects, no declared row) sends nothing and probes nothing.
+
+**Shared fields** (`packet_router.shared_fields(domain_spec, node_label=…)`),
+read from the domain spec the app loads, never a literal list: on an endpoint
+that declares provenance (`X_provenance`, an item `provenance`, or
+`line_provenance`), the provenance-declared value fields; on a legacy endpoint,
+which declares none, every declared value field, because CEG cannot tell the
+writers apart (PlasticOS 0.6.2: `processed_polymers` and the Facility scalars).
+Never the id property, a provenance or confidence companion, `line_provenance`
+or `sync_version`.
+
+**Unproven row.** `project_graph_sync_row(withhold_shared=True)`, the single
+wire-row choke point, cuts every shared field `X` with `X_provenance`,
+`X_confidence` and `line_provenance` before projecting. A cut field is absent,
+never `null` or `[]`. Logged as `graph_sync_shared_fields_withheld`.
+
+**Whole-intent deferral (lane L5-GUARD-2, X-CEG-ROWREFUSE option 1).** When the
+cut withholds any shared field (the endpoint's spec-derived shared set, the
+accessor above), the cut row is never sent: nothing but the probe reaches Gate,
+and the whole intent is deferred (`contract_unproven`, cause
+`shared_fields_withheld`), keeping its full pinned field set. No identity-only
+row is ever built for the wire. Reason: CEG makes every spec-required property
+an existence constraint on Neo4j Enterprise (`init_schema`), so a cut row for a
+subject CEG has not seen (PlasticOS: `Facility.name` is required and shared)
+fails CEG's write, and the bounded retry would end the whole intent
+`failed_terminal`. Once the tenant is live the intent replays whole, in its
+original order per subject, under the deferred hold (decision L5-GUARD-C) and
+the bounds below; `graph_intent_deferred_count`, the bounds and the deferral
+log lines report it unchanged. A row that loses no shared field (it carries
+none) is still sent while unproven. **Operational consequence:** between EIE's
+deploy and CEG's two-writer flags and writer map being set, no new EIE value
+reaches the graph for a guarded tenant from any intent that carries a shared
+field: such an intent sends nothing, its non-shared values included. On
+PlasticOS every Facility value field is shared, so no new EIE Facility value
+reaches the graph in that window. The owner controls it (order-A runbook).
+
+**Outcomes added or changed.**
+
+| Answer | Outcome | Reason | Settles as |
+|---|---|---|---|
+| (not sent) a row whose unproven cut withholds a shared field (L5-GUARD-2) | DEFERRED | `contract_unproven` | `deferred` |
+| any row refused `writer_node_unmapped` (well formed or not); supersedes the REFUSED row of the table above | DEFERRED | `contract_unproven` | `deferred` |
+| a failure packet whose payload `error` is exactly `"TwoWriterContractNotLiveError"` | DEFERRED | `contract_unproven` | `deferred` |
+| any other failure packet | RETRYABLE (unchanged) | `route:NodeOperationFailedError` | `pending` (backoff 2 s doubling to 300 s, 8 attempts) |
+
+The `TwoWriterContractNotLiveError` match is by equality on `error` only, never
+a substring of `message` or the detail. It is the one worker class name entity
+sync reads, a narrow exception to GAR A5 documented in
+`graph_sync_failure_kind`, after the precedent of
+`CEG_OBSERVED_ASSOCIATION_REJECTED` on the relationship path. No failure packet
+is retried within the route.
+
+**State `deferred`** (not terminal). `settle_graph_intent(outcome="deferred",
+error="contract_unproven")` parks the row with its full pinned field set and
+refunds the claim's attempt (a deferral is not a failed attempt and does not
+make the version "sent" for ordering). If an earlier request of the version
+was sent and may still land (a timeout or a retry left `attempts > 0` after the
+refund, or the transport retried inside this very claim: `last_error` carries
+`retried_in_claim`), the deferral sets `resolved_at` to the settle time, so
+rule 5's max-apply window still holds a newer version of the subject; the
+marker alone makes the version uncertain even at `attempts = 0`, so the refund
+never costs the hold and the hold never costs the retry budget. A deferral of
+a version with no request that may still land opens no window. A deferred
+version itself holds every newer version of its subject (decision
+L5-GUARD-C): on every claim path, general and targeted alike, no newer version
+is claimed or sent while an older one is `deferred` -- not even with its shared
+fields withheld -- until the deferred one is released, or dropped at the bound
+(which ends the hold, so a subject never deadlocks). A held version stays
+`pending` and is counted (`held_behind_deferred`, below). It is never claimed, survives a
+restart, and shows in `graph_intent_status_counts` with its reason in
+`last_error`. Each deferral is logged (`graph_sync_deferred`, with the cause:
+`shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`) and
+counted (`eie_graph_sync_deferred_total`, per `tenant_id`, `reason`, `cause`).
+
+**Bound** (`bound_deferred_graph_intents`; `Settings.l9_graph_sync_deferred_max_count`,
+default 10 000, and `l9_graph_sync_deferred_max_age_days`, default 30, per
+tenant). A deferred intent older than the age bound is dropped, then the oldest
+by `seq` until the count bound holds. A dropped intent is `failed_terminal`
+with `deferral_bound:age` or `deferral_bound:count` (followed by
+`;retried_in_claim` when the row carried that marker, and still uncertain when
+an earlier request spent an attempt, so a drop never ends a max-apply window
+early), logged as
+`graph_intent_deferred_dropped` (warning) and counted
+(`eie_graph_sync_deferred_dropped_total`), never silently.
+
+**Re-probe and replay (pack #472, design 3).** An unproven tenant holding
+deferred intents is probed without waiting for new traffic
+(`SideEffectCoordinator.reprobe_deferred_tenants`): once at process start,
+before the first recovery interval, then on every recovery pass (the
+graph-intent dispatch cycle) once its backoff has elapsed:
+`graph_intent_backoff` after each not-live probe, 2 s doubling to a 300 s cap.
+A demotion (live to unproven, `PacketRouter.contract_demotions`) restarts the
+schedule: probed at once, then after 2 s. A tenant with nothing deferred is not
+probed. Each recovery pass first bounds the deferred intents, then re-probes.
+When the tenant is live (from a probe answer or any other answer), every
+deferred intent is released to `pending` (`release_deferred_graph_intents`)
+and the due intents are dispatched at once, one claim at a time. They replay
+in their original order: claimed in `seq` order, a version never claimed
+while an older one of its subject is outstanding, none collapsed. Because a
+deferred version holds the newer versions of its subject, no newer version is
+sent ahead of it: every deferred version replays before the versions that
+follow it, so none is `superseded`, and a field an older version carries that a
+newer one lacks still reaches the graph (lane design 3).
+
+**Observability (for an outside rail).** EIE exposes no metrics endpoint; its
+metrics leave by OTLP (`app/bootstrap/telemetry.py`). Read from outside:
+
+- `graph_intent_deferred_count` (info log), one per tenant per recovery pass
+  while anything is deferred: `tenant_id`, `deferred` (the count after the
+  bound), `held_behind_deferred` (the tenant's `pending` versions held behind
+  an older deferred version of their subject; never claimed, never silent),
+  `dropped`, `oldest_seq`, `oldest_age_seconds`, `max_count`,
+  `max_age_seconds`, `reason` (`contract_unproven`);
+- `graph_intent_deferred_dropped` (warning log), one per drop: `tenant_id`,
+  `effect_key`, `entity_id`, `seq`, `reason` (`deferral_bound:count|age`); and
+  the OTLP counter `eie_graph_sync_deferred_dropped_total` {`tenant_id`, `reason`};
+- `graph_sync_deferred` (warning log) per deferral and the OTLP counter
+  `eie_graph_sync_deferred_total` {`tenant_id`, `reason`, `cause`};
+- `graph_intent_deferred_replayed` (info log), one per replayed intent:
+  `tenant_id`, `entity_id`, `seq`, `sync_version` (the intent's `seq`, also
+  where the endpoint declares no `sync_version`), `effect_key`. Replay order
+  per entity is the order of these lines.
+
+**Seam proof.** The seam tests that pin the CEG node count after a probe (flags
+off, writer unmapped, live; Gate two-writer and default configurations) need a
+Neo4j and the pinned peers and run only in the deep plan.
 
 ## Operator view
 

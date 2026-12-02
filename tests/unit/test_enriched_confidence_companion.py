@@ -35,6 +35,7 @@ from app.engines.packet_router import (
     project_graph_sync_row,
     resolve_graph_sync_contract,
 )
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -180,7 +181,8 @@ def test_the_echo_guard_resends_a_value_whose_confidence_the_graph_does_not_hold
     fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 0.9})
     settled: dict[str, dict[str, Any]] = {"city": {"city": "Austin", "city_provenance": "enriched"}}
     if settled_confidence is not None:
-        settled["city_confidence"] = {"city_confidence": settled_confidence}
+        # L10-c4 (M-L10C4-C): the recorded companion state rides in the field's entry.
+        settled["city"]["city_confidence"] = settled_confidence
     kept = sync_field_set.apply_echo_guard(fields, {"city": "enriched"}, settled)
     if resent:
         assert kept == fields
@@ -191,8 +193,8 @@ def test_the_echo_guard_resends_a_value_whose_confidence_the_graph_does_not_hold
 def test_the_echo_guard_drops_the_companion_with_its_value() -> None:
     fields = _label({"city": "Austin"}, {"city": "enriched"}, {"city": 0.9})
     settled = {
-        "city": {"city": "Austin", "city_provenance": "enriched"},
-        "city_confidence": {"city_confidence": 0.9},
+        # L10-c4 (M-L10C4-C): the recorded companion state rides in the field's entry.
+        "city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": 0.9},
     }
     assert sync_field_set.apply_echo_guard(fields, {"city": "enriched"}, settled) == {}
 
@@ -269,7 +271,10 @@ def _router(tmp_path: Path) -> PacketRouter:
     root = tmp_path / "domains"
     (root / TENANT).mkdir(parents=True, exist_ok=True)
     (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(SPEC), encoding="utf-8")
-    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root)), TENANT
+    )
 
 
 @pytest.mark.asyncio

@@ -30,6 +30,7 @@ from app.engines.packet_router import (
     PacketRouter,
     graph_sync_contract_digest,
 )
+from tests.unit.l5_guard_live import make_contract_live
 
 GATE = "https://gate-node:8080"
 TENANT = "synthco"
@@ -69,7 +70,10 @@ def _router(tmp_path: Path, spec: dict[str, Any] = SYNTH_SPEC) -> PacketRouter:
     root = tmp_path / "domains"
     (root / TENANT).mkdir(parents=True, exist_ok=True)
     (root / TENANT / "spec.yaml").write_text(yaml.safe_dump(spec), encoding="utf-8")
-    return PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root))
+    # L5-GUARD: the send path under test needs the tenant's contract live.
+    return make_contract_live(
+        PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(root)), TENANT
+    )
 
 
 def _answer(payload: dict[str, Any], *, packet_type: str | None = None) -> Any:
@@ -97,6 +101,9 @@ async def _sync(
     expected_contract_digest: str | None = None,
 ) -> tuple[dict[str, Any] | None, list[GraphSyncOutcome]]:
     outcomes: list[GraphSyncOutcome] = []
+    # L5-GUARD: an answer without ack_schema (OK) demotes the tenant; every
+    # send here is made with the contract live, as before the guard.
+    make_contract_live(router, TENANT)
     ack = await router.notify_graph_sync(
         tenant_id=TENANT,
         entity_id="d-1",
@@ -373,6 +380,7 @@ async def test_the_idempotency_key_binds_the_operation_as_well_as_the_row(
         router._client, "execute", new_callable=AsyncMock, return_value=_answer(OK)
     ) as execute:
         for operation in ("op-1", "op-1", "op-3"):
+            make_contract_live(router, TENANT)  # L5-GUARD: OK (no ack_schema) demotes
             await router.notify_graph_sync(
                 tenant_id=TENANT,
                 entity_id="d-1",
