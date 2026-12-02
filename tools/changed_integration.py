@@ -23,7 +23,8 @@ it fails closed to more tests, never to none.
 
 Writes ``run``, ``mode`` and ``files`` to ``$GITHUB_OUTPUT`` and one line, the
 judge's line, to ``$GITHUB_STEP_SUMMARY``. Always exits 0 unless the
-declaration itself is malformed, which fails the job by name.
+declaration itself is malformed, or a selected path holds whitespace (the
+space-separated ``files`` cannot carry it), which fails the job by name.
 """
 
 from __future__ import annotations
@@ -88,16 +89,34 @@ def declaration(env: Mapping[str, str]) -> tuple[str, tuple[str, ...], tuple[str
 
 
 def changed_files(root: Path) -> tuple[str, ...] | None:
-    """The merge commit's first parent to second parent, or None."""
+    """The merge commit's first parent to second parent, or None.
+
+    ``-z`` gives each path verbatim, NUL-terminated. Without it git C-quotes a
+    path holding a non-ASCII byte (``"tests/integration/test_caf\\303\\251.py"``),
+    which then fails the directory prefix and is silently dropped.
+    """
     completed = subprocess.run(  # noqa: S603 - fixed git argv
-        ["git", "-C", str(root), "diff", "--name-only", "HEAD^1", "HEAD^2"],  # noqa: S607
+        ["git", "-C", str(root), "diff", "--name-only", "-z", "HEAD^1", "HEAD^2"],  # noqa: S607
         capture_output=True,
-        text=True,
         check=False,
     )
     if completed.returncode != 0:
         return None
-    return tuple(line for line in completed.stdout.splitlines() if line)
+    try:
+        names = completed.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return tuple(name for name in names.split("\0") if name)
+
+
+def untransportable(paths: Sequence[str]) -> tuple[str, ...]:
+    """Selected paths the space-separated ``files`` output cannot carry intact.
+
+    ``files`` is one space-separated line and the conftest hook splits it on
+    whitespace, so a path holding whitespace would be deselected: the run
+    would not be the declared selection. Such a path is refused by name.
+    """
+    return tuple(path for path in paths if any(ch.isspace() for ch in path))
 
 
 def select(
@@ -172,6 +191,13 @@ def main(env: Mapping[str, str] | None = None, root: Path | None = None) -> int:
         print(f"::error title=Changed integration selection::{error}")
         return 1
     mode, selected, deleted, reason = select(root, directory, exclude, full_on, changed_files(root))
+    refused = untransportable(selected)
+    if refused:
+        names = ", ".join(repr(path) for path in refused)
+        print(
+            f"::error title=Changed integration selection::a selected test path holds whitespace: {names}"
+        )
+        return 1
     line = summary_line(
         env.get("L9_PR_SELECTION_WHERE", "ci.yml:changed-integration"),
         directory,
