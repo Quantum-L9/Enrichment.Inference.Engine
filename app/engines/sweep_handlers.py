@@ -26,6 +26,7 @@ converge handlers were initialised with.
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -86,6 +87,46 @@ _background: set[asyncio.Task[None]] = set()
 # Sweeps whose worker is a task of this process: never stale while it runs.
 _running_here: set[str] = set()
 _stale_poll: asyncio.Task[None] | None = None
+# Polls a rewiring cancelled that may still be unwinding: shutdown awaits them.
+_detached_polls: set[asyncio.Task[None]] = set()
+# A poll's done callback runs on the poll's own loop, which may be another
+# thread's: every read and write of `_detached_polls` holds this lock.
+_detached_lock = threading.Lock()
+
+
+def _track_detached(task: asyncio.Task[None]) -> None:
+    """Track a detached poll until it is done; registration runs on its own loop.
+
+    The task is tracked first, so `stop` sees it even before its loop has run
+    the registration. A finished task's callback is scheduled through its
+    loop's non-thread-safe `call_soon`, so another loop's task is registered
+    from that loop.
+    """
+    owner = task.get_loop()
+    if owner.is_closed():
+        # A poll of a closed loop has nothing left to unwind, and nothing may
+        # be scheduled on that loop: it is never tracked.
+        return
+    with _detached_lock:
+        _detached_polls.add(task)
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if owner is running:
+        task.add_done_callback(_forget_detached)
+    elif not _schedule_on_owner(owner, task.add_done_callback, _forget_detached):
+        _forget_detached(task)  # the loop closed meanwhile: forget it
+
+
+def _forget_detached(task: asyncio.Task[None]) -> None:
+    with _detached_lock:
+        _detached_polls.discard(task)
+
+
+def _detached_snapshot() -> tuple[asyncio.Task[None], ...]:
+    with _detached_lock:
+        return tuple(_detached_polls)
 
 
 def init_sweep(
@@ -109,6 +150,59 @@ def init_sweep(
         # The production wiring: the durable store, where a sweep outlives the
         # process that started it. An injected store is a caller's own.
         start_stale_sweep_poll()
+    else:
+        # A poll an earlier production wiring started would now close sweeps in
+        # the caller's store, so rewiring to an injected store ends it.
+        _detach_stale_sweep_poll()
+
+
+def _detach_stale_sweep_poll() -> None:
+    """Forget this process's poll, cancelling it if it still runs on a live loop."""
+    global _stale_poll
+    task, _stale_poll = _stale_poll, None
+    if task is not None and not task.done() and not task.get_loop().is_closed():
+        _track_detached(task)
+        _cancel_on_owner(task)
+
+
+def _cancel_on_owner(task: asyncio.Task[None]) -> None:
+    """Request cancellation once, deciding on the task's own loop.
+
+    The cancel-once check runs where the task runs: on another loop it is
+    queued with the request, so a pending cancellation that loop has not yet
+    delivered is never doubled into one that interrupts the poll's cleanup.
+    """
+
+    def cancel_once() -> None:
+        if not task.done() and not task.cancelling():
+            task.cancel()
+
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    owner = task.get_loop()
+    if owner is running:
+        cancel_once()
+    elif not _schedule_on_owner(owner, cancel_once):
+        _forget_detached(task)  # a closed loop's poll has nothing to unwind
+
+
+def _schedule_on_owner(owner: asyncio.AbstractEventLoop, callback: Any, *args: Any) -> bool:
+    """Queue `callback` on another thread's loop; False when that loop is closed.
+
+    `call_soon_threadsafe` raises `RuntimeError` on a closed loop, which can
+    close between any check and the call, so the refusal is the closed signal.
+    """
+    if owner.is_closed():
+        return False
+    try:
+        owner.call_soon_threadsafe(callback, *args)
+    except RuntimeError:
+        if owner.is_closed():
+            return False
+        raise
+    return True
 
 
 def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -> bool:
@@ -132,13 +226,35 @@ def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -
 
 
 async def stop_stale_sweep_poll() -> None:
-    """Stop this process's stale-sweep poll (shutdown, tests)."""
+    """Stop this process's stale-sweep poll and await any detached one (shutdown, tests).
+
+    Each poll is cancelled once: a poll already unwinding a cancellation is not
+    cancelled again, so its cleanup runs to the end. Polls of this loop are
+    awaited; one of another live loop is cancelled on its own loop and stays
+    tracked until it is done; one of a closed loop is forgotten.
+    """
     global _stale_poll
     task, _stale_poll = _stale_poll, None
-    if task is None or task.get_loop().is_closed():
-        return
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    if task is not None and not task.done():
+        _track_detached(task)  # never tracks a poll whose loop is closed
+    loop = asyncio.get_running_loop()
+    local: list[asyncio.Task[None]] = []
+    # Iterate a snapshot: a poll of another loop's thread removes itself from
+    # the set when it finishes, at any point of this loop.
+    for poll in _detached_snapshot():
+        if poll.get_loop().is_closed():
+            # A poll of a closed loop has nothing left to unwind: forget it.
+            _forget_detached(poll)
+            continue
+        if poll.done():
+            continue
+        _cancel_on_owner(poll)
+        if poll.get_loop() is loop:
+            local.append(poll)
+    if local:
+        # `wait`, not `gather`: cancelling the caller never re-cancels a poll
+        # that is still unwinding.
+        await asyncio.wait(local)
 
 
 async def _stale_loop(interval_seconds: float) -> None:

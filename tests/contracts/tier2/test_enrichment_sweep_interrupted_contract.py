@@ -13,7 +13,10 @@ Pinned here without a database, against the statements `PgSweepStore` sends:
 2. staleness is keyed on existing timestamps -- the sweep's `created_at`, its
    results' `created_at`, its tenant-day ledger `updated_at` -- and every
    reservation and settlement refreshes that ledger timestamp;
-3. once a sweep is completed, a late progress write cannot rewrite it.
+3. once a sweep is completed, a late progress write cannot rewrite it;
+4. only the production wiring runs the closing poll, and wiring an injected
+   store ends a poll already running (section 3), so the poll never closes
+   sweeps in a store it was not started for.
 
 PostgreSQL runs the restart mid-sweep in
 tests/integration/test_sweep_interrupted_pg.py.
@@ -32,6 +35,7 @@ from typing import Any
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from app.engines import sweep_handlers
 from app.services import pg_store
 from app.services.pg_models import EnrichmentSweepRecord
 from app.services.sweep_store import COMPLETED, RUNNING, SWEEP_FAILED, PgSweepStore
@@ -172,3 +176,25 @@ async def test_a_completed_sweep_cannot_be_rewritten_by_a_late_write(
     assert sql.startswith("UPDATE enrichment_sweeps SET")
     assert "enrichment_sweeps.sweep_id = " in sql and "enrichment_sweeps.state = " in sql
     assert RUNNING in tx.statements[0].compile(dialect=postgresql.dialect()).params.values()
+
+
+@pytest.mark.asyncio
+async def test_only_the_production_wiring_runs_the_closing_poll() -> None:
+    doc = " ".join(DOC.read_text(encoding="utf-8").split())
+    assert "only the production wiring (`sweep_handlers.init_sweep` with no store" in doc
+    assert "Wiring an injected store ends any poll already running" in doc
+
+    class _Store:
+        pass
+
+    try:
+        sweep_handlers.init_sweep(reader=None)
+        poll = sweep_handlers._stale_poll
+        assert poll is not None and not poll.done()
+        sweep_handlers.init_sweep(reader=None, store=_Store())  # type: ignore[arg-type]
+        assert sweep_handlers._stale_poll is None
+        await sweep_handlers.stop_stale_sweep_poll()
+        assert poll.cancelled()
+    finally:
+        await sweep_handlers.stop_stale_sweep_poll()
+        sweep_handlers.init_sweep(reader=None, store=_Store())  # type: ignore[arg-type]
