@@ -54,7 +54,7 @@ these jobs otherwise. The exceptions are CodeQL and pip-audit, which run only
 at the stack's PR into main (below). The removals below are about PRs into
 main.
 
-Two limits, stated rather than hidden:
+Three limits, stated rather than hidden:
 - **pip-audit** does not run on a stacked pull request. It did not before this
   change either: the repository's own pip-audit step left in the org-CI
   cutover, and Core's `pip-audit` check is part of the run ruleset 21895545
