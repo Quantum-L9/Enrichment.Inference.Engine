@@ -35,7 +35,7 @@ ruff format --check and the strict `make type-check` mypy.
 Core is attached by organization ruleset 21895545, whose `ref_name` condition
 includes `~DEFAULT_BRANCH` only. A pull request into another base (a stacked
 pull request: 11 of the last 100 here) gets no Core run. For that head the
-repository runs Core's checks once:
+repository runs Core's checks once, except CodeQL (see below):
 
 - pr-pipeline.yml `Core checks (non-default base)`: `make setup` →
   `make validate` → `make check` → `make test-fast`, the sequence Core runs,
@@ -49,8 +49,9 @@ repository runs Core's checks once:
 - Semgrep, the selected L9 gates, docs and compliance already run on every
   base.
 
-So, for every base, each check runs once: in Core when the PR targets main,
-and in these jobs otherwise. The removals below are about PRs into main.
+So each check runs once per head: in Core when the PR targets main, and in
+these jobs otherwise. The one exception is CodeQL, which runs only at the
+stack's PR into main (below). The removals below are about PRs into main.
 
 Two limits, stated rather than hidden:
 - **CodeQL** does not run on a stacked pull request. It did not before this

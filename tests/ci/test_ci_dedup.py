@@ -60,8 +60,31 @@ DEFAULT_BRANCH = "main"
 
 
 def _glob(pattern: str, ref: str) -> bool:
-    """GitHub filter glob: `*` stops at `/`, `**` crosses it."""
-    regex = re.escape(pattern).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*")
+    """GitHub filter-pattern match (workflow syntax "Filter pattern cheat sheet").
+
+    `**` crosses `/`, `*` does not; `?` and `+` make the preceding character
+    optional or repeated; `[...]` is a character class. Anything else is literal.
+    """
+    regex, i = "", 0
+    while i < len(pattern):
+        char = pattern[i]
+        if pattern.startswith("**", i):
+            regex, i = regex + ".*", i + 2
+            continue
+        if char == "*":
+            regex += "[^/]*"
+        elif char in "?+":
+            regex += char
+        elif char == "[":
+            end = pattern.find("]", i + 1)
+            if end == -1:
+                regex += re.escape(char)
+            else:
+                regex, i = regex + pattern[i : end + 1], end + 1
+                continue
+        else:
+            regex += re.escape(char)
+        i += 1
     return re.fullmatch(regex, ref) is not None
 
 
@@ -99,6 +122,11 @@ def _excludes_default_base(data: dict) -> bool:
         ({"branches": ["**", "!main"]}, True),
         ({"branches-ignore": ["main"]}, True),
         ({"branches-ignore": ["l10/**"]}, False),
+        ({"branches": ["ma[i]n"]}, False),
+        ({"branches": ["mai?n"]}, False),
+        ({"branches": ["m+ain"]}, False),
+        ({"branches": ["release/*"]}, True),
+        ({"branches-ignore": ["[m]ain"]}, True),
         ({}, False),
     ],
 )
@@ -232,6 +260,60 @@ def test_architecture_compliance_runs_on_every_base_for_python_changes() -> None
     trigger = data.get("on", data.get(True))["pull_request"] or {}
     assert not {"branches", "branches-ignore", "paths-ignore"} & set(trigger)
     assert "**/*.py" in trigger.get("paths", ["**/*.py"])
+
+
+STACKED_EXAMPLE_BASE = "l10/b-extension-capture"
+
+
+def _admits_base(data: dict, base: str) -> bool:
+    on = data.get("on", data.get(True))
+    if isinstance(on, (list, str)):
+        return "pull_request" in on
+    if not isinstance(on, dict) or "pull_request" not in on:
+        return False
+    trigger = on["pull_request"] or {}
+    if "branches-ignore" in trigger:
+        return not any(_glob(p, base) for p in trigger["branches-ignore"])
+    if "branches" in trigger:
+        return _admits(trigger["branches"], base)
+    return True
+
+
+def _stacked_jobs_running(pattern: str) -> list[str]:
+    """Distinct workflow:job owners of a command on a PR into a non-default base."""
+    regex, owners = re.compile(pattern), set()
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not _admits_base(data, STACKED_EXAMPLE_BASE):
+            continue
+        for job_id, job in (data.get("jobs") or {}).items():
+            condition = str(job.get("if") or "")
+            if re.search(r"github\.event_name\s*!=\s*'pull_request'", condition):
+                continue
+            events = re.findall(r"github\.event_name\s*==\s*'([a-z_]+)'", condition)
+            if events and not set(events) & PR_EVENTS:
+                continue
+            for step in job.get("steps", []):
+                if re.search(
+                    r"github\.event_name\s*!=\s*'pull_request'", str(step.get("if") or "")
+                ):
+                    continue
+                if regex.search(f"{step.get('run') or ''} {step.get('uses') or ''}"):
+                    owners.add(f"{path.name}:{job_id}")
+    return sorted(owners)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [r"\bmake setup\b", r"\bmake validate\b", r"\bmake check\b", r"\bmake test-fast\b"],
+)
+def test_a_stacked_pull_request_runs_each_core_step_in_exactly_one_job(command: str) -> None:
+    """On a base Core does not run on, one repository job runs each Core step."""
+    assert _stacked_jobs_running(command) == ["pr-pipeline.yml:core-parity"]
+
+
+def test_a_stacked_pull_request_runs_gitleaks_in_exactly_one_job() -> None:
+    assert _stacked_jobs_running(r"gitleaks/gitleaks-action@") == ["gitleaks.yml:gitleaks"]
 
 
 # --- Audit of PR #487: a stacked pull request has no Core run -----------------
