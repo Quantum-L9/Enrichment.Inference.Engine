@@ -21,7 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   derived from the domain spec: the provenance-declared fields, or every value
   field of a legacy endpoint such as PlasticOS 0.6.2) and the durable intent is
   settled `deferred` (`contract_unproven`) with its full field set, spending no
-  attempt. A failure packet whose `error` is exactly
+  attempt; a request that may still land (an earlier timed-out claim, or a
+  transport retry inside the deferred claim) keeps holding newer versions of
+  its subject for the max-apply window, also when the bound drops it. A
+  failure packet whose `error` is exactly
   `TwoWriterContractNotLiveError` defers instead of retrying (the one GAR A5
   carve-out); every other failure packet keeps the bounded retry. Deferred
   intents are bounded per tenant by count and age

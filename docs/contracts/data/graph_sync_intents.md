@@ -615,9 +615,12 @@ error="contract_unproven")` parks the row with its full pinned field set and
 refunds the claim's attempt (a deferral is not a failed attempt and does not
 make the version "sent" for ordering). If an earlier request of the version
 was sent and may still land (a timeout or a retry left `attempts > 0` after the
-refund), the deferral sets `resolved_at` to the settle time, so rule 5's
-max-apply window still holds a newer version of the subject. A deferral of a
-never-sent version holds nothing. It is never claimed, survives a
+refund, or the transport retried inside this very claim: `last_error` carries
+`retried_in_claim`), the deferral sets `resolved_at` to the settle time, so
+rule 5's max-apply window still holds a newer version of the subject; the
+marker alone makes the version uncertain even at `attempts = 0`, so the refund
+never costs the hold and the hold never costs the retry budget. A deferral of
+a version with no request that may still land holds nothing. It is never claimed, survives a
 restart, and shows in `graph_intent_status_counts` with its reason in
 `last_error`. Each deferral is logged (`graph_sync_deferred`, with the cause:
 `shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`) and
@@ -627,7 +630,10 @@ counted (`eie_graph_sync_deferred_total`, per `tenant_id`, `reason`, `cause`).
 default 10 000, and `l9_graph_sync_deferred_max_age_days`, default 30, per
 tenant). A deferred intent older than the age bound is dropped, then the oldest
 by `seq` until the count bound holds. A dropped intent is `failed_terminal`
-with `deferral_bound:age` or `deferral_bound:count`, logged as
+with `deferral_bound:age` or `deferral_bound:count` (followed by
+`;retried_in_claim` when the row carried that marker, and still uncertain when
+an earlier request spent an attempt, so a drop never ends a max-apply window
+early), logged as
 `graph_intent_deferred_dropped` (warning) and counted
 (`eie_graph_sync_deferred_dropped_total`), never silently.
 

@@ -854,6 +854,8 @@ GRAPH_MAX_APPLY_SECONDS = 300.0
 # Recorded in `last_error` when the transport retried inside one claim: the
 # claim's earlier request may still be applied, so the version is uncertain.
 GRAPH_RETRIED_IN_CLAIM = "retried_in_claim"
+# `last_error` prefix of a deferred intent dropped at its tenant's bound (L5-GUARD).
+GRAPH_DEFERRAL_BOUND = "deferral_bound"
 
 
 class GraphSyncIntent(Base):
@@ -1266,14 +1268,23 @@ async def claim_graph_intents(
     apply_horizon = at - timedelta(seconds=max_apply_seconds)
 
     def uncertain(older: Any) -> Any:
-        return and_(
-            older.attempts > 0,
-            or_(
-                older.attempts > 1,
-                older.state.not_in((GRAPH_INTENT_ACKNOWLEDGED, GRAPH_INTENT_FAILED_TERMINAL)),
-                older.last_error.like("retry_exhausted%"),
-                older.last_error.like(f"%{GRAPH_RETRIED_IN_CLAIM}%"),
+        retried_in_claim = older.last_error.like(f"%{GRAPH_RETRIED_IN_CLAIM}%")
+        return or_(
+            and_(
+                older.attempts > 0,
+                or_(
+                    older.attempts > 1,
+                    older.state.not_in((GRAPH_INTENT_ACKNOWLEDGED, GRAPH_INTENT_FAILED_TERMINAL)),
+                    older.last_error.like("retry_exhausted%"),
+                    # A deferred version dropped at the bound after an earlier
+                    # request was sent (L5-GUARD): that request may still land.
+                    older.last_error.like(f"{GRAPH_DEFERRAL_BOUND}:%"),
+                    retried_in_claim,
+                ),
             ),
+            # A deferral refunds its claim's attempt (attempts may be 0), yet a
+            # request the transport retried inside that claim may still land.
+            retried_in_claim,
         )
 
     def newer_sent(subject: Any) -> Any:
@@ -1476,12 +1487,14 @@ async def settle_graph_intent(
             # Not "sent" for ordering (claim_graph_intents: attempts > 0), so
             # no deferred version supersedes another on release.
             row.attempts = max(row.attempts - 1, 0)
-            if row.attempts > 0:
+            if row.attempts > 0 or GRAPH_RETRIED_IN_CLAIM in (error or ""):
                 # An earlier request of this version was sent and may still
-                # land (it timed out or was retried): keep the max-apply window
-                # anchored, so claim_graph_intents holds a newer version of the
-                # subject until it has passed (contract rule 5). The window
-                # starts now, no earlier than that request's last attempt.
+                # land (an earlier claim timed out, or the transport retried
+                # inside this one): keep the max-apply window anchored, so
+                # claim_graph_intents holds a newer version of the subject
+                # until it has passed (contract rule 5). The window starts now,
+                # no earlier than that request's last attempt. The refund above
+                # still applies: a deferral never spends the retry budget.
                 row.resolved_at = at
         elif outcome == "retry":
             row.last_error = error
@@ -1604,12 +1617,19 @@ async def bound_deferred_graph_intents(
         aged = [row for row in rows if row.created_at <= horizon]
         kept = [row for row in rows if row.created_at > horizon]
         over = kept[: max(len(kept) - max(max_count, 0), 0)]
+        reasons: list[str] = []
         for row, reason in [(r, "age") for r in aged] + [(r, "count") for r in over]:
             row.state = GRAPH_INTENT_FAILED_TERMINAL
-            row.last_error = f"deferral_bound:{reason}"
+            # Keep the retried-in-claim marker: a request that may still land
+            # keeps holding newer versions through its max-apply window.
+            retried = GRAPH_RETRIED_IN_CLAIM in (row.last_error or "")
+            row.last_error = f"{GRAPH_DEFERRAL_BOUND}:{reason}" + (
+                f";{GRAPH_RETRIED_IN_CLAIM}" if retried else ""
+            )
             row.resolved_at = at
             row.updated_at = at
             dropped.append(_orm_intent_record(row))
+            reasons.append(reason)
         remaining = kept[len(over) :]
     # The per-tenant deferred count an external rail reads (one line per tenant
     # per recovery pass while anything is deferred).
@@ -1626,8 +1646,7 @@ async def bound_deferred_graph_intents(
         max_age_seconds=max_age.total_seconds(),
         reason="contract_unproven",
     )
-    for record in dropped:
-        reason = (record.last_error or "").removeprefix("deferral_bound:")
+    for record, reason in zip(dropped, reasons, strict=True):
         logger.warning(
             "graph_intent_deferred_dropped",
             tenant_id=tenant_id,

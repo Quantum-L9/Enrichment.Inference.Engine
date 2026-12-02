@@ -81,3 +81,72 @@ async def test_a_first_send_deferral_holds_nothing(db: None) -> None:
     )
     await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
     assert await _newer_claimable(t0 + timedelta(seconds=1)) == ["v2"]
+
+
+async def _defer_after_retry_in_claim(key: str, now: datetime) -> pg_store.GraphIntentRecord:
+    """Claim ``key`` once; the transport retried inside the claim, then it settles deferred."""
+    claimed = await _claim_one(key, now)
+    error = f"contract_unproven;{pg_store.GRAPH_RETRIED_IN_CLAIM}"
+    assert (
+        await pg_store.settle_graph_intent(
+            claimed.id, owner=claimed.lease_owner, outcome="deferred", error=error, now=now
+        )
+        == "deferred"
+    )
+    return claimed
+
+
+async def test_a_first_claim_deferral_retried_in_claim_holds_the_newer_version(db: None) -> None:
+    """#473 review (pg_store.py:1479): the refund must not drop the retried request's hold."""
+    await _save(_spec("v1", entity_id="e-1"), entity_id="e-1")
+    t0 = datetime.now(UTC) + timedelta(seconds=1)
+    await _defer_after_retry_in_claim("v1", t0)
+    v1 = await pg_store.get_graph_intent(TENANT, "v1")
+    assert v1 is not None
+    assert v1.attempts == 0, "a deferral spends no attempt"
+    await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
+    assert await _newer_claimable(t0 + timedelta(seconds=60)) == [], (
+        "v2 must wait out the window of v1's request retried inside its claim"
+    )
+
+
+async def test_a_retried_in_claim_deferral_holds_while_deferred(db: None) -> None:
+    await _save(_spec("v1", entity_id="e-1"), entity_id="e-1")
+    t0 = datetime.now(UTC) + timedelta(seconds=1)
+    await _defer_after_retry_in_claim("v1", t0)
+    await pg_store.bound_deferred_graph_intents(
+        TENANT, max_count=0, max_age=timedelta(days=30), now=t0 + timedelta(seconds=1)
+    )
+    dropped = await pg_store.get_graph_intent(TENANT, "v1")
+    assert dropped is not None
+    assert dropped.state == "failed_terminal"
+    assert dropped.last_error == f"deferral_bound:count;{pg_store.GRAPH_RETRIED_IN_CLAIM}"
+    await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
+    inside = t0 + timedelta(seconds=60)
+    assert await _newer_claimable(inside) == [], "a dropped retried version still holds v2"
+    after = t0 + timedelta(seconds=1 + WINDOW + 1)
+    assert await _newer_claimable(after) == ["v2"]
+
+
+async def test_a_dropped_deferral_after_a_timed_out_send_keeps_holding(db: None) -> None:
+    """CodeRabbit advisory (review of 8ee0a828): the bound must not end the window early."""
+    await _save(_spec("v1", entity_id="e-1"), entity_id="e-1")
+    t0 = datetime.now(UTC) + timedelta(seconds=1)
+    first = await _claim_one("v1", t0)
+    await pg_store.settle_graph_intent(
+        first.id, owner=first.lease_owner, outcome="retry", error="timeout", now=t0
+    )
+    second = await _claim_one("v1", t0 + timedelta(seconds=5))
+    await pg_store.settle_graph_intent(
+        second.id,
+        owner=second.lease_owner,
+        outcome="deferred",
+        error="contract_unproven",
+        now=t0 + timedelta(seconds=5),
+    )
+    await pg_store.bound_deferred_graph_intents(
+        TENANT, max_count=0, max_age=timedelta(days=30), now=t0 + timedelta(seconds=6)
+    )
+    await _save(_spec("v2", entity_id="e-1"), entity_id="e-1")
+    assert await _newer_claimable(t0 + timedelta(seconds=60)) == []
+    assert await _newer_claimable(t0 + timedelta(seconds=6 + WINDOW + 1)) == ["v2"]
