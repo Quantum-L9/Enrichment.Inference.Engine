@@ -457,7 +457,7 @@ jobs:
     env:
       # Gate peer, pinned. The CEG peer is tests/contracts/ceg_revision.py,
       # read in the step below; the checkout verifies HEAD.
-      GATE_SUBJECT_SHA: b451b68b98b315f57f0c4f9b99090a437e9dac23
+      GATE_SUBJECT_SHA: 9e4d94313c5b715310e4bb0908fd7bce5eeeed91
     services:
       redis:
         image: redis:7-alpine
@@ -657,7 +657,108 @@ jobs:
           CEG_REPO: ${{ github.workspace }}/.ci-subjects/ceg-peer
           CEG_PYTHON: ${{ github.workspace }}/.ci-subjects/ceg-peer/.venv/bin/python
         run: |
+          # The seam passes below take this step's seam harness inputs, so
+          # each value is declared once.
+          # The Gate harness needs L9_SEAM_EIE_DATABASE_URL for any live seam run
+          # (Gate harness.py:193-196, Gate #82): the job's postgres service, taken
+          # from EIE_TEST_DATABASE_URL so no credential is declared twice.
+          export L9_SEAM_EIE_DATABASE_URL="$EIE_TEST_DATABASE_URL"
+          env | grep '^L9_SEAM_' >> "$GITHUB_ENV"
+          # The seam cases run in their own configuration passes below: in one pass,
+          # the other configuration's cases skip, which EIE_REQUIRE_INTEGRATION=1
+          # turns into failures (tests/conftest.py). L10-c4's companion seam module
+          # requires 'two-writer' (test_two_writer_companion_resync_seam.py:162-166).
           PYTHONPATH=. .venv/bin/python -m pytest tests/integration \
+            --ignore=tests/integration/test_l5_guard_seam.py \
+            --ignore=tests/integration/test_two_writer_companion_resync_seam.py \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "Seam pass: default (L9_SEAM_CONFIGURATION=default)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          # The seam harness inputs come from "Run Integration Tests" (GITHUB_ENV).
+          L9_SEAM_CONFIGURATION: default
+        run: |
+          set -euo pipefail
+          echo "Seam pass: default (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD flags-off"
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[flags-off]"
+          )
+          # A selection that matches nothing must never pass green: count the
+          # collected items (not output lines, which pytest.ini's verbosity shapes)
+          # and fail unless exactly the expected cases are selected.
+          PYTHONPATH=. .venv/bin/python - 1 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+              ids: list[str] = []
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::Seam pass default collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"Seam pass default: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          # The seam harness inputs come from "Run Integration Tests" (GITHUB_ENV).
+          L9_SEAM_CONFIGURATION: two-writer
+        run: |
+          set -euo pipefail
+          echo "Seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD unmapped, live; L10-c4 companion resync"
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[unmapped]" \
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[live]"
+            "tests/integration/test_two_writer_companion_resync_seam.py"
+          )
+          # A selection that matches nothing must never pass green: count the
+          # collected items (not output lines, which pytest.ini's verbosity shapes)
+          # and fail unless exactly the expected cases are selected.
+          PYTHONPATH=. .venv/bin/python - 5 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+              ids: list[str] = []
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::Seam pass two-writer collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"Seam pass two-writer: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
             -p no:xdist \
             --timeout=300 \
             --tb=short \
@@ -674,6 +775,9 @@ jobs:
         env:
           L9_E2E_GATE_RAIL: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate/tests/e2e/docker
           L9_E2E_STATE_DIR: ${{ runner.temp }}/l9e2e
+          # The rail's declared input: Gate constellation-gate/tests/e2e/docker/scripts/run_e2e.sh:56
+          # (at GATE_SUBJECT_SHA) mounts CEG's TEST_ONLY packs; compose.yml:197 requires it.
+          L9E2E_CEG_PACK_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer/tests/fixtures/test_only_packs
         run: bash tests/e2e/run_converge_e2e.sh
 
   # Main-branch SonarCloud analysis with full-catalog coverage. Runs only
