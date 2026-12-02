@@ -152,7 +152,7 @@ async def test_enrich_and_sync_goes_through_the_same_skip() -> None:
         _Router(_plasticos_contract()), "Facility", via="enrich-and-sync"
     )
     add.assert_called_once_with(*COUNTED)
-    assert result["side_effects"] == "coordinated"
+    assert result == ANSWER.model_dump()  # exactly EnrichResponse: no undeclared key
     (call,) = coordinator.calls
     assert call["graph_sync"] is False and call["graph_fields"] is None
 
