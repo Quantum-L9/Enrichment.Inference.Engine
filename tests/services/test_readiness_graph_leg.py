@@ -27,14 +27,9 @@ from app import main as main_module
 from app.core.config import get_settings
 
 GATE_URL = "http://gate.test:8080"
-_MODULE_ENV = {
-    "PERPLEXITY_API_KEY": "test-key",
-    "API_SECRET_KEY": "test-secret-key-32-chars-long!!",
-    "API_KEY_HASH": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
-    "KB_DIR": "./kb",
-    "REDIS_URL": "redis://localhost:6379/0",
-    "GATE_REGISTRATION_ENABLED": "false",
-}
+#: Registration off, so only the graph-leg check can withhold readiness. No
+#: credential is needed: readiness reads no key.
+_MODULE_ENV = {"GATE_REGISTRATION_ENABLED": "false"}
 
 
 @pytest.fixture(autouse=True)
