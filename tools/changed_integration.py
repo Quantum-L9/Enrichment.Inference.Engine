@@ -34,6 +34,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -117,6 +118,7 @@ def changed_files(root: Path) -> tuple[str, ...] | None:
 
 
 PATH_PUNCTUATION = frozenset("_-./")
+_UNSAFE = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 
 def refused_paths(root: Path, directory: str, paths: Sequence[str]) -> tuple[str, ...]:
@@ -192,7 +194,13 @@ def inert(path: str) -> str:
     neither start a line of its own (a forged summary line, or a ``::`` workflow
     command in the log) nor end the one it is in.
     """
-    return json.dumps(path, ensure_ascii=False)[1:-1]
+    escaped = json.dumps(path, ensure_ascii=False)[1:-1]
+    # JSON leaves DEL, C1 controls (U+0085 NEL among them), format characters
+    # and the Unicode line/paragraph separators (U+2028, U+2029) as they are;
+    # escape those too, so nothing in a path can break or hide a line.
+    return "".join(
+        f"\\u{ord(ch):04x}" if unicodedata.category(ch) in _UNSAFE else ch for ch in escaped
+    )
 
 
 def summary_line(

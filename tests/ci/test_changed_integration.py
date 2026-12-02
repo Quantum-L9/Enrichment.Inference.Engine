@@ -587,3 +587,16 @@ def test_every_path_in_the_summary_is_one_inert_line() -> None:
     line = ci.summary_line("w", "tests/integration", "full", [], [nasty], f"{ci.inert(nasty)} is x")
     assert "\n" not in line and "\r" not in line and "\x1b" not in line
     assert "\\n::error::forged" in line
+
+
+@pytest.mark.parametrize("char", ["\x7f", "\x85", " ", " ", "​", "‮"])
+def test_inert_escapes_every_control_and_line_separator(char: str) -> None:
+    path = f"tests/integration/a{char}b.py"
+    out = ci.inert(path)
+    assert char not in out
+    assert len(f"x{out}y".splitlines()) == 1
+    assert f"\\u{ord(char):04x}" in out
+
+
+def test_inert_keeps_an_ordinary_non_ascii_name_readable() -> None:
+    assert ci.inert("tests/integration/test_café.py") == "tests/integration/test_café.py"
