@@ -77,6 +77,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written before this lane, yields no extension key (re-audit at `0c8471f`).
 
 ### Fixed
+- **The stale-sweep poll never outlives a rewiring to an injected store
+  (SWEEP-ISO, 2026-12-02).** `sweep_handlers.init_sweep(store=...)` left a
+  poll that an earlier production wiring had started in place. While it ran,
+  it closed sweeps in the caller's store, and once finished it made
+  `test_production_wiring_starts_the_poll_and_an_injected_store_does_not` fail
+  depending on test order. Injected-store wiring now detaches the poll and
+  cancels it, and `stop_stale_sweep_poll` awaits a detached poll until it has
+  unwound. Contract: `docs/contracts/enrichment-sweep.md` section 3, pinned by
+  `tests/contracts/tier2/test_enrichment_sweep_interrupted_contract.py`.
 - **v2 `X_confidence` is the consensus field score, as on v1 (L10-c3,
   M-XCONF, 2026-12-01).** The v2 graph leg labelled companions from the
   admitted `field_evidence` confidence: the confidence tracker's normalised
@@ -126,6 +135,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed readiness fields stays `readiness_malformed`.
 
 ### Changed
+- **Deploy profile turns Gate self-registration off (2026-12-02, INFRA-D1,
+  DG4a).** `.l9/deployment.yaml` sets `GATE_REGISTRATION_ENABLED: "false"`:
+  Gate holds a static registry and refuses `/v1/admin/register` in
+  staging/prod. The profile's `environment` block is environment-invariant,
+  so every target released from it, dev included, stops registering. Gate's
+  static registry entry for `enrichment-engine` (converge, enrich) must be
+  deployed before a release starts from this profile. File change only; no
+  deploy.
+- **Release builds `Dockerfile.prod` (2026-12-02, DEPLOY-PROFILE).**
+  `.github/workflows/l9-release.yml` publishes the production image
+  (`Dockerfile.prod`: non-root, no migration in its entrypoint) instead of the
+  dev `Dockerfile`. The deploy profile comment now names every
+  Infisical-sourced signing value, and `AGENTS.md` §Forbidden Commands records
+  that the l9-deploy pre_start migration after a verified backup is the
+  sanctioned production schema step.
 - **Enriched values carry `X_confidence` (2026-12-01, L10-c).** Under CEG
   addendum A2 (b), `handlers.converge_graph_fields` passes each admitted
   field's `field_evidence` confidence to `sync_field_set.label`, which adds
