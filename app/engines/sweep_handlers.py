@@ -154,14 +154,19 @@ async def stop_stale_sweep_poll() -> None:
     pending = list(_detached_polls)
     if task is not None:
         pending.append(task)
-    loop = asyncio.get_running_loop()
+    live: list[asyncio.Task[None]] = []
     for poll in pending:
-        if poll.get_loop() is not loop:
-            # A poll of another (closed) loop cannot be awaited here; drop it.
+        if poll.get_loop().is_closed():
+            # A poll of a closed loop has nothing left to unwind; forget it.
             _detached_polls.discard(poll)
             continue
+        live.append(poll)
+    # Cancel every poll before awaiting any, so no poll keeps running while
+    # another unwinds, even if this stop is itself cancelled mid-wait.
+    for poll in live:
         poll.cancel()
-        await asyncio.gather(poll, return_exceptions=True)
+    if live:
+        await asyncio.gather(*live, return_exceptions=True)
 
 
 async def _stale_loop(interval_seconds: float) -> None:

@@ -236,3 +236,38 @@ def test_the_stale_bound_is_far_above_a_live_sweeps_longest_gap() -> None:
     readiness = batches * settings.default_timeout_seconds
     assert sweep_handlers.SWEEP_STALE_AFTER.total_seconds() > readiness
     assert sweep_handlers.SWEEP_STALE_AFTER.total_seconds() > 10 * DEFAULT_CONVERGE_TIMEOUT_SECONDS
+
+
+class _InFlightStore(MemoryStore):
+    """A store whose close is in flight until cancelled, then cleans up."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closing = asyncio.Event()
+        self.cleaned_up = False
+
+    async def close_stale_sweeps(self, now: Any, stale_after: Any, exclude: Any = ()) -> list[str]:
+        self.closing.set()
+        try:
+            await asyncio.Event().wait()  # an in-flight close: never finishes alone
+        finally:
+            await asyncio.sleep(0)  # cleanup that itself needs the loop
+            self.cleaned_up = True
+        return []
+
+
+@pytest.mark.asyncio
+async def test_stopping_waits_for_a_detached_poll_to_finish_its_in_flight_close() -> None:
+    store = _InFlightStore()
+    try:
+        sweep_handlers.init_sweep(reader=READER, store=store)
+        assert sweep_handlers.start_stale_sweep_poll(interval_seconds=0)
+        await asyncio.wait_for(store.closing.wait(), timeout=5)
+        # Rewiring detaches the poll mid-close; stopping must outlast its cleanup.
+        sweep_handlers.init_sweep(reader=READER, store=store)
+        assert not store.cleaned_up
+        await sweep_handlers.stop_stale_sweep_poll()
+        assert store.cleaned_up
+    finally:
+        await sweep_handlers.stop_stale_sweep_poll()
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
