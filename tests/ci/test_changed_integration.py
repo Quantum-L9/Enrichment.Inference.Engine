@@ -340,3 +340,91 @@ def test_every_setup_step_is_the_deep_jobs_own() -> None:
     ]
     for step in shared:
         assert step == deep[step["name"]], step["name"]
+
+
+# --- Audit of PR #500 (DEEP-GUARD): the diff-derived selection must reach the
+# run intact. `git diff --name-only` C-quotes a path with a non-ASCII byte
+# ("tests/integration/test_\303\251.py"), so it fails the directory prefix and
+# is silently neither selected nor a full-set reason; and `files` is
+# space-joined while the hook splits on whitespace, so a declared path with a
+# space is deselected. Spec 1.2/1.7: every changed integration test file at
+# head is selected, and the run is exactly the declared selection.
+# Auditor-authored; the builder fixes the selector or hook, not these tests.
+
+
+def _merged(tree: Path, *changed: str) -> None:
+    """A merge commit whose second parent adds ``changed`` (as Actions checks out)."""
+    git = ["git", "-C", str(tree)]
+    identity = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]):
+        subprocess.run([*git, *args], check=True, env=identity)
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    subprocess.run([*git, "switch", "-qc", "pr"], check=True, env=identity)
+    for relative in changed:
+        _write(tree, relative)
+    subprocess.run([*git, "add", "-A"], check=True, env=identity)
+    subprocess.run([*git, "commit", "-qm", "pr"], check=True, env=identity)
+    subprocess.run([*git, "switch", "-q", "--detach", base], check=True, env=identity)
+    subprocess.run([*git, "merge", "-q", "--no-ff", "pr", "-m", "m"], check=True, env=identity)
+
+
+def _main_outputs(tree: Path) -> tuple[int, dict[str, str]]:
+    output = tree / "out"
+    env = {
+        "L9_PR_SELECTION": "changed-files",
+        "L9_PR_SELECTION_DIRECTORY": "tests/integration",
+        "L9_PR_SELECTION_EXCLUDE": " ".join(EXCLUDE),
+        "L9_PR_SELECTION_FULL_ON": " ".join(FULL_ON),
+        "GITHUB_OUTPUT": str(output),
+    }
+    code = ci.main(env, tree)
+    values: dict[str, str] = {}
+    if output.exists():
+        for line in output.read_text(encoding="utf-8").splitlines():
+            name, _, value = line.partition("=")
+            values[name] = value
+    return code, values
+
+
+def _kept_by_the_hook(files: str, *paths: str) -> list[str]:
+    from tests.integration import conftest
+
+    root = Path("/repo")
+    items = _items(root, *paths)
+    config = SimpleNamespace(rootpath=root, hook=SimpleNamespace(pytest_deselected=mock.Mock()))
+    with mock.patch.dict(os.environ, {"L9_CHANGED_INTEGRATION": files}):
+        conftest.pytest_collection_modifyitems(config, items)  # type: ignore[arg-type]
+    return [item.path.relative_to(root).as_posix() for item in items]
+
+
+def test_audit_a_changed_non_ascii_integration_test_is_never_silently_dropped(
+    tree: Path,
+) -> None:
+    name = "tests/integration/test_café.py"
+    _merged(tree, name)
+    code, values = _main_outputs(tree)
+    assert code == 0
+    assert values.get("run") == "true", values
+    assert name in _kept_by_the_hook(values["files"], name), values
+
+
+def test_audit_the_hook_runs_exactly_the_declared_selection_for_any_path(
+    tree: Path,
+) -> None:
+    spaced, plain = "tests/integration/test_a b.py", "tests/integration/test_ok.py"
+    _merged(tree, spaced, plain)
+    code, values = _main_outputs(tree)
+    if code != 0:
+        return  # refusing such a path by name, failing the job, is also correct
+    declared = ci.select(tree, "tests/integration", EXCLUDE, FULL_ON, ci.changed_files(tree))[1]
+    assert sorted(_kept_by_the_hook(values["files"], spaced, plain)) == sorted(
+        p for p in declared if p in (spaced, plain)
+    ), values
