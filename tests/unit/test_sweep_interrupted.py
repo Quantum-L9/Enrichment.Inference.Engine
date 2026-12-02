@@ -210,6 +210,21 @@ async def test_production_wiring_starts_the_poll_and_an_injected_store_does_not(
         sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
 
 
+@pytest.mark.asyncio
+async def test_rewiring_to_an_injected_store_ends_a_running_production_poll() -> None:
+    try:
+        sweep_handlers.init_sweep(reader=READER)
+        poll = sweep_handlers._stale_poll
+        assert poll is not None and not poll.done()
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
+        assert sweep_handlers._stale_poll is None
+        await asyncio.gather(poll, return_exceptions=True)
+        assert poll.cancelled()
+    finally:
+        await sweep_handlers.stop_stale_sweep_poll()
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
+
+
 def test_the_stale_bound_is_far_above_a_live_sweeps_longest_gap() -> None:
     from app.engines.enrichment_sweep import ASSESS_BATCH_LIMIT
     from app.engines.handlers import DEFAULT_CONVERGE_TIMEOUT_SECONDS

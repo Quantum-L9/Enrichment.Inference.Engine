@@ -109,6 +109,18 @@ def init_sweep(
         # The production wiring: the durable store, where a sweep outlives the
         # process that started it. An injected store is a caller's own.
         start_stale_sweep_poll()
+    else:
+        # A poll an earlier production wiring started would now close sweeps in
+        # the caller's store, so rewiring to an injected store ends it.
+        _detach_stale_sweep_poll()
+
+
+def _detach_stale_sweep_poll() -> None:
+    """Forget this process's poll, cancelling it if it still runs on a live loop."""
+    global _stale_poll
+    task, _stale_poll = _stale_poll, None
+    if task is not None and not task.done() and not task.get_loop().is_closed():
+        task.cancel()
 
 
 def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -> bool:
