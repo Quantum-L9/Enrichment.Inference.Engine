@@ -218,8 +218,10 @@ async def test_rewiring_to_an_injected_store_ends_a_running_production_poll() ->
         assert poll is not None and not poll.done()
         sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
         assert sweep_handlers._stale_poll is None
-        await asyncio.gather(poll, return_exceptions=True)
+        # The stop routine still awaits the detached poll until it has unwound.
+        await sweep_handlers.stop_stale_sweep_poll()
         assert poll.cancelled()
+        assert not sweep_handlers._detached_polls
     finally:
         await sweep_handlers.stop_stale_sweep_poll()
         sweep_handlers.init_sweep(reader=READER, store=MemoryStore())

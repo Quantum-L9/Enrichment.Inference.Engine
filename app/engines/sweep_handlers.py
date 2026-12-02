@@ -86,6 +86,8 @@ _background: set[asyncio.Task[None]] = set()
 # Sweeps whose worker is a task of this process: never stale while it runs.
 _running_here: set[str] = set()
 _stale_poll: asyncio.Task[None] | None = None
+# Polls a rewiring cancelled that may still be unwinding: shutdown awaits them.
+_detached_polls: set[asyncio.Task[None]] = set()
 
 
 def init_sweep(
@@ -121,6 +123,8 @@ def _detach_stale_sweep_poll() -> None:
     task, _stale_poll = _stale_poll, None
     if task is not None and not task.done() and not task.get_loop().is_closed():
         task.cancel()
+        _detached_polls.add(task)
+        task.add_done_callback(_detached_polls.discard)
 
 
 def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -> bool:
@@ -144,13 +148,20 @@ def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -
 
 
 async def stop_stale_sweep_poll() -> None:
-    """Stop this process's stale-sweep poll (shutdown, tests)."""
+    """Stop this process's stale-sweep poll and await any detached one (shutdown, tests)."""
     global _stale_poll
     task, _stale_poll = _stale_poll, None
-    if task is None or task.get_loop().is_closed():
-        return
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    pending = list(_detached_polls)
+    if task is not None:
+        pending.append(task)
+    loop = asyncio.get_running_loop()
+    for poll in pending:
+        if poll.get_loop() is not loop:
+            # A poll of another (closed) loop cannot be awaited here; drop it.
+            _detached_polls.discard(poll)
+            continue
+        poll.cancel()
+        await asyncio.gather(poll, return_exceptions=True)
 
 
 async def _stale_loop(interval_seconds: float) -> None:
