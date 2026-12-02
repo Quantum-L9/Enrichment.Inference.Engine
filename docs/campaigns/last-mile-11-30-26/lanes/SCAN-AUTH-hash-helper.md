@@ -7,6 +7,16 @@
   `scan-auth/hash-api-key-helper`, cut off current `origin/main` (`5277b04f` or
   later). Squash, not stacked. PR opened only on `GATE SCAN-AUTH`.
 
+## Scope note (master, 2026-12-02 14:17Z)
+
+`tests/services/test_gate_registration.py:43` carries the same
+`sha256("pass")` digest literal
+(`API_KEY_HASH: "d74ff0ee…e8f1"`) in its module environment. It is to be
+derived at run time with `hash_api_key` from a generated key, the same
+approach as the three tests in this PR. It is outside this lane's exclusive
+paths, so it is recorded here and not changed in this PR. In that file the
+value only satisfies settings: no request sends an `X-API-Key`.
+
 ## Spec
 
 - Add ONE helper hash_api_key(key: str) -> str in app/core/auth.py and make it the only path that hashes an API key: the inbound check in auth.py uses it, and the stored-hash comparison stays hmac.compare_digest. Behaviour is byte-for-byte unchanged: same digest algorithm and encoding as today, and no change to who is authorised.
