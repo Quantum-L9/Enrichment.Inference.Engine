@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import functools
 import json
 import re
 import shlex
@@ -289,7 +290,12 @@ class Deriver:
         followed, a bash array (``cases=( ... )``) expands at ``"${cases[@]}"``, and
         ``export NAME=value`` / ``NAME=value command`` are carried into ``Run.env``."""
         seen = set() if seen is None else seen
-        exported = set(env)
+        # Name -> value, so a later export or a command prefix replaces an earlier
+        # value exactly as the shell does (EIE_E2E=0 after EIE_E2E=1 is 0).
+        exported: dict[str, str] = {}
+        for item in env:
+            name, value = item.split("=", 1)
+            exported[name] = value
         runs: list[Run] = []
         heredoc: str | None = None
         arrays: dict[str, list[str]] = {}
@@ -331,15 +337,19 @@ class Deriver:
                     expanded = re.fullmatch(r"\$\{(\w+)\[@\]\}", token)
                     tokens += arrays.get(expanded.group(1), []) if expanded else [token]
                 if tokens[:1] == ["export"]:
-                    exported.update(t for t in tokens[1:] if re.match(r"^\w+=", t))
+                    for item in tokens[1:]:
+                        if re.match(r"^\w+=", item):
+                            name, value = item.split("=", 1)
+                            exported[name] = value
                     continue
-                prefix = set()
+                prefix: dict[str, str] = {}
                 while tokens and re.match(r"^\w+=", tokens[0]):
-                    prefix.add(tokens[0])
+                    name, value = tokens[0].split("=", 1)
+                    prefix[name] = value
                     tokens = tokens[1:]
                 if not tokens:
                     continue
-                scope = frozenset(exported | prefix)
+                scope = frozenset(f"{k}={v}" for k, v in {**exported, **prefix}.items())
                 targets = _make_targets(tokens)
                 if targets is not None:
                     runs += self.make_runs(targets, origin, seen)
@@ -499,10 +509,11 @@ def runs_any_of(run: Run, path: str) -> bool:
 
 
 def covered_by(runs: Iterable[Run], universe: Iterable[str]) -> dict[str, list[str]]:
+    """Files each run collects whole: selected whole-file and past its collection gates."""
     covered: dict[str, list[str]] = {}
     for run in runs:
         for path in universe:
-            if runs_whole_file(run, path):
+            if runs_whole_file(run, path) and passes_gates(run, path):
                 covered.setdefault(path, []).append(run.origin)
     return covered
 
@@ -633,7 +644,8 @@ def _env_names(node: ast.AST) -> set[str]:
     return names
 
 
-def collection_gates(path: str, root: Path = ROOT) -> set[str]:
+@functools.cache
+def collection_gates(path: str, root: Path = ROOT) -> frozenset[str]:
     """Env vars that must equal "1" for pytest to collect *path*.
 
     A conftest.py on the file's path whose ``collect_ignore``/``collect_ignore_glob``
@@ -675,12 +687,24 @@ def collection_gates(path: str, root: Path = ROOT) -> set[str]:
                 for name in ast.walk(test):
                     if isinstance(name, ast.Name) and name.id in bound:
                         gates |= _env_names(bound[name.id])
-    return gates
+    return frozenset(gates)
+
+
+def passes_gates(run: Run, path: str) -> bool:
+    """True unless a conftest gate excludes *path* from *run*.
+
+    pytest applies ``collect_ignore``/``collect_ignore_glob`` while collecting a
+    directory; a file named on the command line is collected regardless (observed
+    in this lane's per-file classification, where gated e2e files ran when named).
+    """
+    if path in run.paths or path in run.nodes:
+        return True
+    return all(f"{name}=1" in run.env for name in collection_gates(path))
 
 
 def collects(run: Run, path: str) -> bool:
-    """True when *run* selects *path* and its environment passes every collection gate."""
-    return runs_any_of(run, path) and all(f"{n}=1" in run.env for n in collection_gates(path))
+    """True when *run* collects at least one test in *path* under its own environment."""
+    return runs_any_of(run, path) and passes_gates(run, path)
 
 
 def test_every_entry_is_run_by_its_owner_steps() -> None:
@@ -738,6 +762,30 @@ def test_an_owner_that_leaves_the_file_uncollected_fails() -> None:
     assert any(runs_any_of(r, "tests/e2e/gate_loop/test_gate_loop.py") for r in runs)
     assert not any(collects(r, "tests/e2e/gate_loop/test_gate_loop.py") for r in runs)
     assert any(collects(r, "tests/e2e/test_converge_through_gate.py") for r in runs)
+
+
+def test_a_later_assignment_replaces_an_earlier_one() -> None:
+    script = """
+    export EIE_E2E=1
+    export EIE_E2E=0
+    pytest tests/e2e
+    EIE_E2E=1 pytest tests/e2e
+    """
+    first, second = Deriver().script_runs(script, "synthetic", env=frozenset({"EIE_E2E=1"}))
+    assert "EIE_E2E=0" in first.env and "EIE_E2E=1" not in first.env
+    assert "EIE_E2E=1" in second.env and "EIE_E2E=0" not in second.env
+    assert not collects(first, "tests/e2e/test_converge_through_gate.py")
+    assert collects(second, "tests/e2e/test_converge_through_gate.py")
+
+
+def test_a_gated_file_is_covered_only_when_its_gate_is_set() -> None:
+    gated = "tests/e2e/gate_loop/test_gate_loop.py"
+    (bare,) = Deriver().script_runs("pytest tests/e2e", "synthetic")
+    (flagged,) = Deriver().script_runs("EIE_E2E=1 EIE_E2E_GATE_LOOP=1 pytest tests/e2e", "s")
+    (named,) = Deriver().script_runs(f"pytest {gated}", "synthetic")
+    assert covered_by([bare], {gated}) == {}
+    assert gated in covered_by([flagged], {gated})
+    assert gated in covered_by([named], {gated})  # a named file bypasses collect_ignore
 
 
 def test_owner_check_follows_ignores_arrays_and_scripts() -> None:
