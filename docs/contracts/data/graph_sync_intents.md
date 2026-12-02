@@ -487,7 +487,16 @@ Retention is per item, identified by its field and edge identity value
 captured once an answer that settles the row reports `<field>[].<key>` for an
 intent that sent it on that very item (the projection records each item's sent
 key as `<field>[<identity>].<key>`, so a sibling item's capture never settles a
-key the 32-key bound withheld); until then its latest value is pending. A pending value
+key the 32-key bound withheld); until then its latest value is pending. As
+for rows, a key CEG captured with the value the item still carries is not sent
+again: `handlers.converge_graph_fields` names it in `eie:line_extension_settled`
+(`packet_router.LINE_EXTENSION_SETTLED`, `<field>[<identity>].<key>`; never on
+the wire), the projection leaves it off the item, and it spends none of the
+32-key budget, so a key the bound withheld is sent once its siblings are
+captured. CEG merges line-edge properties (`SET rel +=`), so the captured value
+stays; a changed value is not settled and is sent. Aggregate names are matched
+from the attested `(field, key)` pairs, never by substring, so an edge identity
+may contain `[].`. A pending value
 rejoins the item with the same edge identity in the next run's list when that
 item does not carry the key itself; an item absent from the next list keeps it
 pending (a line list is never extended, since a writer-scoped list removes the

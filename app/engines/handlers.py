@@ -459,6 +459,7 @@ def _without_companion_values(
         EXTENSION_HELD,
         LINE_EXTENSION_ATTESTATION,
         LINE_EXTENSION_HELD,
+        LINE_EXTENSION_SETTLED,
     )
     from app.engines.sync_field_set import (
         CONFIDENCE_SUFFIX,
@@ -471,6 +472,7 @@ def _without_companion_values(
         EXTENSION_ATTESTATION,
         LINE_EXTENSION_ATTESTATION,
         LINE_EXTENSION_HELD,
+        LINE_EXTENSION_SETTLED,
         EXTENSION_HELD,
     )
 
@@ -531,6 +533,7 @@ async def _with_extension_keys(
         EXTENSION_HELD,
         LINE_EXTENSION_ATTESTATION,
         LINE_EXTENSION_HELD,
+        LINE_EXTENSION_SETTLED,
         enriched_row,
         extension_key_defect,
     )
@@ -602,6 +605,7 @@ async def _with_extension_keys(
             schema,
         )
         line = _line_extension_attestation(fields, schema, history.refused)
+    settled = _settled_item_refs(fields, identities, history, line)
     out: dict[str, Any] = dict(fields)
     if kept:
         labelled = sync_field_set.label(
@@ -616,6 +620,8 @@ async def _with_extension_keys(
         out[EXTENSION_ATTESTATION] = sorted(kept)
     if line:
         out[LINE_EXTENSION_ATTESTATION] = line
+    if settled:
+        out[LINE_EXTENSION_SETTLED] = settled
     return out
 
 
@@ -654,7 +660,7 @@ def _restore_uncaptured_lines(
             uncaptured = any(
                 key in item
                 and extension_key_defect(key, item[key]) is None
-                and (name, str(ref), key) not in history.item_captured
+                and not _captured_unchanged(history, name, str(ref), key, item[key])
                 for key in keys
             )
             if uncaptured or any(key not in item for key in pending):
@@ -663,6 +669,48 @@ def _restore_uncaptured_lines(
                     restored[LINE_PROVENANCE] = unguarded[LINE_PROVENANCE]
                 break
     return restored
+
+
+def _captured_unchanged(
+    history: ExtensionHistory, name: str, ref: str, key: str, value: Any
+) -> bool:
+    """CEG reported this item's key captured, with the value the item still carries."""
+    captured = history.item_captured
+    return (name, ref, key) in captured and captured[(name, ref, key)] == value
+
+
+def _settled_item_refs(
+    fields: Mapping[str, Any],
+    identities: Mapping[str, str],
+    history: ExtensionHistory,
+    line: Mapping[str, list[str]],
+) -> list[str]:
+    """``<field>[<identity>].<key>`` of each attested item key CEG captured unchanged (L10-b2).
+
+    Recorded as ``packet_router.LINE_EXTENSION_SETTLED`` so the projection does
+    not send it again and it never takes a pending key's place under the 32-key
+    bound; a changed value is not settled and is sent.
+    """
+    from app.engines.packet_router import item_extension_ref
+    from app.engines.sync_field_set import ENRICHED, ITEM_PROVENANCE
+
+    refs: list[str] = []
+    for name, keys in line.items():
+        identity, items = identities.get(name), fields.get(name)
+        if identity is None or not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, Mapping) or item.get(ITEM_PROVENANCE) != ENRICHED:
+                continue
+            ref = item.get(identity)
+            if ref is None:
+                continue
+            refs.extend(
+                item_extension_ref(name, str(ref), key)
+                for key in keys
+                if key in item and _captured_unchanged(history, name, str(ref), key, item[key])
+            )
+    return sorted(refs)
 
 
 def _item_declarations(schema: Mapping[str, Any]) -> dict[str, frozenset[str]]:

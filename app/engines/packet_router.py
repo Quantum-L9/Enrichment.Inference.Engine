@@ -1098,6 +1098,23 @@ LINE_EXTENSION_HELD = "eie:line_extension_held"
 #: intent that holds them; ``pg_store.extension_history`` reads them as pending,
 #: so the next sync that can read the history sends them. Never on the wire.
 EXTENSION_HELD = "eie:extension_held"
+#: Lane L10-b2: the item keys CEG already captured with the value the item
+#: still carries (``[<field>[<identity>].<key>, ...]``). The projection does not
+#: send them again, so they never take a pending key's place under the 32-key
+#: bound, as an unchanged captured row value is not sent again. CEG merges line
+#: edge properties (``SET rel +=``), so the captured value stays. Never on the wire.
+LINE_EXTENSION_SETTLED = "eie:line_extension_settled"
+
+
+def settled_line_extensions(fields: Mapping[str, Any]) -> frozenset[str]:
+    """The item refs :data:`LINE_EXTENSION_SETTLED` names; empty when it names none.
+
+    Anything but a list of strings is no record (L9-UNKNOWN-001).
+    """
+    settled = fields.get(LINE_EXTENSION_SETTLED)
+    if not isinstance(settled, list | tuple) or not all(isinstance(r, str) for r in settled):
+        return frozenset()
+    return frozenset(settled)
 
 
 def item_extension_name(field_name: str, key: str) -> str:
@@ -1176,12 +1193,15 @@ def _keep_line_extension_keys(
     the row is enriched, the item is labelled ``enriched``, the name is not one
     the item declares, the attestation names it, and it passes
     :func:`extension_key_defect`; each item's undeclared keys stay within 32
-    (name order). An offending key is dropped and reported, never the item. An
+    (name order), not counting a key CEG captured unchanged
+    (:data:`LINE_EXTENSION_SETTLED`), which is not sent again. An offending key
+    is dropped and reported, never the item. An
     item without its edge identity is dropped whole by :func:`_drop_unkeyed_items`,
     so none of its keys is sent or reported. A line-item key carries no
     ``X_confidence``: the labeller labels none. Reported as ``<field>[].<key>``.
     """
     attested = attested_line_extensions(fields)
+    settled = settled_line_extensions(fields)
     identities = dict(child_identities)
     keyed = set(identities)
     if not attested:
@@ -1219,6 +1239,8 @@ def _keep_line_extension_keys(
                 reported = item_extension_name(field_name, key)
                 if key in declared:
                     continue
+                if item_extension_ref(field_name, str(out[identity]), key) in settled:
+                    continue  # captured unchanged: not sent again, no budget spent
                 defect = extension_key_defect(key, item[key])
                 if defect is not None:
                     rejected[reported] = defect
@@ -1364,6 +1386,7 @@ def project_graph_sync_row(
             EXTENSION_ATTESTATION,
             LINE_EXTENSION_ATTESTATION,
             LINE_EXTENSION_HELD,
+            LINE_EXTENSION_SETTLED,
             EXTENSION_HELD,
             COMPANION_STATE,
         }

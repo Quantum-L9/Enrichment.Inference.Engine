@@ -1820,14 +1820,20 @@ class ExtensionHistory:
     #: Lane L10-b2: line-item extension values not yet captured, per item
     #: ``(field, edge identity value)`` -> ``{key: value}``.
     item_pending: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
-    #: Lane L10-b2: ``(field, edge identity value, key)`` CEG reported captured.
-    item_captured: frozenset[tuple[str, str, str]] = frozenset()
+    #: Lane L10-b2: ``(field, edge identity value, key)`` CEG reported captured,
+    #: mapped to the value it captured (as ``captured`` does for row keys).
+    item_captured: dict[tuple[str, str, str], Any] = field(default_factory=dict)
 
 
 #: EIE's own records in a durable field set (lane L10-b2), never a value:
 #: ``packet_router.LINE_EXTENSION_ATTESTATION`` and ``EXTENSION_HELD``.
 _FIELD_SET_RECORDS = frozenset(
-    {"eie:line_extension_keys", "eie:line_extension_held", "eie:extension_held"}
+    {
+        "eie:line_extension_keys",
+        "eie:line_extension_held",
+        "eie:line_extension_settled",
+        "eie:extension_held",
+    }
 )
 
 
@@ -1943,12 +1949,16 @@ def _line_keys_sent(
     ``(names, per_item)``: ``<field>[].<key>`` as the ack reports them, and each
     item's own ``<field>[<identity>].<key>``.
     """
-    from app.engines.packet_router import attested_line_extensions
+    from app.engines.packet_router import attested_line_extensions, item_extension_name
 
-    if sent_keys is None or not attested_line_extensions(fields):
+    attested = attested_line_extensions(fields)
+    if sent_keys is None or not attested:
         return frozenset(), frozenset()
     sent = frozenset(sent_keys(fields))
-    names = frozenset(key for key in sent if "[]." in key)
+    # The aggregate names come from the attested (field, key) pairs, never from a
+    # substring: an identity may itself contain ``[].``.
+    aggregate = {item_extension_name(f, k) for f, keys in attested.items() for k in keys}
+    names = sent & aggregate
     return names, frozenset(key for key in sent - names if "[" in key and "]." in key)
 
 
@@ -1962,15 +1972,20 @@ def _item_extension_values(
     Only an item labelled ``enriched`` that carries its edge identity counts
     (lane L10-b2); ``held`` marks keys held while the history was unreadable.
     As for rows (:func:`_extension_names`, :func:`_held_entries`), a key the
-    item now declares (``item_declared``), or a key or value outside A2's
-    bounds, is never one.
+    item now declares (``item_declared``), a key or value outside A2's bounds,
+    or a key CEG already captured unchanged (``LINE_EXTENSION_SETTLED``: not
+    sent, so its capture stands), is never one.
     """
     from app.engines.packet_router import (
         LINE_EXTENSION_ATTESTATION,
         LINE_EXTENSION_HELD,
         attested_line_extensions,
         extension_key_defect,
+        item_extension_ref,
+        settled_line_extensions,
     )
+
+    settled = settled_line_extensions(fields)
 
     for record, held in ((LINE_EXTENSION_ATTESTATION, False), (LINE_EXTENSION_HELD, True)):
         for field_name, keys in attested_line_extensions(fields, record).items():
@@ -1990,6 +2005,7 @@ def _item_extension_values(
                         item[key] is not None
                         and key not in now_declared
                         and extension_key_defect(key, item[key]) is None
+                        and item_extension_ref(field_name, str(ref), key) not in settled
                     ):
                         yield field_name, str(ref), key, item[key], held
 
@@ -2018,7 +2034,7 @@ def extension_history(
     refused: set[str] = set()
     captured: dict[str, dict[str, Any]] = {}
     item_pending: dict[tuple[str, str], dict[str, Any]] = {}
-    item_captured: set[tuple[str, str, str]] = set()
+    item_captured: dict[tuple[str, str, str], Any] = {}
     for attempt in intents:
         fields, ack = attempt[0], attempt[1]
         last_error = attempt[2] if len(attempt) > 2 else None
@@ -2045,10 +2061,10 @@ def extension_history(
             # Captured only where this item's own key was sent: a sibling item that
             # sent the same name does not settle one the 32-key bound withheld.
             if not held and name in reported and f"{field_name}[{ref}].{key}" in items_sent:
-                item_captured.add((field_name, ref, key))
+                item_captured[(field_name, ref, key)] = value
                 slot.pop(key, None)
             elif not (rejected and name in items):
-                item_captured.discard((field_name, ref, key))
+                item_captured.pop((field_name, ref, key), None)
                 slot[key] = value
         for name in names:
             pending.pop(name, None)
@@ -2066,7 +2082,7 @@ def extension_history(
         refused=frozenset(refused),
         captured=captured,
         item_pending={ref: values for ref, values in item_pending.items() if values},
-        item_captured=frozenset(item_captured),
+        item_captured=item_captured,
     )
 
 
