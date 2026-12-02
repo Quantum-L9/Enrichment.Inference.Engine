@@ -79,15 +79,12 @@ def _make_enrich_and_sync_handler(kb, idem_store):
         payload: dict[str, Any],
         packet: Any | None = None,
     ) -> dict[str, Any]:
-        enrich_result = await handle_enrich(tenant, payload)
-
-        if enrich_result.get("state") != "completed":
-            return enrich_result
-
-        # Side effects already committed once inside handle_enrich via SideEffectCoordinator.
-        # Re-entry with the same semantic key is a no-op (idempotent).
-        enrich_result["side_effects"] = "coordinated"
-        return enrich_result
+        # The transport packet carries the operation identity (D-7): side effects
+        # key on `packet.header.packet_id` exactly as a direct `enrich` call does.
+        # Side effects are committed once inside handle_enrich via the
+        # SideEffectCoordinator, and the answer is exactly `EnrichResponse`
+        # (closed schema, docs/contracts/api/openapi.yaml): no undeclared key.
+        return await handle_enrich(tenant, payload, packet)
 
     handle_enrich_and_sync.__name__ = "handle_enrich_and_sync"
     return handle_enrich_and_sync
