@@ -13,7 +13,7 @@ This document is the repair brief for the Gate_SDK and Constellation.Gate owners
 | Constellation.Gate | `b451b68b98b315f57f0c4f9b99090a437e9dac23` |
 | Constellation.Gate (CI peer, 2026-12-02, decision SEAM-PIN (EIE CI peer pins; not a frozen-seam or observed-run coordinate)) | `9e4d94313c5b715310e4bb0908fd7bce5eeeed91`; Gate_SDK lock v1.3.2 → `5c1cfc2049b7d8d762d6a08289b465929d6f732e` (v1.3.4, Gate #52 `7903fa7`) at `constellation-gate/requirements.lock:10`. The Gate `b451b68b` line citations below are unchanged and refer to that coordinate. |
 | EIE / CEG | `aabf855f` / `9d17d01b` |
-| CEG (CI peer, 2026-12-02, decision SEAM-PIN (EIE CI peer pins; not a frozen-seam or observed-run coordinate)) | `1f849d233f244419ac1b7599f812bb89a232f6d9` |
+| CEG (CI peer, 2026-12-02, decision SEAM-PIN (EIE CI peer pins; not a frozen-seam or observed-run coordinate)) | `1f849d23` (CEG `main`; the full sha lives only in `tests/contracts/ceg_revision.py`) |
 | Run | `20261122T192809Z-ed25519` (same release set as `20261122T183011Z`). Staging Gate, all six identities ed25519. The observed signing algorithm is `ed25519` in all three containers. |
 
 ## Common reproducer and rail

@@ -64,7 +64,7 @@ changed-integration job in EIE. It is not changed here.
    #93, so no Gate commit with the needed harness avoids it. EIE's
    "Run converge e2e" step (`ci.yml:673-679`) now sets it to the CEG peer checkout.
 3. CEG pin: `tests/contracts/ceg_revision.py` `CEG_REVISION` 296082d6 (#455) →
-   `1f849d233f244419ac1b7599f812bb89a232f6d9` (CEG `main`, 2026-12-01), with
+   `1f849d23` (CEG `main`; the full sha lives only in `tests/contracts/ceg_revision.py`) (CEG `main`, 2026-12-01), with
    the snapshot header's commit line and `plasticos.spec.provenance.json`'s
    `source_commit`. The bump is contentless: at both commits
    `tests/fixtures/design_packs/plasticos/spec.yaml` is blob
