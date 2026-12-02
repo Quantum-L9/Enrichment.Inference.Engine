@@ -674,13 +674,7 @@ jobs:
           path: coverage.xml
           if-no-files-found: error
           retention-days: 3
-      # Steps 14-18 (this one through "Run converge e2e") each run even when an
-      # earlier step failed, so every one reports on its own (OBS-PRODUCER-REGISTRY).
-      # `!cancelled()` replaces the implicit `success()`; a failed step still fails
-      # the job, and "Report integration step outcomes" below fails it explicitly.
       - name: Run Integration Tests
-        id: integration_tests
-        if: ${{ !cancelled() }}
         env:
           EIE_REQUIRE_INTEGRATION: '1'
           TESTING: "true"
@@ -723,12 +717,7 @@ jobs:
             --tb=short \
             -rfEs \
             -v
-      # Both seam passes read the L9_SEAM_* inputs "Run Integration Tests" exports
-      # to GITHUB_ENV before its pytest runs: they need that step to have run, not
-      # to have passed.
       - name: "Seam pass: default (L9_SEAM_CONFIGURATION=default)"
-        id: seam_default
-        if: ${{ !cancelled() && steps.integration_tests.outcome != 'skipped' }}
         env:
           EIE_REQUIRE_INTEGRATION: '1'
           TESTING: "true"
@@ -772,8 +761,6 @@ jobs:
             -rfEs \
             -v
       - name: "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
-        id: seam_two_writer
-        if: ${{ !cancelled() && steps.integration_tests.outcome != 'skipped' }}
         env:
           EIE_REQUIRE_INTEGRATION: '1'
           TESTING: "true"
@@ -819,18 +806,13 @@ jobs:
             -rfEs \
             -v
       - name: Build Gate and EIE images from their own Dockerfiles
-        id: e2e_images
-        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           gate="$GITHUB_WORKSPACE/.ci-subjects/gate-peer"
           test "$(git -C "$gate" rev-parse HEAD)" = "$GATE_SUBJECT_SHA"
           docker build -t l9e2e/gate:local "$gate/constellation-gate"
           docker build -t l9e2e/eie:local .
-      # The e2e runs the images the step above built: it needs that step to pass.
       - name: Run converge e2e
-        id: converge_e2e
-        if: ${{ !cancelled() && steps.e2e_images.outcome == 'success' }}
         env:
           L9_E2E_GATE_RAIL: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate/tests/e2e/docker
           L9_E2E_STATE_DIR: ${{ runner.temp }}/l9e2e
@@ -838,39 +820,6 @@ jobs:
           # (at GATE_SUBJECT_SHA) mounts CEG's TEST_ONLY packs; compose.yml:197 requires it.
           L9E2E_CEG_PACK_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer/tests/fixtures/test_only_packs
         run: bash tests/e2e/run_converge_e2e.sh
-      - name: Report integration step outcomes
-        if: ${{ !cancelled() }}
-        env:
-          INTEGRATION_TESTS: ${{ steps.integration_tests.outcome }}
-          SEAM_DEFAULT: ${{ steps.seam_default.outcome }}
-          SEAM_TWO_WRITER: ${{ steps.seam_two_writer.outcome }}
-          E2E_IMAGES: ${{ steps.e2e_images.outcome }}
-          CONVERGE_E2E: ${{ steps.converge_e2e.outcome }}
-        run: |
-          set -euo pipefail
-          failed=0
-          {
-            echo "| Step | Outcome |"
-            echo "|---|---|"
-          } >> "$GITHUB_STEP_SUMMARY"
-          for pair in \
-            "Run Integration Tests=$INTEGRATION_TESTS" \
-            "Seam pass: default=$SEAM_DEFAULT" \
-            "Seam pass: two-writer=$SEAM_TWO_WRITER" \
-            "Build Gate and EIE images=$E2E_IMAGES" \
-            "Run converge e2e=$CONVERGE_E2E"; do
-            name="${pair%=*}"
-            outcome="${pair##*=}"
-            echo "| $name | ${outcome:-not run} |" >> "$GITHUB_STEP_SUMMARY"
-            echo "$name: ${outcome:-not run}"
-            # Anything but success fails the job: a skipped e2e (its image build
-            # failed) is not a pass.
-            if [ "$outcome" != "success" ]; then
-              echo "::error::$name: ${outcome:-not run}"
-              failed=1
-            fi
-          done
-          exit "$failed"
 
   # Main-branch SonarCloud analysis with full-catalog coverage. Runs only
   # after a successful deep apply (integration), on main, and only while

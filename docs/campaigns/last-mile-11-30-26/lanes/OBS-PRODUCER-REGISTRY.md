@@ -2,7 +2,7 @@
 
 - Requested by: master ruling OBS-PRODUCER-REGISTRY (2), 2026-12-02 14:47Z, via the EIE CTO (CTO ASSIGN)
 - Merge method: squash, off `main` (9ff115e3 or later), not stacked; branch `test/obs-producer-registry`
-- Status: built; PR open, awaiting CI and audit. Term 4 (the Postgres auth-failure source) is identified and held as a CTO-QUESTION; no fix in this lane
+- Status: built (terms 1, 2, 4); PR open, awaiting CI and audit. Term 4 (the Postgres auth-failure source) is identified and held as a CTO-QUESTION; no fix in this lane
 
 ## SPEC
 
@@ -20,19 +20,13 @@ Terms:
    - replace the live-registration poll with the health and registry probe the seam tests use.
    Do not weaken any assertion, and add no skip, xfail or deselect.
 2. Audit every tests/integration and tests/e2e file that starts Gate or CEG through the Gate seam harness, or by itself, for the pre-#61 model. Fix every one in this same PR. A grep at 9ff115e3 finds three harness users: test_l5_guard_seam.py, test_two_writer_companion_resync_seam.py and test_observed_relationship_producer.py. Confirm that list, and list the files you checked in the PR body.
-3. Make deep steps 14–18 report independently. These are the ci.yml integration job steps "Run Integration Tests" (about line 677), "Seam pass: default", "Seam pass: two-writer", "Build Gate and EIE images…" (about 808) and "Run converge e2e" (about 815).
-   - Each step runs even when an earlier one has failed. Use `if: ${{ !cancelled() && <existing condition> }}` or the equivalent, and keep each step's existing conditions.
-   - The job still FAILS if any step failed. Prove this, for example with a final step that checks each step's outcome, or by relying on GitHub's own job failure.
-   - Steps that depend on an earlier one's output (the image build feeds e2e) keep that dependency explicit.
-   - If this needs ci.yml lines outside those steps, name them in a CTO-QUESTION before you edit them.
-   - Check the GitHub Actions `if:` / status-function syntax against the official docs (Context7) before writing it.
+3. Withdrawn (CTO DIRECTIVE 2026-12-02 14:53Z, owner ruling): the select input and the deep discovery run belong upstream; the l9-ci-core CTO builds them in Core and EIE inherits them. This lane does not touch `.github/workflows/ci.yml`.
 4. Find which test produced the Postgres "password authentication failed for user enrich" lines (service log, 14:42:02Z and 14:42:05Z, during step 12, the full catalog). If a test expects an auth failure, name it and leave it alone. If the failure is unintended, it is a fixture defect: bring the cause to me as a CTO-QUESTION before fixing, because the fix may sit outside these paths.
 
 Acceptance:
 - ProducerHarness and every other harness user follow the static-registry model, with no assertion weakened.
-- Steps 14–18 each run and each report on their own. The job fails if any one fails.
 - The PR body names the source of the Postgres auth-failure lines.
 - CI is green on the PR head, and an independent audit PASSes at that head.
-- The proof is a fresh deep run on main after merge, executing steps 14 through 18 with each one reported. I dispatch it.
+- The proof is a fresh deep run on main after merge. I dispatch it.
 
-The brief's `&&` and `<existing condition>` arrived HTML-escaped (`&amp;&amp;`, `&lt;…&gt;`) and are restored here.
+Write paths: `tests/integration/**` and `tests/e2e/**` files found under term 2, and this spec. A shared `tests/integration/conftest.py` edit stays minimal and hunk-disjoint from #500.
