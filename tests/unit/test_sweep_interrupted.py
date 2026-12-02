@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
@@ -295,5 +296,52 @@ async def test_cancelling_a_stop_never_cuts_a_detached_polls_cleanup_short() -> 
         await sweep_handlers.stop_stale_sweep_poll()
         assert store.cleaned_up
     finally:
+        await sweep_handlers.stop_stale_sweep_poll()
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
+
+
+class _ThreadedInFlightStore(MemoryStore):
+    """An in-flight close on another thread's loop, observed across threads."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closing = threading.Event()
+        self.cleaned_up = threading.Event()
+
+    async def close_stale_sweeps(self, now: Any, stale_after: Any, exclude: Any = ()) -> list[str]:
+        self.closing.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)  # cleanup that itself needs the loop, twice
+            await asyncio.sleep(0)
+            self.cleaned_up.set()
+        return []
+
+
+@pytest.mark.asyncio
+async def test_a_poll_on_another_live_loop_is_cancelled_once_on_its_own_loop() -> None:
+    store = _ThreadedInFlightStore()
+    other = asyncio.new_event_loop()
+    thread = threading.Thread(target=other.run_forever, daemon=True)
+    thread.start()
+
+    async def start_there() -> bool:
+        return sweep_handlers.start_stale_sweep_poll(interval_seconds=0)
+
+    try:
+        sweep_handlers.init_sweep(reader=READER, store=store)
+        assert asyncio.run_coroutine_threadsafe(start_there(), other).result(timeout=5)
+        assert await asyncio.to_thread(store.closing.wait, 5)
+        # Rewire and stop from this loop: both requests go to the poll's own loop,
+        # and the second never interrupts the cleanup the first started.
+        sweep_handlers.init_sweep(reader=READER, store=store)
+        await sweep_handlers.stop_stale_sweep_poll()
+        await sweep_handlers.stop_stale_sweep_poll()
+        assert await asyncio.to_thread(store.cleaned_up.wait, 5)
+    finally:
+        other.call_soon_threadsafe(other.stop)
+        thread.join(timeout=5)
+        other.close()
         await sweep_handlers.stop_stale_sweep_poll()
         sweep_handlers.init_sweep(reader=READER, store=MemoryStore())

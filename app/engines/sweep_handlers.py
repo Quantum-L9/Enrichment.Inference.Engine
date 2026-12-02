@@ -128,18 +128,26 @@ def _detach_stale_sweep_poll() -> None:
 
 
 def _cancel_on_owner(task: asyncio.Task[None]) -> None:
-    """Request cancellation once, from the task's own loop when it is another."""
-    if task.cancelling():
-        return
+    """Request cancellation once, deciding on the task's own loop.
+
+    The cancel-once check runs where the task runs: on another loop it is
+    queued with the request, so a pending cancellation that loop has not yet
+    delivered is never doubled into one that interrupts the poll's cleanup.
+    """
+
+    def cancel_once() -> None:
+        if not task.done() and not task.cancelling():
+            task.cancel()
+
     try:
         running = asyncio.get_running_loop()
     except RuntimeError:
         running = None
     owner = task.get_loop()
     if owner is running:
-        task.cancel()
+        cancel_once()
     else:
-        owner.call_soon_threadsafe(task.cancel)
+        owner.call_soon_threadsafe(cancel_once)
 
 
 def start_stale_sweep_poll(interval_seconds: float = SWEEP_STALE_POLL_SECONDS) -> bool:
