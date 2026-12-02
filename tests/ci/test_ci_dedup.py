@@ -249,6 +249,18 @@ def test_codeql_still_runs_on_its_schedule() -> None:
     assert "schedule" in _triggers(_load("codeql.yml"))
 
 
+def test_contract_verification_still_runs_on_push_to_main() -> None:
+    """Core does not run on push; compliance.yml keeps the contract steps there."""
+    data = _load("compliance.yml")
+    on = data.get("on", data.get(True))
+    assert on["push"] == {"branches": ["main"]}
+    steps = data["jobs"]["architecture-compliance"]["steps"]
+    verify = [s for s in steps if "tools/verify_contracts.py" in str(s.get("run") or "")]
+    assert len(verify) == 1
+    assert verify[0]["if"] == "github.event_name != 'pull_request'"
+    assert "||" not in verify[0]["run"] and not verify[0].get("continue-on-error")
+
+
 def test_architecture_compliance_runs_on_every_base_for_python_changes() -> None:
     """It replaces pr-pipeline's compliance job, which ran on every base.
 
@@ -317,6 +329,7 @@ def test_a_stacked_pull_request_runs_each_core_step_in_exactly_one_job(command: 
     [
         r"\bruff (check|format)\b",
         r"\bmypy\b",
+        r"\bmake type-check\b",
         r"python scripts/verify_node_constitution\.py",
         r"l9_contract_control\.py verify-(constitution|attestation)",
     ],

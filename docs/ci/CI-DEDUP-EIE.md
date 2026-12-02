@@ -71,6 +71,9 @@ Three limits, stated rather than hidden:
   retargeted onto main after its parent merges, is covered: Core subscribes
   to `edited`.
 
+compliance.yml likewise runs the contract steps (C-21 guard, KB YAML, audit
+engine, `verify_contracts.py`) on push to main and dispatch only, unfiltered.
+
 Off pull requests, ci.yml keeps `Lint and Type Check` on push to main, the
 nightly schedule and dispatch. Core does not run on push: main pushes
 66f2b28, 59d617d and db983bd carry no `Analyze (central Core)` check. That

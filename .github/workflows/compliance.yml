@@ -37,14 +37,12 @@ on:
       - 'kb/**'
       - 'engine/**'
       - 'pyproject.toml'
+  # Push to main and dispatch: unfiltered, as pr-pipeline.yml's `compliance`
+  # job ran on every push to main. Core does not run on push, so the contract
+  # steps below run here on those events.
   push:
     branches:
       - main
-    paths:
-      - '**/*.py'
-      - 'kb/**'
-      - 'engine/**'
-      - 'pyproject.toml'
   workflow_dispatch:
 
 concurrency:
@@ -69,13 +67,49 @@ jobs:
         with:
           fetch-depth: 0
 
-      # No Python setup or dependency install: both checks below are find and
-      # grep over the tree. The KB rule schema, the C-21 deprecated-transport
-      # guard, the audit engine (--strict) and the contract manifest
-      # (verify_contracts.py) this job and pr-pipeline.yml's `compliance` job
-      # both ran are steps of `make validate` (Repo.mk repo-validate), which
-      # Core's required `Analyze (central Core)` runs on every pull request
-      # and merge group (CI-DEDUP-EIE, docs/ci/CI-DEDUP-EIE.md).
+      # On a pull request the KB rule schema, the C-21 deprecated-transport
+      # guard, the audit engine and the contract manifest (verify_contracts.py)
+      # are steps of `make validate` (Repo.mk repo-validate), which Core's
+      # required `Analyze (central Core)` runs on every pull request into main
+      # (pr-pipeline.yml `core-parity` on other bases), so they do not run here
+      # then (CI-DEDUP-EIE). Core does not run on push (main pushes 66f2b28,
+      # 59d617d and db983bd carry no Core check), so on push to main and on
+      # dispatch they run here, as pr-pipeline.yml's `compliance` job ran them.
+      - name: Set up Python (push and dispatch)
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install dependencies (push and dispatch)
+        if: github.event_name != 'pull_request'
+        env:
+          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
+          bash tools/deps/install_locked.sh full
+
+      - name: Deprecated transport guard (push and dispatch)
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 local_pr_pipeline/check_compliance_terminology.py
+
+      - name: KB YAML validation (push and dispatch)
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 local_pr_pipeline/compliance_kb_validate.py
+
+      - name: L9 Contract Audit (push and dispatch)
+        if: github.event_name != 'pull_request'
+        run: |
+          PYTHONPATH=. python tools/audit_engine.py --strict || echo "Contract audit warnings (non-blocking)"
+
+      - name: L9 Contract Verification (push and dispatch, merge-blocking)
+        if: github.event_name != 'pull_request'
+        run: |
+          PYTHONPATH=. python tools/verify_contracts.py
+
 
       - name: Terminology Guard
         run: |
