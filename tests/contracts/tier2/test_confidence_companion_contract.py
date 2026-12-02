@@ -73,12 +73,81 @@ def test_never_on_an_observed_value_and_never_fabricated() -> None:
     assert "band_confidence" not in passed_in
 
 
+STATE = sync_field_set.COMPANION_STATE
+
+
 def test_the_echo_guard_resends_a_changed_confidence() -> None:
+    """Lane L10-c4: the settled companion state rides in the field's own entry."""
     fields = sync_field_set.label({"band": "B2"}, ENRICHED, SCHEMA, {"band": 0.5})
-    held = {"band": {"band": "B2", "band_provenance": "enriched"}}
-    assert sync_field_set.apply_echo_guard(fields, ENRICHED, held) == fields
-    held["band_confidence"] = {"band_confidence": 0.5}
+    held: dict[str, dict[str, Any]] = {"band": {"band": "B2", "band_provenance": "enriched"}}
+    sent = {**fields, STATE: {"band": 0.5}}
+    assert sync_field_set.apply_echo_guard(fields, ENRICHED, held) == sent
+    held["band"]["band_confidence"] = 0.4
+    assert sync_field_set.apply_echo_guard(fields, ENRICHED, held) == sent
+    held["band"]["band_confidence"] = 0.5
     assert sync_field_set.apply_echo_guard(fields, ENRICHED, held) == {}
+
+
+# ── lane L10-c4 (M-L10C4-C, M-XCONF-2): the guard compares the companion state ──
+
+
+def test_the_guard_resends_when_the_settled_companion_state_differs() -> None:
+    """Settled present, current absent -- and the reverse -- both resend."""
+    unscored = sync_field_set.label({"band": "B2"}, ENRICHED, SCHEMA, {})
+    scored = sync_field_set.label({"band": "B2"}, ENRICHED, SCHEMA, {"band": 0.8})
+    present = {"band": {"band": "B2", "band_provenance": "enriched", "band_confidence": 0.8}}
+    absent = {"band": {"band": "B2", "band_provenance": "enriched", "band_confidence": None}}
+    assert sync_field_set.apply_echo_guard(unscored, ENRICHED, present) == {
+        **unscored,
+        STATE: {"band": None},
+    }
+    assert sync_field_set.apply_echo_guard(scored, ENRICHED, absent) == {
+        **scored,
+        STATE: {"band": 0.8},
+    }
+    assert sync_field_set.apply_echo_guard(unscored, ENRICHED, absent) == {}
+    assert sync_field_set.apply_echo_guard(scored, ENRICHED, present) == {}
+
+
+def test_an_unknown_settled_companion_state_resends() -> None:
+    """History with no recorded companion state (before L10-c4) never suppresses."""
+    unscored = sync_field_set.label({"band": "B2"}, ENRICHED, SCHEMA, {})
+    unknown = {"band": {"band": "B2", "band_provenance": "enriched"}}
+    assert sync_field_set.apply_echo_guard(unscored, ENRICHED, unknown) == {
+        **unscored,
+        STATE: {"band": None},
+    }
+
+
+def test_an_acknowledged_intent_settles_the_companion_state_it_recorded() -> None:
+    from app.services import pg_store
+
+    scored = {"band": "B2", "band_provenance": "enriched", "band_confidence": 0.8}
+    unscored = {"band": "B2", "band_provenance": "enriched"}
+    acked = pg_store.GRAPH_INTENT_ACKNOWLEDGED
+    settled = pg_store.settled_graph_fields(
+        [
+            (acked, 1, {**scored, STATE: {"band": 0.8}}),
+            (acked, 1, {**unscored, STATE: {"band": None}}),
+        ]
+    )
+    assert settled == {"band": {**unscored, "band_confidence": None}}
+    pre_lane = pg_store.settled_graph_fields([(acked, 1, scored)])
+    assert pre_lane == {"band": unscored}, "no record: the companion state is unknown"
+
+
+def test_the_companion_state_record_never_reaches_the_wire() -> None:
+    fields = sync_field_set.apply_echo_guard(
+        sync_field_set.label({"band": "B2"}, ENRICHED, SCHEMA, {"band": 0.5}), ENRICHED, {}
+    )
+    assert fields[STATE] == {"band": 0.5}
+    row = project_graph_sync_row(entity_id="s-1", fields=fields, contract=CONTRACT).row
+    assert row == {
+        "site_id": "s-1",
+        "band": "B2",
+        "band_provenance": "enriched",
+        "band_confidence": 0.5,
+    }
 
 
 def test_converge_v1_feeds_its_tracked_confidences_to_the_same_labeller() -> None:
