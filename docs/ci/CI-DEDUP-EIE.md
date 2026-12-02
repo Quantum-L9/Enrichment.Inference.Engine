@@ -269,7 +269,7 @@ Measured wall-clock, every run on this PR's own heads:
 
 | Changed integration files | Selection job | Integration job | Run |
 |---|---|---|---|
-| 0 | ~6 s | **skipped: no runner, no service containers** (job-level `if:`) | NOT RUN: no PR carrying this workflow has had an empty selection yet |
+| 0 | 7 s | **skipped: no runner, no service containers** (job-level `if:`) | run 46918259405 (head `28edb3b`): selection job 143592206457, integration job 143592396730 |
 | 1 | ~6 s | NOT RUN | |
 | several | ~6 s | NOT RUN | |
 | full set (this PR changes `ci.yml`; 210 tests) | 6 s | 2 m 27 s to 2 m 54 s: containers 15–20 s, Neo4j 27–39 s, venvs 22–26 s, pytest 52–80 s | jobs 143556452318, 143563633000, 143566642552 |
@@ -280,15 +280,18 @@ Measured wall-clock, every run on this PR's own heads:
 - GitHub evaluates a job `if:` before it assigns a runner, so a false `if:`
   never reaches "Initialize containers". The job-level `services:` boot only
   in a job that runs.
-- The run id that proves it can come only from a pull request whose head
-  carries this workflow and changes no integration file. Every head of this PR
-  changes `ci.yml`, so it always selects the full set.
-- Condition (a) stays open until such a run exists.
+- **Proven on this PR's own head** `28edb3b`, which changes no
+  `tests/integration` file, in run 46918259405:
+  - The selection job 143592206457 logs: `- Pull-request test selection
+    (declared, ...): changed under tests/integration: 0 file(s): none; deep
+    suite not run ...`.
+  - The integration job 143592396730 is `skipped`, with 0 steps and no
+    runner assigned (`runner_name` null). No container was initialised.
 
 ### Conditions of the advisory interim
 
-- **(a) 0 changed boots no services.** The structure is shown above. The
-  run id is pending (NOT RUN).
+- **(a) 0 changed boots no services.** Proven: run 46918259405, jobs
+  143592206457 and 143592396730 (above).
 - **(b) Convergence is not a separate PR.** Deleting this job body rides the
   same EIE PR that adopts Core's targeted runner (one lane, one PR, §6.2.20).
 - **(c) Nothing here is copied to another consumer.** Others get this only
