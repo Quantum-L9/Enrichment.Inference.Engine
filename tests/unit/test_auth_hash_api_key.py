@@ -42,6 +42,9 @@ def test_known_answer_is_lowercase_hex_sha256_of_utf8() -> None:
         secrets.token_urlsafe(32),
         secrets.token_hex(64),
     ],
+    # Fixed ids: the generated values differ per process, and pytest-xdist
+    # refuses a run whose workers collect different test ids.
+    ids=["empty", "ascii", "unicode", "whitespace", "urlsafe-random", "hex-random"],
 )
 def test_matches_the_pre_extraction_hashing(value: str) -> None:
     assert hash_api_key(value) == _pre_extraction(value)
