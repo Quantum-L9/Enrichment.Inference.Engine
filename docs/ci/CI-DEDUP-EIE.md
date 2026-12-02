@@ -35,7 +35,7 @@ ruff format --check and the strict `make type-check` mypy.
 Core is attached by organization ruleset 21895545, whose `ref_name` condition
 includes `~DEFAULT_BRANCH` only. A pull request into another base (a stacked
 pull request: 11 of the last 100 here) gets no Core run. For that head the
-repository runs Core's checks once, except CodeQL (see below):
+repository runs Core's checks once, except CodeQL and pip-audit (see below):
 
 - pr-pipeline.yml `Core checks (non-default base)`: `make setup` →
   `make validate` → `make check` → `make test-fast`, the sequence Core runs,
@@ -50,10 +50,17 @@ repository runs Core's checks once, except CodeQL (see below):
   base.
 
 So each check runs once per head: in Core when the PR targets main, and in
-these jobs otherwise. The one exception is CodeQL, which runs only at the
-stack's PR into main (below). The removals below are about PRs into main.
+these jobs otherwise. The exceptions are CodeQL and pip-audit, which run only
+at the stack's PR into main (below). The removals below are about PRs into
+main.
 
 Two limits, stated rather than hidden:
+- **pip-audit** does not run on a stacked pull request. It did not before this
+  change either: the repository's own pip-audit step left in the org-CI
+  cutover, and Core's `pip-audit` check is part of the run ruleset 21895545
+  attaches to pull requests into main only. `core-parity` runs Core's
+  `make` sequence, which does not include it. A vulnerable dependency on a
+  stacked head surfaces at the stack's pull request into main.
 - **CodeQL** does not run on a stacked pull request. It did not before this
   change either (codeql.yml's `pull_request` trigger was `branches: [main]`).
   Core's CodeQL judges the change when the stack reaches its pull request into
