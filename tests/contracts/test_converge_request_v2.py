@@ -116,6 +116,7 @@ LIST_OF_MAPS = {
             {"name": "line_id", "type": "string"},
             {"name": "direction", "type": "string"},
             {"name": "form", "type": "string"},
+            {"name": "provenance", "type": "enum", "values": ["observed", "enriched"]},
         ],
     },
 }
