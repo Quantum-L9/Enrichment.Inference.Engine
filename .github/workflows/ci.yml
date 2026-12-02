@@ -276,6 +276,62 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Every tests/integration/*_pg.py module, on every event (PG-IN-CI). Only a
+  # disposable PostgreSQL service; Neo4j, Redis and the peers stay in the deep
+  # `integration` job. EIE_REQUIRE_INTEGRATION=1 turns a missing database or
+  # any skip under tests/integration into a failure, so this job never passes
+  # by skipping. Required through ci-gate.
+  pg-integration:
+    name: PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: validate
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: eie-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            uv.lock
+            pyproject.toml
+      - name: Install Dependencies
+        env:
+          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
+          bash tools/deps/install_locked.sh full
+      - name: Run PostgreSQL integration tests
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          EIE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres
+        run: |
+          PYTHONPATH=. python -m pytest tests/integration/*_pg.py \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+
   # SonarCloud analysis. It reads the coverage the Test Suite job above
   # measured, so it runs after it in this workflow (it was a separate
   # workflow with no test run and imported 0% coverage). It stays outside
@@ -765,6 +821,7 @@ jobs:
       - lint
       - semgrep
       - test
+      - pg-integration
       - sbom
       - scorecard
     permissions:
