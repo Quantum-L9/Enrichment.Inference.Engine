@@ -676,7 +676,12 @@ def _captured_unchanged(
 ) -> bool:
     """CEG reported this item's key captured, with the value the item still carries."""
     captured = history.item_captured
-    return (name, ref, key) in captured and captured[(name, ref, key)] == value
+    if (name, ref, key) not in captured:
+        return False
+    held = captured[(name, ref, key)]
+    # Compare as the wire sees it (as _already_captured does for rows): True is
+    # not 1, and 1 is not 1.0, so a type-only change is sent.
+    return type(held) is type(value) and held == value
 
 
 def _settled_item_refs(

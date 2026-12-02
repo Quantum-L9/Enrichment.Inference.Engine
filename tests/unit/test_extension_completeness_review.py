@@ -91,3 +91,22 @@ def test_an_identity_containing_the_aggregate_delimiter_is_still_captured():
     history = _item_history((fields, _captured_ack("handled_items[].grade_hint")))
     assert ("handled_items", "a[].b", "grade_hint") in history.item_captured
     assert history.item_pending == {}, "captured, never left pending"
+
+
+def test_a_type_only_change_of_a_captured_key_is_sent_again():
+    """CodeRabbit (321d8999): True is not 1 and 1 is not 1.0 on the wire."""
+    first = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "a": 1, "b": 1, "c": 2},
+        attested=["a", "b", "c"],
+    )
+    history = _item_history(
+        (first, _captured_ack("handled_items[].a", "handled_items[].b", "handled_items[].c"))
+    )
+    changed = _row_fields(
+        {"code": "PP", "line_id": "l-1", "provenance": "enriched", "a": True, "b": 1.0, "c": 2},
+        attested=["a", "b", "c"],
+    )
+    second = _with_settled(changed, history)
+    assert second[LINE_EXTENSION_SETTLED] == ["handled_items[l-1].c"]
+    (item,) = _project(second).row["handled_items"]
+    assert item["a"] is True and type(item["b"]) is float and "c" not in item
