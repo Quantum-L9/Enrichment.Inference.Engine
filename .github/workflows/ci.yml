@@ -123,15 +123,18 @@ jobs:
               sys.exit(1)
           PY
 
-  # `Lint and Type Check` and `Semgrep Policy Check` run here on the nightly
-  # schedule and on dispatch only (CI-DEDUP-EIE). On a pull request into main,
+  # `Lint and Type Check` runs here on push to main, the nightly schedule and
+  # dispatch, not on pull requests (CI-DEDUP-EIE). On a pull request into main,
   # Core's required `Analyze (central Core)` runs `make check`; on a pull
-  # request into another base, pr-pipeline.yml's `core-parity` does; Semgrep's
-  # one pull-request job is pr-pipeline.yml's (every base, and push to main).
+  # request into another base, pr-pipeline.yml's `core-parity` does. Core does
+  # not run on push (main pushes 66f2b28, 59d617d, db983bd carry no Core
+  # check), so this job is main's only per-push lint and type check.
+  # `Semgrep Policy Check` runs here nightly and on dispatch only: its pull
+  # request and push owner is pr-pipeline.yml's (every base, push to main).
   # docs/ci/CI-DEDUP-EIE.md.
   lint:
     name: Lint and Type Check
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: validate
@@ -869,9 +872,9 @@ jobs:
         # Every job above is required. Each must conclude `success`; failure,
         # cancelled or an unexpected skip fails the gate. Jobs confined to
         # some events (CI-DEDUP-EIE, runs_on below) must report `skipped` on
-        # every other event: sdk-channel leaves pull requests to Core, lint
-        # and semgrep are nightly and dispatch only. sbom left this list with its job
-        # (supply-chain.yml's CycloneDX SBOM). Results arrive through the
+        # every other event: sdk-channel and lint leave pull requests to Core,
+        # semgrep is nightly and dispatch only. sbom left this list with its
+        # job (supply-chain.yml's CycloneDX SBOM). Results arrive through the
         # environment, never interpolated.
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -888,7 +891,7 @@ jobs:
           # Jobs confined by `if:` to some events, and the events they run on.
           runs_on = {
               "sdk-channel": {"push", "schedule", "workflow_dispatch"},
-              "lint": {"schedule", "workflow_dispatch"},
+              "lint": {"push", "schedule", "workflow_dispatch"},
               "semgrep": {"schedule", "workflow_dispatch"},
           }
           event = os.environ["EVENT_NAME"]

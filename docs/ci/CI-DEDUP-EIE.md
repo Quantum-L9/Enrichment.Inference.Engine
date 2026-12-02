@@ -71,10 +71,13 @@ Three limits, stated rather than hidden:
   retargeted onto main after its parent merges, is covered: Core subscribes
   to `edited`.
 
-Between pull requests, ci.yml keeps `Lint and Type Check` and `Semgrep Policy
-Check` on the nightly schedule and on dispatch, so main is still linted and
-scanned when nothing merges. `CI Gate` accepts `skipped` for them on
-pull_request and push only.
+Off pull requests, ci.yml keeps `Lint and Type Check` on push to main, the
+nightly schedule and dispatch. Core does not run on push: main pushes
+66f2b28, 59d617d and db983bd carry no `Analyze (central Core)` check. That
+makes this job main's only per-push lint and type check. `Semgrep Policy
+Check` stays in ci.yml for the schedule and dispatch, and pr-pipeline.yml
+scans each push to main. `CI Gate` accepts `skipped` for lint on pull_request
+only, and for semgrep on pull_request and push.
 
 ## Removed from pull-request events
 

@@ -312,6 +312,26 @@ def test_a_stacked_pull_request_runs_each_core_step_in_exactly_one_job(command: 
     assert _stacked_jobs_running(command) == ["pr-pipeline.yml:core-parity"]
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"\bruff (check|format)\b",
+        r"\bmypy\b",
+        r"python scripts/verify_node_constitution\.py",
+        r"l9_contract_control\.py verify-(constitution|attestation)",
+    ],
+)
+def test_a_stacked_pull_request_runs_core_commands_only_through_core_parity(
+    command: str,
+) -> None:
+    """No second job runs a Core command directly; core-parity runs it via `make`."""
+    assert _stacked_jobs_running(command) == []
+
+
+def test_a_stacked_pull_request_runs_semgrep_in_exactly_one_job() -> None:
+    assert _stacked_jobs_running(r"--config \.semgrep/") == ["pr-pipeline.yml:semgrep"]
+
+
 def test_a_stacked_pull_request_runs_gitleaks_in_exactly_one_job() -> None:
     assert _stacked_jobs_running(r"gitleaks/gitleaks-action@") == ["gitleaks.yml:gitleaks"]
 
