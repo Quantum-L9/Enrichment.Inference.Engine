@@ -953,18 +953,21 @@ def _shared_fields_of(contract: GraphSyncContract) -> frozenset[str]:
     return frozenset(values)
 
 
-def _withholds_shared_value(
-    projection: GraphSyncRowProjection, contract: GraphSyncContract
-) -> bool:
-    """Whether the unproven cut took a shared value field out of the row (L5-GUARD-2).
+def _shared_values_withheld(
+    fields: Mapping[str, Any], contract: GraphSyncContract
+) -> tuple[str, ...]:
+    """The names the unproven cut would withhold, when it would withhold a shared value.
 
-    Derived from the endpoint's shared-field set (:func:`_shared_fields_of`, the
-    accessor the cut itself uses), never from a literal list. A row that lost no
-    shared value -- only ``line_provenance``, or nothing -- is not one.
+    Lane L5-GUARD-2: decided from ``fields`` and the endpoint's shared-field set
+    (:func:`_shared_fields_of`, the accessor the cut itself uses), never from a
+    literal list, and before any cut row is built. Empty when ``fields`` carry
+    no shared value (only ``line_provenance``, or nothing shared): such a row
+    loses no shared field and is still sent.
     """
-    if not projection.withheld:
-        return False
-    return bool(set(projection.withheld) & _shared_fields_of(contract))
+    if not set(fields) & _shared_fields_of(contract):
+        return ()
+    _, withheld = _withhold_shared(fields, contract)
+    return withheld
 
 
 def shared_fields(
@@ -2317,6 +2320,27 @@ class PacketRouter:
                 tenant_id, correlation_id=correlation_id, contract=contract
             )
         ):
+            withheld = _shared_values_withheld(fields, contract)
+            if withheld:
+                # Lane L5-GUARD-2 (X-CEG-ROWREFUSE option 1): a row that would lose a
+                # shared field is never built, and nothing is sent. CEG makes every
+                # spec-required property an existence constraint, so a cut row
+                # (identity-only on a legacy endpoint) fails CEG's write for a
+                # subject it has not seen, and the bounded retry would end the whole
+                # intent failed_terminal. The whole intent is deferred instead and
+                # replays in order once the tenant is live (L5-GUARD-C hold).
+                logger.info(
+                    "graph_sync_shared_fields_withheld",
+                    tenant_id=tenant_id,
+                    entity_id=entity_id,
+                    entity_type=contract.entity_type,
+                    withheld=list(withheld),
+                    reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
+                )
+                self._defer_graph_sync(
+                    settle, tenant_id, entity_id, contract, "shared_fields_withheld", withheld
+                )
+                return None
             projection = project_graph_sync_row(
                 entity_id=entity_id,
                 fields=fields,
@@ -2374,18 +2398,6 @@ class PacketRouter:
                 "nothing was sent and nothing is recorded as synced",
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "row_type")
-        if _withholds_shared_value(projection, contract):
-            # Lane L5-GUARD-2 (X-CEG-ROWREFUSE option 1): a row that would lose a
-            # shared field is never built for the wire, and nothing is sent. CEG
-            # makes every spec-required property an existence constraint, so a cut
-            # row (identity-only on a legacy endpoint) fails CEG's write for a
-            # subject it has not seen, and the bounded retry would end the whole
-            # intent failed_terminal. The whole intent is deferred instead and
-            # replays in order once the tenant is live (L5-GUARD-C hold).
-            self._defer_graph_sync(
-                settle, tenant_id, entity_id, contract, "shared_fields_withheld", projection
-            )
-            return None
         batch = [row]
         epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:
@@ -2407,7 +2419,12 @@ class PacketRouter:
             failure = graph_sync_failure_kind(exc)
             if failure is GraphSyncOutcomeKind.DEFERRED:
                 self._defer_graph_sync(
-                    settle, tenant_id, entity_id, contract, "ceg_contract_not_live", projection
+                    settle,
+                    tenant_id,
+                    entity_id,
+                    contract,
+                    "ceg_contract_not_live",
+                    projection.withheld,
                 )
                 return None
             return settle(failure, f"route:{type(exc).__name__}")
@@ -2445,7 +2462,12 @@ class PacketRouter:
         ):
             # The writer map is not set: the contract is not live for this tenant.
             self._defer_graph_sync(
-                settle, tenant_id, entity_id, contract, SYNC_ACK_WRITER_NODE_UNMAPPED, projection
+                settle,
+                tenant_id,
+                entity_id,
+                contract,
+                SYNC_ACK_WRITER_NODE_UNMAPPED,
+                projection.withheld,
             )
             return None
         return settle(
@@ -2459,7 +2481,7 @@ class PacketRouter:
         entity_id: str,
         contract: GraphSyncContract,
         cause: str,
-        projection: GraphSyncRowProjection,
+        withheld: tuple[str, ...],
     ) -> None:
         """Report one row deferred as ``contract_unproven`` (lane L5-GUARD), logged and counted."""
         logger.warning(
@@ -2469,7 +2491,7 @@ class PacketRouter:
             entity_type=contract.entity_type,
             reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
             cause=cause,
-            withheld=list(projection.withheld),
+            withheld=list(withheld),
             fix="the durable intent keeps every field and is replayed once CEG's two-writer "
             "flags and writer map are set for this tenant and an answer proves it",
         )

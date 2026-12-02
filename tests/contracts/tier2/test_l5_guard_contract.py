@@ -616,32 +616,21 @@ def test_the_contract_states_the_whole_intent_deferral() -> None:
     assert "no new EIE value reaches the graph for a guarded tenant" in doc
 
 
-def test_a_cut_that_withholds_a_shared_value_is_the_deferral_trigger() -> None:
-    """Derived from the spec's shared set (the cut's own accessor), never a literal list."""
-    from app.engines.packet_router import _withholds_shared_value
+def test_a_row_carrying_a_shared_value_is_the_deferral_trigger() -> None:
+    """Decided from the fields and the spec's shared set, before any cut row is built."""
+    from app.engines.packet_router import _shared_values_withheld
 
     spec = _plasticos_raw_spec()
     contract = resolve_graph_sync_contract(spec, node_label="Facility")
     assert contract is not None
-    cut = project_graph_sync_row(
-        entity_id="fac-1",
-        fields={"name": "Acme", "tier": "A"},
-        contract=contract,
-        withhold_shared=True,
-    )
-    assert cut.row == {"facility_id": "fac-1"}, "the cut row would be identity-only"
-    assert _withholds_shared_value(cut, contract)
+    assert set(_shared_values_withheld({"name": "Acme", "tier": "A"}, contract)) == {
+        "name",
+        "tier",
+    }
     depot = resolve_graph_sync_contract(DEPOT_SPEC, node_label="Depot")
     assert depot is not None
-    non_shared = project_graph_sync_row(
-        entity_id="d-1", fields={"capacity": 2.5}, contract=depot, withhold_shared=True
-    )
-    assert not _withholds_shared_value(non_shared, depot), "a row with no shared field is sent"
-    stamp_only = project_graph_sync_row(
-        entity_id="d-1",
-        fields={"capacity": 2.5, "line_provenance": "enriched"},
-        contract=depot,
-        withhold_shared=True,
-    )
-    assert stamp_only.withheld == ("line_provenance",)
-    assert not _withholds_shared_value(stamp_only, depot), "line_provenance is not a shared value"
+    assert _shared_values_withheld({"capacity": 2.5}, depot) == (), "no shared field: sent"
+    stamp_only = {"capacity": 2.5, "line_provenance": "enriched"}
+    assert _shared_values_withheld(stamp_only, depot) == (), "line_provenance is not shared"
+    shared = {"capacity": 2.5, "city": "Austin", "city_provenance": "enriched"}
+    assert set(_shared_values_withheld(shared, depot)) == {"city", "city_provenance"}
