@@ -409,3 +409,38 @@ async def test_a_poll_finishing_on_another_thread_mid_stop_never_breaks_the_stop
         monkeypatch.undo()
         await sweep_handlers.stop_stale_sweep_poll()
         sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
+
+
+@pytest.mark.asyncio
+async def test_stop_forgets_a_pending_poll_of_a_closed_loop_without_raising() -> None:
+    """Audit #481: a poll whose loop closed while it was still pending is forgotten.
+
+    Nothing may be scheduled on a closed loop: ``call_soon_threadsafe`` raises
+    ``RuntimeError('Event loop is closed')``, which would escape shutdown.
+    """
+    dead = asyncio.new_event_loop()
+    started: list[asyncio.Task[None]] = []
+
+    async def poll() -> None:
+        await asyncio.Event().wait()
+
+    def run_then_close() -> None:
+        # Another thread's loop: the poll starts and waits, then the loop closes.
+        started.append(dead.create_task(poll()))
+        dead.run_until_complete(asyncio.sleep(0))
+        dead.close()
+
+    runner = threading.Thread(target=run_then_close)
+    runner.start()
+    runner.join(timeout=5)
+    (task,) = started
+    assert dead.is_closed() and not task.done()
+    try:
+        sweep_handlers._stale_poll = task
+        await sweep_handlers.stop_stale_sweep_poll()
+        assert sweep_handlers._stale_poll is None
+        assert task not in sweep_handlers._detached_polls
+    finally:
+        sweep_handlers._stale_poll = None
+        sweep_handlers._detached_polls.discard(task)
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
