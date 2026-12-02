@@ -45,6 +45,7 @@ from app.engines.handlers import converge_graph_fields
 from app.engines.packet_router import PacketRouter, resolve_graph_sync_contract
 from app.engines.polymer_capability import shape_graph_fields
 from app.services.gate_client import EIE_NODE_NAME
+from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
 
@@ -97,6 +98,9 @@ async def _sent(
 ) -> Any:
     """The one TransportPacket the router hands the Gate SDK for this sync."""
     router = PacketRouter(gate_url=GATE, domain_reader=_reader(tmp_path, {tenant: spec}))
+    # L5-GUARD: this file proves the row that reaches CEG, so the send path
+    # needs a live two-writer contract (the guard itself is tested elsewhere).
+    make_contract_live(router, tenant)
     ack = create_transport_packet(
         action="sync",
         payload={"status": "success", "entity_type": "facilities", "synced_count": 1},
