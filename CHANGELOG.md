@@ -87,18 +87,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no fallback; inferred and graph-seeded values send no companion; the
   labeller still omits and logs an invalid value. The v2 answer (`fields`,
   `field_evidence`, overall `confidence`) is unchanged.
-- **An unproven tenant's row that would lose a shared field defers the whole
-  intent (L5-GUARD-2, X-CEG-ROWREFUSE option 1, 2026-12-02).** L5-GUARD sent
-  the cut row (identity-only on legacy PlasticOS) while a tenant was unproven.
-  CEG makes every spec-required property an existence constraint on Neo4j
-  Enterprise, so for a subject CEG had not seen (`Facility.name` is required
-  and shared) the write failed with `ExecutionError`, the bounded retry ended
-  `failed_terminal`, and the whole intent was lost. Now nothing but the probe
-  is sent: the whole intent is deferred (`contract_unproven`) and replays in
-  order once live, under the L5-GUARD-C hold and the deferral bounds.
-  **Operational consequence:** between EIE's deploy and CEG's two-writer flags
-  and writer map being set, no new EIE value reaches the graph for a guarded
-  tenant; the owner controls that window (order-A runbook).
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
   from Core's nightly scan (issue #379), each classified with evidence.
   - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or
@@ -136,6 +124,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It is now unmatched, so its candidate ends `readiness_absent` unless another
   entry names it. CEG never sends a top-level id. An entry that names a requested id with
   malformed readiness fields stays `readiness_malformed`.
+- **An unproven tenant's row that would lose a shared field defers the whole
+  intent (L5-GUARD-2, X-CEG-ROWREFUSE option 1, 2026-12-02).** L5-GUARD sent
+  the cut row (identity-only on legacy PlasticOS) while a tenant was unproven.
+  CEG makes every spec-required property an existence constraint on Neo4j
+  Enterprise, so for a subject CEG had not seen (`Facility.name` is required
+  and shared) the write failed with `ExecutionError`, the bounded retry ended
+  `failed_terminal`, and the whole intent was lost. Now nothing but the probe
+  is sent: the whole intent is deferred (`contract_unproven`) and replays in
+  order once live, under the L5-GUARD-C hold and the deferral bounds.
+  **Operational consequence:** between EIE's deploy and CEG's two-writer flags
+  and writer map being set, no new EIE value reaches the graph for a guarded
+  tenant; the owner controls that window (order-A runbook).
 
 ### Changed
 - **Deploy profile turns Gate self-registration off (2026-12-02, INFRA-D1,
