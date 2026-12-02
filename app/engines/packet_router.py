@@ -171,7 +171,12 @@ class GraphSyncRowProjection:
     extensions_by_item: tuple[str, ...] = ()
     """Lane L10-b2: each line-item key sent, per item: ``<field>[<identity>].<key>``."""
     identity_only: bool = False
-    """Lane EMPTY-CONVERGE: refused because the row would carry nothing but the identity."""
+    """Lane EMPTY-CONVERGE: ``row`` carries nothing but the identity (and its metadata).
+
+    The projection still returns it (L5-GUARD's projection contract is
+    unchanged); :meth:`PacketRouter.notify_graph_sync`, the one send of an
+    entity row, refuses it before any probe or send.
+    """
     withheld: tuple[str, ...] = ()
     """Shared fields (and their companions) held back by the two-writer guard (L5-GUARD).
 
@@ -1473,24 +1478,6 @@ def project_graph_sync_row(
     sent, pending, overflow, rejected = _keep_extension_keys(
         row, fields, extensions, schema, supported=extensions_supported
     )
-    if not carries_row_values(row, contract):
-        # Lane EMPTY-CONVERGE: a row of the identity alone (with at most its
-        # metadata) writes nothing of EIE's. CEG MERGEs it: a stub node on a
-        # flags-off CEG, a required-property failure on Enterprise. Refused.
-        return GraphSyncRowProjection(
-            row=None,
-            defects=(
-                TypeDefect(
-                    contract.id_property,
-                    "a value beyond the identity",
-                    "identity only",
-                    GRAPH_SYNC_IDENTITY_ONLY_ROW,
-                ),
-            ),
-            dropped=tuple(dropped),
-            withheld=withheld,
-            identity_only=True,
-        )
     return GraphSyncRowProjection(
         row=row,
         dropped=tuple(dropped),
@@ -1501,6 +1488,7 @@ def project_graph_sync_row(
         extensions_rejected=rejected + items.rejected,
         extensions_by_item=items.by_item,
         withheld=withheld,
+        identity_only=not carries_row_values(row, contract),
     )
 
 
@@ -2529,6 +2517,18 @@ class PacketRouter:
                 )
             return ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None
 
+        def refuse_identity_only(entity_type: str) -> None:
+            logger.warning(
+                "graph_sync_refused_identity_only_row",
+                tenant_id=tenant_id,
+                entity_id=entity_id,
+                entity_type=entity_type,
+                reason=GRAPH_SYNC_IDENTITY_ONLY_ROW,
+                fix="a sync row must carry a value beyond the identity; an empty field set "
+                "creates no intent (graph_sync_intents.md *Empty field set*)",
+            )
+            settle(GraphSyncOutcomeKind.REFUSED, GRAPH_SYNC_IDENTITY_ONLY_ROW)
+
         if domain and domain != tenant_id:
             logger.warning(
                 "graph_sync_domain_is_not_tenant",
@@ -2570,6 +2570,14 @@ class PacketRouter:
             contract=contract,
             extensions_supported=supported,
         )
+        # Lane EMPTY-CONVERGE: a row of the identity alone is never sent, and no
+        # probe precedes it. This is the one send of an entity row, so no path
+        # reaches Gate with one (tests/contracts/tier2/
+        # test_empty_converge_contract.py enumerates the sends). Checked on the
+        # first projection (before the probe) and on the row actually sent.
+        if projection.identity_only:
+            refuse_identity_only(contract.entity_type)
+            return None
         # Lane L5-GUARD: a row that would be sent goes to an unproven tenant
         # only after a probe; until an answer proves the tenant's two-writer
         # contract live, the row carries no shared field. A row refused here
@@ -2640,19 +2648,6 @@ class PacketRouter:
                 "CEG refuses a row with an unkeyed item (line_id_absent)",
             )
         row = projection.row
-        if projection.identity_only:
-            # Lane EMPTY-CONVERGE: nothing but the identity is never sent (and no
-            # probe preceded it: the probe follows only a row that would be sent).
-            logger.warning(
-                "graph_sync_refused_identity_only_row",
-                tenant_id=tenant_id,
-                entity_id=entity_id,
-                entity_type=contract.entity_type,
-                reason=GRAPH_SYNC_IDENTITY_ONLY_ROW,
-                fix="a sync row must carry a value beyond the identity; an empty field set "
-                "creates no intent (graph_sync_intents.md *Empty field set*)",
-            )
-            return settle(GraphSyncOutcomeKind.REFUSED, GRAPH_SYNC_IDENTITY_ONLY_ROW)
         if row is None:
             logger.warning(
                 "graph_sync_refused_row_type",
@@ -2672,6 +2667,9 @@ class PacketRouter:
                 "nothing was sent and nothing is recorded as synced",
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "row_type")
+        if projection.identity_only:
+            refuse_identity_only(contract.entity_type)
+            return None
         batch = [row]
         epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:

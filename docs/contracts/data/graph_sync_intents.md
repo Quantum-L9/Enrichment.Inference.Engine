@@ -839,11 +839,24 @@ guard*), and a line-only or delete-only row carries its line field.
    (`tenant`, `entity_id`, `node_label`, `reason`), with reason
    `no_fields_to_write`, and the counter `eie_graph_write_skipped_total`
    {`tenant`, `reason`}, the same counter as ENRICH-GRAPH-SKIP.
-2. The router never sends a row that carries nothing but the identity. Such a
-   row is refused before the probe and before Gate. The outcome is
-   **refused**, reason `identity_only_row`, logged as
-   `graph_sync_refused_identity_only_row`. This holds for every caller,
-   whether or not part 1 ran.
+2. The router never sends a row that carries nothing but the identity.
+   `project_graph_sync_row` still returns such a row, so L5-GUARD's projection
+   contract is unchanged, and marks it `identity_only`.
+   `PacketRouter.notify_graph_sync`, the one send of an entity row, refuses it
+   before the probe and before Gate. It checks the first projection and the
+   row it would send. The outcome is **refused**, reason `identity_only_row`,
+   logged as `graph_sync_refused_identity_only_row`. This holds for every
+   caller, whether or not part 1 ran.
+
+**Single choke point.** Only three functions put a graph `sync` packet on the
+wire:
+
+- `probe_graph_sync_contract` sends the probe, `[{}]`.
+- `notify_graph_sync` sends every entity row, and is guarded.
+- `_send_relationship` sends one relationship row.
+
+The tier-2 test enumerates every `route(…, "sync", …)` call in `app/` and
+fails on any other.
 
 **C-13 lockstep.** `handlers.py` and `packet_router.py` are in the transport
 bundle. This subsection, the tier-2 test

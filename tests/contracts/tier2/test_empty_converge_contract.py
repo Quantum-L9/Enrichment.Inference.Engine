@@ -8,6 +8,8 @@ the PlasticOS spec the app loads.
 
 from __future__ import annotations
 
+import ast
+import importlib
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -110,3 +112,122 @@ async def test_the_router_refuses_an_identity_only_row_before_the_probe() -> Non
     assert [(o.kind, o.reason) for o in outcomes] == [
         (GraphSyncOutcomeKind.REFUSED, packet_router.GRAPH_SYNC_IDENTITY_ONLY_ROW)
     ]
+
+
+# ── the single choke point (master ruling EMPTY-CONVERGE-TESTS (b)) ──────────
+
+APP = REPO / "app"
+#: Every function that puts a graph ``sync`` packet on the wire, and what it sends.
+GRAPH_SYNC_SENDS = {
+    "probe_graph_sync_contract": "the probe, batch [{}]: no id, never an entity row",
+    "notify_graph_sync": "every entity row: guarded",
+    "_send_relationship": "one relationship row (_relationship_sync_row), never an entity row",
+}
+
+
+def _functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    return [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def _action(call: ast.Call, module: str) -> object:
+    """The action a route call names: a literal, or a module constant resolved by import."""
+    action = call.args[1]
+    if isinstance(action, ast.Constant):
+        return action.value
+    if isinstance(action, ast.Name):
+        resolved = getattr(importlib.import_module(module), action.id, None)
+        if isinstance(resolved, str):
+            return resolved
+    return None
+
+
+def _sync_sends() -> dict[str, list[int]]:
+    """``function -> [line]`` of every ``route(..., "sync", ...)`` call in app/."""
+    found: dict[str, list[int]] = {}
+    for path in sorted(APP.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        module = ".".join(path.relative_to(REPO).with_suffix("").parts)
+        for fn in _functions(tree):
+            for call in ast.walk(fn):
+                if not (
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr in {"route", "route_fire_and_forget"}
+                    and len(call.args) > 1
+                ):
+                    continue
+                action = _action(call, module)
+                if action == "sync":
+                    found.setdefault(fn.name, []).append(call.lineno)
+                elif action is None:
+                    # A forwarded action: only the fire-and-forget wrapper (its
+                    # nested _safe_route) does it, and no caller passes it "sync".
+                    assert fn.name in {"route_fire_and_forget", "_safe_route"}, (
+                        f"{path}:{call.lineno} routes an unresolved action"
+                    )
+    # The nested _safe_route is walked from its enclosing method too.
+    return {name: sorted(set(lines)) for name, lines in found.items()}
+
+
+def test_every_graph_sync_send_is_known_and_entity_rows_have_one() -> None:
+    sends = _sync_sends()
+    assert set(sends) == set(GRAPH_SYNC_SENDS), sends
+    assert all(len(lines) == 1 for lines in sends.values()), sends
+
+
+def test_no_other_door_puts_a_sync_packet_on_the_wire() -> None:
+    from tests.compliance.test_module_reachability import STAGED_ARTIFACTS
+
+    keyword_senders: set[str] = set()
+    for path in sorted(APP.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        module = ".".join(path.relative_to(REPO).with_suffix("").parts)
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call):
+                continue
+            name = (
+                call.func.attr
+                if isinstance(call.func, ast.Attribute)
+                else getattr(call.func, "id", None)
+            )
+            # build_graph_sync_packet: defined, never called.
+            assert name != "build_graph_sync_packet", f"{path}:{call.lineno}"
+            if name == "route_fire_and_forget":
+                assert not any(
+                    isinstance(a, ast.Constant) and a.value == "sync" for a in call.args
+                ), f"{path}:{call.lineno}"
+            if any(
+                k.arg == "action" and isinstance(k.value, ast.Constant) and k.value.value == "sync"
+                for k in call.keywords
+            ):
+                keyword_senders.add(module)
+    # The staged client builds a sync request but has no reachable method (EIE-006).
+    assert keyword_senders <= {"app.engines.graph_sync_client"}
+    assert "app.engines.graph_sync_client" in STAGED_ARTIFACTS
+
+
+def test_the_guard_precedes_the_probe_and_the_send_in_notify_graph_sync() -> None:
+    tree = ast.parse((APP / "engines" / "packet_router.py").read_text(encoding="utf-8"))
+    (fn,) = [f for f in _functions(tree) if f.name == "notify_graph_sync"]
+    guards = sorted(
+        n.lineno
+        for n in ast.walk(fn)
+        if isinstance(n, ast.If)
+        and isinstance(n.test, ast.Attribute)
+        and n.test.attr == "identity_only"
+    )
+    probe = min(
+        n.lineno
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "probe_graph_sync_contract"
+    )
+    send = min(
+        n.lineno
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "route"
+    )
+    assert len(guards) == 2, guards
+    assert guards[0] < probe < send
+    assert guards[1] < send
