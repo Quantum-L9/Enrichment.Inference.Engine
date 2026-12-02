@@ -139,9 +139,17 @@ def test_semgrep_comes_only_from_cores_installer() -> None:
     forbidden = re.findall(
         r"(?:returntocorp|semgrep)/semgrep[\w-]*(?:@|:)\S+|pip\s+install\b[^\n]*\bsemgrep\b", text
     )
-    assert not forbidden, f"Semgrep must come from install-consumer-ci@v2: {forbidden}"
+    assert not forbidden, f"Semgrep must come from Core's install-consumer-ci: {forbidden}"
     if "semgrep" in text:
-        assert "Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2" in text
+        # Pinned to the commit Core's v2 tag named (SCAN-WF, actions/unpinned-tag);
+        # Core advances consumer pins (CORE-TAG-PIN).
+        refs = re.findall(
+            r"Quantum-L9/l9-ci-core/\.github/actions/install-consumer-ci@(\S+)([^\n]*)", text
+        )
+        assert refs, "Semgrep must come from Core's install-consumer-ci"
+        for ref, trailer in refs:
+            assert re.fullmatch(r"[0-9a-f]{40}", ref), f"install-consumer-ci@{ref} is not a commit"
+            assert trailer.strip() == "# v2", f"install-consumer-ci@{ref} lacks its '# v2' comment"
 
 
 def test_dependabot_ignores_core_owned_tools() -> None:

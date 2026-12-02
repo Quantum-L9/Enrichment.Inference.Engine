@@ -189,14 +189,14 @@ jobs:
           python-version: "3.12"
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@ff4d6c9a11c28db306caf053463a1e8a705a0048  # v2
       - name: Run Semgrep
         env:
           SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
         run: |
           set -euo pipefail
           if [[ -z "${SEMGREP}" ]]; then
-            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
+            echo "::error::install-consumer-ci did not install Semgrep (the pinned commit predates Quantum-L9/l9-ci-core#248)"
             exit 1
           fi
           "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
