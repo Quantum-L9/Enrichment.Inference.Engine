@@ -38,6 +38,10 @@ on:
         description: 'Skip integration tests (PR_SKIP_INTEGRATION)'
         type: boolean
         default: false
+      skip_semgrep:
+        description: 'Skip Semgrep policy checks (PR_SKIP_SEMGREP)'
+        type: boolean
+        default: false
       skip_l9:
         description: 'Skip L9 constitution/contract checks (PR_SKIP_L9)'
         type: boolean
@@ -67,7 +71,7 @@ jobs:
   #   validate (syntax + workflow YAML) -> ci.yml `Validate Structure`
   #   validate (KB YAML)                -> compliance.yml `Architecture Compliance Gate`
   #   lint (ruff + mypy)                -> Core `Analyze (central Core)` (`make check`)
-  #   semgrep                           -> ci.yml `Semgrep Policy Check`
+  #   semgrep                           -> kept here; ci.yml's copy went (main-only trigger)
   #   test (`make test-fast`)           -> Core `Analyze (central Core)` (`make test-fast`)
   #   compliance                        -> compliance.yml `Architecture Compliance Gate`
   #   verify node constitution          -> l9-constitution-gate.yml `Constitution Verify`
@@ -87,6 +91,47 @@ jobs:
   #   bandit     -> Core `security / security` (advisory, as it was here).
   #   dependency review -> supply-chain.yml `Dependency Review`
   #                 (fail-on-severity: high, unchanged).
+
+  # ────────────────────────────────────────────────────────────────────────
+  # PHASE 3: SEMGREP
+  # ────────────────────────────────────────────────────────────────────────
+  semgrep:
+    name: Semgrep Policy Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The one Semgrep job on a pull request (CI-DEDUP-EIE). It lives here, not
+    # in ci.yml, because this workflow runs for pull requests to every base
+    # while ci.yml's pull_request trigger is main-only: stacked pull requests
+    # keep the repository's .semgrep/ policy scan.
+    if: ${{ !inputs.skip_semgrep }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      # Semgrep is Core-owned: its version is Quantum-L9/l9-ci-core
+      # toolchain-lock.json's, installed hash-locked by Core's installer (on by
+      # default). The lock is built for CPython 3.12.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Core toolchain (Semgrep included)
+        id: core
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+
+      - name: Run Semgrep
+        env:
+          SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SEMGREP}" ]]; then
+            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
+            exit 1
+          fi
+          echo "Running Semgrep policy checks..."
+          "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
+          echo "✅ Semgrep checks passed"
 
   # ────────────────────────────────────────────────────────────────────────
   # PHASE 7: L9 CONSTITUTION + CONTRACT CONTROL
@@ -241,6 +286,7 @@ jobs:
       pull-requests: write
     if: always()
     needs:
+      - semgrep
       - l9
       - docs
 
@@ -252,12 +298,17 @@ jobs:
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           echo ""
           echo "Job Results:"
+          echo "  semgrep:    ${{ needs.semgrep.result }}"
           echo "  l9:         ${{ needs.l9.result }}"
           echo "  docs:       ${{ needs.docs.result }}"
           echo ""
 
           # Check for failures in required jobs
           FAILED=0
+          if [[ "${{ needs.semgrep.result }}" != "success" ]]; then
+            echo "❌ semgrep FAILED"
+            FAILED=1
+          fi
           if [[ "${{ needs.l9.result }}" != "success" ]]; then
             echo "❌ l9 FAILED"
             FAILED=1
@@ -292,6 +343,7 @@ jobs:
           script: |
             const marker = "<!-- pr-pipeline-gate-summary -->";
             const results = {
+              semgrep: "${{ needs.semgrep.result }}",
               l9: "${{ needs.l9.result }}",
               docs: "${{ needs.docs.result }}"
             };

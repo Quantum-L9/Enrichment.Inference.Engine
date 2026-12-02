@@ -66,7 +66,7 @@ def _pr_jobs_running(pattern: str) -> list[str]:
 def test_the_pull_request_step_scan_finds_jobs() -> None:
     """Guard the discovery: an empty scan would pass every check below."""
     jobs = {f"{w}:{j}" for w, j, _ in _pr_steps()}
-    assert "ci.yml:semgrep" in jobs
+    assert "pr-pipeline.yml:semgrep" in jobs
     assert "compliance.yml:architecture-compliance" in jobs
 
 
@@ -110,7 +110,7 @@ def test_core_owned_repository_checks_do_not_rerun_on_pull_requests(command: str
 
 # Checks only this repository runs on a pull request: exactly one job each.
 REPOSITORY_OWNED = {
-    r"--config \.semgrep/": "ci.yml:semgrep",
+    r"--config \.semgrep/": "pr-pipeline.yml:semgrep",
     r"docs_link_check_local\.py|docs_consistency_local\.sh": "pr-pipeline.yml:docs",
     r"from fastapi import": "compliance.yml:architecture-compliance",
     r"l9_contract_control\.py select-gates": "pr-pipeline.yml:l9",
@@ -214,3 +214,11 @@ def test_a_stacked_pull_request_still_runs_each_check_once(check: str, pattern: 
         f"{check}: no repository job runs it on a pull request into "
         f"{STACKED_BASE!r}, where Core's org CI does not run"
     )
+
+
+def test_semgrep_owner_runs_for_pull_requests_to_every_base() -> None:
+    """ci.yml's pull_request trigger is main-only; the owner must not be."""
+    data = _load("pr-pipeline.yml")
+    trigger = data.get("on", data.get(True))["pull_request"] or {}
+    assert not {"branches", "branches-ignore", "paths", "paths-ignore"} & set(trigger)
+    assert "semgrep" in data["jobs"]
