@@ -345,3 +345,65 @@ async def test_a_poll_on_another_live_loop_is_cancelled_once_on_its_own_loop() -
         other.close()
         await sweep_handlers.stop_stale_sweep_poll()
         sweep_handlers.init_sweep(reader=READER, store=MemoryStore())
+
+
+@pytest.mark.asyncio
+async def test_a_poll_finishing_on_another_thread_mid_stop_never_breaks_the_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Forces the interleaving: a detached poll of another thread's loop finishes,
+    and its done callback runs there, while stop is walking the detached polls."""
+    other = asyncio.new_event_loop()
+    thread = threading.Thread(target=other.run_forever, daemon=True)
+    thread.start()
+    release = threading.Event()
+    finished = threading.Event()
+
+    async def remote_poll() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            # Unwinding the detach's cancellation until the test releases it.
+            await asyncio.to_thread(release.wait, 5)
+
+    async def start_remote() -> asyncio.Task[None]:
+        task = asyncio.get_running_loop().create_task(remote_poll())
+        await asyncio.sleep(0)  # let it start, so its cancellation unwinds
+        sweep_handlers._stale_poll = task
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())  # detaches it
+        task.add_done_callback(lambda _: finished.set())  # after the module's own
+        return task
+
+    async def local_poll() -> None:
+        await asyncio.Event().wait()
+
+    real_cancel = sweep_handlers._cancel_on_owner
+    calls = 0
+
+    def cancel_while_the_remote_poll_finishes(task: asyncio.Task[None]) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            release.set()  # the remote poll ends now, mid-iteration ...
+            assert finished.wait(5)  # ... and its done callbacks have run there
+        real_cancel(task)
+
+    try:
+        remote = asyncio.run_coroutine_threadsafe(start_remote(), other).result(timeout=5)
+        sweep_handlers._stale_poll = asyncio.get_running_loop().create_task(local_poll())
+        assert len(sweep_handlers._detached_polls) == 1
+        monkeypatch.setattr(
+            sweep_handlers, "_cancel_on_owner", cancel_while_the_remote_poll_finishes
+        )
+        await sweep_handlers.stop_stale_sweep_poll()
+        assert calls >= 1
+        assert remote.done()
+        assert not sweep_handlers._detached_polls
+    finally:
+        release.set()
+        other.call_soon_threadsafe(other.stop)
+        thread.join(timeout=5)
+        other.close()
+        monkeypatch.undo()
+        await sweep_handlers.stop_stale_sweep_poll()
+        sweep_handlers.init_sweep(reader=READER, store=MemoryStore())

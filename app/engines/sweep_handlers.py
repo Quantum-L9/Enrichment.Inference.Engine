@@ -26,6 +26,7 @@ converge handlers were initialised with.
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -88,6 +89,25 @@ _running_here: set[str] = set()
 _stale_poll: asyncio.Task[None] | None = None
 # Polls a rewiring cancelled that may still be unwinding: shutdown awaits them.
 _detached_polls: set[asyncio.Task[None]] = set()
+# A poll's done callback runs on the poll's own loop, which may be another
+# thread's: every read and write of `_detached_polls` holds this lock.
+_detached_lock = threading.Lock()
+
+
+def _track_detached(task: asyncio.Task[None]) -> None:
+    with _detached_lock:
+        _detached_polls.add(task)
+    task.add_done_callback(_forget_detached)
+
+
+def _forget_detached(task: asyncio.Task[None]) -> None:
+    with _detached_lock:
+        _detached_polls.discard(task)
+
+
+def _detached_snapshot() -> tuple[asyncio.Task[None], ...]:
+    with _detached_lock:
+        return tuple(_detached_polls)
 
 
 def init_sweep(
@@ -123,8 +143,7 @@ def _detach_stale_sweep_poll() -> None:
     task, _stale_poll = _stale_poll, None
     if task is not None and not task.done() and not task.get_loop().is_closed():
         _cancel_on_owner(task)
-        _detached_polls.add(task)
-        task.add_done_callback(_detached_polls.discard)
+        _track_detached(task)
 
 
 def _cancel_on_owner(task: asyncio.Task[None]) -> None:
@@ -181,13 +200,16 @@ async def stop_stale_sweep_poll() -> None:
     global _stale_poll
     task, _stale_poll = _stale_poll, None
     if task is not None and not task.done():
-        _detached_polls.add(task)
-        task.add_done_callback(_detached_polls.discard)
+        _track_detached(task)
     loop = asyncio.get_running_loop()
     local: list[asyncio.Task[None]] = []
-    # A poll of a closed loop has nothing left to unwind: forget it first.
-    _detached_polls.difference_update({p for p in _detached_polls if p.get_loop().is_closed()})
-    for poll in _detached_polls:
+    # Iterate a snapshot: a poll of another loop's thread removes itself from
+    # the set when it finishes, at any point of this loop.
+    for poll in _detached_snapshot():
+        if poll.get_loop().is_closed():
+            # A poll of a closed loop has nothing left to unwind: forget it.
+            _forget_detached(poll)
+            continue
         if poll.done():
             continue
         _cancel_on_owner(poll)
