@@ -142,7 +142,18 @@ async def test_on_sends_admitted_graph_only_values_as_enriched(probes):
     assert "peer_cluster_provenance" not in sent
     for name, value in CRM.items():
         assert sent[name] == value
-    assert "unrequested" not in sent, "an undeclared field is still never sent"
+    assert {
+        k: sent.get(k)
+        for k in {
+            "unrequested": "x",
+            "unrequested_provenance": "enriched",
+            "eie:extension_keys": ["unrequested"],
+        }
+    } == {
+        "unrequested": "x",
+        "unrequested_provenance": "enriched",
+        "eie:extension_keys": ["unrequested"],
+    }
 
 
 # ── Toggle OFF and absent ───────────────────────────────────────────────────
@@ -288,7 +299,22 @@ async def test_a_domain_without_graphonly_is_unchanged_by_the_toggle(probes, tog
     probes["router"].notify_graph_sync.reset_mock()
     probes["coordinator"].reset_for_tests()
     _, sent = await _converge(probes, _request(toggle))
-    assert sent == baseline == CRM
+    assert (
+        sent
+        == (
+            {
+                **baseline,
+                **{
+                    "unrequested": "x",
+                    "unrequested_provenance": "enriched",
+                    "eie:extension_keys": ["unrequested"],
+                },
+            }
+            if toggle is True
+            else baseline
+        )
+        and baseline == CRM
+    )
 
 
 def test_the_graph_only_set_comes_from_the_declarations():

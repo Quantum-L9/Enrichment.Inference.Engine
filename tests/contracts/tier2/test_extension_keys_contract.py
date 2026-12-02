@@ -20,7 +20,9 @@ from typing import Any
 
 from app.engines.packet_router import (
     EXTENSION_ATTESTATION,
+    EXTENSION_HELD,
     EXTENSION_MAX_KEYS,
+    LINE_EXTENSION_ATTESTATION,
     GraphSyncContract,
     project_graph_sync_row,
 )
@@ -121,3 +123,90 @@ def test_a_mark_the_labeller_did_not_attest_is_never_an_extension_key() -> None:
     assert "shift_count" not in row
     assert EXTENSION_ATTESTATION not in _row({**ENRICHED_ROW, **EXTENSION})
     assert pending_extension_values([(forged, None)], frozenset(SCHEMA), "s-1") == {}
+
+
+# ── lane L10-b2: line items, cut values, held values ─────────────────────────
+
+ITEM_SCHEMA: dict[str, dict[str, Any]] = {
+    "site_id": {"type": "string"},
+    "band": {"type": "string"},
+    "band_provenance": {"type": "string"},
+    "line_provenance": {"type": "string"},
+    "lines": {
+        "type": "list",
+        "items": {
+            "type": "map",
+            "properties": [
+                {"name": "line_id", "type": "string"},
+                {"name": "provenance", "type": "string"},
+            ],
+        },
+    },
+}
+ITEM_CONTRACT = GraphSyncContract(
+    entity_type="sites",
+    id_property="site_id",
+    source="domain_spec",
+    row_schema=ITEM_SCHEMA,
+    child_identities=(("lines", "line_id"),),
+)
+
+
+def _item_fields(**item: Any) -> dict[str, Any]:
+    return {
+        **ENRICHED_ROW,
+        "line_provenance": "enriched",
+        "lines": [{"line_id": "l-1", "provenance": "enriched", **item}],
+        # As handlers attests it: the keys, never a companion name.
+        LINE_EXTENSION_ATTESTATION: {
+            "lines": sorted(k for k in item if not k.endswith("_confidence"))
+        },
+    }
+
+
+def test_the_contract_states_the_l10_b2_rules() -> None:
+    doc = _doc()
+    assert "**Line items (lane L10-b2).**" in doc
+    assert "a line item never makes CEG refuse its row" in doc
+    assert "**Values the request schema cut (lane L10-b2).**" in doc
+    assert "`eie:extension_held`" in doc
+    assert "**As built (L10-b); removed by L10-b2.**" not in doc
+
+
+def test_a_line_items_attested_key_rides_its_enriched_item_once_supported() -> None:
+    fields = _item_fields(shift="night", shift_confidence=0.7)
+    projection = project_graph_sync_row(
+        entity_id="s-1", fields=fields, contract=ITEM_CONTRACT, extensions_supported=True
+    )
+    assert projection.row is not None
+    (item,) = projection.row["lines"]
+    assert item["shift"] == "night"
+    assert "shift_confidence" not in item, "a provider's nested companion is never trusted"
+    assert projection.extensions == ("lines[].shift",)
+    pending = project_graph_sync_row(
+        entity_id="s-1", fields=fields, contract=ITEM_CONTRACT, extensions_supported=False
+    )
+    assert pending.extensions_pending == ("lines[].shift",)
+    assert "shift" not in pending.row["lines"][0]
+
+
+def test_a_line_item_never_exceeds_the_bound() -> None:
+    many = {f"k{i:02d}": i for i in range(EXTENSION_MAX_KEYS + 5)}
+    projection = project_graph_sync_row(
+        entity_id="s-1",
+        fields=_item_fields(**many),
+        contract=ITEM_CONTRACT,
+        extensions_supported=True,
+    )
+    (item,) = projection.row["lines"]
+    assert sum(1 for key in item if key not in {"line_id", "provenance"}) == EXTENSION_MAX_KEYS
+    assert len(projection.extensions_overflow) == 5
+
+
+def test_a_held_value_is_pending_and_never_sent() -> None:
+    held = {**ENRICHED_ROW, EXTENSION_HELD: {"shift_count": {"shift_count": 3}}}
+    assert "shift_count" not in _row(held)
+    declared = frozenset(SCHEMA)
+    assert pending_extension_values([(held, None)], declared, "s-1") == {
+        "shift_count": {"shift_count": 3}
+    }
