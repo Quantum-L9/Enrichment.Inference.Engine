@@ -323,6 +323,7 @@ class _ThreadedInFlightStore(MemoryStore):
 async def test_a_poll_on_another_live_loop_is_cancelled_once_on_its_own_loop() -> None:
     store = _ThreadedInFlightStore()
     other = asyncio.new_event_loop()
+    other.set_debug(True)  # a call from the wrong thread raises here
     thread = threading.Thread(target=other.run_forever, daemon=True)
     thread.start()
 
@@ -354,6 +355,7 @@ async def test_a_poll_finishing_on_another_thread_mid_stop_never_breaks_the_stop
     """Forces the interleaving: a detached poll of another thread's loop finishes,
     and its done callback runs there, while stop is walking the detached polls."""
     other = asyncio.new_event_loop()
+    other.set_debug(True)  # a call from the wrong thread raises here
     thread = threading.Thread(target=other.run_forever, daemon=True)
     thread.start()
     release = threading.Event()

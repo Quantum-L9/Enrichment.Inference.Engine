@@ -95,9 +95,24 @@ _detached_lock = threading.Lock()
 
 
 def _track_detached(task: asyncio.Task[None]) -> None:
+    """Track a detached poll until it is done; registration runs on its own loop.
+
+    The task is tracked first, so `stop` sees it even before its loop has run
+    the registration. A finished task's callback is scheduled through its
+    loop's non-thread-safe `call_soon`, so another loop's task is registered
+    from that loop.
+    """
     with _detached_lock:
         _detached_polls.add(task)
-    task.add_done_callback(_forget_detached)
+    owner = task.get_loop()
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if owner is running:
+        task.add_done_callback(_forget_detached)
+    else:
+        owner.call_soon_threadsafe(task.add_done_callback, _forget_detached)
 
 
 def _forget_detached(task: asyncio.Task[None]) -> None:
@@ -142,8 +157,8 @@ def _detach_stale_sweep_poll() -> None:
     global _stale_poll
     task, _stale_poll = _stale_poll, None
     if task is not None and not task.done() and not task.get_loop().is_closed():
-        _cancel_on_owner(task)
         _track_detached(task)
+        _cancel_on_owner(task)
 
 
 def _cancel_on_owner(task: asyncio.Task[None]) -> None:
