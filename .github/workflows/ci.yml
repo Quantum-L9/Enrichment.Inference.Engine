@@ -189,14 +189,14 @@ jobs:
           python-version: "3.12"
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@ff4d6c9a11c28db306caf053463a1e8a705a0048  # v2
       - name: Run Semgrep
         env:
           SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
         run: |
           set -euo pipefail
           if [[ -z "${SEMGREP}" ]]; then
-            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
+            echo "::error::install-consumer-ci did not install Semgrep (the pinned commit predates Quantum-L9/l9-ci-core#248)"
             exit 1
           fi
           "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
@@ -468,22 +468,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-      neo4j:
-        # Enterprise: the seam test creates one database per disposable tenant
-        # (CREATE DATABASE), which Community rejects. Evaluation licence
-        # accepted for CI, as Cognitive.Engine.Graphs' integration job does.
-        image: neo4j:5.18-enterprise@sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37
-        env:
-          NEO4J_ACCEPT_LICENSE_AGREEMENT: 'yes'
-          NEO4J_AUTH: neo4j/l9-test-password
-        ports:
-          - 7687:7687
-        options: >-
-          --health-cmd "cypher-shell -u neo4j -p l9-test-password 'RETURN 1'"
-          --health-interval 10s
-          --health-timeout 10s
-          --health-retries 30
-          --health-start-period 20s
       # tests/integration/*_pg.py (EIE_TEST_DATABASE_URL below). The image
       # docker-compose.prod.yml runs; a disposable service, no secret.
       postgres:
@@ -543,6 +527,63 @@ jobs:
           path: .ci-subjects/gate-peer
           token: ${{ secrets.SDK_TOKEN }}
           persist-credentials: false
+      # Neo4j Enterprise runs from this step, not from `services:`, so its
+      # password is generated per run and masked before first use (SCAN-WF,
+      # code scanning #1772): a service container's env is fixed in the
+      # workflow file. Enterprise: the seam test creates one database per
+      # disposable tenant (CREATE DATABASE), which Community rejects.
+      # Evaluation licence accepted for CI, as Cognitive.Engine.Graphs'
+      # integration job does.
+      - name: Start Neo4j Enterprise (per-run password)
+        shell: bash
+        env:
+          NEO4J_IMAGE: neo4j:5.18-enterprise@sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::${password}"
+          # `--env NEO4J_AUTH` takes the value from this environment, so the
+          # password is on no command line; the health check reads it inside
+          # the container. Same health check and timings the service had.
+          NEO4J_AUTH="neo4j/${password}" docker run --detach --name eie-neo4j \
+            --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes \
+            --env NEO4J_AUTH \
+            --publish 7687:7687 \
+            --health-cmd 'cypher-shell -u neo4j -p "${NEO4J_AUTH#neo4j/}" "RETURN 1"' \
+            --health-interval 10s \
+            --health-timeout 10s \
+            --health-retries 30 \
+            --health-start-period 20s \
+            "$NEO4J_IMAGE"
+          # Later steps: tests/integration/conftest.py neo4j_container and the
+          # Constellation.Gate seam harness (exported again by "Run Integration
+          # Tests" for the seam passes).
+          {
+            echo "NEO4J_TEST_PASSWORD=${password}"
+            echo "L9_SEAM_NEO4J_PASSWORD=${password}"
+          } >> "$GITHUB_ENV"
+          # The runner held job steps until a service was healthy; hold here
+          # the same way. Fail on unhealthy or a stopped container, or after
+          # the health check's own worst case: 20s + 30 x (10s + 10s).
+          deadline=$((SECONDS + 620))
+          while :; do
+            state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' eie-neo4j)"
+            case "$state" in
+              "running healthy") break ;;
+              "running starting") ;;
+              *)
+                docker logs --tail 200 eie-neo4j || true
+                echo "NOT_RUN: Neo4j container is '${state}'"
+                exit 1
+                ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              docker logs --tail 200 eie-neo4j || true
+              echo "NOT_RUN: Neo4j not healthy within 620s ('${state}')"
+              exit 1
+            fi
+            sleep 5
+          done
       - name: Require Redis, Neo4j, and pinned peers
         shell: bash
         run: |
@@ -642,13 +683,13 @@ jobs:
           # tests/integration/conftest.py neo4j_container
           NEO4J_TEST_URI: bolt://localhost:7687
           NEO4J_TEST_USER: neo4j
-          NEO4J_TEST_PASSWORD: l9-test-password
+          # NEO4J_TEST_PASSWORD: from "Start Neo4j Enterprise" (GITHUB_ENV).
           # tests/integration/*_pg.py (postgres service above)
           EIE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres
           # test_observed_relationship_producer.py (Constellation.Gate seam harness)
           L9_SEAM_NEO4J_URI: bolt://127.0.0.1:7687
           L9_SEAM_NEO4J_USER: neo4j
-          L9_SEAM_NEO4J_PASSWORD: l9-test-password
+          # L9_SEAM_NEO4J_PASSWORD: from "Start Neo4j Enterprise" (GITHUB_ENV).
           L9_SEAM_EIE_ROOT: ${{ github.workspace }}
           L9_SEAM_CEG_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer
           L9_SEAM_GATE_ROOT: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate
