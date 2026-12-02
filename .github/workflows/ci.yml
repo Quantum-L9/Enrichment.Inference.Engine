@@ -664,11 +664,13 @@ jobs:
           # from EIE_TEST_DATABASE_URL so no credential is declared twice.
           export L9_SEAM_EIE_DATABASE_URL="$EIE_TEST_DATABASE_URL"
           env | grep '^L9_SEAM_' >> "$GITHUB_ENV"
-          # The L5-GUARD seam cases run in their own configuration passes below: in one
-          # pass, the other configuration's cases skip, which EIE_REQUIRE_INTEGRATION=1
-          # turns into failures (tests/conftest.py).
+          # The seam cases run in their own configuration passes below: in one pass,
+          # the other configuration's cases skip, which EIE_REQUIRE_INTEGRATION=1
+          # turns into failures (tests/conftest.py). L10-c4's companion seam module
+          # runs only in 'two-writer' (test_two_writer_companion_resync_seam.py:162-166).
           PYTHONPATH=. .venv/bin/python -m pytest tests/integration \
             --ignore=tests/integration/test_l5_guard_seam.py \
+            --ignore=tests/integration/test_two_writer_companion_resync_seam.py \
             -p no:xdist \
             --timeout=300 \
             --tb=short \
@@ -746,6 +748,45 @@ jobs:
               print(f"::error::L5-GUARD seam pass two-writer collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
               sys.exit(1)
           print(f"L5-GUARD seam pass two-writer: collected {Count.items} case(s)")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "L10-c4 companion seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          # The seam harness inputs come from "Run Integration Tests" (GITHUB_ENV).
+          L9_SEAM_CONFIGURATION: two-writer
+        run: |
+          set -euo pipefail
+          echo "L10-c4 companion seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): test_two_writer_companion_resync_seam.py"
+          cases=(
+            "tests/integration/test_two_writer_companion_resync_seam.py"
+          )
+          # A selection that matches nothing must never pass green: count the
+          # collected items (not output lines, which pytest.ini's verbosity shapes)
+          # and fail unless exactly the expected cases are selected.
+          PYTHONPATH=. .venv/bin/python - 3 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::L10-c4 companion seam pass collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"L10-c4 companion seam pass: collected {Count.items} case(s)")
           PY
           PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
             -p no:xdist \
