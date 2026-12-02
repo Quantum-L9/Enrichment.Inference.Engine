@@ -30,11 +30,12 @@ the owner (OP-DELEGATE).
 
 ## Go-live checklist (EIE CTO, 2026-12-02)
 
-The runbook carries these three items verbatim as go-live preconditions:
+The runbook carries these items verbatim as go-live preconditions:
 
 1. "Deferred-intent replay observed live (Gate 4L) is a precondition."
 2. "No caller uses the enrich or enrich-and-sync action for graph writes before 3.0.0; under two-writer their graph leg is skipped and the response does not say so."
 3. "No deployment loads Gate's shipped workflows.yaml with step 1 `enrich`."
+4. "EMPTY-CONVERGE merged is a precondition (on Community an identity-only row creates stub Facilities; on Enterprise it retries to terminal)."
 
 ## Exclusive paths
 

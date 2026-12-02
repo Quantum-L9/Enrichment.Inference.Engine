@@ -290,7 +290,12 @@ async def test_without_on_outcome_the_answer_is_unchanged(tmp_path: Path) -> Non
     router = _router(tmp_path)
     with patch.object(router._client, "execute", new_callable=AsyncMock, return_value=_answer(OK)):
         ack = await router.notify_graph_sync(
-            tenant_id=TENANT, entity_id="d-1", fields={}, domain=TENANT, node_label="Depot"
+            tenant_id=TENANT,
+            entity_id="d-1",
+            # EMPTY-CONVERGE: a row of the identity alone is refused, never sent.
+            fields={"capacity": 2.5},
+            domain=TENANT,
+            node_label="Depot",
         )
     assert ack is not None and ack["entity_type"] == "depots"
 
