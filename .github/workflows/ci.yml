@@ -319,6 +319,8 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
           bash tools/deps/install_locked.sh full
+          # The PG tests need no GitHub access: drop the credential before they run.
+          git config --global --unset-all url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf
       - name: Run PostgreSQL integration tests
         env:
           EIE_REQUIRE_INTEGRATION: '1'
