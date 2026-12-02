@@ -427,18 +427,68 @@ def test_semgrep_owner_runs_for_pull_requests_to_every_base() -> None:
     assert "semgrep" in data["jobs"]
 
 
-def test_a_default_base_pull_request_runs_make_test_fast_only_in_core() -> None:
-    """Audit of PR #487 at 32ed3d8f: exactly one run of test-fast per head.
+def _pr_fast_selection() -> list[str]:
+    """The literal test paths Repo.mk `repo-test-fast` hands pytest."""
+    text = (Path(__file__).resolve().parents[2] / "Repo.mk").read_text(encoding="utf-8")
+    recipe = re.search(r"^repo-test-fast:.*?(?=^\S)", text, re.MULTILINE | re.DOTALL)
+    assert recipe, "Repo.mk has no repo-test-fast recipe"
+    paths = re.findall(r"^\s+(tests/[^\s\\]*)\s*\\$", recipe.group(0), re.MULTILINE)
+    assert paths, "repo-test-fast names no literal test path"
+    return [path.rstrip("/") for path in paths]
 
-    On a pull request into the default branch Core's required `Analyze
-    (central Core)` runs `make test-fast` (Repo.mk repo-test-fast). A
-    repository job that also runs it there is the second run the lane removes;
-    the CTO's invariant for CI-DEDUP-EIE is "each check runs exactly once per
-    head on every base". What ci.yml `Test Suite` carries besides the run (the
-    pinned native CEG subject, coverage.xml for SonarCloud) has to reach that
-    head without a second `make test-fast`.
+
+def _runs_the_pr_fast_selection(run: str, selection: list[str]) -> bool:
+    """A step that runs the PR-fast selection, by make target or by its pytest paths."""
+    if re.search(r"\bmake\b[^\n]*?\b(?:repo-)?test-fast\b", run):
+        return True
+    if re.search(r"\$\(MAKE\)[^\n]*?\b(?:repo-)?test-fast\b", run):
+        return True
+    if not re.search(r"\bpytest\b", run):
+        return False
+    return any(
+        re.search(rf"(?<![\w./-]){re.escape(path)}(?:/[\w./-]*)?(?![\w.-])", run)
+        for path in selection
+    )
+
+
+def test_a_default_base_pull_request_runs_the_pr_fast_selection_once_in_test_suite() -> None:
+    """Audit of PR #487, amended to the master's ruling (2026-12-02).
+
+    Ruled contract: on a pull request into the default branch EXACTLY ONE
+    repository job runs the PR-fast test selection (Repo.mk repo-test-fast:
+    its literal pytest paths, or `make test-fast` / `make repo-test-fast`).
+    It is ci.yml `Test Suite`, and it writes coverage.xml and uploads the
+    `coverage-pr-fast` artifact the SonarCloud PR quality gate imports. No
+    other repository job may run it, whether by the make target or by a
+    pytest invocation of the selection's paths.
+
+    Named exception to exactly-once per head: Core's required `Analyze
+    (central Core)` runs the same selection, and this repository's Test Suite
+    runs it again only because Sonar needs coverage for the head. Removal
+    trigger: CORE-COVERAGE-ARTIFACT, when Core's run hands Sonar the PR-fast
+    coverage for the same head. Then this test returns to "no repository job
+    runs the selection on a default-base pull request".
+
+    This replaces the auditor's 2b18144 version (Core-only), which encoded the
+    CTO's earlier ruling that the master overruled.
     """
-    assert _pr_jobs_running(r"\bmake test-fast\b") == []
+    selection = _pr_fast_selection()
+    running: dict[str, list[dict]] = {}
+    for workflow, job_id, step in _pr_steps():
+        if _runs_the_pr_fast_selection(str(step.get("run") or ""), selection):
+            running.setdefault(f"{workflow}:{job_id}", []).append(step)
+    assert sorted(running) == ["ci.yml:test"], sorted(running)
+    test_job = _load("ci.yml")["jobs"]["test"]
+    assert test_job["name"] == "Test Suite"
+    runs = running["ci.yml:test"]
+    assert len(runs) == 1, "Test Suite runs the PR-fast selection more than once"
+    assert "coverage.xml" in str(runs[0]["run"])
+    pr_steps = [s for w, j, s in _pr_steps() if (w, j) == ("ci.yml", "test")]
+    assert any(
+        str(s.get("uses") or "").startswith("actions/upload-artifact@")
+        and (s.get("with") or {}).get("name") == "coverage-pr-fast"
+        for s in pr_steps
+    ), "Test Suite does not upload coverage-pr-fast on a default-base pull request"
 
 
 # --- Audit of PR #487: the SonarCloud PR analysis is a gate (master ruling) ---
