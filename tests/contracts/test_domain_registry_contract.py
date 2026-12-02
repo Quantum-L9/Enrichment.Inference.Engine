@@ -710,6 +710,9 @@ def test_readiness_is_503_while_registry_is_empty_or_failed(
 
     assert frozenset({"empty", "failed", "hydrate_failed"}) == main_module.DOMAIN_REGISTRY_DEGRADED
     monkeypatch.setenv("GATE_REGISTRATION_ENABLED", "false")
+    # A deployed node sets GATE_URL; without it the graph leg cannot send and
+    # readiness is withheld whatever the registry state (lane L10-g).
+    monkeypatch.setenv("GATE_URL", "http://gate.test:8080")
     monkeypatch.setattr(main_module, "_domain_registry_state", state)
     get_settings.cache_clear()
     try:
