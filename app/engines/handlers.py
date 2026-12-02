@@ -498,30 +498,22 @@ def _without_echoed_lines(
     out = dict(shaped)
     for name, identity in contract.child_identities:
         lines = out.get(name)
-        if provenance.get(name) != sync_field_set.ENRICHED or not isinstance(lines, list):
-            continue
         carried = request_entity.get(name)
-        if carried is None:
+        if provenance.get(name) != sync_field_set.ENRICHED or carried is None:
             continue
+        if not isinstance(lines, list) or not lines:
+            continue  # an admitted `[]` stays `[]`: it says EIE has no lines
         echoed = shape({name: carried}).get(name)
-        if not isinstance(echoed, list):
-            continue
-        seen = {
-            line.get(identity): line
-            for line in echoed
-            if isinstance(line, Mapping) and line.get(identity) not in (None, "")
-        }
-        kept = [
+        # Every keyed request line, duplicates included; membership is by equality,
+        # so no identity is ever hashed (a non-scalar identity is just unequal).
+        keyed = [
             line
-            for line in lines
-            if not (
-                isinstance(line, Mapping)
-                and line.get(identity) not in (None, "")
-                and seen.get(line.get(identity)) == line
-            )
+            for line in (echoed if isinstance(echoed, list) else [])
+            if isinstance(line, Mapping) and line.get(identity) not in (None, "")
         ]
+        kept = [line for line in lines if line not in keyed]
         if len(kept) == len(lines):
-            continue  # nothing was an echo: an admitted `[]` stays `[]` (it clears EIE's lines)
+            continue
         if kept:
             out[name] = kept
         else:

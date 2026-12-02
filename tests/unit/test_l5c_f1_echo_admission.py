@@ -125,6 +125,26 @@ async def test_an_admitted_empty_list_is_still_sent_as_empty() -> None:
 
 
 @pytest.mark.asyncio
+async def test_duplicate_request_line_ids_still_catch_every_echo() -> None:
+    """Every request line counts, not only the last one per ``line_id``."""
+    first = {"code": "HDPE", "line_id": "411", "direction": "in"}
+    second = {"code": "HDPE", "line_id": "411", "direction": "out"}
+    entity = {"id": "F-1", "processed_polymers": [first, second]}
+    fields = await _graph({"fields": {"processed_polymers": [first, second]}}, entity)
+    assert "processed_polymers" not in fields
+
+
+@pytest.mark.asyncio
+async def test_a_non_scalar_request_identity_does_not_interrupt_the_converge() -> None:
+    """An unhashable identity is compared by equality, never used as a key."""
+    odd = {"code": "HDPE", "line_id": {"nested": "411"}, "direction": "in"}
+    entity = {"id": "F-1", "processed_polymers": [odd]}
+    fields = await _graph({"fields": {"processed_polymers": ODOO, "max_mfi": 9.0}}, entity)
+    assert fields["max_mfi"] == 9.0
+    assert _ids(fields) == ["411", "412"]
+
+
+@pytest.mark.asyncio
 async def test_no_request_list_means_nothing_is_an_echo() -> None:
     fields = await _graph({"fields": {"processed_polymers": ODOO}}, {"id": "F-1"})
     assert _ids(fields) == ["411", "412"]
