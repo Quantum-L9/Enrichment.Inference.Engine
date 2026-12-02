@@ -590,7 +590,7 @@ async def _with_extension_keys(
     # rejoin the items they were admitted on (matched by edge identity).
     identities = dict(contract.child_identities)
     fields = _restore_uncaptured_lines(fields, unguarded, schema, identities, history)
-    fields = _with_pending_item_values(fields, identities, history)
+    fields = _with_pending_item_values(fields, identities, history, schema)
     line = _line_extension_attestation(fields, schema, history.refused)
     if not kept and not line:
         return fields
@@ -599,6 +599,7 @@ async def _with_extension_keys(
             _restore_uncaptured_lines(unguarded, unguarded, schema, identities, history),
             identities,
             history,
+            schema,
         )
         line = _line_extension_attestation(fields, schema, history.refused)
     out: dict[str, Any] = dict(fields)
@@ -635,9 +636,11 @@ def _restore_uncaptured_lines(
     ``line_provenance``) is restored from the unguarded field set. No item is
     ever added to the list.
     """
+    from app.engines.packet_router import extension_key_defect
     from app.engines.sync_field_set import LINE_PROVENANCE
 
     attestable = _line_extension_attestation(unguarded, schema, history.refused)
+    declared = _item_declarations(schema)
     restored = dict(fields)
     for name, identity in identities.items():
         keys = attestable.get(name, [])
@@ -647,9 +650,12 @@ def _restore_uncaptured_lines(
             ref = item.get(identity) if isinstance(item, Mapping) else None
             if ref is None or item.get("provenance") != "enriched":
                 continue
-            pending = history.item_pending.get((name, str(ref))) or {}
+            pending = _eligible_pending(history, name, str(ref), declared.get(name))
             uncaptured = any(
-                key in item and (name, str(ref), key) not in history.item_captured for key in keys
+                key in item
+                and extension_key_defect(key, item[key]) is None
+                and (name, str(ref), key) not in history.item_captured
+                for key in keys
             )
             if uncaptured or any(key not in item for key in pending):
                 restored[name] = unguarded[name]
@@ -659,8 +665,37 @@ def _restore_uncaptured_lines(
     return restored
 
 
+def _item_declarations(schema: Mapping[str, Any]) -> dict[str, frozenset[str]]:
+    """The item properties each declared line field gives its items (lane L10-b2)."""
+    from app.engines.packet_router import item_declared_keys
+
+    found: dict[str, frozenset[str]] = {}
+    for name, declaration in schema.items():
+        keys = item_declared_keys(declaration) if isinstance(declaration, Mapping) else None
+        if keys is not None:
+            found[name] = keys
+    return found
+
+
+def _eligible_pending(
+    history: ExtensionHistory, name: str, ref: str, declared: frozenset[str] | None
+) -> dict[str, Any]:
+    """One item's pending values still eligible: not now declared, within A2's bounds."""
+    from app.engines.packet_router import extension_key_defect
+
+    pending = history.item_pending.get((name, ref)) or {}
+    return {
+        key: value
+        for key, value in pending.items()
+        if key not in (declared or frozenset()) and extension_key_defect(key, value) is None
+    }
+
+
 def _with_pending_item_values(
-    fields: Mapping[str, Any], identities: Mapping[str, str], history: ExtensionHistory
+    fields: Mapping[str, Any],
+    identities: Mapping[str, str],
+    history: ExtensionHistory,
+    schema: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``fields`` with pending line-item extension values rejoined to their items (L10-b2).
 
@@ -671,6 +706,7 @@ def _with_pending_item_values(
     list removes the writer's other lines.
     """
     out = dict(fields)
+    declared = _item_declarations(schema or {})
     for name, identity in identities.items():
         items = out.get(name)
         if not isinstance(items, list):
@@ -678,7 +714,11 @@ def _with_pending_item_values(
         merged = []
         for item in items:
             ref = item.get(identity) if isinstance(item, Mapping) else None
-            pending = history.item_pending.get((name, str(ref))) if ref is not None else None
+            pending = (
+                _eligible_pending(history, name, str(ref), declared.get(name))
+                if ref is not None
+                else None
+            )
             if pending and item.get("provenance") == "enriched":
                 item = {**{k: v for k, v in pending.items() if k not in item}, **item}
             merged.append(item)
@@ -723,7 +763,11 @@ def _line_extension_attestation(
     (``<field>[].<key>`` in ``refused``). Bounds and keyed-ness are the
     projection's (``packet_router._keep_line_extension_keys``).
     """
-    from app.engines.packet_router import item_declared_keys, item_extension_name
+    from app.engines.packet_router import (
+        extension_key_defect,
+        item_declared_keys,
+        item_extension_name,
+    )
     from app.engines.sync_field_set import (
         CONFIDENCE_SUFFIX,
         ENRICHED,
@@ -746,6 +790,7 @@ def _line_extension_attestation(
             and key != ITEM_PROVENANCE
             and not key.endswith((ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX))
             and item_value is not None
+            and extension_key_defect(key, item_value) is None
             and item_extension_name(name, key) not in refused
         }
         if keys:
@@ -843,6 +888,7 @@ async def _pending_graph_extensions(
             declared,
             sent_keys,
             dict(contract.child_identities),
+            _item_declarations(contract.row_schema or {}),
         )
     # Unknown refusal history is not an empty one: fail closed (see the caller).
     except Exception as exc:  # noqa: BLE001

@@ -469,8 +469,9 @@ line item (a childsync with `edgeidentity`) of an enriched row. With the
 toggle ON, `handlers.converge_graph_fields` attests, per declared line field,
 the undeclared keys its items labelled `enriched` carry
 (`eie:line_extension_keys`, `packet_router.LINE_EXTENSION_ATTESTATION`; never
-an observed item, a declared item property, a companion name, a null, or a key
-last sent on a row CEG refused). `project_graph_sync_row` puts an attested key
+an observed item, a declared item property, a companion name, a null, a key or
+value outside A2's bounds (`extension_key_defect`, as for rows), or a key last
+sent on a row CEG refused). `project_graph_sync_row` puts an attested key
 on its item only once CEG support is seen and the row carries
 `line_provenance: enriched`; A2's bounds apply per item (at most 32 undeclared
 keys including companions, scalar, at most 4 KiB, EIE's name rule) and an
@@ -494,7 +495,10 @@ writer's other lines). While an item carries a key CEG has not captured, or has
 a pending value for a key it no longer carries, a line field the echo guard
 suppressed is restored from the unguarded field set. With
 an unreadable history the item keys are held, not attested
-(`eie:line_extension_held`), and read back as pending.
+(`eie:line_extension_held`), and read back as pending. As for rows, only keys
+within A2's bounds are attested or held, and a pending item value whose key the
+item now declares, or that is outside A2's bounds, is dropped: it never
+rejoins an item and never restores a guarded line.
 
 **Values the request schema cut (lane L10-b2).** With the toggle ON, every
 admitted, non-null value outside the request schema is captured before the cut

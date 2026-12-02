@@ -1953,17 +1953,23 @@ def _line_keys_sent(
 
 
 def _item_extension_values(
-    fields: Mapping[str, Any], identities: Mapping[str, str]
+    fields: Mapping[str, Any],
+    identities: Mapping[str, str],
+    item_declared: Mapping[str, frozenset[str]] | None = None,
 ) -> Iterator[tuple[str, str, str, Any, bool]]:
     """``(field, identity value, key, value, held)`` of every attested or held item key.
 
     Only an item labelled ``enriched`` that carries its edge identity counts
     (lane L10-b2); ``held`` marks keys held while the history was unreadable.
+    As for rows (:func:`_extension_names`, :func:`_held_entries`), a key the
+    item now declares (``item_declared``), or a key or value outside A2's
+    bounds, is never one.
     """
     from app.engines.packet_router import (
         LINE_EXTENSION_ATTESTATION,
         LINE_EXTENSION_HELD,
         attested_line_extensions,
+        extension_key_defect,
     )
 
     for record, held in ((LINE_EXTENSION_ATTESTATION, False), (LINE_EXTENSION_HELD, True)):
@@ -1978,8 +1984,13 @@ def _item_extension_values(
                 ref = item.get(identity)
                 if ref is None or (isinstance(ref, str) and not ref.strip()):
                     continue
+                now_declared = (item_declared or {}).get(field_name, frozenset())
                 for key in sorted(keys & set(item)):
-                    if item[key] is not None:
+                    if (
+                        item[key] is not None
+                        and key not in now_declared
+                        and extension_key_defect(key, item[key]) is None
+                    ):
                         yield field_name, str(ref), key, item[key], held
 
 
@@ -1989,6 +2000,7 @@ def extension_history(
     entity_id: str,
     sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None = None,
     child_identities: Mapping[str, str] | None = None,
+    item_declared: Mapping[str, frozenset[str]] | None = None,
 ) -> ExtensionHistory:
     """:class:`ExtensionHistory` of one subject's recorded attempts in ``seq`` order.
 
@@ -2026,7 +2038,7 @@ def extension_history(
         # Line-item values, per item: captured once an answer settling the row
         # reports ``<field>[].<key>``; until then the latest value is pending.
         for field_name, ref, key, value, held in _item_extension_values(
-            fields, child_identities or {}
+            fields, child_identities or {}, item_declared
         ):
             name = f"{field_name}[].{key}"
             slot = item_pending.setdefault((field_name, ref), {})
@@ -2074,6 +2086,7 @@ async def graph_sync_extension_history(
     declared: frozenset[str],
     sent_keys: Callable[[Mapping[str, Any]], Iterable[str]] | None = None,
     child_identities: Mapping[str, str] | None = None,
+    item_declared: Mapping[str, frozenset[str]] | None = None,
 ) -> ExtensionHistory:
     """:func:`extension_history` for one subject (tenant, entity, endpoint)."""
     stmt = (
@@ -2093,6 +2106,7 @@ async def graph_sync_extension_history(
         entity_id,
         sent_keys,
         child_identities,
+        item_declared,
     )
 
 

@@ -82,7 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (attested as `eie:line_extension_keys`; A2 bounds per item, an offending key
   dropped and logged, never the item; pending per item by edge identity until
   CEG reports it captured, a guard-suppressed line restored meanwhile, no
-  nested confidence trusted); an admitted undeclared scalar the
+  nested confidence trusted; only keys within A2's bounds attested or held,
+  and a pending item value never rejoins under a key the item now declares); an admitted undeclared scalar the
   request schema cut is captured before the cut, on v1 and v2, and becomes an
   extension candidate while the answer is cut exactly as before; and when the
   extension history cannot be read the run still sends no extension key but
