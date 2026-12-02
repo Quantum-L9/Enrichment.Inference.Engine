@@ -589,8 +589,9 @@ def test_every_path_in_the_summary_is_one_inert_line() -> None:
     assert "\\n::error::forged" in line
 
 
-@pytest.mark.parametrize("char", ["\x7f", "\x85", " ", " ", "​", "‮"])
-def test_inert_escapes_every_control_and_line_separator(char: str) -> None:
+@pytest.mark.parametrize("code", [0x7F, 0x85, 0x2028, 0x2029, 0x200B, 0x202E])
+def test_inert_escapes_every_control_and_line_separator(code: int) -> None:
+    char = chr(code)  # built at run time: the source stays plain ASCII (bandit B613)
     path = f"tests/integration/a{char}b.py"
     out = ci.inert(path)
     assert char not in out
