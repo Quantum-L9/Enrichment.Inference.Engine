@@ -127,6 +127,25 @@ def test_each_missing_part_of_s03_fails(path: str, value: Any) -> None:
     assert verdict["reasons"]
 
 
+def test_a_dropped_candidate_is_a_fail_even_when_the_stats_agree() -> None:
+    evidence = _evidence()
+    evidence["pages"] = evidence["pages"][:1]
+    page = evidence["pages"][0]["payload"]
+    page["next_cursor"] = None
+    page["stats"] = {"enriched": 1}
+    verdict = probe.judge(evidence)
+    assert verdict["verdict"] == probe.FAIL
+    assert any("accepted" in reason for reason in verdict["reasons"])
+
+
+def test_a_skipped_candidate_is_a_fail() -> None:
+    evidence = _evidence()
+    evidence["pages"][1]["payload"]["skipped"] = [
+        {"entity_id": "gl-sweep-st-2", "reason": "no_declared_targets"}
+    ]
+    assert probe.judge(evidence)["verdict"] == probe.FAIL
+
+
 def test_no_stored_result_is_a_fail_even_when_the_sweep_completed() -> None:
     evidence = _evidence()
     for call in evidence["pages"]:

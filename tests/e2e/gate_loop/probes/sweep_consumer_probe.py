@@ -123,8 +123,12 @@ def judge(evidence: Mapping[str, Any]) -> dict[str, Any]:
     seen = [r.get("entity_id") for r in results]
     if not results:
         reasons.append(f"no converge result was stored (stats {dict(stats)!r})")
-    if len(seen) != len(set(seen)) or not set(seen) <= set(wanted):
-        reasons.append(f"paged results name {seen!r}")
+    # S03 needs every accepted candidate converged and stored: a dropped or skipped
+    # candidate is an incomplete sweep, never a PASS.
+    if len(seen) != len(set(seen)) or sorted(seen) != sorted(wanted):
+        reasons.append(f"paged results name {seen!r}, accepted {wanted!r}")
+    if skipped:
+        reasons.append(f"accepted candidates were skipped: {list(skipped)!r}")
     for row in results:
         reasons.extend(_result_defects(row))
     if stats.get("enriched", 0) + sum(
