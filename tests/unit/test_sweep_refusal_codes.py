@@ -78,8 +78,8 @@ def test_every_caller_facing_refusal_keeps_its_code_and_message(code: str, detai
 
 @pytest.mark.parametrize("code", ["sweep_store_unavailable", "cartridge_unavailable"])
 def test_internal_failure_detail_never_reaches_the_caller(code: str) -> None:
-    secret = "postgresql://eie:hunter2@db:5432 connection refused"
+    secret = "internal loader trace: sentinel-7f3a connection refused"
     payload = _failure(SweepRefusedError(code, secret), "enrichment-sweep", TENANT)
     assert payload["error"] == code
     assert payload["message"] == code
-    assert "hunter2" not in str(payload)
+    assert "sentinel-7f3a" not in str(payload)
