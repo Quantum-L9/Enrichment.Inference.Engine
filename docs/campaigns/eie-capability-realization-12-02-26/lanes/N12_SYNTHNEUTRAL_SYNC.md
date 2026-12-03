@@ -39,9 +39,38 @@ I ran CEG's own `SyncGenerator` on the TEST_ONLY synthneutral pack, with the rai
 - `tests/e2e/gate_loop/rail.py`: a new `REQUIRED_SCHEMA` names each candidate node's required non-identity properties: `plasticos: {name}`, `synthneutral: {title}`. Every converge schema includes it: P05 (the synthneutral default schema), P22 (`c_graph_trigger`) and P30 (`c_feedback`). The plasticos default schema uses the same constant, with an unchanged value.
 - `tests/e2e/gate_loop/test_rail_harness.py`: a new test, for each tenant, derives the required non-identity properties from the spec EIE loads on the rail. It requires that `REQUIRED_SCHEMA` equals that set, that the default converge schema names each property, and that the request entity carries a value for each.
 
+- `tests/e2e/gate_loop/scripts/rail.sh`: exports `L9E2E_CEG_PACK_ROOT`, set to the same directory as `GL_CEG_PACKS`. Gate `9e4d943`'s base compose mounts `${L9E2E_CEG_PACK_ROOT:?}` into the graph service and will not interpolate without it. Gate's `run_e2e.sh:56` sets that same directory, but `rail.sh` never did, so `rail.py run` failed at boot unless the variable was exported by hand.
+
 No assertion of any case changes. No EIE product code, cartridge, CEG or Gate file changes.
 
 ## Observations for routing (not changed here)
 
 - **CEG diagnosability.** A Neo4j constraint violation on `sync` is answered as a generic `ExecutionError` with no CEG error log. The cause is only in the packet's `detail`. A CEG change could log it, or map `ConstraintValidationFailed` to a typed refusal naming the missing required property. This is for the CEG campaign; it is not needed for P05.
 - **EIE's hint.** EIE's `graph_sync_contract_unproven ... fix="... CEG's two-writer flags and writer map ..."` is printed for any `route:` failure, including a write that failed on a constraint, and it pointed this investigation at the wrong cause. Changing that message is EIE product code, so it is not changed here.
+
+## Rail evidence at the fix (this container)
+
+The images were built with Gate's `build_images.sh` from clean checkouts. `release_set.json` records their revisions:
+
+| Image | Revision |
+|---|---|
+| Gate | `9e4d943` |
+| CEG | `84bd422d45d0` |
+| EIE | `f9463f73` (the schema fix) |
+
+- The harness was at `d63df14c`. The later commits change only the harness, which is not part of any image.
+- The SDK pin matches (1.3.4).
+- The packs are synthneutral CEG `d351203ff120` (r7) and EIE `d5cadf038a7e`.
+- All three nodes sign with ed25519.
+
+Run `20261203T184314Z-ed25519`, cases `converge_synthneutral,graph_trigger,feedback`, key leak check clean:
+
+| Case | Verdict | Reason (excerpt) |
+|---|---|---|
+| P05 | PASS | The converge completed, the Station was read back from Neo4j, the sync was observed through Gate, and `handled_kinds` arrived as typed `HANDLES` edges with slot identity and direction, not stringified. |
+| P22 | PASS | CEG's graph-read trigger sent exactly one `graph-inference-result` through Gate. |
+| P27 | PASS | Accepted through Gate, retained, then consumed by the next converge. |
+| P30 | BLOCKED | All functional parts were observed: the changed fact in the converge answer, the resync to CEG (`Station.region = West`) and the plasticos justified no-op. The verdict is fixed at BLOCKED (`rail.py` `c_feedback`) because the inference comes from the driver's `ceg-gl` rig: CEG has no Gate-routable inference trigger (F-A1-02, CEG-W). That limit is outside this lane. |
+
+A first run, without the `rail.sh` export, failed at boot (`required variable L9E2E_CEG_PACK_ROOT is missing a value`).
+
