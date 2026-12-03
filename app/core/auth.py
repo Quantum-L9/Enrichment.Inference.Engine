@@ -54,6 +54,17 @@ _GATE_INGRESS_REQUIRED = (
 )
 
 
+def hash_api_key(key: str) -> str:
+    """The stored form of an API key: lowercase hex SHA-256 of its UTF-8 bytes.
+
+    The one place this application hashes an API key. ``verify_api_key``
+    compares its result with ``Settings.api_key_hash``, and tests derive the
+    hash they configure through it, so the stored form has a single owner.
+    The key is a high-entropy random credential, not a password.
+    """
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 def verify_api_key(
     api_key: Annotated[str | None, Security(_header)],
 ) -> str:
@@ -66,7 +77,7 @@ def verify_api_key(
     if not api_key:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing X-API-Key header")
 
-    provided_hash = hashlib.sha256(api_key.encode()).hexdigest()
+    provided_hash = hash_api_key(api_key)
 
     if not hmac.compare_digest(provided_hash, get_settings().api_key_hash):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Invalid API key")
