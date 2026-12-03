@@ -105,7 +105,14 @@ def test_pre_commit_names_no_core_tool_revision() -> None:
 
 def test_install_script_takes_core_tools_from_core() -> None:
     script = (ROOT / "tools" / "deps" / "install_locked.sh").read_text(encoding="utf-8")
-    assert 'CORE_REF="${L9_CI_CORE_REF:-v2}"' in script
+    # Pinned to the commit install-consumer-ci is pinned to; the override stays.
+    default = re.search(r'^CORE_REF="\$\{L9_CI_CORE_REF:-([^}]*)\}"$', script, re.M)
+    assert default, "CORE_REF must default from L9_CI_CORE_REF"
+    assert re.fullmatch(r"[0-9a-f]{40}", default.group(1)), f"CORE_REF={default.group(1)}"
+    workflows = "\n".join(
+        w.read_text(encoding="utf-8") for w in (ROOT / ".github" / "workflows").glob("*.y*ml")
+    )
+    assert f"install-consumer-ci@{default.group(1)}" in workflows
     assert _INSTALLER_PINS in script
     assert "--only-binary :all:" in script
     # Without --no-config, `uv pip` applies exclude-dependencies and installs nothing.
@@ -139,9 +146,17 @@ def test_semgrep_comes_only_from_cores_installer() -> None:
     forbidden = re.findall(
         r"(?:returntocorp|semgrep)/semgrep[\w-]*(?:@|:)\S+|pip\s+install\b[^\n]*\bsemgrep\b", text
     )
-    assert not forbidden, f"Semgrep must come from install-consumer-ci@v2: {forbidden}"
+    assert not forbidden, f"Semgrep must come from Core's install-consumer-ci: {forbidden}"
     if "semgrep" in text:
-        assert "Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2" in text
+        # Pinned to the commit Core's v2 tag named (SCAN-WF, actions/unpinned-tag);
+        # Core advances consumer pins (CORE-TAG-PIN).
+        refs = re.findall(
+            r"Quantum-L9/l9-ci-core/\.github/actions/install-consumer-ci@(\S+)([^\n]*)", text
+        )
+        assert refs, "Semgrep must come from Core's install-consumer-ci"
+        for ref, trailer in refs:
+            assert re.fullmatch(r"[0-9a-f]{40}", ref), f"install-consumer-ci@{ref} is not a commit"
+            assert trailer.strip() == "# v2", f"install-consumer-ci@{ref} lacks its '# v2' comment"
 
 
 def test_dependabot_ignores_core_owned_tools() -> None:

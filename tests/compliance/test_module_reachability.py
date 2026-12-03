@@ -106,7 +106,6 @@ UNREACHABLE_BASELINE = {
     "app.agents.deal_risk",
     "app.agents.handoff",
     "app.agents.lead_router",
-    "app.engines.convergence.corrective_retrieval",
     "app.engines.convergence.hierarchical_synthesis",
     "app.score.score_icp_plastics",
     "app.services.contract_enforcement",

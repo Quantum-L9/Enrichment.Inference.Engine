@@ -64,6 +64,9 @@ def _rail_env() -> dict[str, str]:
 def converge(payload: dict[str, Any]) -> tuple[TransportPacket, float]:
     """One Odoo-shaped `converge` through Gate; returns Gate's reply and wall-clock seconds."""
     env = _rail_env()
+    # ed25519 as the rail (DGR5 = A): sign with the consumer's private key and
+    # verify Gate with Gate's PUBLIC key, declared because raw 32 bytes are ambiguous.
+    gate_public = json.loads(env["L9E2E_VERIFYING_KEYS_JSON"])["gate-e2e"]
     client = GateClient(
         GateClientConfig(
             gate_url=os.environ.get("EIE_E2E_GATE_URL", "http://127.0.0.1:19000"),
@@ -71,9 +74,10 @@ def converge(payload: dict[str, Any]) -> tuple[TransportPacket, float]:
             require_signature=True,
             signing_key=env["L9E2E_ODOO_KEY"],
             signing_key_id="odoo-e2e",
-            signing_algorithm="hmac-sha256",
+            signing_algorithm="ed25519",
             verify_response_signatures=True,
-            verifying_keys={"gate-e2e": env["L9E2E_GATE_KEY"]},
+            verifying_keys={"gate-e2e": gate_public},
+            verifying_key_algorithms={"gate-e2e": "ed25519"},
         )
     )
     started = time.monotonic()

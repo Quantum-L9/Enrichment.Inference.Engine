@@ -226,7 +226,16 @@ async def s_policy_matrix(args: dict) -> dict:
         "graph-inference-result": {"inference_outputs": []},
         "sync": {
             "entity_type": "facilities",
-            "batch": [{"facility_id": "tp-policy-probe", "name": "policy probe"}],
+            # The EIE writer marker and the stale-write guard's int sync_version
+            # (rail.py eie_writer_row): CEG refuses a plasticos Facility row without them.
+            "batch": [
+                {
+                    "facility_id": "tp-policy-probe",
+                    "name": "policy probe",
+                    "sync_version": 1,
+                    "line_provenance": "enriched",
+                }
+            ],
         },
         "match": {
             "query": {"polymer_type": "PET", "contamination_pct": 1.0},

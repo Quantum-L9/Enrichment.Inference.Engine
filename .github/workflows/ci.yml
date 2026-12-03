@@ -123,8 +123,18 @@ jobs:
               sys.exit(1)
           PY
 
+  # `Lint and Type Check` runs here on push to main, the nightly schedule and
+  # dispatch, not on pull requests (CI-DEDUP-EIE). On a pull request into main,
+  # Core's required `Analyze (central Core)` runs `make check`; on a pull
+  # request into another base, pr-pipeline.yml's `core-parity` does. Core does
+  # not run on push (main pushes 66f2b28, 59d617d, db983bd carry no Core
+  # check), so this job is main's only per-push lint and type check.
+  # `Semgrep Policy Check` runs here nightly and on dispatch only: its pull
+  # request and push owner is pr-pipeline.yml's (every base, push to main).
+  # docs/ci/CI-DEDUP-EIE.md.
   lint:
     name: Lint and Type Check
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: validate
@@ -162,6 +172,7 @@ jobs:
 
   semgrep:
     name: Semgrep Policy Check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: validate
@@ -178,14 +189,14 @@ jobs:
           python-version: "3.12"
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@ff4d6c9a11c28db306caf053463a1e8a705a0048  # v2
       - name: Run Semgrep
         env:
           SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
         run: |
           set -euo pipefail
           if [[ -z "${SEMGREP}" ]]; then
-            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
+            echo "::error::install-consumer-ci did not install Semgrep (the pinned commit predates Quantum-L9/l9-ci-core#248)"
             exit 1
           fi
           "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
@@ -446,7 +457,7 @@ jobs:
     env:
       # Gate peer, pinned. The CEG peer is tests/contracts/ceg_revision.py,
       # read in the step below; the checkout verifies HEAD.
-      GATE_SUBJECT_SHA: b451b68b98b315f57f0c4f9b99090a437e9dac23
+      GATE_SUBJECT_SHA: 9e4d94313c5b715310e4bb0908fd7bce5eeeed91
     services:
       redis:
         image: redis:7-alpine
@@ -457,22 +468,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-      neo4j:
-        # Enterprise: the seam test creates one database per disposable tenant
-        # (CREATE DATABASE), which Community rejects. Evaluation licence
-        # accepted for CI, as Cognitive.Engine.Graphs' integration job does.
-        image: neo4j:5.18-enterprise@sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37
-        env:
-          NEO4J_ACCEPT_LICENSE_AGREEMENT: 'yes'
-          NEO4J_AUTH: neo4j/l9-test-password
-        ports:
-          - 7687:7687
-        options: >-
-          --health-cmd "cypher-shell -u neo4j -p l9-test-password 'RETURN 1'"
-          --health-interval 10s
-          --health-timeout 10s
-          --health-retries 30
-          --health-start-period 20s
       # tests/integration/*_pg.py (EIE_TEST_DATABASE_URL below). The image
       # docker-compose.prod.yml runs; a disposable service, no secret.
       postgres:
@@ -532,6 +527,63 @@ jobs:
           path: .ci-subjects/gate-peer
           token: ${{ secrets.SDK_TOKEN }}
           persist-credentials: false
+      # Neo4j Enterprise runs from this step, not from `services:`, so its
+      # password is generated per run and masked before first use (SCAN-WF,
+      # code scanning #1772): a service container's env is fixed in the
+      # workflow file. Enterprise: the seam test creates one database per
+      # disposable tenant (CREATE DATABASE), which Community rejects.
+      # Evaluation licence accepted for CI, as Cognitive.Engine.Graphs'
+      # integration job does.
+      - name: Start Neo4j Enterprise (per-run password)
+        shell: bash
+        env:
+          NEO4J_IMAGE: neo4j:5.18-enterprise@sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::${password}"
+          # `--env NEO4J_AUTH` takes the value from this environment, so the
+          # password is on no command line; the health check reads it inside
+          # the container. Same health check and timings the service had.
+          NEO4J_AUTH="neo4j/${password}" docker run --detach --name eie-neo4j \
+            --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes \
+            --env NEO4J_AUTH \
+            --publish 7687:7687 \
+            --health-cmd 'cypher-shell -u neo4j -p "${NEO4J_AUTH#neo4j/}" "RETURN 1"' \
+            --health-interval 10s \
+            --health-timeout 10s \
+            --health-retries 30 \
+            --health-start-period 20s \
+            "$NEO4J_IMAGE"
+          # Later steps: tests/integration/conftest.py neo4j_container and the
+          # Constellation.Gate seam harness (exported again by "Run Integration
+          # Tests" for the seam passes).
+          {
+            echo "NEO4J_TEST_PASSWORD=${password}"
+            echo "L9_SEAM_NEO4J_PASSWORD=${password}"
+          } >> "$GITHUB_ENV"
+          # The runner held job steps until a service was healthy; hold here
+          # the same way. Fail on unhealthy or a stopped container, or after
+          # the health check's own worst case: 20s + 30 x (10s + 10s).
+          deadline=$((SECONDS + 620))
+          while :; do
+            state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' eie-neo4j)"
+            case "$state" in
+              "running healthy") break ;;
+              "running starting") ;;
+              *)
+                docker logs --tail 200 eie-neo4j || true
+                echo "NOT_RUN: Neo4j container is '${state}'"
+                exit 1
+                ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              docker logs --tail 200 eie-neo4j || true
+              echo "NOT_RUN: Neo4j not healthy within 620s ('${state}')"
+              exit 1
+            fi
+            sleep 5
+          done
       - name: Require Redis, Neo4j, and pinned peers
         shell: bash
         run: |
@@ -593,6 +645,10 @@ jobs:
           "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --no-deps -r "$gate/constellation-gate/requirements.lock"
           "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --no-deps -e "$gate/constellation-gate"
           "$gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
+          # Gate's seam harness takes its interpreter only from GATE_ROOT/.venv
+          # (harness.py:671, _venv_python), and GATE_ROOT is constellation-gate.
+          ln -sfn "$gate/.venv" "$gate/constellation-gate/.venv"
+          "$gate/constellation-gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
       - name: Run the full catalog once
         env:
           TESTING: "true"
@@ -631,13 +687,13 @@ jobs:
           # tests/integration/conftest.py neo4j_container
           NEO4J_TEST_URI: bolt://localhost:7687
           NEO4J_TEST_USER: neo4j
-          NEO4J_TEST_PASSWORD: l9-test-password
+          # NEO4J_TEST_PASSWORD: from "Start Neo4j Enterprise" (GITHUB_ENV).
           # tests/integration/*_pg.py (postgres service above)
           EIE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres
           # test_observed_relationship_producer.py (Constellation.Gate seam harness)
           L9_SEAM_NEO4J_URI: bolt://127.0.0.1:7687
           L9_SEAM_NEO4J_USER: neo4j
-          L9_SEAM_NEO4J_PASSWORD: l9-test-password
+          # L9_SEAM_NEO4J_PASSWORD: from "Start Neo4j Enterprise" (GITHUB_ENV).
           L9_SEAM_EIE_ROOT: ${{ github.workspace }}
           L9_SEAM_CEG_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer
           L9_SEAM_GATE_ROOT: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate
@@ -646,7 +702,156 @@ jobs:
           CEG_REPO: ${{ github.workspace }}/.ci-subjects/ceg-peer
           CEG_PYTHON: ${{ github.workspace }}/.ci-subjects/ceg-peer/.venv/bin/python
         run: |
+          # The seam passes below take this step's seam harness inputs, so
+          # each value is declared once.
+          # The Gate harness needs L9_SEAM_EIE_DATABASE_URL for any live seam run
+          # (Gate harness.py:193-196, Gate #82): the job's postgres service, taken
+          # from EIE_TEST_DATABASE_URL so no credential is declared twice. This
+          # step's tests create EIE's tables in that database without alembic, so
+          # each seam pass below points L9_SEAM_EIE_DATABASE_URL at its own fresh
+          # database on the same service (eie_seam_<pass>), created at the start
+          # of that pass. The harness's `alembic upgrade head` then starts empty.
+          export L9_SEAM_EIE_DATABASE_URL="$EIE_TEST_DATABASE_URL"
+          env | grep '^L9_SEAM_' >> "$GITHUB_ENV"
+          # The seam cases run in their own configuration passes below: in one pass,
+          # the other configuration's cases skip, which EIE_REQUIRE_INTEGRATION=1
+          # turns into failures (tests/conftest.py). L10-c4's companion seam module
+          # requires 'two-writer' (test_two_writer_companion_resync_seam.py:162-166).
           PYTHONPATH=. .venv/bin/python -m pytest tests/integration \
+            --ignore=tests/integration/test_l5_guard_seam.py \
+            --ignore=tests/integration/test_two_writer_companion_resync_seam.py \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "Seam pass: default (L9_SEAM_CONFIGURATION=default)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          # The seam harness inputs come from "Run Integration Tests" (GITHUB_ENV).
+          L9_SEAM_CONFIGURATION: default
+        run: |
+          set -euo pipefail
+          echo "Seam pass: default (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD flags-off"
+          # A fresh, empty EIE database for this pass (see "Run Integration Tests").
+          L9_SEAM_EIE_DATABASE_URL="$(.venv/bin/python - "$L9_SEAM_EIE_DATABASE_URL" eie_seam_default <<'PY'
+          import asyncio, sys
+
+          import asyncpg
+          from sqlalchemy.engine import make_url
+
+          base, name = make_url(sys.argv[1]), sys.argv[2]
+          admin = base.set(drivername="postgresql").render_as_string(hide_password=False)
+
+          async def create() -> None:
+              conn = await asyncpg.connect(admin)
+              try:
+                  await conn.execute(f'CREATE DATABASE "{name}"')
+              finally:
+                  await conn.close()
+
+          asyncio.run(create())
+          print(base.set(database=name).render_as_string(hide_password=False))
+          PY
+          )"
+          export L9_SEAM_EIE_DATABASE_URL
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[flags-off]"
+          )
+          # A selection that matches nothing must never pass green: count the
+          # collected items (not output lines, which pytest.ini's verbosity shapes)
+          # and fail unless exactly the expected cases are selected.
+          PYTHONPATH=. .venv/bin/python - 1 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+              ids: list[str] = []
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::Seam pass default collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"Seam pass default: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          # The seam harness inputs come from "Run Integration Tests" (GITHUB_ENV).
+          L9_SEAM_CONFIGURATION: two-writer
+        run: |
+          set -euo pipefail
+          echo "Seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD unmapped, live; L10-c4 companion resync"
+          # A fresh, empty EIE database for this pass (see "Run Integration Tests").
+          L9_SEAM_EIE_DATABASE_URL="$(.venv/bin/python - "$L9_SEAM_EIE_DATABASE_URL" eie_seam_two_writer <<'PY'
+          import asyncio, sys
+
+          import asyncpg
+          from sqlalchemy.engine import make_url
+
+          base, name = make_url(sys.argv[1]), sys.argv[2]
+          admin = base.set(drivername="postgresql").render_as_string(hide_password=False)
+
+          async def create() -> None:
+              conn = await asyncpg.connect(admin)
+              try:
+                  await conn.execute(f'CREATE DATABASE "{name}"')
+              finally:
+                  await conn.close()
+
+          asyncio.run(create())
+          print(base.set(database=name).render_as_string(hide_password=False))
+          PY
+          )"
+          export L9_SEAM_EIE_DATABASE_URL
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[unmapped]" \
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[live]"
+            "tests/integration/test_two_writer_companion_resync_seam.py"
+          )
+          # A selection that matches nothing must never pass green: count the
+          # collected items (not output lines, which pytest.ini's verbosity shapes)
+          # and fail unless exactly the expected cases are selected.
+          PYTHONPATH=. .venv/bin/python - 5 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+              ids: list[str] = []
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::Seam pass two-writer collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"Seam pass two-writer: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
             -p no:xdist \
             --timeout=300 \
             --tb=short \
@@ -663,6 +868,9 @@ jobs:
         env:
           L9_E2E_GATE_RAIL: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate/tests/e2e/docker
           L9_E2E_STATE_DIR: ${{ runner.temp }}/l9e2e
+          # The rail's declared input: Gate constellation-gate/tests/e2e/docker/scripts/run_e2e.sh:56
+          # (at GATE_SUBJECT_SHA) mounts CEG's TEST_ONLY packs; compose.yml:197 requires it.
+          L9E2E_CEG_PACK_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer/tests/fixtures/test_only_packs
         run: bash tests/e2e/run_converge_e2e.sh
 
   # Main-branch SonarCloud analysis with full-catalog coverage. Runs only
@@ -728,24 +936,9 @@ jobs:
   #   dependency review -> supply-chain.yml `Dependency Review`
   #                 (fail-on-severity: high, unchanged).
 
-  sbom:
-    name: Generate SBOM
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: validate
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Generate Software Bill of Materials
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
-        with:
-          format: spdx-json
-          output-file: sbom.spdx.json
-          upload-artifact: true
-          upload-release-assets: false
+  # `Generate SBOM` (anchore, SPDX) was removed (CI-DEDUP-EIE): every event it
+  # ran on, supply-chain.yml's `CycloneDX SBOM (SOC 2 CC9.2)` also runs and
+  # publishes the SBOM the SOC 2 control names. One SBOM per revision.
 
   scorecard:
     name: OpenSSF Scorecard
@@ -783,6 +976,14 @@ jobs:
 
   sdk-channel:
     name: Gate_SDK Channel
+    # Not on pull requests (CI-DEDUP-EIE). On every pull request and merge
+    # group Core's required `Analyze (central Core)` runs `make setup` (Repo.mk
+    # repo-setup: `uv sync --locked`, which fails when uv.lock disagrees with
+    # pyproject.toml, as `uv lock --check` below does) and `make validate`
+    # (Repo.mk repo-validate: this same `scripts/validate_sdk_pin.py
+    # --verify-tag`). Push to main, the nightly schedule and dispatches still
+    # run it here, which is where a moved v1 tag is caught between changes.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -824,20 +1025,21 @@ jobs:
       - semgrep
       - test
       - pg-integration
-      - sbom
       - scorecard
     permissions:
       contents: read
     steps:
       - name: Evaluate All Results
-        # Every job above is required and none has an event exclusion: all
-        # run on push, pull_request and workflow_dispatch. So each must
-        # conclude `success`; failure, cancelled or an unexpected skip fails
-        # the gate. sbom and scorecard used to be printed only, and a
-        # cancelled job passed. Results arrive through the environment, never
-        # interpolated into the script.
+        # Every job above is required. Each must conclude `success`; failure,
+        # cancelled or an unexpected skip fails the gate. Jobs confined to
+        # some events (CI-DEDUP-EIE, runs_on below) must report `skipped` on
+        # every other event: sdk-channel and lint leave pull requests to Core,
+        # semgrep is nightly and dispatch only. sbom left this list with its
+        # job (supply-chain.yml's CycloneDX SBOM). Results arrive through the
+        # environment, never interpolated.
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 - <<'PY'
           import json
@@ -845,12 +1047,23 @@ jobs:
           import sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
+          # Jobs whose `if:` excludes this event; `skipped` is their only
+          # accepted result on it. Anything else they report fails the gate.
+          # Jobs confined by `if:` to some events, and the events they run on.
+          runs_on = {
+              "sdk-channel": {"push", "schedule", "workflow_dispatch"},
+              "lint": {"push", "schedule", "workflow_dispatch"},
+              "semgrep": {"schedule", "workflow_dispatch"},
+          }
+          event = os.environ["EVENT_NAME"]
+          excluded = {job for job, events in runs_on.items() if event not in events}
           print("CI Pipeline Results")
           bad = []
           for job, data in sorted(needs.items()):
               result = data.get("result")
               print(f"  {job:12} {result}")
-              if result != "success":
+              expected = "skipped" if job in excluded else "success"
+              if result != expected:
                   bad.append(f"{job}={result}")
           if not needs or bad:
               print("CI gate failed: " + (", ".join(bad) or "no job results"))

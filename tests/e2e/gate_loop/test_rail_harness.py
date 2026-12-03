@@ -835,3 +835,596 @@ def test_p27_counts_only_a_target_the_first_converge_consumed() -> None:
     assert rail.c1_consumed_rows([retained]) == []
     assert rail.c1_consumed_rows([{**consumed, "outcome": "superseded"}]) == []
     assert rail.c1_consumed_rows([{**consumed, "consumed_by": "sweep:1"}]) == []
+
+
+# ── N10: c_registration under static registration (Gate staging, registration_static) ──
+
+_STATIC = {
+    "http_status": 403,
+    "body": '{"detail":{"code":"registration_static","message":"registration is static"}}',
+}
+_GRAPH_ACTIONS = sorted(rail.GRAPH_REG["supported_actions"])
+_GRAPH_URL = rail.GRAPH_REG["internal_url"]
+
+
+def _registration_stack(mp, *, register, actions=_GRAPH_ACTIONS, url=_GRAPH_URL):  # type: ignore[no-untyped-def]
+    """Stub every probe c_registration calls; `register` answers each admin_register body."""
+    calls: list[dict] = []
+
+    def fake_register(body: dict, overwrite: bool = True) -> dict:
+        calls.append(body)
+        return register(body)
+
+    mp.setattr(rail, "admin_register", fake_register)
+    mp.setattr(rail, "registry", lambda: {"graph": actions})
+    mp.setattr(rail, "registry_url", lambda node: url)
+    mp.setattr(rail, "stamp", lambda: "t0")
+    mp.setattr(rail, "drive", lambda *a, **k: {"ok": True, "http_status": 200})
+    mp.setattr(rail, "gate_events_for", lambda *a, **k: [])
+    mp.setattr(rail, "running_signing", lambda: dict.fromkeys(("g", "e", "c"), "ed25519"))
+    mp.setattr(
+        rail, "OBSERVED_PROFILE", dict.fromkeys(("l9e2e-gate", "l9e2e-eie", "l9e2e-ceg"), "ed25519")
+    )
+    return calls
+
+
+def test_static_registration_is_mitigated_not_run_and_keeps_the_stack(mp) -> None:  # type: ignore[no-untyped-def]
+    calls = _registration_stack(mp, register=lambda body: dict(_STATIC))
+    results = _by_id(rail.c_registration("ed25519"))
+    assert len(calls) == 3  # collision, hijack, restore: all refused as static
+    assert results["F-A1-05"].verdict == "MITIGATED"
+    assert "registration_static" in results["F-A1-05"].reason
+    assert "9e4d943" in results["F-A1-05"].reason
+    assert results["P11-owner-collision"].verdict == "NOT_RUN"
+    assert results["P11-owner-collision"].reason == (
+        "not exercisable: registration is static in this environment"
+    )
+
+
+def test_a_refused_restore_with_a_changed_registry_still_stops_the_run(mp) -> None:  # type: ignore[no-untyped-def]
+    _registration_stack(mp, register=lambda body: dict(_STATIC), url=_GRAPH_URL + "-repointed")
+    with pytest.raises(rail.StackUnusableError, match="wrong internal_url"):
+        rail.c_registration("ed25519")
+    _registration_stack(mp, register=lambda body: dict(_STATIC), actions=["match"])
+    with pytest.raises(rail.StackUnusableError, match=r"not restored \(HTTP 403\)"):
+        rail.c_registration("ed25519")
+
+
+def test_restore_failure_accepts_a_non_2xx_restore_only_on_an_intact_registry() -> None:
+    def url(value: object):  # type: ignore[no-untyped-def]
+        return lambda: value
+
+    assert rail.restore_failure(dict(_STATIC), _GRAPH_ACTIONS, url(_GRAPH_URL)) is None
+    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, url(_GRAPH_URL)) is None
+    assert rail.restore_failure(dict(_STATIC), ["match"], url(_GRAPH_URL))
+    assert rail.restore_failure(
+        {"http_status": 200}, _GRAPH_ACTIONS, url(_GRAPH_URL + "-repointed")
+    )
+    assert rail.restore_failure({"http_status": 500}, None, url(None))
+
+
+def test_a_wrong_action_set_stops_the_run_without_reading_the_url() -> None:
+    def unreadable() -> object:
+        raise AttributeError("graph entry is not an object")
+
+    failure = rail.restore_failure(dict(_STATIC), ["match"], unreadable)
+    assert failure is not None and "not restored (HTTP 403)" in failure
+    # Actions matched but the URL cannot be read: unverified, so the run still stops.
+    failure = rail.restore_failure(dict(_STATIC), _GRAPH_ACTIONS, unreadable)
+    assert failure is not None and "could not be verified" in failure
+
+
+def test_registration_verdicts_keep_the_witness_for_a_gate_that_accepts_registration() -> None:
+    hijacked_events = [
+        {
+            "event": "gate.failure",
+            "error_type": "WorkerHTTPError",
+            "error_message": "worker 'graph' execute returned HTTP 403",
+        }
+    ]
+    base = {
+        "collision": {"http_status": 400, "body": "action 'match' is owned by graph"},
+        "hijack": {"http_status": 200, "body": "{}"},
+        "hijack_left_registry_intact": False,
+        "during": {"http_status": 502},
+        "events": hijacked_events,
+        "after": {"ok": True},
+    }
+    got = rail.registration_verdicts(**base)
+    assert got["F-A1-05"] == ("WITNESSED", rail.F_A1_05_OWNER)
+    assert got["P11-owner-collision"] == ("COLLIDED", "")
+    # Accepted but not dispatched to the replacement: not witnessed, and never MITIGATED.
+    got = rail.registration_verdicts(**{**base, "events": []})
+    assert got["F-A1-05"][0] == "NOT_WITNESSED"
+    # The collision register accepted: P11 is a real FAIL candidate, never NOT_RUN.
+    got = rail.registration_verdicts(**{**base, "collision": {"http_status": 200, "body": "{}"}})
+    assert got["P11-owner-collision"] == ("NOT_COLLIDED", "")
+
+
+def test_registration_static_counts_only_with_an_unchanged_registry() -> None:
+    base = {
+        "collision": dict(_STATIC),
+        "hijack": dict(_STATIC),
+        "hijack_left_registry_intact": True,
+        "during": {"http_status": 200},
+        "events": [],
+        "after": {"ok": True},
+    }
+    assert rail.registration_verdicts(**base)["F-A1-05"][0] == "MITIGATED"
+    changed = rail.registration_verdicts(**{**base, "hijack_left_registry_intact": False})
+    assert changed["F-A1-05"][0] == "NOT_WITNESSED"
+    other_403 = rail.registration_verdicts(
+        **{**base, "hijack": {"http_status": 403, "body": "invalid admin token"}}
+    )
+    assert other_403["F-A1-05"][0] == "NOT_WITNESSED"
+    assert not rail.registration_refused_as_static(
+        {"http_status": 401, "body": "registration_static"}
+    )
+
+
+# ── N10: hand-built plasticos Facility sync rows carry the EIE writer marker ──
+
+
+class _StopAfterSyncError(Exception):
+    """Raised by the stubbed drive once the case has sent what this test inspects."""
+
+
+def _facility_sync_rows(sent: list[dict]) -> list[dict]:
+    return [
+        row
+        for body in sent
+        if body.get("action") == "sync"
+        and body.get("tenant") == "plasticos"
+        and (body.get("payload") or {}).get("entity_type") == "facilities"
+        for row in body["payload"]["batch"]
+    ]
+
+
+def _assert_eie_writer_rows(rows: list[dict]) -> None:
+    assert rows
+    for row in rows:
+        assert row["line_provenance"] == "enriched", row
+        version = row["sync_version"]
+        assert isinstance(version, int) and not isinstance(version, bool), row
+        for item in row.get("processed_polymers") or []:
+            assert item["provenance"] == "enriched", row
+
+
+def test_eie_writer_row_stamps_the_row_and_every_line_item() -> None:
+    row = {
+        "facility_id": "f1",
+        "processed_polymers": [
+            {"code": "PP", "line_id": "f1-l1"},
+            {"code": "PE", "line_id": "f1-l2"},
+        ],
+    }
+    stamped = rail.eie_writer_row(row)
+    _assert_eie_writer_rows([stamped])
+    assert "line_provenance" not in row  # the source row is not mutated
+    assert "provenance" not in row["processed_polymers"][0]
+    assert rail.eie_writer_row({"facility_id": "f2"}) == {
+        "facility_id": "f2",
+        "sync_version": rail.PROBE_SYNC_VERSION,
+        "line_provenance": "enriched",
+    }
+    # A row that names its own version keeps it.
+    assert rail.eie_writer_row({"facility_id": "f3", "sync_version": 7})["sync_version"] == 7
+
+
+def test_p17_and_p19_probe_rows_carry_the_eie_writer_marker(mp) -> None:  # type: ignore[no-untyped-def]
+    sent: list[dict] = []
+
+    def fake_drive(kind: str, body: dict) -> dict:
+        sent.append(body)
+        return {}
+
+    def no_graph(*a, **k):  # type: ignore[no-untyped-def]
+        raise rail.ProbeError("graph not read in this test")
+
+    mp.setattr(rail, "drive", fake_drive)
+    mp.setattr(rail, "cypher", no_graph)
+    rail.c_sync_rejects("ed25519")
+    rows = _facility_sync_rows(sent)
+    # Two P17 rows, then the P19 row once per delivery.
+    assert [("gl-p17" in r["facility_id"], "gl-p19" in r["facility_id"]) for r in rows] == [
+        (True, False),
+        (True, False),
+        (False, True),
+        (False, True),
+    ], rows
+    _assert_eie_writer_rows(rows)
+    # P17 still measures the type refusal: the bad row keeps its wrong-typed value.
+    assert any(r.get("min_density") == "0.9" for r in rows)
+    # P19 delivers the same row, same version, twice: equal versions are not stale.
+    p19 = [r for r in rows if "gl-p19" in r["facility_id"]]
+    assert p19[0] == p19[1]
+
+
+def test_match_seed_rows_carry_the_eie_writer_marker(mp) -> None:  # type: ignore[no-untyped-def]
+    sent: list[dict] = []
+
+    def fake_drive(kind: str, body: dict) -> dict:
+        sent.append(body)
+        raise _StopAfterSyncError
+
+    mp.setattr(rail, "drive", fake_drive)
+    with pytest.raises(_StopAfterSyncError):
+        rail.c_match("ed25519")
+    rows = _facility_sync_rows(sent)
+    assert len(rows) >= 3
+    _assert_eie_writer_rows(rows)
+
+
+def test_the_driver_policy_probe_facility_row_carries_the_eie_writer_marker() -> None:
+    # The driver reads its keys from the environment at import, so its probe row is
+    # read from source: the dict literal holding facility_id "tp-policy-probe".
+    import ast
+
+    tree = ast.parse((Path(__file__).resolve().parent / "driver/gate_loop_driver.py").read_text())
+    probes = [
+        ast.literal_eval(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Dict)
+        and any(isinstance(k, ast.Constant) and k.value == "facility_id" for k in node.keys)
+    ]
+    assert probes and all(
+        p.get("line_provenance") == "enriched" and type(p.get("sync_version")) is int
+        for p in probes
+    ), probes
+
+
+@pytest.mark.parametrize("tenant", sorted(rail.EIE_SPECS))
+def test_every_converge_schema_names_the_candidates_required_properties(tenant: str) -> None:
+    """N12: CEG's boot init_schema (CEG #603, D8) makes each spec-`required` property a Neo4j
+    existence constraint, so a candidate node EIE creates must carry them all. The converge schema
+    names each required non-identity property, which the deterministic provider echoes from the
+    request entity, so EIE's sync row carries it (P05, P22, P30 failed without `title`)."""
+    import yaml
+
+    spec = yaml.safe_load(rail.EIE_SPECS[tenant].read_text(encoding="utf-8"))
+    label = rail.CANDIDATE_NODE[tenant]
+    node = next(n for n in spec["ontology"]["nodes"] if n["label"] == label)
+    (endpoint,) = [e for e in spec["sync"]["endpoints"] if e["targetnode"] == label]
+    required = {p["name"] for p in node["properties"] if p.get("required")} - {
+        endpoint["idproperty"]
+    }
+    assert set(rail.REQUIRED_SCHEMA[tenant]) == required
+    payload = rail.converge_payload("gl-test-1", tenant)["payload"]
+    assert required <= set(payload["schema"])
+    assert all(payload["entity"].get(name) for name in required)
+
+
+# ── N13: P27 / P30 on CEG's graph-read trigger (F-A1-02 stand-in retired) ──
+
+
+def _sync_events(rid: str) -> list[dict]:
+    return [
+        {"event": "gate.ingress", "source_node": "enrichment-engine", "request_id": rid},
+        {"event": "gate.completed", "source_node": "graph", "request_id": rid},
+    ]
+
+
+def _feedback_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
+    """Fake every rail probe c_feedback uses; return the recorded drive() payloads."""
+    sent: list[dict] = []
+    ob1 = {
+        "status": "accepted",
+        "evidence_revision": "e1",
+        "rule_revision": "r1",
+        "accepted_key": "k1",
+        "wire_key": None,
+    }
+    origin = [
+        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+        {"event": "gate.completed", "source_node": "enrichment-engine", "request_id": "g1"},
+    ]
+    results = over.get("results", {"t1": origin, "t2": [], "t3": []})
+    windows = iter(("t0", "t1", "t2", "t3"))
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        sent.append(args)
+        schema = args["payload"]["schema"]
+        fields = dict.fromkeys(schema, "x")
+        if "region" in schema:
+            fields["region"] = over.get("region", "West")
+        return {"ok": True, "payload": {"state": "completed", "fields": fields}}
+
+    def gate_events(since: str, action: str) -> list[dict]:
+        if action == "sync":
+            return _sync_events(f"s-{since}")
+        return list(results.get(since, []))  # type: ignore[union-attr]
+
+    retained = {
+        "field": "region",
+        "rule": "infer_geography_from_postal_code",
+        "value": '"West"',
+        "producer_key": "k1",
+        "origin_packet_id": "g1",
+        "state": "retained",
+    }
+    consumed = {"state": "consumed", "consumed_by": "converge:op-1", "outcome": "seeded"}
+    mp.setattr(rail, "ceg_init_schema", lambda tenant: {"answer": {}})
+    mp.setattr(rail, "stamp", lambda: next(windows))
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "wait_leg_resolved", lambda *a, **k: True)
+    mp.setattr(
+        rail,
+        "_wait_obligation_settled",
+        lambda *a, **k: {"status": "no_findings", "evidence_revision": "e0"},
+    )
+    mp.setattr(rail, "_wait_obligation_moved", lambda *a, **k: dict(ob1))
+    mp.setattr(rail, "obligation", lambda eid: dict(ob1))
+    mp.setattr(rail, "gate_events", gate_events)
+    mp.setattr(rail, "return_target_citations", lambda eid: [retained])
+    mp.setattr(rail, "graph_return_targets", lambda eid: [consumed])
+
+    def logs(*a: object, **k: object) -> list[str]:
+        legs = [
+            json.dumps(
+                {
+                    "event": "side_effects_graph_leg_resolved",
+                    "entity_id": s["payload"]["entity_id"],
+                    "synced": over.get("leg_synced", True),
+                }
+            )
+            for s in sent
+        ]
+        return ["graph inference after sync", *legs]
+
+    mp.setattr(rail, "logs", logs)
+    mp.setattr(
+        rail,
+        "_wait_resync_evaluated",
+        lambda since, *a, **k: (_sync_events(f"s-{since}"), ["graph inference after sync"]),
+    )
+    mp.setattr(
+        rail, "cypher", lambda *a, **k: [['"94105"', f'"{over.get("station_region", "West")}"']]
+    )
+    mp.setattr(rail, "graph_return_target_count", lambda *a: over.get("noop_targets", 0))
+    mp.setattr(rail.time, "sleep", lambda s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    return sent
+
+
+def test_feedback_drives_only_converges_and_sends_no_inference(mp: pytest.MonkeyPatch) -> None:
+    sent = _feedback_rail(mp)
+    results = _by_id(rail.c_feedback("ed25519"))
+    assert results["P27"].verdict == "PASS", results["P27"].reason
+    assert results["P30"].verdict == "PASS", results["P30"].reason
+    # The driver never sends a graph-inference-result and never signs with CEG's key.
+    assert [a["action"] for a in sent] == ["converge"] * 4
+    assert all(a["key_id"] == "odoo-gl" for a in sent)
+    base, change, consume, noop = (a["payload"] for a in sent)
+    assert base["entity_id"] == change["entity_id"] == consume["entity_id"]
+    assert "postal_code" not in base["entity"] and "postal_code" not in base["schema"]
+    assert change["entity"]["postal_code"] == consume["entity"]["postal_code"] == "94105"
+    assert "region" not in change["schema"] and "region" in consume["schema"]
+    assert noop["domain"] == "plasticos" and noop["entity_id"] != base["entity_id"]
+    assert all("ceg-gl" not in results[c].reason for c in ("P27", "P30"))
+
+
+@pytest.mark.parametrize(
+    ("over", "failed"),
+    [
+        ({"results": {"t1": [], "t2": [], "t3": []}}, "exactly one graph-inference-result"),
+        (
+            {
+                "results": {
+                    "t1": [{"event": "gate.ingress", "source_node": "graph", "request_id": "g1"}]
+                }
+            },
+            "that result completed at Gate",
+        ),
+        ({"region": "det:region"}, "changed fact in the converge answer"),
+        ({"station_region": "det:region"}, "resync to CEG"),
+        (
+            {
+                "results": {
+                    "t1": [
+                        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+                        {
+                            "event": "gate.completed",
+                            "source_node": "enrichment-engine",
+                            "request_id": "g1",
+                        },
+                    ],
+                    "t3": [{"event": "gate.ingress", "source_node": "graph", "request_id": "g3"}],
+                }
+            },
+            "plasticos sync sent no graph-inference-result",
+        ),
+        ({"noop_targets": 1}, "plasticos holds no graph-return target"),
+        ({"leg_synced": False}, "CEG evaluated the resync through Gate"),
+    ],
+)
+def test_feedback_p30_fails_on_each_missing_part(
+    mp: pytest.MonkeyPatch, over: dict, failed: str
+) -> None:
+    _feedback_rail(mp, **over)
+    p30 = _by_id(rail.c_feedback("ed25519"))["P30"]
+    assert p30.verdict == "FAIL"
+    assert failed in p30.reason
+
+
+def test_p30_requires_every_part() -> None:
+    ok = {
+        "origin_results": 1,
+        "origin_completed": 1,
+        "obligation_accepted": True,
+        "revisions_cited": True,
+        "consuming_converge_completed": True,
+        "changed_fact": True,
+        "resynced": True,
+        "resync_evaluated": True,
+        "resync_results": 0,
+        "noop_converge_completed": True,
+        "noop_synced": True,
+        "noop_results": 0,
+        "noop_targets": 0,
+        "noop_field_absent": True,
+    }
+    assert all(rail.p30_requirements(**ok).values())
+    for key, bad in (
+        ("origin_results", 2),
+        ("origin_results", 0),
+        ("resync_results", 1),
+        ("noop_results", 1),
+        ("noop_targets", -1),
+        ("resync_evaluated", False),
+        ("noop_synced", False),
+    ):
+        assert not all(rail.p30_requirements(**{**ok, key: bad}).values()), key
+
+
+def test_graph_ingress_counts_only_results_graph_sent() -> None:
+    events = [
+        {"event": "gate.ingress", "source_node": "graph", "request_id": "a"},
+        {"event": "gate.ingress", "source_node": "enrichment-engine", "request_id": "b"},
+        {"event": "gate.completed", "source_node": "graph", "request_id": "a"},
+    ]
+    assert rail.graph_ingress(events) == [events[0]]
+
+
+# ── N13 REMEDIATE: P23 as an end-to-end replay witness after a CEG restart ──
+
+
+def _dup_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
+    """Fake every rail probe c_inference_dup uses; return the recorded drive() payloads."""
+    sent: list[dict] = []
+    ob = {
+        "status": "accepted",
+        "evidence_revision": "e1",
+        "rule_revision": "r1",
+        "accepted_key": "k1",
+        "wire_key": "k1",
+    }
+    origin = [
+        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+        {"event": "gate.completed", "source_node": "enrichment-engine", "request_id": "g1"},
+    ]
+    results = over.get("results", {"t1": origin, "t2": []})
+    windows = iter(("t1", "t2"))
+    started = iter(over.get("started", ("2026-12-03T20:00:00Z", "2026-12-03T20:05:00Z")))  # type: ignore[arg-type]
+    counts = iter(over.get("counts", (1, 1)))  # type: ignore[arg-type]
+    decision = over.get("decision", "{'unchanged': 1}")
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        sent.append(args)
+        return {"ok": True, "payload": {"state": "completed", "fields": {}}}
+
+    def gate_events(since: str, action: str) -> list[dict]:
+        if action == "sync":
+            return _sync_events(f"s-{since}")
+        return list(results.get(since, []))  # type: ignore[union-attr]
+
+    def logs(*a: object, **k: object) -> list[str]:
+        return [
+            json.dumps(
+                {
+                    "event": "side_effects_graph_leg_resolved",
+                    "entity_id": s["payload"]["entity_id"],
+                    "synced": True,
+                }
+            )
+            for s in sent
+        ]
+
+    restarts: list[list[str]] = []
+
+    def sh(cmd: list[str], timeout: int = 0) -> object:
+        restarts.append(cmd)
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    mp.setattr(rail, "ceg_init_schema", lambda tenant: {"answer": {}})
+    mp.setattr(rail, "stamp", lambda: next(windows))
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "wait_leg_resolved", lambda *a, **k: True)
+    mp.setattr(rail, "_wait_obligation_settled", lambda *a, **k: dict(ob))
+    mp.setattr(rail, "obligation", lambda eid: {**ob, **over.get("ob2", {})})  # type: ignore[dict-item]
+    mp.setattr(rail, "gate_events", gate_events)
+    mp.setattr(rail, "graph_return_target_count", lambda *a: next(counts))
+    mp.setattr(rail, "logs", logs)
+    mp.setattr(
+        rail,
+        "_wait_resync_evaluated",
+        lambda since, *a, **k: (
+            _sync_events(f"s-{since}"),
+            [f"graph inference after sync tenant=synthneutral: {decision}"],
+        ),
+    )
+    mp.setattr(rail, "_started_at", lambda c: next(started))
+    mp.setattr(rail, "sh", sh)
+    mp.setattr(rail, "wait_ready", lambda *a, **k: over.get("ready", {"ready": True}))
+    mp.setattr(rail.time, "sleep", lambda s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    mp.setattr(rail, "_dup_restarts", restarts, raising=False)
+    return sent
+
+
+def test_p23_replays_through_converges_after_a_ceg_restart(mp: pytest.MonkeyPatch) -> None:
+    sent = _dup_rail(mp)
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "PASS", p23.reason
+    # Only EIE converges through Gate; no driver-signed graph-inference-result.
+    assert [a["action"] for a in sent] == ["converge", "converge"]
+    assert all(a["key_id"] == "odoo-gl" for a in sent)
+    first, replay = (a["payload"] for a in sent)
+    assert first["entity"] == replay["entity"] and first["schema"] == replay["schema"]
+    assert first["entity"]["postal_code"] == "94105"
+    assert ["docker", "restart", "l9e2e-ceg"] in rail._dup_restarts  # type: ignore[attr-defined]
+    assert "ceg-gl" not in p23.reason
+    assert "not witnessed" in p23.reason
+
+
+@pytest.mark.parametrize(
+    ("over", "failed"),
+    [
+        ({"results": {"t1": [], "t2": []}}, "exactly one graph-inference-result"),
+        ({"counts": (0, 0)}, "EIE intake queued exactly one target"),
+        ({"started": ("t", "t")}, "CEG restarted"),
+        ({"decision": "{'emit': 1}"}, "CEG decided no new work"),
+        (
+            {
+                "results": {
+                    "t1": [
+                        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+                        {
+                            "event": "gate.completed",
+                            "source_node": "enrichment-engine",
+                            "request_id": "g1",
+                        },
+                    ],
+                    "t2": [{"event": "gate.ingress", "source_node": "graph", "request_id": "g2"}],
+                }
+            },
+            "the replay sent no graph-inference-result",
+        ),
+        ({"counts": (1, 2)}, "EIE intake gained no target"),
+        ({"ob2": {"evidence_revision": "e2"}}, "obligation revisions, key and status unchanged"),
+        ({"ob2": {"status": "pending"}}, "obligation revisions, key and status unchanged"),
+    ],
+)
+def test_p23_fails_on_each_missing_part(mp: pytest.MonkeyPatch, over: dict, failed: str) -> None:
+    _dup_rail(mp, **over)
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "FAIL"
+    assert failed in p23.reason
+
+
+def test_p23_ceg_that_does_not_come_back_stops_the_run(mp: pytest.MonkeyPatch) -> None:
+    _dup_rail(mp, ready={"ready": False})
+    with pytest.raises(rail.StackUnusableError, match="P23 restart"):
+        rail.c_inference_dup("ed25519")
+
+
+def test_p23_no_new_work_reads_ceg_decisions() -> None:
+    line = "graph inference after sync tenant=synthneutral: {}"
+    assert rail.p23_no_new_work([line.replace("{}", "{'unchanged': 1}")])
+    assert rail.p23_no_new_work([line.replace("{}", "{'same_findings': 1}")])
+    assert not rail.p23_no_new_work([line.replace("{}", "{'emit': 1}")])
+    assert not rail.p23_no_new_work(
+        [line.replace("{}", "{'unchanged': 1}"), line.replace("{}", "{'emit': 1}")]
+    )
+    assert not rail.p23_no_new_work([])

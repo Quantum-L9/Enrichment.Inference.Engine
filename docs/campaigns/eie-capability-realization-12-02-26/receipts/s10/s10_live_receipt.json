@@ -1,0 +1,366 @@
+{
+ "schema": "l9.eie.s10-live-receipt/v1",
+ "campaign": "eie-capability-realization",
+ "acceptance_row": "S10",
+ "run_utc": {
+  "sweep_created": "2026-12-03T18:33:24Z",
+  "sweep_completed": "2026-12-03T18:36:08Z"
+ },
+ "release_set": {
+  "eie": "8cd64131587880369fc7778311139bf376bd924e",
+  "gate": "9e4d94313c5b715310e4bb0908fd7bce5eeeed91",
+  "ceg": "8e90ef0d09e3094ef27fbf61d2c59abac0cc40dd",
+  "gate_sdk": "12a0f0e230dbf0eaff604d68357f503cced86dcd",
+  "sdk_code_digest": "1.3.4 08b787178555e685",
+  "images": {
+   "eie": "sha256:bd142b5460aa",
+   "gate": "sha256:6c630060b8c8",
+   "ceg": "sha256:21ee0db8006c"
+  }
+ },
+ "preflight_s03": {
+  "verdict": "PASS",
+  "provider": "deterministic",
+  "rail_evidence": [
+   "20261203T174618Z-ed25519",
+   "20261203T182815Z-ed25519"
+  ],
+  "leak_check": "clean"
+ },
+ "operator_limits": {
+  "PERPLEXITY_MODEL": "sonar",
+  "L9_SONAR_MODEL_CLAMP": "sonar",
+  "L9_SONAR_CONTEXT_CLAMP": "low",
+  "L9_SWEEP_MAX_DAILY_BUDGET_USD": 1,
+  "request_daily_budget_usd": 1.0,
+  "TOKEN_RATE_USD_PER_1K": 0.0025,
+  "max_budget_tokens": 50000,
+  "reservation_per_candidate_usd": 0.125,
+  "effective_settings_read_in_container": "provider=perplexity model=sonar clamp=sonar/low cap=1.0 rate=0.0025 max_budget_tokens=50000 key=present"
+ },
+ "egress": {
+  "relay": "172.20.0.1:43812 (l9e2e_eie_data gateway) -> sandbox egress proxy on loopback",
+  "authorization": "operator D12; re-approved in the executing session for this run only",
+  "preflight": "container on l9e2e_eie_data reached https://api.perplexity.ai/ through the relay (HTTP 404 at root, TLS ok)",
+  "connections": 56,
+  "stopped_after_run": true
+ },
+ "consumer": {
+  "key_id": "odoo-gl",
+  "via": "Gate actions enrichment-sweep and enrichment-sweep-results",
+  "tenant": "plasticos",
+  "node": "Facility"
+ },
+ "sweep": {
+  "sweep_id": "ff4b685bc26053b1aa30dcc453595fc9",
+  "replay_label": {"field": "idempotency key", "value": "s10-live-20261203T183323Z"},
+  "probe_verdict": "PASS",
+  "probe_reasons": [],
+  "accepted": [
+   "s10-f-01",
+   "s10-f-02",
+   "s10-f-03",
+   "s10-f-04",
+   "s10-f-05",
+   "s10-f-06",
+   "s10-f-07",
+   "s10-f-08",
+   "s10-f-09",
+   "s10-f-10"
+  ],
+  "rejected": [],
+  "pages": 1,
+  "results": 10,
+  "stats": {
+   "enriched": 10,
+   "targets_dropped_undeclared": 160
+  },
+  "skipped": [],
+  "state": "completed",
+  "effective_budget_usd": "1.000000"
+ },
+ "replay": {
+  "same_answer": true,
+  "new_spend": "none: ledger spent_usd unchanged at the final read; one sweep row for the key"
+ },
+ "cross_tenant_read": {
+  "tenant": "synthneutral",
+  "refused": true,
+  "error": "sweep_not_found"
+ },
+ "requests": {
+  "perplexity_request_effective_lines": 107,
+  "by_model_context_clamped": [
+   {
+    "model": "sonar",
+    "search_context_size": "low",
+    "clamped": true,
+    "count": 107
+   }
+  ],
+  "sum_of_variation_counts": 107,
+  "failed_calls": {
+   "APITimeoutError": 4,
+   "TimeoutError": 1
+  },
+  "reasoning_effort": "absent: clamp_payload drops it under a model clamp (app/core/sonar_clamp.py); no log line names it",
+  "per_request_tokens": "UNKNOWN: EIE records tokens per converge (tokens_used), not per request",
+  "http_attempts": "UNKNOWN, no lower bound established. Log facts: 107 effective calls; 5 perplexity_call_failed (4 APITimeoutError, 1 TimeoutError from the attempt-0 deadline skip at 18:35:02Z); 0 circuit_open; 7 variation_short_circuit (cancellation writes no failure line); no per-call completion record. APITimeoutError also covers ConnectTimeout/PoolTimeout, which can precede sending. 106 (= 102 + 4) holds only if every call not recorded as failed sent a request and the 4 timeouts were read timeouts; neither is proven. Retries log no line, so the count could exceed 106. Each retry resends the same clamped payload.",
+  "per_request_fee_if_billed": "UNKNOWN: billed request count unknown; illustration only, $0.005 per billed request at $5 per 1000 (about $0.53 for 106); not in EIE's ledger"
+ },
+ "spend": {
+  "ledger_row": {
+   "tenant_id": "plasticos",
+   "day": "2026-12-03",
+   "spent_usd": "0.244863",
+   "reserved_usd": "0.000000"
+  },
+  "summed_result_cost_usd": "0.244863",
+  "summed_tokens_used": 97944,
+  "tokens_x_rate_usd": "0.244860",
+  "optimizer_sonar_cost_estimate_usd": 0.1136,
+  "cap_usd": 1.0,
+  "within_cap": true,
+  "budget_skips": 0,
+  "invoice_spend": "UNKNOWN: no billing source",
+  "provider_price_sheet": "UNKNOWN: docs.perplexity.ai pricing pages read 2026-12-03 list no sonar token price or per-request search fee"
+ },
+ "per_candidate": [
+  {
+   "entity_id": "s10-f-01",
+   "state": "completed",
+   "tokens_used": 5009,
+   "cost_usd": 0.012523,
+   "pass_count": 2,
+   "variation_count": 6,
+   "confidence": 0.91,
+   "fields_produced": [
+    "capacity_tons_month",
+    "contamination_tolerance",
+    "max_density",
+    "max_mfi",
+    "min_density",
+    "min_mfi",
+    "processed_polymers",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.00866,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-02",
+   "state": "completed",
+   "tokens_used": 9645,
+   "cost_usd": 0.024113,
+   "pass_count": 3,
+   "variation_count": 11,
+   "confidence": 0.74,
+   "fields_produced": [
+    "capacity_tons_month",
+    "contamination_tolerance",
+    "max_density",
+    "max_mfi",
+    "min_density",
+    "min_mfi",
+    "processed_polymers",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01361,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-03",
+   "state": "completed",
+   "tokens_used": 857,
+   "cost_usd": 0.002143,
+   "pass_count": 1,
+   "variation_count": 1,
+   "confidence": 0.93,
+   "fields_produced": [
+    "capacity_tons_month",
+    "contamination_tolerance",
+    "max_density",
+    "max_mfi",
+    "min_density",
+    "min_mfi",
+    "processed_polymers",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.00461,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-04",
+   "state": "completed",
+   "tokens_used": 13077,
+   "cost_usd": 0.032693,
+   "pass_count": 3,
+   "variation_count": 15,
+   "confidence": 0.8046,
+   "fields_produced": [
+    "capacity_tons_month",
+    "processed_polymers",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01316,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-05",
+   "state": "completed",
+   "tokens_used": 15698,
+   "cost_usd": 0.039245,
+   "pass_count": 3,
+   "variation_count": 15,
+   "confidence": 0.8833,
+   "fields_produced": [
+    "min_mfi",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01271,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-06",
+   "state": "completed",
+   "tokens_used": 9930,
+   "cost_usd": 0.024825,
+   "pass_count": 3,
+   "variation_count": 15,
+   "confidence": 0.84,
+   "fields_produced": [
+    "capacity_tons_month",
+    "contamination_tolerance",
+    "max_density",
+    "max_mfi",
+    "min_density",
+    "min_mfi",
+    "processed_polymers"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01361,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-07",
+   "state": "completed",
+   "tokens_used": 6630,
+   "cost_usd": 0.016575,
+   "pass_count": 3,
+   "variation_count": 7,
+   "confidence": 0.84,
+   "fields_produced": [
+    "capacity_tons_month",
+    "contamination_tolerance",
+    "max_density",
+    "max_mfi",
+    "min_density",
+    "min_mfi",
+    "processed_polymers",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01046,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-08",
+   "state": "completed",
+   "tokens_used": 6641,
+   "cost_usd": 0.016603,
+   "pass_count": 3,
+   "variation_count": 7,
+   "confidence": 0.76,
+   "fields_produced": [
+    "capacity_tons_month",
+    "contamination_tolerance",
+    "max_density",
+    "max_mfi",
+    "min_density",
+    "min_mfi",
+    "processed_polymers",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01091,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-09",
+   "state": "completed",
+   "tokens_used": 15637,
+   "cost_usd": 0.039093,
+   "pass_count": 3,
+   "variation_count": 15,
+   "confidence": 0.784,
+   "fields_produced": [
+    "processed_polymers"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01361,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  },
+  {
+   "entity_id": "s10-f-10",
+   "state": "completed",
+   "tokens_used": 14820,
+   "cost_usd": 0.03705,
+   "pass_count": 3,
+   "variation_count": 15,
+   "confidence": 0.7812,
+   "fields_produced": [
+    "processed_polymers",
+    "tier"
+   ],
+   "optimizer_sonar_cost_estimate": 0.01226,
+   "resolution": {
+    "node": "Facility",
+    "cartridge_id": "plasticos",
+    "cartridge_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+    "cartridge_version": "0.6.3"
+   }
+  }
+ ],
+ "redaction": "no key material and no proxy credentials; evidence scanned for the provider key prefix: 0 hits"
+}

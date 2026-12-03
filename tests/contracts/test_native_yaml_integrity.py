@@ -259,8 +259,8 @@ def ceg_native_subject() -> tuple[Path, Path, bytes]:
     ("workflow_name", "job_name"),
     [
         ("ci.yml", "test"),
-        ("pr-pipeline.yml", "test"),
         ("pr-pipeline.yml", "l9"),
+        ("pr-pipeline.yml", "core-parity"),
         ("l9-contract-control.yml", "select-and-run-gates"),
     ],
 )
@@ -305,14 +305,28 @@ def test_ceg_revision_is_the_single_pin() -> None:
         (ROOT / "tests/contracts/ceg_revision.py").resolve(),
         (ROOT / "tests/fixtures/ceg/plasticos.spec.yaml").resolve(),
         (ROOT / "tests/fixtures/ceg/plasticos.spec.provenance.json").resolve(),
+        # The pair record binds the pin, as the provenance JSON does (M-L5C-PIN).
+        (ROOT / "tests/fixtures/ceg/plasticos.pair.json").resolve(),
     }
     retired = (
         "e9e6ceb669d37bd75dc9bded206105b5875a9c60",
         "5d06649ed5587463c11b02594ce26b5ef4ad1733",
+        "296082d69f7cda1f633a9f1d11b6366bbc976be4",
+        "8e90ef0d09e3094ef27fbf61d2c59abac0cc40dd",
     )
     skip_dirs = {".git", ".venv", "__pycache__"}
+    # ROOT/.ci-subjects holds the peer checkouts CI clones inside ROOT (ci.yml):
+    # their files are Gate's and CEG's, not EIE's, and may cite the pin as
+    # evidence. Only that directory is exempt: parts are matched relative to
+    # ROOT, so ROOT's own location and a nested .ci-subjects stay EIE's.
+    peer_checkouts = (".ci-subjects",)
     for path in ROOT.rglob("*"):
-        if not path.is_file() or any(part in skip_dirs for part in path.parts):
+        parts = path.relative_to(ROOT).parts
+        if (
+            not path.is_file()
+            or parts[:1] == peer_checkouts
+            or any(part in skip_dirs for part in parts)
+        ):
             continue
         if path.suffix not in {".py", ".yml", ".yaml", ".json", ".md"}:
             continue
@@ -326,6 +340,70 @@ def test_ceg_revision_is_the_single_pin() -> None:
         assert all(old not in text for old in retired)
         if "Quantum-L9/Cognitive.Engine.Graphs" in text:
             assert "tests/contracts/ceg_revision.py" in text
+
+
+def _single_pin_tree(root: Path) -> None:
+    contracts = root / "tests/contracts"
+    contracts.mkdir(parents=True)
+    (contracts / "ceg_revision.py").write_text(
+        f'CEG_REVISION = "{CEG_REVISION}"\n', encoding="utf-8"
+    )
+
+
+def test_the_single_pin_scan_skips_only_peer_checkouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A peer checkout under .ci-subjects may cite the pin; an EIE-owned file may not."""
+    module = sys.modules[__name__]
+    _single_pin_tree(tmp_path)
+    peer = tmp_path / ".ci-subjects/gate-peer/docs/campaigns"
+    peer.mkdir(parents=True)
+    (peer / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    test_ceg_revision_is_the_single_pin()
+
+    owned = tmp_path / "docs/campaigns"
+    owned.mkdir(parents=True)
+    (owned / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    with pytest.raises(AssertionError):
+        test_ceg_revision_is_the_single_pin()
+
+
+def test_audit_495_an_eie_checkout_under_a_ci_subjects_directory_is_still_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AUDIT #495: the exemption is ``ROOT/.ci-subjects``, not a component of ROOT's own path.
+
+    EIE checked out as another repository's peer (``<ws>/.ci-subjects/eie``) is
+    still EIE: a second copy of the pin in its own files must fail, never pass
+    because every path under ROOT carries ``.ci-subjects``.
+    """
+    module = sys.modules[__name__]
+    root = tmp_path / ".ci-subjects" / "eie"
+    _single_pin_tree(root)
+    owned = root / "docs/campaigns"
+    owned.mkdir(parents=True)
+    (owned / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", root)
+    with pytest.raises(AssertionError):
+        test_ceg_revision_is_the_single_pin()
+
+
+def test_audit_495_a_nested_ci_subjects_directory_is_eie_owned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AUDIT #495: only the peer checkouts CI clones at ``ROOT/.ci-subjects`` are skipped.
+
+    A directory of that name anywhere else in EIE holds EIE's own files.
+    """
+    module = sys.modules[__name__]
+    _single_pin_tree(tmp_path)
+    nested = tmp_path / "docs/.ci-subjects"
+    nested.mkdir(parents=True)
+    (nested / "EVIDENCE.md").write_text(f"CEG `{CEG_REVISION}`\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    with pytest.raises(AssertionError):
+        test_ceg_revision_is_the_single_pin()
 
 
 def _compatible_ceg_bytes() -> bytes:

@@ -140,6 +140,9 @@ def _prod_probe(domains_dir: Path) -> dict[str, Any]:
         "L9_SIGNING_KEY_ID": "test",
         "L9_GATE_SIGNING_KEY_IDS": "test",
         "GATE_REGISTRATION_ENABLED": "false",
+        # A deployed node sets GATE_URL; without it the graph leg cannot send
+        # and readiness is withheld (lane L10-g).
+        "GATE_URL": "http://gate.test:8080",
         "DOMAINS_DIR": str(domains_dir),
         "OTEL_SDK_DISABLED": "true",
     }

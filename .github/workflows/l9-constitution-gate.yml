@@ -10,9 +10,20 @@ on:
       - main
       - master
 
+# SCAN-WF (code scanning actions/missing-workflow-permissions): every job here
+# reads the checkout and writes only $GITHUB_STEP_SUMMARY / $GITHUB_OUTPUT /
+# $GITHUB_ENV, none of which uses the GITHUB_TOKEN. Read-only token.
+permissions:
+  contents: read
+
 jobs:
   constitution-verify:
     name: Constitution Verify
+    # Not on pull requests (CI-DEDUP-EIE): Core's required `Analyze (central
+    # Core)` runs `make validate`, whose Repo.mk recipe runs this same
+    # `python scripts/verify_node_constitution.py`, on every pull request and
+    # merge group. Push to main and master still run it here.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -42,6 +53,10 @@ jobs:
 
   tier2-attestation-tests:
     name: Tier 2 Constitution + Attestation Tests
+    # Not on pull requests (CI-DEDUP-EIE): both files are under tests/contracts,
+    # which `make test-fast` (Repo.mk repo-test-fast) runs in Core's required
+    # `Analyze (central Core)` on every pull request and merge group.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs:
       - constitution-verify
@@ -85,8 +100,8 @@ jobs:
     name: Contract-Bound Change Gate
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    needs:
-      - constitution-verify
+    # No `needs: constitution-verify`: that job does not run on pull requests
+    # (Core owns it there), and this check does not depend on its output.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

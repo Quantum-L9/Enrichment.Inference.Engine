@@ -10,6 +10,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **An echoed request line list is never sent as EIE's `enriched` lines
+  (2026-12-02, lane L5-C-F1, decision L5-C-F1-PREREQ).** On a two-writer row
+  (it declares `line_provenance`), `converge_graph_fields` drops each line of a
+  line field with a childsync `edgeidentity` (`processed_polymers` / `line_id`
+  on PlasticOS 0.6.3) that equals, identity and value, a line the request
+  entity itself carried: Odoo's `observed` contribution echoed by the
+  provider. Only lines EIE derived otherwise are sent, labelled `enriched`; a
+  line with an echoed `line_id` but another value is EIE's own claim and is
+  sent; when every line is an echo the field is omitted, never `[]`. The
+  converge answer is unchanged; domains without a two-writer line field, and
+  synthneutral, are unchanged. The PlasticOS witness now asserts no echoed line
+  is sent. Contract: `docs/contracts/data/graph_sync_intents.md` *Field set and
+  provenance*.
+- **The `enrich` action writes no graph row to a two-writer endpoint
+  (2026-12-02, ENRICH-GRAPH-SKIP in #455, master ruling option B).** When the
+  tenant's resolved graph-sync contract declares `line_provenance` (PlasticOS
+  0.6.3 Facility), `handlers._persist_and_sync` does not ask for the unlabelled
+  graph leg of `enrich` / `enrich-and-sync`: no durable intent, nothing sent
+  (CEG would refuse the row `line_provenance_absent`, terminal). The result is
+  persisted exactly as before and the answer and stored result are unchanged:
+  until 3.0.0 the skip is visible in logs and metrics only. Log
+  `graph_write_requires_converge`, OTLP counter `eie_graph_write_skipped_total`
+  {`tenant`, `reason`}. Without `line_provenance`, or with an unresolved
+  contract, the leg runs as before; `converge` is untouched.
+  No migration: production never ran two-writer.
+  Contract: `docs/contracts/data/graph_sync_intents.md` *Enrich graph leg on a
+  two-writer endpoint*.
 - **No shared field reaches a CEG whose two-writer contract is not live
   (2026-12-01, lane L5-GUARD, M16, addendum A1.1).** Per tenant, EIE treats
   CEG's two-writer contract as live only after a sync answer that is a
@@ -75,8 +102,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the router and the extension history read a mark only for an attested name,
   so a stored intent no labeller wrote, replayed by the recovery loop or
   written before this lane, yields no extension key (re-audit at `0c8471f`).
+- **A2 extension keys from line items, cut values and an unreadable history
+  (2026-12-02, lane L10-b2, M-L10-GO D10-1, M-A2, M-L10B-SCOPE).** With the
+  run's graph-only toggle ON: an admitted undeclared scalar on a keyed line item
+  of an enriched row travels flat on that item once CEG support is seen
+  (attested as `eie:line_extension_keys`; A2 bounds per item, an offending key
+  dropped and logged, never the item; pending per item by edge identity until
+  CEG reports it captured, a guard-suppressed line restored meanwhile, no
+  nested confidence trusted; only keys within A2's bounds attested or held,
+  and a pending item value never rejoins under a key the item now declares;
+  a key CEG captured unchanged is not sent again (`eie:line_extension_settled`)
+  and frees its share of the 32-key bound, until an applied list removes its
+  edge); an admitted undeclared scalar the
+  request schema cut is captured before the cut, on v1 and v2, and becomes an
+  extension candidate while the answer is cut exactly as before; and when the
+  extension history cannot be read the run still sends no extension key but
+  holds its extension values in the intent's own field set
+  (`eie:extension_held`), read back as pending, so the next readable sync
+  sends them. The three *As built* limits of L10-b are removed.
 
 ### Fixed
+- **An empty converge writes nothing to the graph (2026-12-02, lane
+  EMPTY-CONVERGE, master ruling X-CEG-ROWREFUSE again).** A converge whose
+  final field set carries no value, for example when the echo guard
+  suppressed every value, no longer records an intent. It is logged as
+  `converge_graph_write_skipped` and counted in `eie_graph_write_skipped_total`
+  with reason `no_fields_to_write`. The router also refuses any row that
+  carries nothing but the identity, before the probe and before Gate. That
+  refusal is reason `identity_only_row`, logged as
+  `graph_sync_refused_identity_only_row`. Before this fix, such a row was sent
+  as `{<id property>}`: on Community it created a stub node, and on Enterprise
+  it failed the required-property constraints and retried to
+  `failed_terminal`. Contract: `docs/contracts/data/graph_sync_intents.md`
+  *Empty field set*.
 - **The stale-sweep poll never outlives a rewiring to an injected store
   (SWEEP-ISO, 2026-12-02).** `sweep_handlers.init_sweep(store=...)` left a
   poll that an earlier production wiring had started in place. While it ran,
@@ -96,6 +154,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no fallback; inferred and graph-seeded values send no companion; the
   labeller still omits and logs an invalid value. The v2 answer (`fields`,
   `field_evidence`, overall `confidence`) is unchanged.
+- **The echo guard resyncs a confidence companion (L10-c4, M-XCONF-2,
+  M-L10C4-C, 2026-12-02).** An unscored repeat of a scored value was suppressed
+  on value and provenance alone, so CEG's M-XCONF-2 cleanup never ran and the
+  graph kept a stale `X_confidence`; a score restored after a cleanup was
+  suppressed against a settled confidence the graph no longer held. Each
+  guarded field set now records its enriched scalars' companion state
+  (`eie:companion_state`, written by `handlers.converge_graph_fields` right
+  after the guard; `project_graph_sync_row` skips it, so it is never on the
+  wire nor logged as an undeclared field dropped), an acknowledged intent
+  settles it, and the guard suppresses an enriched field only when the companion state
+  matches too. History from before this change, an unreadable history and an
+  unacknowledged write resend. Unflagged (a correctness fix of the guard).
 - **Code-scanning alerts in `app/` (SCAN-72, 2026-12-01).** Sixteen alerts
   from Core's nightly scan (issue #379), each classified with evidence.
   - Path injection (#923–#926): a domain name cannot be `..`, contain `/` or
@@ -133,6 +203,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It is now unmatched, so its candidate ends `readiness_absent` unless another
   entry names it. CEG never sends a top-level id. An entry that names a requested id with
   malformed readiness fields stays `readiness_malformed`.
+- **An unproven tenant's row that would lose a shared field defers the whole
+  intent (L5-GUARD-2, X-CEG-ROWREFUSE option 1, 2026-12-02).** L5-GUARD sent
+  the cut row (identity-only on legacy PlasticOS) while a tenant was unproven.
+  CEG makes every spec-required property an existence constraint on Neo4j
+  Enterprise, so for a subject CEG had not seen (`Facility.name` is required
+  and shared) the write failed with `ExecutionError`, the bounded retry ended
+  `failed_terminal`, and the whole intent was lost. Now nothing but the probe
+  is sent: the whole intent is deferred (`contract_unproven`) and replays in
+  order once live, under the L5-GUARD-C hold and the deferral bounds.
+  **Operational consequence:** between EIE's deploy and CEG's two-writer flags
+  and writer map being set, no new EIE value reaches the graph for a guarded
+  tenant from any intent that carries a shared field (on PlasticOS every
+  Facility value field is shared); the owner controls that window (order-A
+  runbook).
 
 ### Changed
 - **Deploy profile turns Gate self-registration off (2026-12-02, INFRA-D1,
@@ -228,6 +312,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a high-entropy random credential, and the alert is not dismissed.
 
 ### Added
+- **PlasticOS 0.6.3: buyer lines in full mode under CEG's two-writer contract
+  (2026-11-30, L5).** **#455 never deploys without L5-GUARD #473; deploy order
+  option A: EIE (#455 + #473) → CEG flags + writer map → Odoo sync shadow then
+  live; CEG guard #639 is merged at 4bbd5bfc.** **Deploy status: requires L5-GUARD in the same deploy;
+  requires CEG's unlive-contract refusal on the target CEG; CEG flags may
+  follow.** This change is not safe without L5-GUARD: against a CEG whose
+  two-writer flags are off, EIE's enriched values overwrite Odoo's observed
+  values and the legacy keyed delete removes Odoo's PROCESSES lines.
+  With both guards merged, Odoo's data is protected in any order: L5-GUARD
+  sends no shared field to a CEG that has not proven the contract live, and
+  CEG's default-on refusal rejects any enriched batch while precedence is off.
+  The orders differ only in what enrichment is lost. Recommended order (A):
+  EIE with this change and L5-GUARD, then CEG's flags and writer map, then
+  Odoo-to-graph sync; nothing is lost within L5-GUARD's deferral bound.
+  Alternative (B), CEG flags first: each legacy (0.6.2) row is refused once
+  (`line_provenance_absent`), and its intent becomes `failed_terminal` after
+  that one attempt and is never re-driven (`packet_router.py`,
+  `side_effect_coordinator.py`, `pg_store.py`). The bound, as built in L5-GUARD #473:
+  per tenant at most 10,000 deferred intents
+  (`L9_GRAPH_SYNC_DEFERRED_MAX_COUNT`, default 10000) and none older than 30
+  days (`L9_GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS`, default 30.0), set in
+  `app/core/config.py`. Past either bound the oldest intent is dropped as
+  `failed_terminal` with `deferral_bound:count` or `deferral_bound:age`. The
+  operator reads the OTel counters `eie_graph_sync_deferred_total` and
+  `eie_graph_sync_deferred_dropped_total` (meter `eie.graph_sync`, attributes
+  tenant and reason) and the log events `graph_intent_deferred_count` (per
+  tenant: deferred, dropped, oldest_seq, oldest_age_seconds),
+  `graph_intent_deferred_dropped` (warning) and `graph_intent_deferred_replayed`. Not covered: intents
+  already `failed_terminal` before the upgrade are not replayed. The supported
+  re-drive is a new converge per affected entity; no bulk re-drive exists
+  (`POST /v1/converge/batch` runs the convergence loop only and does not reach
+  the graph-sync leg). Known exception until lane L5-C-F1 merges (it is held
+  until after this change): when a converge request targets
+  `processed_polymers`, the provider can echo the request entity's own list,
+  and that admitted list is sent as EIE lines labelled `enriched`; L5-GUARD
+  does not block that path. Operator decision D1: Odoo and EIE both write buyer lines
+  to CEG. Revision `55e337c9` (published through `scripts.domain_spec_operator`)
+  declares on the Facility row `sync_version: int` and `line_provenance:
+  enum[observed, enriched]` (EIE always sends `enriched`); on
+  `processed_polymers` items `provenance: enum[observed, enriched]`; the
+  `F_provenance` companion of every governed Facility field EIE sends; and on
+  the facilities childsync `edgeidentity: line_id` and `edgeproperties:
+  [line_id, direction, form, provenance]`, exactly as CEG declares them. Every
+  governed field declares `syncobserved: false`: for PlasticOS only, EIE never
+  sends an observed value (decision M-F11 reverses the observed fallback of
+  2026-11-24; other domains keep it), so a row never carries `observed`.
+  Pinned to CEG `296082d69f7c` (#612, `Facility.line_provenance`); the pair
+  check passes, and `tests/fixtures/ceg/plasticos.pair.json` records it as a
+  diagnostic compatibility verdict only (exit 2, CEG approval Unknown, not
+  release-ready until CEG's reviewed receipt exists).
+  Tests pinning 0.6.2 now pin the full-mode behaviour;
+  `tests/unit/test_plasticos_full_mode_two_writer.py` witnesses the row EIE
+  hands the Gate SDK.
 - **Rows declaring `line_provenance` carry it as `enriched` (2026-11-30).**
   Under CEG's FROZEN two-writer contract v1 (operator decision D1), when an
   endpoint's row schema declares the row property `line_provenance`,

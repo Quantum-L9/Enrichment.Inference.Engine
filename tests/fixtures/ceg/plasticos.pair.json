@@ -1,0 +1,76 @@
+{
+  "approvals": {
+    "ceg": {
+      "reason": "approval receipt not supplied",
+      "status": "Unknown"
+    },
+    "eie": {
+      "approval_ref": "CTO DIRECTIVE eie-l5-01 (master session_017xwbxvaCHZNqUUPmnzzuNf, operator 'approve all' 2026-11-30)",
+      "authentication": "operator-supplied; not cryptographically authenticated",
+      "reviewed_by": "CTO session session_017xwbxxkx1LzX997zwHp12i",
+      "status": "Passed"
+    }
+  },
+  "ceg_native": {
+    "evidence": {
+      "exit_code": 0,
+      "results": [
+        {
+          "check": "native-admission",
+          "message": "Domain 'plasticos' admitted (1.6.0)",
+          "status": "PASS"
+        }
+      ],
+      "spec_path": "/tmp/native-domain-pair-dxp54nwy/plasticos/spec.yaml"
+    },
+    "status": "Passed"
+  },
+  "ceg_sha256": "94f6f11db73f3e092a24472bb05153d57c64cf2a508fcc7134b57045e8c0341f",
+  "ceg_source_revision": "84bd422d45d01b86fc92034ccacf92307a766346",
+  "ceg_validator_sha256": "55fdaa08b68d335ef25df9fc63a6a536acce08318d3d87c1ac12633211860ae6",
+  "compatibility": {
+    "ceg_endpoints_not_produced": [
+      "/v1/sync/buyer-demands",
+      "/v1/sync/materialforms",
+      "/v1/sync/polymerfamilies",
+      "/v1/sync/supply-opportunities"
+    ],
+    "ceg_properties_not_produced": {
+      "/v1/sync/facilities": [
+        "community_id",
+        "credit_score",
+        "credit_score_provenance",
+        "entity_ref",
+        "food_grade_certified",
+        "food_grade_certified_provenance",
+        "last_transaction_date",
+        "last_transaction_date_provenance",
+        "lat",
+        "lat_provenance",
+        "lon",
+        "lon_provenance",
+        "rate_confidence",
+        "rate_confidence_provenance",
+        "rate_per_ton",
+        "rate_per_ton_provenance"
+      ]
+    },
+    "ceg_version": "1.6.0",
+    "defects": [],
+    "eie_version": "0.6.3",
+    "endpoints_checked": 1,
+    "field_mappings": {},
+    "rule_set": "eie-ceg-sync/v2",
+    "tenant_id": "plasticos",
+    "verdict": "pass"
+  },
+  "eie_native": {
+    "status": "Passed"
+  },
+  "eie_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
+  "observed_at": "2026-12-03T17:20:06.991763+00:00",
+  "release_ready": false,
+  "rule_set": "eie-ceg-sync/v2",
+  "rule_set_sha256": "775642aeeeedb99bb73704f6bae4cca08047e6705d0863b8effcddedd5f47a61",
+  "schema": "eie.domain-pair-check/v1"
+}

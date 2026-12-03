@@ -269,7 +269,7 @@ What EIE actually loaded. This is not an echo of the request: the request's `ver
 |---|---|---|
 | `cartridge_id` | string | The loaded cartridge. |
 | `cartridge_version` | string | Its loaded version. |
-| `cartridge_sha256` | string | The digest of the published `spec.yaml` bytes actually served. It is always present, even when the request pinned only `version`. |
+| `cartridge_sha256` | string or null | Always present, even when the request pinned only `version`. The digest of the published `spec.yaml` bytes actually served, or null when the revision served is unpublished: in `local`, `dev` and `test` environments the reader serves the checked-in cartridge unpublished when the tenant has no `current.json` and the reader has not taken the published path for it earlier in the process (a `current.json` that was refused counts) (`app/main.py` `require_published`; `app/engines/domain_yaml_reader.py` `load`; `app/engines/converge_request_v2.py` `resolution_echo`). |
 | `node` | string | The node the entity was resolved as. |
 
 It is absent only on a refusal (section 6 codes), where nothing was resolved.

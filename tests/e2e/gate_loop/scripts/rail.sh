@@ -49,6 +49,9 @@ compose_env() {
     export GL_CEG_ALG=hmac-sha256 GL_CEG_HMAC_KEY="$GL_HMAC_CEG" GL_CEG_KEY_ID=ceg-hm-gl
   fi
   export GL_EIE_DOMAINS="$STATE/eie_domains" GL_CEG_PACKS="$GL_CEG_REPO/tests/fixtures/test_only_packs"
+  # The base rail's graph service mounts L9E2E_CEG_PACK_ROOT and refuses to start without it
+  # (Gate tests/e2e/docker/compose.yml; its run_e2e.sh sets the same directory). One value.
+  export L9E2E_CEG_PACK_ROOT="$GL_CEG_PACKS"
 }
 
 # GL_SIGNING=ed25519 (default, the target) | hmac (diagnostic class D only).

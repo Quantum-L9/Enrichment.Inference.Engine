@@ -79,13 +79,26 @@ ConvergeFn = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 LoadCartridgeFn = Callable[[str], DomainEnrichmentConfig]
 
 
+# Refusals whose detail is an internal failure (a database or loader error).
+# The caller gets the code alone; the detail stays in the node's own logs.
+_INTERNAL_REFUSALS = frozenset({"sweep_store_unavailable", "cartridge_unavailable"})
+
+
 class SweepRefusedError(ValueError):
-    """A sweep request refused whole. `code` is the contract code (section 6)."""
+    """A sweep request refused whole. `code` is the contract code (section 7).
+
+    `problem` is the SDK's declared application problem: the failure packet then
+    carries `error = code` and a message that begins with the code, as the
+    contract requires, without the node exposing internal errors. An internal
+    refusal's detail is never put in it.
+    """
 
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
         self.code = code
         self.detail = detail
+        message = code if code in _INTERNAL_REFUSALS else f"{code}: {detail}"
+        self.problem: dict[str, str] = {"code": code, "message": message}
 
 
 # ── Identity and money ─────────────────────────────────────────────────────

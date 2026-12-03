@@ -73,6 +73,7 @@ from app.engines.spec_types import (
     value_defects,
 )
 from app.engines.sync_field_set import (
+    COMPANION_STATE,
     CONFIDENCE_SUFFIX,
     ENRICHED,
     LINE_PROVENANCE,
@@ -167,6 +168,15 @@ class GraphSyncRowProjection:
     """Extension keys over the 32-key bound, in name order (not sent)."""
     extensions_rejected: tuple[tuple[str, str], ...] = ()
     """``(key, defect)`` of extension keys outside A2's bounds (never sent)."""
+    extensions_by_item: tuple[str, ...] = ()
+    """Lane L10-b2: each line-item key sent, per item: ``<field>[<identity>].<key>``."""
+    identity_only: bool = False
+    """Lane EMPTY-CONVERGE: ``row`` carries nothing but the identity (and its metadata).
+
+    The projection still returns it (L5-GUARD's projection contract is
+    unchanged); :meth:`PacketRouter.notify_graph_sync`, the one send of an
+    entity row, refuses it before any probe or send.
+    """
     withheld: tuple[str, ...] = ()
     """Shared fields (and their companions) held back by the two-writer guard (L5-GUARD).
 
@@ -360,6 +370,11 @@ class GraphSyncOutcomeKind(StrEnum):
 #: Lane L5-GUARD: the outcome reason of a row held back because its tenant's
 #: two-writer contract is not proven live.
 GRAPH_SYNC_CONTRACT_UNPROVEN = "contract_unproven"
+#: Lane EMPTY-CONVERGE: the outcome reason of a row refused because it would
+#: carry nothing but the identity (graph_sync_intents.md *Empty field set*). On a
+#: flags-off CEG such a row creates a stub node; on Enterprise it fails the
+#: required-property constraints for a subject CEG has not seen.
+GRAPH_SYNC_IDENTITY_ONLY_ROW = "identity_only_row"
 #: CEG's refusal of an enriched batch while its two-writer contract is not live
 #: (CEG guard, default on): the failure packet's payload ``error``, frozen. The
 #: one worker class name entity sync reads (GAR A5 carve-out, see
@@ -953,6 +968,23 @@ def _shared_fields_of(contract: GraphSyncContract) -> frozenset[str]:
     return frozenset(values)
 
 
+def _shared_values_withheld(
+    fields: Mapping[str, Any], contract: GraphSyncContract
+) -> tuple[str, ...]:
+    """The names the unproven cut would withhold, when it would withhold a shared value.
+
+    Lane L5-GUARD-2: decided from ``fields`` and the endpoint's shared-field set
+    (:func:`_shared_fields_of`, the accessor the cut itself uses), never from a
+    literal list, and before any cut row is built. Empty when ``fields`` carry
+    no shared value (only ``line_provenance``, or nothing shared): such a row
+    loses no shared field and is still sent.
+    """
+    if not set(fields) & _shared_fields_of(contract):
+        return ()
+    _, withheld = _withhold_shared(fields, contract)
+    return withheld
+
+
 def shared_fields(
     domain_spec: Mapping[str, Any], *, node_label: str | None = None
 ) -> frozenset[str]:
@@ -1062,6 +1094,226 @@ def extension_key_defect(name: str, value: Any) -> str | None:
 #: name, so never an A2 extension key nor a declared value; never on the wire;
 #: stripped from every input (``handlers._without_companion_values``).
 EXTENSION_ATTESTATION = "eie:extension_keys"
+
+
+#: Lane L10-b2: the labeller's attestation of line-item extension keys, per
+#: declared keyed line field (``{field: [names]}``), written by
+#: ``handlers.converge_graph_fields`` only when the run's graph-only toggle is
+#: ON. Never on the wire.
+LINE_EXTENSION_ATTESTATION = "eie:line_extension_keys"
+#: Lane L10-b2: line-item extension keys held while the extension history could
+#: not be read (same shape as :data:`LINE_EXTENSION_ATTESTATION`). Never sent;
+#: ``pg_store.extension_history`` reads them as pending. Never on the wire.
+LINE_EXTENSION_HELD = "eie:line_extension_held"
+#: Lane L10-b2: extension values held while the extension history could not be
+#: read (``{name: {name: value, name_confidence: c}}``). Never sent by the
+#: intent that holds them; ``pg_store.extension_history`` reads them as pending,
+#: so the next sync that can read the history sends them. Never on the wire.
+EXTENSION_HELD = "eie:extension_held"
+#: Lane L10-b2: the item keys CEG already captured with the value the item
+#: still carries (``[<field>[<identity>].<key>, ...]``). The projection does not
+#: send them again, so they never take a pending key's place under the 32-key
+#: bound, as an unchanged captured row value is not sent again. CEG merges line
+#: edge properties (``SET rel +=``), so the captured value stays. Never on the wire.
+LINE_EXTENSION_SETTLED = "eie:line_extension_settled"
+
+#: Keys of a field set or row that are never a value of their own: the row's
+#: metadata and EIE's own marks (lane EMPTY-CONVERGE).
+_ROW_METADATA = frozenset(
+    {
+        LINE_PROVENANCE,
+        SYNC_VERSION,
+        COMPANION_STATE,
+        EXTENSION_ATTESTATION,
+        LINE_EXTENSION_ATTESTATION,
+        LINE_EXTENSION_HELD,
+        LINE_EXTENSION_SETTLED,
+        EXTENSION_HELD,
+    }
+)
+
+
+def carries_row_values(fields: Mapping[str, Any], contract: GraphSyncContract | None) -> bool:
+    """Whether ``fields`` (a field set or a projected row) carries a value beyond the identity.
+
+    Lane EMPTY-CONVERGE. Not a value: the id property, ``line_provenance``,
+    ``sync_version``, a declared ``X_provenance``, the ``X_confidence``
+    companion of a value named in the schema or in ``fields``, and EIE's own
+    marks (never on the wire). Anything else is a value: a declared field
+    (a ``None`` clear included), a line list (an empty one included: it is a
+    write), and an A2 extension key. With no contract, only the metadata and
+    the marks are excluded.
+    """
+    schema = (contract.row_schema or {}) if contract is not None else {}
+    meta = set(_ROW_METADATA) | set(provenance_properties(schema))
+    if contract is not None:
+        meta.add(contract.id_property)
+    for key in fields:
+        if key in meta:
+            continue
+        if key.endswith(CONFIDENCE_SUFFIX):
+            base = key[: -len(CONFIDENCE_SUFFIX)]
+            if base in schema or base in fields:
+                continue
+        return True
+    return False
+
+
+def settled_line_extensions(fields: Mapping[str, Any]) -> frozenset[str]:
+    """The item refs :data:`LINE_EXTENSION_SETTLED` names; empty when it names none.
+
+    Anything but a list of strings is no record (L9-UNKNOWN-001).
+    """
+    settled = fields.get(LINE_EXTENSION_SETTLED)
+    if not isinstance(settled, list | tuple) or not all(isinstance(r, str) for r in settled):
+        return frozenset()
+    return frozenset(settled)
+
+
+def item_extension_name(field_name: str, key: str) -> str:
+    """The name a line-item extension key is reported under: ``<field>[].<key>`` (A2 ack)."""
+    return f"{field_name}[].{key}"
+
+
+def attested_line_extensions(
+    fields: Mapping[str, Any], record: str = LINE_EXTENSION_ATTESTATION
+) -> dict[str, frozenset[str]]:
+    """The line-item extension names the labeller attested, per line field; empty when none.
+
+    ``record`` is :data:`LINE_EXTENSION_ATTESTATION` (sent) or
+    :data:`LINE_EXTENSION_HELD` (held). Anything but a mapping of field name to
+    a list of strings is no attestation (L9-UNKNOWN-001).
+    """
+    attested = fields.get(record)
+    if not isinstance(attested, Mapping):
+        return {}
+    found: dict[str, frozenset[str]] = {}
+    for name, keys in attested.items():
+        if (
+            isinstance(name, str)
+            and isinstance(keys, list | tuple)
+            and all(isinstance(k, str) for k in keys)
+        ):
+            found[name] = frozenset(keys)
+    return found
+
+
+def item_declared_keys(declaration: Mapping[str, Any]) -> frozenset[str] | None:
+    """The property names a ``list<map>`` / ``map`` declaration gives its items, else None."""
+    if declaration.get("type") == "map":
+        props = declaration.get("properties")
+    elif declaration.get("type") == "list" and isinstance(declaration.get("items"), Mapping):
+        items = declaration["items"]
+        if items.get("type") != "map":
+            return None
+        props = items.get("properties")
+    else:
+        return None
+    return frozenset(
+        str(p["name"])
+        for p in (props if isinstance(props, list) else [])
+        if isinstance(p, Mapping) and isinstance(p.get("name"), str)
+    )
+
+
+def item_extension_ref(field_name: str, identity: str, key: str) -> str:
+    """One item's sent key: ``<field>[<identity value>].<key>`` (lane L10-b2)."""
+    return f"{field_name}[{identity}].{key}"
+
+
+@dataclass(frozen=True, slots=True)
+class _ItemExtensions:
+    sent: tuple[str, ...] = ()
+    pending: tuple[str, ...] = ()
+    overflow: tuple[str, ...] = ()
+    rejected: tuple[tuple[str, str], ...] = ()
+    by_item: tuple[str, ...] = ()
+
+
+def _keep_line_extension_keys(
+    row: dict[str, Any],
+    fields: Mapping[str, Any],
+    schema: Mapping[str, Any],
+    child_identities: tuple[tuple[str, str], ...],
+    *,
+    supported: bool,
+) -> _ItemExtensions:
+    """Add, in place, the attested extension keys of enriched line items (A2 (a), lane L10-b2).
+
+    CEG captures an undeclared key on a keyed line item of an enriched row
+    (``line_provenance: enriched``), and refuses the whole row when one item
+    breaks the bounds. So a key goes on its item only when CEG support was seen,
+    the row is enriched, the item is labelled ``enriched``, the name is not one
+    the item declares, the attestation names it, and it passes
+    :func:`extension_key_defect`; each item's undeclared keys stay within 32
+    (name order), not counting a key CEG captured unchanged
+    (:data:`LINE_EXTENSION_SETTLED`), which is not sent again. An offending key
+    is dropped and reported, never the item. An
+    item without its edge identity is dropped whole by :func:`_drop_unkeyed_items`,
+    so none of its keys is sent or reported. A line-item key carries no
+    ``X_confidence``: the labeller labels none. Reported as ``<field>[].<key>``.
+    """
+    attested = attested_line_extensions(fields)
+    settled = settled_line_extensions(fields)
+    identities = dict(child_identities)
+    keyed = set(identities)
+    if not attested:
+        return _ItemExtensions()
+    names = sorted(
+        item_extension_name(f, k) for f, keys in attested.items() if f in keyed for k in keys
+    )
+    if not supported or row.get(LINE_PROVENANCE) != ENRICHED:
+        return _ItemExtensions(pending=tuple(names))
+    sent: set[str] = set()
+    by_item: set[str] = set()
+    overflow: set[str] = set()
+    rejected: dict[str, str] = {}
+    for field_name in sorted(attested):
+        declared = item_declared_keys(schema.get(field_name, {}))
+        source, encoded = fields.get(field_name), row.get(field_name)
+        if (
+            field_name not in keyed
+            or declared is None
+            or not isinstance(source, list)
+            or not isinstance(encoded, list)
+            or len(source) != len(encoded)
+        ):
+            continue
+        identity = identities[field_name]
+        for item, out in zip(source, encoded, strict=True):
+            if not isinstance(item, Mapping) or not isinstance(out, dict):
+                continue
+            if item.get("provenance") != ENRICHED:
+                continue  # an observed item never carries one (A2: dropped and counted)
+            if not _has_identity(out, identity):
+                continue  # dropped whole by _drop_unkeyed_items: nothing of it is sent
+            budget = EXTENSION_MAX_KEYS - sum(1 for key in out if key not in declared)
+            for key in sorted(attested[field_name] & set(item)):
+                reported = item_extension_name(field_name, key)
+                if key in declared:
+                    continue
+                if item_extension_ref(field_name, str(out[identity]), key) in settled:
+                    continue  # captured unchanged: not sent again, no budget spent
+                defect = extension_key_defect(key, item[key])
+                if defect is not None:
+                    rejected[reported] = defect
+                    continue
+                # No companion: the labeller is the only X_confidence source, and it
+                # labels no line-item extension key (a provider's nested
+                # `<key>_confidence` is never trusted).
+                if budget < 1:
+                    overflow.add(reported)
+                    continue
+                out[key] = item[key]
+                budget -= 1
+                sent.add(reported)
+                by_item.add(item_extension_ref(field_name, str(out[identity]), key))
+    return _ItemExtensions(
+        sent=tuple(sorted(sent)),
+        overflow=tuple(sorted(overflow - sent)),
+        rejected=tuple(sorted(rejected.items())),
+        by_item=tuple(sorted(by_item)),
+    )
 
 
 def attested_extensions(fields: Mapping[str, Any]) -> frozenset[str]:
@@ -1182,7 +1434,15 @@ def project_graph_sync_row(
     # label, never on the wire), and the extension keys and their companions
     # (decided once the row's declared values are known).
     deferred = (
-        {contract.id_property, EXTENSION_ATTESTATION}
+        {
+            contract.id_property,
+            EXTENSION_ATTESTATION,
+            LINE_EXTENSION_ATTESTATION,
+            LINE_EXTENSION_HELD,
+            LINE_EXTENSION_SETTLED,
+            EXTENSION_HELD,
+            COMPANION_STATE,
+        }
         | set(extensions)
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}
@@ -1209,6 +1469,10 @@ def project_graph_sync_row(
             row=None, defects=tuple(defects), dropped=tuple(dropped), withheld=withheld
         )
     row[contract.id_property] = encode_value(entity_id, id_decl)
+    # Line items first: the encoded items still line up with the field set's.
+    items = _keep_line_extension_keys(
+        row, fields, schema, contract.child_identities, supported=extensions_supported
+    )
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
     _keep_confidence_companions(row, fields, companions, dropped, schema)
     sent, pending, overflow, rejected = _keep_extension_keys(
@@ -1218,11 +1482,13 @@ def project_graph_sync_row(
         row=row,
         dropped=tuple(dropped),
         unkeyed=unkeyed,
-        extensions=sent,
-        extensions_pending=pending,
-        extensions_overflow=overflow,
-        extensions_rejected=rejected,
+        extensions=sent + items.sent,
+        extensions_pending=pending + items.pending,
+        extensions_overflow=overflow + items.overflow,
+        extensions_rejected=rejected + items.rejected,
+        extensions_by_item=items.by_item,
         withheld=withheld,
+        identity_only=not carries_row_values(row, contract),
     )
 
 
@@ -2251,6 +2517,18 @@ class PacketRouter:
                 )
             return ack if kind is GraphSyncOutcomeKind.ACKNOWLEDGED else None
 
+        def refuse_identity_only(entity_type: str) -> None:
+            logger.warning(
+                "graph_sync_refused_identity_only_row",
+                tenant_id=tenant_id,
+                entity_id=entity_id,
+                entity_type=entity_type,
+                reason=GRAPH_SYNC_IDENTITY_ONLY_ROW,
+                fix="a sync row must carry a value beyond the identity; an empty field set "
+                "creates no intent (graph_sync_intents.md *Empty field set*)",
+            )
+            settle(GraphSyncOutcomeKind.REFUSED, GRAPH_SYNC_IDENTITY_ONLY_ROW)
+
         if domain and domain != tenant_id:
             logger.warning(
                 "graph_sync_domain_is_not_tenant",
@@ -2284,7 +2562,7 @@ class PacketRouter:
             return settle(GraphSyncOutcomeKind.REFUSED, "contract_changed")
         fields = _with_sync_version(fields, sync_version, contract)
         supported = bool(
-            extension_keys(fields, contract.row_schema or {})
+            extension_keys(fields, contract.row_schema or {}) or attested_line_extensions(fields)
         ) and await self._extensions_supported(tenant_id)
         projection = project_graph_sync_row(
             entity_id=entity_id,
@@ -2292,6 +2570,14 @@ class PacketRouter:
             contract=contract,
             extensions_supported=supported,
         )
+        # Lane EMPTY-CONVERGE: a row of the identity alone is never sent, and no
+        # probe precedes it. This is the one send of an entity row, so no path
+        # reaches Gate with one (tests/contracts/tier2/
+        # test_empty_converge_contract.py enumerates the sends). Checked on the
+        # first projection (before the probe) and on the row actually sent.
+        if projection.identity_only:
+            refuse_identity_only(contract.entity_type)
+            return None
         # Lane L5-GUARD: a row that would be sent goes to an unproven tenant
         # only after a probe; until an answer proves the tenant's two-writer
         # contract live, the row carries no shared field. A row refused here
@@ -2303,6 +2589,27 @@ class PacketRouter:
                 tenant_id, correlation_id=correlation_id, contract=contract
             )
         ):
+            withheld = _shared_values_withheld(fields, contract)
+            if withheld:
+                # Lane L5-GUARD-2 (X-CEG-ROWREFUSE option 1): a row that would lose a
+                # shared field is never built, and nothing is sent. CEG makes every
+                # spec-required property an existence constraint, so a cut row
+                # (identity-only on a legacy endpoint) fails CEG's write for a
+                # subject it has not seen, and the bounded retry would end the whole
+                # intent failed_terminal. The whole intent is deferred instead and
+                # replays in order once the tenant is live (L5-GUARD-C hold).
+                logger.info(
+                    "graph_sync_shared_fields_withheld",
+                    tenant_id=tenant_id,
+                    entity_id=entity_id,
+                    entity_type=contract.entity_type,
+                    withheld=list(withheld),
+                    reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
+                )
+                self._defer_graph_sync(
+                    settle, tenant_id, entity_id, contract, "shared_fields_withheld", withheld
+                )
+                return None
             projection = project_graph_sync_row(
                 entity_id=entity_id,
                 fields=fields,
@@ -2360,6 +2667,9 @@ class PacketRouter:
                 "nothing was sent and nothing is recorded as synced",
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "row_type")
+        if projection.identity_only:
+            refuse_identity_only(contract.entity_type)
+            return None
         batch = [row]
         epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:
@@ -2381,7 +2691,12 @@ class PacketRouter:
             failure = graph_sync_failure_kind(exc)
             if failure is GraphSyncOutcomeKind.DEFERRED:
                 self._defer_graph_sync(
-                    settle, tenant_id, entity_id, contract, "ceg_contract_not_live", projection
+                    settle,
+                    tenant_id,
+                    entity_id,
+                    contract,
+                    "ceg_contract_not_live",
+                    projection.withheld,
                 )
                 return None
             return settle(failure, f"route:{type(exc).__name__}")
@@ -2419,13 +2734,12 @@ class PacketRouter:
         ):
             # The writer map is not set: the contract is not live for this tenant.
             self._defer_graph_sync(
-                settle, tenant_id, entity_id, contract, SYNC_ACK_WRITER_NODE_UNMAPPED, projection
-            )
-            return None
-        if projection.withheld and kind is GraphSyncOutcomeKind.ACKNOWLEDGED:
-            # The non-shared part landed; the shared fields wait in the intent.
-            self._defer_graph_sync(
-                settle, tenant_id, entity_id, contract, "shared_fields_withheld", projection
+                settle,
+                tenant_id,
+                entity_id,
+                contract,
+                SYNC_ACK_WRITER_NODE_UNMAPPED,
+                projection.withheld,
             )
             return None
         return settle(
@@ -2439,7 +2753,7 @@ class PacketRouter:
         entity_id: str,
         contract: GraphSyncContract,
         cause: str,
-        projection: GraphSyncRowProjection,
+        withheld: tuple[str, ...],
     ) -> None:
         """Report one row deferred as ``contract_unproven`` (lane L5-GUARD), logged and counted."""
         logger.warning(
@@ -2449,7 +2763,7 @@ class PacketRouter:
             entity_type=contract.entity_type,
             reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
             cause=cause,
-            withheld=list(projection.withheld),
+            withheld=list(withheld),
             fix="the durable intent keeps every field and is replayed once CEG's two-writer "
             "flags and writer map are set for this tenant and an answer proves it",
         )

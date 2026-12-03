@@ -418,7 +418,8 @@ async def test_a_pending_extension_rides_the_next_sync_and_the_current_value_win
 @pytest.mark.asyncio
 async def test_extension_keys_keep_their_row_enriched_when_the_echo_guard_settles_it() -> None:
     """CodeRabbit #454: a guard-emptied row would strand the extension pending forever."""
-    settled = {"city": {"city": "Austin", "city_provenance": "enriched"}}
+    # L10-c4 (M-L10C4-C): the recorded companion state (none sent) rides in the entry.
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": None}}
     guarded_only = await _field_set(_v2(city=_admitted("Austin")), toggle=False, settled=settled)
     assert "city" not in guarded_only  # the guard still suppresses with no extension
     fields = await _field_set(
@@ -428,6 +429,22 @@ async def test_extension_keys_keep_their_row_enriched_when_the_echo_guard_settle
     assert fields["fleet_size_provenance"] == "enriched"
     projection = _project(fields)
     assert projection.extensions == ("fleet_size",)
+
+
+@pytest.mark.asyncio
+async def test_a_restored_unguarded_field_set_still_records_its_companion_state() -> None:
+    """L10-c4 (#485 review): the record survives the extension step's restore."""
+    from app.engines.sync_field_set import COMPANION_STATE
+
+    settled = {"city": {"city": "Austin", "city_provenance": "enriched", "city_confidence": None}}
+    guarded = await _field_set(_v2(city=_admitted("Dallas")), toggle=False, settled=settled)
+    assert guarded[COMPANION_STATE] == {"city": None}, "the normal guarded case records"
+    restored = await _field_set(
+        _v2(city=_admitted("Austin"), fleet_size=_admitted(12)), toggle=True, settled=settled
+    )
+    assert restored["city"] == "Austin", "the guard-emptied row was restored for the extension"
+    assert restored[COMPANION_STATE] == {"city": None}, "the restored field set keeps its record"
+    assert "fleet_size" not in restored[COMPANION_STATE], "an extension key records nothing"
 
 
 @pytest.mark.asyncio

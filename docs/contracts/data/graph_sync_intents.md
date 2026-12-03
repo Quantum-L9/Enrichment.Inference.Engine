@@ -242,7 +242,12 @@ data. When it is declared:
   `syncobserved: false`: only an admitted, non-graph-origin value is sent, as
   `enriched`. Every item's `provenance` therefore equals the row's
   `line_provenance`. CEG refuses the whole row when they differ
-  (`line_provenance_mismatch`).
+  (`line_provenance_mismatch`). A line of such a field with a childsync
+  `edgeidentity` that equals, identity and value, a line the request entity
+  itself carried is the consumer's `observed` echo and is not sent; when every
+  line is an echo the field is omitted, never sent as `[]`; an admitted `[]`
+  removes no echo and is still sent as `[]` (lane L5-C-F1,
+  `handlers._without_echoed_lines`).
 - G4 never suppresses `line_provenance` while the row still carries a value,
   and never treats it as a field's companion: a declared scalar whose companion
   would be `line_provenance` syncs in legacy mode, and an item-provenance field
@@ -350,10 +355,22 @@ is not.
   the domain spec declares it, only when X is a scalar in the same row labelled
   `enriched` (`X_provenance`) and the value is valid. Any other
   `*_confidence` of a declared X is dropped.
-- **Echo guard (G4).** A field carrying `X_confidence` is suppressed only when
-  the settled history holds the same confidence; an absent or different
-  settled confidence resends the field with its companion. A suppressed field's
-  companion is dropped with it.
+- **Echo guard (G4).** An enriched field X is suppressed only when its value,
+  `X_provenance` and companion state all match the settled history; a
+  suppressed field's companion is dropped with it. The companion state is
+  `X_confidence` present with an equal value, or absent on both sides
+  ("settled present, current absent" and the reverse both resend). Lane L10-c4
+  (M-L10C4-C, M-XCONF-2): CEG clears a stored `X_confidence` when an enriched
+  write re-sends X without one, so EIE derives the graph's companion state from
+  its own acknowledged writes. `handlers.converge_graph_fields` records on the
+  guarded field set, right after the guard (`sync_field_set.record_companion_state`),
+  under `eie:companion_state`, the companion of every enriched scalar value
+  field it carries (the value, or null for "sent without one");
+  `project_graph_sync_row` skips that record like the extension attestation, so
+  it never reaches the wire and is never reported as an undeclared field dropped. An acknowledged intent settles that
+  state for its fields; an intent without the record (written before L10-c4)
+  leaves it unknown, and an unknown state, an unreadable history or an
+  unacknowledged write always resends.
 
 ### Extension keys (undeclared enriched values, CEG addendum A2 (a))
 
@@ -434,7 +451,16 @@ more than 32 keys, a value over 4 KiB, a bad name, or a non-scalar value.
   (A2 *Omission*), so it never takes a pending key's place under the bound.
   When a configured store cannot be read, which keys CEG refused is unknown,
   so the run sends no extension key (its declared values still go) and logs
-  `handlers.graph_extension_history_unavailable`.
+  `handlers.graph_extension_history_unavailable`. Lane L10-b2: the run's
+  extension values (the candidates of an empty history, within A2's bounds)
+  are held in the same field set the durable intent pins, under
+  `eie:extension_held` (`packet_router.EXTENSION_HELD`, `{X: {X: value,
+  X_confidence: c}}`), logged as `graph_sync_extension_values_held`. That is the
+  intent's own write: if it fails, the intent fails as a whole under the
+  graph-sync failure rules, so no state records the intent without its held
+  values. The record is never sent; `pg_store.extension_history` reads each
+  held value as pending, so the next sync of the subject that can read the
+  history sends it under the normal rules.
 
 **EIE sender-side rules, stricter than A2 (not changes to it).** A2 publishes
 no name pattern and does not say whether `X_confidence` companions count toward
@@ -443,17 +469,65 @@ characters, and counts every `X_confidence` companion (of a declared value or
 of an extension key) toward the 32-key bound. Both rules can only withhold a
 key; neither lets EIE send a row CEG would refuse whole.
 
-**As built (L10-b); removed by L10-b2.** Each limit fails closed: nothing
-half-formed is sent, and CEG never receives a row it would refuse whole.
+**Line items (lane L10-b2).** A2 also captures undeclared keys flat on a keyed
+line item (a childsync with `edgeidentity`) of an enriched row. With the
+toggle ON, `handlers.converge_graph_fields` attests, per declared line field,
+the undeclared keys its items labelled `enriched` carry
+(`eie:line_extension_keys`, `packet_router.LINE_EXTENSION_ATTESTATION`; never
+an observed item, a declared item property, a companion name, a null, a key or
+value outside A2's bounds (`extension_key_defect`, as for rows), or a key last
+sent on a row CEG refused). `project_graph_sync_row` puts an attested key
+on its item only once CEG support is seen and the row carries
+`line_provenance: enriched`; A2's bounds apply per item (at most 32 undeclared
+keys including companions, scalar, at most 4 KiB, EIE's name rule) and an
+offending key is dropped and logged, never the item, so a line item never makes
+CEG refuse its row. An item without its edge identity is dropped whole, so none
+of its keys is sent or reported. A line-item key carries no `X_confidence`:
+the labeller labels none, and a provider's nested `<key>_confidence` is never
+trusted. Keys are reported as `<field>[].<key>` (as CEG's ack names them):
+sent, pending, over the bound or rejected, in the same logs as row keys, and a
+refused row quarantines the item keys it carried exactly like row keys.
+Retention is per item, identified by its field and edge identity value
+(`pg_store.extension_history`: `item_pending`, `item_captured`): a key is
+captured once an answer that settles the row reports `<field>[].<key>` for an
+intent that sent it on that very item (the projection records each item's sent
+key as `<field>[<identity>].<key>`, so a sibling item's capture never settles a
+key the 32-key bound withheld); until then its latest value is pending. As
+for rows, a key CEG captured with the value the item still carries is not sent
+again: `handlers.converge_graph_fields` names it in `eie:line_extension_settled`
+(`packet_router.LINE_EXTENSION_SETTLED`, `<field>[<identity>].<key>`; never on
+the wire), the projection leaves it off the item, and it spends none of the
+32-key budget, so a key the bound withheld is sent once its siblings are
+captured. CEG merges line-edge properties (`SET rel +=`), so the captured value
+stays; a changed value is not settled and is sent. Aggregate names are matched
+from the attested `(field, key)` pairs, never by substring, so an edge identity
+may contain `[].`. A line list CEG applied (an answer that settles the row)
+removes the edges it no longer names, so EIE forgets the captures of items it
+omits and a recreated edge is sent its values again; a list the intent did not
+carry removes nothing. A pending value
+rejoins the item with the same edge identity in the next run's list when that
+item does not carry the key itself; an item absent from the next list keeps it
+pending (a line list is never extended, since a writer-scoped list removes the
+writer's other lines). While an item carries a key CEG has not captured, or has
+a pending value for a key it no longer carries, a line field the echo guard
+suppressed is restored from the unguarded field set. With
+an unreadable history the item keys are held, not attested
+(`eie:line_extension_held`), and read back as pending; a line field the echo
+guard suppressed whose items carry a held key is kept in that intent, so the
+held value is not lost. As for rows, only keys
+within A2's bounds are attested or held, and a pending item value whose key the
+item now declares, or that is outside A2's bounds, is dropped: it never
+rejoins an item and never restores a guarded line.
 
-- Extension keys go on rows only, never on line items. Undeclared keys inside
-  a line item are dropped by the row projection, as before.
-- Undeclared values that the request schema drops in `_run_canonical_converge`
-  are not sent: they never reach the graph field set.
-- When the extension history (`_pending_graph_extensions`) cannot be read, no
-  extension key is sent, the declared values still go, and that run's
-  extension values are not kept: they are sent only if a later converge admits
-  them again.
+**Values the request schema cut (lane L10-b2).** With the toggle ON, every
+admitted, non-null value outside the request schema is captured before the cut
+in `_run_canonical_converge` (v1 from the uncut result; v2 from what the loop's
+own cut removed, `convergence_controller._capture_cut`, which never includes an
+observed name), and the undeclared scalars among them (not declared by the
+endpoint, not seeded by CEG) join the extension candidates only, never the
+selection. The v1 and v2 answers are cut exactly as before: a cut value never
+appears in them, and an undeclared field the request schema names stays in the
+answer as before.
 
 ## Outcome classification (`PacketRouter.notify_graph_sync(on_outcome=…)`)
 
@@ -588,17 +662,34 @@ or `sync_version`.
 
 **Unproven row.** `project_graph_sync_row(withhold_shared=True)`, the single
 wire-row choke point, cuts every shared field `X` with `X_provenance`,
-`X_confidence` and `line_provenance` before projecting: the row carries the
-identity and the non-shared declared fields only. A cut field is absent, never
-`null` or `[]`. Logged as `graph_sync_shared_fields_withheld`. When CEG
-acknowledges such a row, the outcome is DEFERRED, not ACKNOWLEDGED: the shared
-fields have not reached the graph.
+`X_confidence` and `line_provenance` before projecting. A cut field is absent,
+never `null` or `[]`. Logged as `graph_sync_shared_fields_withheld`.
+
+**Whole-intent deferral (lane L5-GUARD-2, X-CEG-ROWREFUSE option 1).** When the
+cut withholds any shared field (the endpoint's spec-derived shared set, the
+accessor above), the cut row is never sent: nothing but the probe reaches Gate,
+and the whole intent is deferred (`contract_unproven`, cause
+`shared_fields_withheld`), keeping its full pinned field set. No identity-only
+row is ever built for the wire. Reason: CEG makes every spec-required property
+an existence constraint on Neo4j Enterprise (`init_schema`), so a cut row for a
+subject CEG has not seen (PlasticOS: `Facility.name` is required and shared)
+fails CEG's write, and the bounded retry would end the whole intent
+`failed_terminal`. Once the tenant is live the intent replays whole, in its
+original order per subject, under the deferred hold (decision L5-GUARD-C) and
+the bounds below; `graph_intent_deferred_count`, the bounds and the deferral
+log lines report it unchanged. A row that loses no shared field (it carries
+none) is still sent while unproven. **Operational consequence:** between EIE's
+deploy and CEG's two-writer flags and writer map being set, no new EIE value
+reaches the graph for a guarded tenant from any intent that carries a shared
+field: such an intent sends nothing, its non-shared values included. On
+PlasticOS every Facility value field is shared, so no new EIE Facility value
+reaches the graph in that window. The owner controls it (order-A runbook).
 
 **Outcomes added or changed.**
 
 | Answer | Outcome | Reason | Settles as |
 |---|---|---|---|
-| a row with withheld shared fields, acknowledged | DEFERRED | `contract_unproven` | `deferred` |
+| (not sent) a row whose unproven cut withholds a shared field (L5-GUARD-2) | DEFERRED | `contract_unproven` | `deferred` |
 | any row refused `writer_node_unmapped` (well formed or not); supersedes the REFUSED row of the table above | DEFERRED | `contract_unproven` | `deferred` |
 | a failure packet whose payload `error` is exactly `"TwoWriterContractNotLiveError"` | DEFERRED | `contract_unproven` | `deferred` |
 | any other failure packet | RETRYABLE (unchanged) | `route:NodeOperationFailedError` | `pending` (backoff 2 s doubling to 300 s, 8 attempts) |
@@ -685,6 +776,98 @@ metrics leave by OTLP (`app/bootstrap/telemetry.py`). Read from outside:
 off, writer unmapped, live; Gate two-writer and default configurations) need a
 Neo4j and the pinned peers and run only in the deep plan.
 
+### Enrich graph leg on a two-writer endpoint (ENRICH-GRAPH-SKIP, #455)
+
+Only `converge` labels a row (`converge_graph_fields`). The `enrich` action, and
+`enrich-and-sync` which calls it, sync the unlabelled field set
+(`handlers._unlabelled_graph_fields`), which carries no `line_provenance` and
+no companion by design (L10-b, M-L10C-SCOPE). A CEG two-writer endpoint refuses
+such a row whole (`line_provenance_absent`) and the intent settles terminal.
+
+**Rule.** When the tenant's resolved graph-sync contract for the delivery label
+declares `line_provenance`, `handlers._persist_and_sync` does not ask for the
+unlabelled graph leg: **no intent row is recorded and nothing is sent**. The
+enrich result is persisted, evented and score-invalidated exactly as before,
+and the stored `EnrichResponse` is byte-identical. The decision is made only
+on the unlabelled path (`graph_fields` not supplied); `converge` (labelled,
+`graph_origin: "converge"`) never consults it.
+
+**Visibility.** The `enrich` and `enrich-and-sync` answers are unchanged and
+the stored `EnrichResponse` is byte-identical: until 3.0.0 the skip is visible in logs and metrics only; the enrich response does not carry it.
+The Gate SDK takes a handler's return as the packet payload only
+(`constellation_node_sdk.runtime.execution._extract_payload`), so there is no
+envelope field to carry it either.
+
+**Unresolved contract.** When the router raises or resolves no contract, the
+endpoint is Unknown, not two-writer: the leg runs as before (logged
+`graph_write_skip_check_unresolved` when the router raises). Under a two-writer
+CEG that row is refused terminal and logged, never silently lost.
+
+**Signals.** `graph_write_requires_converge` (info log: `tenant`, `entity_id`,
+`node_label`, `entity_type`) and the OTLP counter
+`eie_graph_write_skipped_total` {`tenant`, `reason`}.
+
+**No migration.** Intents are not rewritten: a test store may hold
+`failed_terminal` intents from this path; production holds none, because
+production never ran two-writer.
+
+### Empty field set (EMPTY-CONVERGE)
+
+A converge whose final field set carries no value still built an intent, and
+the router sent it as the identity alone, `{<id property>}`. The echo guard
+suppressing every value is the common case. On an unproven tenant the probe
+was sent first, and L5-GUARD-2 did not hold the row, because it withheld no
+shared field. CEG MERGEs such a row. On Neo4j Enterprise it fails the
+required-property constraints for a subject CEG has not seen and retries to
+`failed_terminal`. On a flags-off (Community) CEG it creates a stub node.
+
+**Value.** `packet_router.carries_row_values(fields, contract)` is the one
+definition, for a field set and for a projected row. The following are not
+values: the id property, `line_provenance`, `sync_version`, a declared
+`X_provenance`, the `X_confidence` companion of a value named in the schema or
+in the field set, and EIE's own marks (`eie:*`). Everything else is a value: a
+declared field (a `None` clear included), a line list (an empty one included,
+since it is a write), and an A2 extension key. No legitimate identity-only
+entity row exists. The probe is a different packet (`[{}]`, *Two-writer
+guard*), and a line-only or delete-only row carries its line field.
+
+**Rule (both parts).**
+
+1. `handlers._run_canonical_converge` records **no intent** for a field set
+   without a value. The result is persisted and answered exactly as before,
+   and nothing is sent. Signals: the info log `converge_graph_write_skipped`
+   (`tenant`, `entity_id`, `node_label`, `reason`), with reason
+   `no_fields_to_write`, and the counter `eie_graph_write_skipped_total`
+   {`tenant`, `reason`}, the same counter as ENRICH-GRAPH-SKIP.
+   Exception: a field set that holds extension values (`eie:extension_held`,
+   `eie:line_extension_held`, L10-b2) records its intent. Those values live
+   only in the intent, and `pg_store.extension_history` reads them back as
+   pending for the next sync, whatever the intent's outcome. That intent's row
+   is the identity alone, so part 2 refuses it at the send.
+2. The router never sends a row that carries nothing but the identity.
+   `project_graph_sync_row` still returns such a row, so L5-GUARD's projection
+   contract is unchanged, and marks it `identity_only`.
+   `PacketRouter.notify_graph_sync`, the one send of an entity row, refuses it
+   before the probe and before Gate. It checks the first projection and the
+   row it would send. The outcome is **refused**, reason `identity_only_row`,
+   logged as `graph_sync_refused_identity_only_row`. This holds for every
+   caller, whether or not part 1 ran.
+
+**Single choke point.** Only three functions put a graph `sync` packet on the
+wire:
+
+- `probe_graph_sync_contract` sends the probe, `[{}]`.
+- `notify_graph_sync` sends every entity row, and is guarded.
+- `_send_relationship` sends one relationship row.
+
+The tier-2 test enumerates every `route(…, "sync", …)` call in `app/` and
+fails on any other.
+
+**C-13 lockstep.** `handlers.py` and `packet_router.py` are in the transport
+bundle. This subsection, the tier-2 test
+`tests/contracts/tier2/test_empty_converge_contract.py` and the CHANGELOG
+entry change together with them.
+
 ## Operator view
 
 `pg_store.graph_intent_status_counts(tenant_id=None)` returns the count per
@@ -699,5 +882,18 @@ state. Structured logs: `graph_intent_recorded`, `graph_intents_claimed`,
 
 - Relationship evidence sync (`notify_relationship_sync`) is not backed by this
   table.
+- `enrichbatch` (`handlers.handle_enrichbatch`) has no graph leg, by design
+  (master ruling EB-DESIGN): it records no result row and no graph-sync
+  intent, so its results never reach the graph. Since #23 (`09d12d0`,
+  GAP-5/GAP-6, `app/engines/handlers.py:15-16`) persistence and graph sync run
+  after `enrich` and `converge` only. A caller that needs graph writes sends
+  `converge` per entity; under a two-writer contract only `converge` writes
+  the graph, because `enrich` skips its leg there (*Enrich graph leg on a
+  two-writer endpoint*, ENRICH-GRAPH-SKIP). Known inconsistency:
+  `docs/contracts/node.constitution.yaml:38-69` declares `enrichbatch` like
+  `enrich` (`mutation_class: enrich_only`, a PostgreSQL dependency with
+  degraded mode `persistence`) although it neither persists nor syncs; it is
+  corrected in RELEASE-3-0-0. Pinned by
+  `tests/unit/test_enrichbatch_no_graph_leg.py`.
 - The response packet's tenant is not checked by the Gate SDK client; an ack
   carries no tenant of its own.

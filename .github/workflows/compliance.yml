@@ -15,7 +15,8 @@
 # SIBLING PARITY: Cognitive.Engine.Graphs/compliance.yml
 #
 # Scope (this repo only — avoids firing on unrelated changes):
-#   Triggers when Python, kb/, engine/, or pyproject.toml change.
+#   Pull requests (any base) and push to main: when Python, kb/, engine/, or
+#   pyproject.toml change.
 #
 # FastAPI allowlist (imports from fastapi / import fastapi allowed only here):
 #   app/api/**, app/middleware/**, app/main.py, app/core/auth.py,
@@ -26,22 +27,22 @@
 name: Architecture Compliance
 
 on:
+  # Pull requests to any base (no branches filter): this job replaces
+  # pr-pipeline.yml's `compliance` job, which ran on every base (CI-DEDUP-EIE).
+  # Both remaining checks read only Python files under app/, tests/ and
+  # engine/, so the paths filter cannot hide a finding.
   pull_request:
-    branches:
-      - main
     paths:
       - '**/*.py'
       - 'kb/**'
       - 'engine/**'
       - 'pyproject.toml'
+  # Push to main and dispatch: unfiltered, as pr-pipeline.yml's `compliance`
+  # job ran on every push to main. Core does not run on push, so the contract
+  # steps below run here on those events.
   push:
     branches:
       - main
-    paths:
-      - '**/*.py'
-      - 'kb/**'
-      - 'engine/**'
-      - 'pyproject.toml'
   workflow_dispatch:
 
 concurrency:
@@ -66,18 +67,52 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python
+      # On a pull request the KB rule schema, the C-21 deprecated-transport
+      # guard, the audit engine and the contract manifest (verify_contracts.py)
+      # are steps of `make validate` (Repo.mk repo-validate), which Core's
+      # required `Analyze (central Core)` runs on every pull request into main
+      # (pr-pipeline.yml `core-parity` on other bases), so they do not run here
+      # then (CI-DEDUP-EIE). Core does not run on push (main pushes 66f2b28,
+      # 59d617d and db983bd carry no Core check), so on push to main and on
+      # dispatch they run here, as pr-pipeline.yml's `compliance` job ran them.
+      - name: Set up Python (push and dispatch)
+        if: github.event_name != 'pull_request'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: 'pip'
 
-      - name: Install Dependencies
+      - name: Install dependencies (push and dispatch)
+        if: github.event_name != 'pull_request'
         env:
           SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
         run: |
           git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
           bash tools/deps/install_locked.sh full
+
+      - name: Deprecated transport guard (push and dispatch)
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 local_pr_pipeline/check_compliance_terminology.py
+
+      - name: KB rule schema (push and dispatch)
+        # The same validator `make validate` runs on pull requests: every rule
+        # needs `field` and `conditions`/`when`, as this job's inline check
+        # required before CI-DEDUP-EIE (parse-only would accept `rules: [{}]`).
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 tools/validate_kb_rules.py
+
+      - name: L9 Contract Audit (push and dispatch)
+        if: github.event_name != 'pull_request'
+        run: |
+          PYTHONPATH=. python tools/audit_engine.py --strict || echo "Contract audit warnings (non-blocking)"
+
+      - name: L9 Contract Verification (push and dispatch, merge-blocking)
+        if: github.event_name != 'pull_request'
+        run: |
+          PYTHONPATH=. python tools/verify_contracts.py
+
 
       - name: Terminology Guard
         run: |
@@ -136,65 +171,6 @@ jobs:
 
           echo "✅ Chassis isolation is maintained"
 
-      - name: KB YAML Schema Validation
-        run: |
-          echo "Validating KB rule files..."
-          python3 -c "
-          import yaml
-          from pathlib import Path
-          import sys
-
-          errors = []
-          kb_dir = Path('kb')
-          if not kb_dir.exists():
-              print('No kb/ directory found, skipping')
-              sys.exit(0)
-
-          kb_files = sorted({*kb_dir.rglob('*.yaml'), *kb_dir.rglob('*.yml')})
-          for f in kb_files:
-              try:
-                  with open(f) as fh:
-                      data = yaml.safe_load(fh)
-                  if not isinstance(data, dict):
-                      errors.append(f'{f}: Root must be a YAML mapping')
-                      continue
-                  # Check for required top-level keys in rule files
-                  if 'rules' in data:
-                      for i, rule in enumerate(data['rules']):
-                          if 'field' not in rule:
-                              errors.append(f'{f}: Rule {i} missing required key: field')
-                          if 'conditions' not in rule and 'when' not in rule:
-                              errors.append(f'{f}: Rule {i} missing conditions/when block')
-              except yaml.YAMLError as e:
-                  errors.append(f'{f}: {e}')
-
-          if errors:
-              for e in errors:
-                  print(f'  {e}')
-              print(f'\\n{len(errors)} KB validation error(s)')
-              sys.exit(1)
-
-          print('All KB YAML files are valid')
-          "
-
-      - name: L9 Contract Audit (if available)
-        run: |
-          if [ -f "tools/audit_engine.py" ]; then
-            echo "Running L9 contract audit..."
-            PYTHONPATH=. python tools/audit_engine.py --strict || echo "Contract audit warnings (non-blocking)"
-          else
-            echo "No audit_engine.py found, skipping"
-          fi
-
-      - name: L9 Contract Verification (merge-blocking)
-        run: |
-          if [ -f "tools/verify_contracts.py" ]; then
-            echo "Running L9 contract verification..."
-            PYTHONPATH=. python tools/verify_contracts.py
-          else
-            echo "No verify_contracts.py found, skipping"
-          fi
-
       - name: Compliance Gate Passed
         run: |
           echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -203,8 +179,6 @@ jobs:
           echo ""
           echo "  Terminology Guard:     PASSED"
           echo "  Chassis Isolation:     PASSED"
-          echo "  KB Schema Validation:  PASSED"
-          echo "  L9 Contract Audit:     PASSED"
           echo ""
           echo "✅ All compliance checks passed"
 

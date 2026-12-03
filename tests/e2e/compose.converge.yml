@@ -7,9 +7,14 @@ services:
   gate:
     environment:
       # Exactly the two identities this proof has: the EIE worker (eie-e2e) and the
-      # one admitted consumer (odoo-e2e). EIE's own keyring is NOT widened: it only
-      # ever verifies Gate.
+      # one admitted consumer (odoo-e2e), as ed25519 PUBLIC keys derived by
+      # run_converge_e2e.sh from the rail's gen_env.sh. EIE's own keyring is NOT
+      # widened: it only ever verifies Gate.
       L9_VERIFYING_KEYS_JSON: ${L9E2E_GATE_VERIFYING_KEYS_JSON:?gate keyring (eie-e2e + odoo-e2e) required}
+      # Gate refuses an algorithm declaration for a key id not in its ring, and
+      # staging needs one for every raw 32-byte key. The rail declares gate-e2e,
+      # eie-e2e and ceg-e2e; this proof's ring is eie-e2e and odoo-e2e.
+      L9_VERIFYING_KEY_ALGORITHMS_JSON: '{"eie-e2e": "ed25519", "odoo-e2e": "ed25519"}'
       # Staging Gate needs a caller policy for every key it verifies. The consumer may claim
       # `odoo`, act for `plasticos`, and invoke the one action Odoo calls on EIE;
       # EIE's worker key keeps its own post-converge egress actions.

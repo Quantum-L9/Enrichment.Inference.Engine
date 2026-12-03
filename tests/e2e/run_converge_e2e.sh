@@ -27,19 +27,31 @@ mkdir -p "$EV"
 echo "evidence: $EV"
 
 # Credentials are ephemeral, live outside the repository and are never copied
-# into the evidence directory. The rail generates its own; this adds the one
-# consumer identity (odoo-e2e) and Gate's keyring for this proof: EIE + consumer.
+# into the evidence directory. The rail's gen_env.sh generates one ed25519
+# keypair per identity, the consumer odoo-e2e included (L9E2E_ODOO_KEY and
+# L9E2E_ODOO_VERIFYING_KEY). This only derives Gate's keyring for this proof:
+# EIE's worker key and the consumer's, PUBLIC halves only. A private key never
+# enters a verifying map.
 bash "$GATE_RAIL/scripts/gen_env.sh" "$BASE_ENV" >/dev/null
 python3 - "$BASE_ENV" "$ENV_FILE" <<'PY'
-import json, os, secrets, sys
+import json, os, sys
 
 base = dict(line.strip().partition("=")[::2] for line in open(sys.argv[1]) if "=" in line)
-odoo_key = secrets.token_hex(32)
-ring = {"eie-e2e": base["L9E2E_EIE_KEY"], "odoo-e2e": odoo_key}
+# Variable names only: the rail's names are not secrets, its values are never printed.
+required = ("L9E2E_VERIFYING_KEYS_JSON", "L9E2E_ODOO_KEY", "L9E2E_ODOO_VERIFYING_KEY")
+missing = [name for name in required if not base.get(name)]
+if missing:
+    sys.exit("FATAL: the rail env lacks " + ", ".join(missing) + "; the Gate rail's "
+             "scripts/gen_env.sh must emit the ed25519 odoo-e2e pair")
+public = json.loads(base["L9E2E_VERIFYING_KEYS_JSON"])
+ring = {"eie-e2e": public["eie-e2e"], "odoo-e2e": base["L9E2E_ODOO_VERIFYING_KEY"]}
+private = {v for k, v in base.items() if k.endswith("_KEY") and "VERIFYING" not in k}
+if private & set(ring.values()):
+    sys.exit("FATAL: a private key reached Gate's verifying map")
 os.umask(0o077)
 with open(sys.argv[2], "w") as fh:
     fh.write(open(sys.argv[1]).read())
-    fh.write(f"L9E2E_ODOO_KEY={odoo_key}\nL9E2E_GATE_VERIFYING_KEYS_JSON={json.dumps(ring)}\n")
+    fh.write(f"L9E2E_GATE_VERIFYING_KEYS_JSON={json.dumps(ring)}\n")
 PY
 
 COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$GATE_RAIL/compose.yml" -f "$HERE/compose.converge.yml")

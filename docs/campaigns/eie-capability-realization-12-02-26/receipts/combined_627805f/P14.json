@@ -1,0 +1,93 @@
+{
+ "id": "P14",
+ "slice": "A8",
+ "profile": "ed25519",
+ "assertion": "EIE completes while CEG is down; durable result; pending graph intent recovered after EIE restart",
+ "verdict": "PASS",
+ "reason": "",
+ "observed": {
+  "entity_id": "gl-down-4cdaff",
+  "state": "completed",
+  "elapsed_s": 0.16,
+  "persisted": [
+   "1"
+  ],
+  "absent_while_down": true,
+  "eie_log_down": [
+   "{\"domain\": \"plasticos\", \"version\": \"0.6.3\", \"source_sha256\": \"55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea\", \"approval_ref\": \"CTO DIRECTIVE eie-l5-01 (master session_017xwbxvaCHZNqUUPmnzzuNf, operator 'approve all' 2026-11-30)\", \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.229482Z\"}",
+   "{\"domain\": \"plasticos\", \"entity_type\": \"facilities\", \"id_property\": \"facility_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.229565Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-plas-e43440:f6920cb2:enrich\", \"entity_id\": \"gl-plas-e43440\", \"event\": \"side_effect_graph_sync_deferred\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.240346Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-plas-e43440:f6920cb2:enrich\", \"entity_id\": \"gl-plas-e43440\", \"persisted\": true, \"score_invalidated\": false, \"event_emitted\": true, \"graph_retry\": false, \"graph_deferred\": true, \"event\": \"side_effects_graph_pending\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.240453Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-plas-e43440:f6920cb2:enrich\", \"event\": \"side_effects_graph_leg_scheduled\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.240588Z\"}",
+   "{\"domain\": \"plasticos\", \"version\": \"0.6.3\", \"source_sha256\": \"55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea\", \"approval_ref\": \"CTO DIRECTIVE eie-l5-01 (master session_017xwbxvaCHZNqUUPmnzzuNf, operator 'approve all' 2026-11-30)\", \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.289230Z\"}",
+   "{\"domain\": \"plasticos\", \"entity_type\": \"facilities\", \"id_property\": \"facility_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.289347Z\"}",
+   "{\"tenant_id\": \"plasticos\", \"entity_type\": \"facilities\", \"live\": true, \"ack_schema\": \"l9.ceg.sync-ack/v1\", \"event\": \"graph_sync_contract_probe\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.323715Z\"}",
+   "{\"tenant_id\": \"plasticos\", \"cause\": \"probe\", \"event\": \"graph_sync_contract_live\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:24.323737Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-plas-e43440:f6920cb2:enrich\", \"entity_id\": \"gl-plas-e43440\", \"synced\": true, \"terminal\": false, \"event\": \"side_effects_graph_leg_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:26.492050Z\"}",
+   "{\"domain\": \"synthneutral\", \"version\": \"0.1.0\", \"source_sha256\": null, \"approval_ref\": null, \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.148632Z\"}",
+   "{\"domain\": \"synthneutral\", \"entity_type\": \"stations\", \"id_property\": \"station_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.148700Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"event\": \"side_effect_graph_sync_deferred\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.158361Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"persisted\": true, \"score_invalidated\": false, \"event_emitted\": true, \"graph_retry\": false, \"graph_deferred\": true, \"event\": \"side_effects_graph_pending\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.158494Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"event\": \"side_effects_graph_leg_scheduled\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.158603Z\"}",
+   "{\"domain\": \"synthneutral\", \"version\": \"0.1.0\", \"source_sha256\": null, \"approval_ref\": null, \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.177176Z\"}",
+   "{\"domain\": \"synthneutral\", \"entity_type\": \"stations\", \"id_property\": \"station_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.177247Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"entity_type\": \"stations\", \"live\": false, \"answer\": \"route:NodeOperationFailedError\", \"event\": \"graph_sync_contract_probe\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.202597Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"entity_id\": \"gl-synt-c28c66\", \"entity_type\": \"stations\", \"withheld\": [\"band\", \"band_confidence\", \"band_provenance\", \"handled_kinds\"], \"reason\": \"contract_unproven\", \"event\": \"graph_sync_shared_fields_withheld\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.202763Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"entity_id\": \"gl-synt-c28c66\", \"entity_type\": \"stations\", \"reason\": \"contract_unproven\", \"cause\": \"shared_fields_withheld\", \"withheld\": [\"band\", \"band_confidence\", \"band_provenance\", \"handled_kinds\"], \"fix\": \"the durable intent keeps every field and is replayed once CEG's two-writer flags and writer map are set for this tenant and an answer proves it\", \"event\": \"graph_sync_deferred\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:37.202798Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"reason\": \"contract_unproven\", \"event\": \"side_effect_graph_sync_held\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.202877Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"deferred\": false, \"errors\": [\"graph_sync:deferred:contract_unproven\"], \"event\": \"side_effects_graph_leg_unacknowledged\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:37.206140Z\"}",
+   "{\"domain\": \"plasticos\", \"version\": \"0.6.3\", \"source_sha256\": \"55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea\", \"approval_ref\": \"CTO DIRECTIVE eie-l5-01 (master session_017xwbxvaCHZNqUUPmnzzuNf, operator 'approve all' 2026-11-30)\", \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.068290Z\"}",
+   "{\"domain\": \"plasticos\", \"entity_type\": \"facilities\", \"id_property\": \"facility_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.068453Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-down-4cdaff:e4e0d01f:enrich\", \"entity_id\": \"gl-down-4cdaff\", \"event\": \"side_effect_graph_sync_deferred\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.078697Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-down-4cdaff:e4e0d01f:enrich\", \"entity_id\": \"gl-down-4cdaff\", \"persisted\": true, \"score_invalidated\": false, \"event_emitted\": true, \"graph_retry\": false, \"graph_deferred\": true, \"event\": \"side_effects_graph_pending\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.078802Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-down-4cdaff:e4e0d01f:enrich\", \"event\": \"side_effects_graph_leg_scheduled\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.079010Z\"}",
+   "{\"domain\": \"plasticos\", \"version\": \"0.6.3\", \"source_sha256\": \"55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea\", \"approval_ref\": \"CTO DIRECTIVE eie-l5-01 (master session_017xwbxvaCHZNqUUPmnzzuNf, operator 'approve all' 2026-11-30)\", \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.125182Z\"}",
+   "{\"domain\": \"plasticos\", \"entity_type\": \"facilities\", \"id_property\": \"facility_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.125308Z\"}",
+   "{\"target\": \"graph\", \"action\": \"sync\", \"attempt\": 1, \"error\": \"GateHTTPError\", \"detail\": \"Gate execute returned HTTP 502\", \"will_retry\": true, \"event\": \"packet_route_error\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:51.150045Z\"}",
+   "{\"domain\": \"synthneutral\", \"version\": \"0.1.0\", \"source_sha256\": null, \"approval_ref\": null, \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.407892Z\"}",
+   "{\"domain\": \"synthneutral\", \"entity_type\": \"stations\", \"id_property\": \"station_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.408124Z\"}",
+   "{\"target\": \"graph\", \"action\": \"sync\", \"attempt\": 1, \"error\": \"GateHTTPError\", \"detail\": \"Gate execute returned HTTP 503\", \"will_retry\": false, \"event\": \"packet_route_error\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:51.430766Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"entity_type\": \"stations\", \"live\": false, \"answer\": \"route:NodeUnreachableError\", \"event\": \"graph_sync_contract_probe\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.430828Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"failed_probes\": 2, \"next_probe_at\": \"2026-12-03T07:05:55.403643+00:00\", \"event\": \"side_effects_graph_reprobe_unproven\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:51.430932Z\"}",
+   "{\"target\": \"graph\", \"action\": \"sync\", \"attempt\": 2, \"error\": \"GateHTTPError\", \"detail\": \"Gate execute returned HTTP 503\", \"will_retry\": false, \"event\": \"packet_route_error\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:52.170456Z\"}",
+   "{\"entity_id\": \"gl-down-4cdaff\", \"error\": \"Gate-routed 'sync' for graph failed: GateHTTPError\", \"event\": \"graph_sync_failed\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:52.170754Z\"}",
+   "{\"tenant_id\": \"plasticos\", \"cause\": \"route:NodeUnreachableError\", \"fix\": \"shared fields are held back and their intents deferred until CEG's two-writer flags and writer map are set for this tenant\", \"event\": \"graph_sync_contract_unproven\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:52.170891Z\"}",
+   "{\"entity_id\": \"gl-down-4cdaff\", \"key\": \"idem:plasticos:gl:converge:plasticos:gl-down-4cdaff:e4e0d01f:enrich\", \"ack\": \"none\", \"event\": \"side_effect_graph_sync_unacknowledged\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:52.171051Z\"}",
+   "{\"key\": \"idem:plasticos:gl:converge:plasticos:gl-down-4cdaff:e4e0d01f:enrich\", \"entity_id\": \"gl-down-4cdaff\", \"deferred\": false, \"errors\": [\"graph_sync:unacknowledged:none\"], \"event\": \"side_effects_graph_leg_unacknowledged\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:52.175588Z\"}"
+  ],
+  "ready_after": {
+   "ready": true,
+   "waited_s": 10.0
+  },
+  "eie_restart": {
+   "started_before": "2026-12-03T07:04:44.864972538Z",
+   "started_after": "2026-12-03T07:06:03.72589644Z"
+  },
+  "graph_after_recovery": {
+   "rows": [
+    [
+     "\"gl-down-4cdaff\"",
+     "\"TEST_ONLY gl-down-4cdaff\"",
+     "NULL",
+     "NULL",
+     "NULL",
+     "NULL",
+     "NULL",
+     "\"NULL\""
+    ]
+   ],
+   "facility_count": 1,
+   "within_s": 120
+  },
+  "graph_sync_intents_while_down": [
+   "pending|1|"
+  ],
+  "graph_sync_intents_after_recovery": [
+   "acknowledged|2|"
+  ],
+  "eie_side_effects_graph_recovered": [
+   "{\"attempted\": 1, \"event\": \"side_effects_graph_recovered\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:06:40.613986Z\"}"
+  ]
+ },
+ "timestamp": "2026-12-03T07:06:50.819903+00:00"
+}

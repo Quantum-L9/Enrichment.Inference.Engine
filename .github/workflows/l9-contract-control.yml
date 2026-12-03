@@ -7,9 +7,21 @@ on:
       - main
       - master
 
+# SCAN-WF (code scanning actions/missing-workflow-permissions): every job here
+# reads the checkout and writes only $GITHUB_STEP_SUMMARY / $GITHUB_OUTPUT /
+# $GITHUB_ENV, none of which uses the GITHUB_TOKEN. Read-only token.
+permissions:
+  contents: read
+
 jobs:
   constitution-and-attestation:
     name: Constitution + Attestation
+    # Not on pull requests (CI-DEDUP-EIE): Core's required `Analyze (central
+    # Core)` runs `make validate`, whose Repo.mk recipe runs these same
+    # `scripts/l9_contract_control.py verify-constitution` and
+    # `verify-attestation` commands, on every pull request and merge group.
+    # Push to main and master still run them here.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -60,8 +72,8 @@ jobs:
     name: Review Signal
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    needs:
-      - constitution-and-attestation
+    # No `needs: constitution-and-attestation`: it does not run on pull
+    # requests (Core owns it there), and this job reads none of its output.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -89,6 +101,13 @@ jobs:
 
   select-and-run-gates:
     name: Select and Run Gates
+    # Not on pull requests (CI-DEDUP-EIE): pr-pipeline.yml's `L9 Constitution
+    # Gate` job selects gates with this same `l9_contract_control.py
+    # select-gates` over the same base..head diff and runs them with
+    # local_pr_pipeline/run_pr_select_gates.py, which also refuses any command
+    # not declared in docs/contracts/enforcement/ci-gate.yaml. Pushes to main
+    # and master still select and run gates here.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs:
       - constitution-and-attestation
