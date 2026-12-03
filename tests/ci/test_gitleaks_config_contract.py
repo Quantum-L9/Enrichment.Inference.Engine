@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import textwrap
 import tomllib
 from pathlib import Path
@@ -220,8 +221,23 @@ def _ci_rule_ids() -> frozenset[str]:
     return frozenset(core_ids | default_ids)
 
 
-def _accepted_rule_ids() -> frozenset[str]:
-    return frozenset({rule["id"] for rule in _config().get("rules", [])}) | _ci_rule_ids()
+def _local_rule_ids() -> frozenset[str]:
+    return frozenset(rule["id"] for rule in _config().get("rules", []))
+
+
+def _accepted_rule_ids(entries: list[str] | None = None) -> frozenset[str]:
+    """This repository's rules, plus Core's scan rules when an entry needs them.
+
+    Core is read only when some entry names a rule this repository does not
+    define, so fingerprints for local rules never depend on that network read;
+    when Core is needed and cannot be read, the test still fails closed.
+    """
+    local = _local_rule_ids()
+    if entries is not None:
+        named = {m.group(3) for e in entries if (m := _FINGERPRINT.fullmatch(e))}
+        if named <= local:
+            return local
+    return local | _ci_rule_ids()
 
 
 def _fingerprint_defects(entries: list[str], rule_ids: frozenset[str]) -> list[str]:
@@ -241,7 +257,17 @@ def test_every_ignore_entry_is_one_exact_fingerprint() -> None:
     """`.gitleaksignore` holds commit:path:rule:line fingerprints only, for known rules."""
     entries = _ignore_entries()
     assert entries, "the fingerprint list is empty; delete the file instead"
-    assert _fingerprint_defects(entries, _accepted_rule_ids()) == []
+    assert _fingerprint_defects(entries, _accepted_rule_ids(entries)) == []
+
+
+def test_local_rule_fingerprints_need_no_core_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreachable() -> frozenset[str]:
+        raise AssertionError("Core was read for fingerprints of local rules only")
+
+    monkeypatch.setattr(sys.modules[__name__], "_ci_rule_ids", unreachable)
+    local_rule = sorted(_local_rule_ids())[0]
+    entry = f"{'a' * 40}:tests/unit/test_x.py:{local_rule}:1"
+    assert _fingerprint_defects([entry], _accepted_rule_ids([entry])) == []
 
 
 def test_a_fingerprint_for_a_core_scan_rule_is_accepted() -> None:
