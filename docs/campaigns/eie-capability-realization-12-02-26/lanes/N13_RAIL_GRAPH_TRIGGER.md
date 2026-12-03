@@ -72,18 +72,50 @@ New tests:
 
 No EIE product code, cartridge, compose, CEG or Gate file changes. P10's ceg-gl cells are its key-policy matrix, which checks that only graph may originate `graph-inference-result`. They are not a feedback rig and are unchanged.
 
-## P23 and P24: CTO-QUESTION (not changed here)
+## P23 and P24 (CTO REMEDIATE #530, 2026-12-03)
 
-- **P23 (EIE intake echo dedup).** A node sync cannot produce a duplicate delivery:
-  - an unchanged pair is `unchanged`;
-  - an accepted finding set is `same_findings` and is never resent;
-  - a held value is `already_in_graph`;
-  - the admin retry resends only `pending`, `blocked` or `unconfirmed` obligations.
+The operator's intent is no dummy. The CTO answered the P23/P24 question as follows.
 
-  `c_inference_dup` keeps its ceg-gl rig until the CTO decides between two options:
-  - an end-to-end replay witness (accepted, restart CEG, identical resync: nothing new);
-  - keeping the rig, labelled as the stand-in.
-- **P24 (disallowed rule, below threshold, malformed).** P24 has no rail case today, and none uses ceg-gl. A node sync can witness only the disallowed rule: a plasticos sync sends nothing, which P30's no-op half now observes. "Below threshold" and "malformed" are CEG-internal skips that no synthneutral input reaches.
+### P23: an end-to-end replay witness, ceg-gl rig retired
+
+`c_inference_dup` no longer sends a driver-signed `graph-inference-result`. Its steps:
+1. An EIE converge through Gate syncs a new Station with `postal_code` 94105. CEG's trigger sends one result through Gate, and EIE's intake ack makes CEG's obligation `accepted`. EIE holds exactly one target.
+2. The CEG container is restarted. The restart is proven by `State.StartedAt` moving and Gate answering ready again. A CEG that does not come back raises `StackUnusableError`, which stops the run.
+3. An identical converge replays the same facts through Gate.
+
+`p23_requirements` then asserts that nothing new happened:
+- CEG evaluated the replay (the sync completed at Gate, CEG logged its evaluation, and this Station's graph leg synced);
+- CEG's logged decision is `unchanged` or `same_findings`, never `emit`;
+- no `graph-inference-result` was sent from graph;
+- EIE's target count is unchanged;
+- the obligation's revisions, accepted key and status are unchanged.
+
+The dedup lives in CEG's durable obligation in Neo4j, so it survives the restart.
+
+**Not witnessed: EIE's intake dedup of a replayed delivery.** No node sync can produce a replayed delivery:
+- CEG never resends an accepted finding set (`unchanged`, `same_findings`, `already_in_graph`);
+- `admin` `emit_inference_feedback` with `retry: true` resends only `pending`, `blocked` or `unconfirmed` obligations, never `accepted` ones.
+
+A second delivery of an accepted packet would need a driver holding CEG's key, which is the rig. That half stays with EIE's intake unit tests. P23's evidence records this under `observed.unwitnessed`.
+
+### P24: covered by P30 plus CEG unit tests, no rail case
+
+The ledger row is "disallowed rule, below threshold or malformed: no target".
+- **Disallowed rule.** P30's plasticos no-op half witnesses it on the rail. Plasticos authorizes no `plugins.inference_rules`, so a Facility sync through Gate sends no `graph-inference-result` and EIE holds no target.
+- **Below threshold and malformed.** These are CEG-internal skips in `engine/feedback/graph_inference_trigger.py` (`evaluate_entity`, `_finding_defect`), owned and tested by CEG. No synthneutral input reaches them. CEG `84bd422d45d0`, `tests/unit/test_graph_inference_trigger.py`, `test_unsendable_findings_are_skipped_with_a_reason` (read-only), skips each with its reason and sends nothing:
+  - confidence 0.54: `no_confident_inference`;
+  - NaN confidence: `nonfinite_confidence`;
+  - empty field name: `malformed_field`.
+
+P24 is therefore marked "covered by P30 plus CEG unit tests", not BLOCKED.
+
+### Harness tests
+
+New tests in `tests/e2e/gate_loop/test_rail_harness.py`:
+- P23 drives only two identical `odoo-gl` converges and restarts CEG.
+- P23 fails on each missing part.
+- A CEG that does not come back stops the run.
+- `p23_no_new_work` reads CEG's decision counts.
 
 ## Rail evidence (this container)
 
@@ -105,6 +137,16 @@ Run `20261203T194406Z-ed25519`, cases `feedback,graph_trigger,inference_dup`, ke
 | P27 | PASS | All five requirements hold. CEG's obligation is `accepted` (decision `emit`, attempts 1). EIE retained the target under CEG's key `ceg:graph-inference:synthneutral:Station:<id>:c868bc45...`, and the consuming converge consumed it (`consumed_by converge:<op>`, outcome `seeded`). |
 | P30 | PASS | All fourteen requirements hold. The baseline obligation was `no_findings`. The `postal_code` resync moved `evidence_revision`, and one result came from graph through Gate and completed there. The consuming converge answered `region=West`, and the Station read back `postal_code 94105, region West`. CEG evaluated that resync and sent nothing. The plasticos Facility sync sent no result and left no target. |
 | P22 | PASS | Unchanged by this lane, and still passing alongside it. |
-| P23 | PASS | Still on the ceg-gl rig, pending the CTO-QUESTION above. |
+| P23 | PASS | Ran in this run on the ceg-gl rig, which the REMEDIATE retired. Superseded by the run below. |
 
 After the Codex review fix, P30's resync evaluation also requires this Station's own synced graph leg. A rerun of `feedback` on the same rail, run `20261203T201545Z-ed25519` (key leak check clean), gave P27 PASS and P30 PASS, with the resync's graph leg observed synced.
+
+### After the CTO REMEDIATE (P23 replay witness)
+
+Run `20261203T204525Z-ed25519`: a fresh boot from the same images (Gate `9e4d943`, CEG `84bd422d45d0`, EIE `f9463f73`), ed25519 on all three, cases `inference_dup,feedback`, key leak check clean.
+
+| Case | Verdict | Evidence (excerpt) |
+|---|---|---|
+| P23 | PASS | All eleven requirements hold. CEG's trigger sent one finding, which EIE accepted with one target. CEG's `StartedAt` moved from 20:45:54 to 20:46:22 and Gate was ready again. CEG logged the identical replay as `graph inference after sync tenant=synthneutral: {'unchanged': 1}`. No result was sent, EIE still held one target, and the obligation was unchanged. EIE's intake dedup of a replayed delivery is recorded as unwitnessed. |
+| P27 | PASS | Unchanged from the runs above. |
+| P30 | PASS | Unchanged from the runs above. |
