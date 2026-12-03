@@ -61,7 +61,7 @@ none of these is an ancestor of the pin):
 | `9552b2bf486c33df9f048bc4e3b8295fb70ffd1f` | L10 enriched extension capture and promotion, engine (stack 1/4) |
 | `33a6d27`, `df722b0` | #616 review fixes: companions, null clears, fromrow-filled confidences |
 | `f785547` | L10 extension capture integration witnesses (#614) |
-| `8e90ef0d09e3094ef27fbf61d2c59abac0cc40dd` | M-XCONF-2 witness: confidence moves with its value on Neo4j (#629) |
+| `8e90ef0d09e3` | M-XCONF-2 witness: confidence moves with its value on Neo4j (#629) |
 
 On CEG `main` (`1e2df8830a0d557f3dcf914e1103acbfefdf1a52`), `engine/sync/generator.py`
 `_confidence_entries` (line 203) writes each governed value's companion under the
@@ -89,7 +89,7 @@ Move EIE's CEG pin past the companion work:
 
 - `tests/contracts/ceg_revision.py`: `CEG_REVISION` from
   `296082d` to at least
-  `8e90ef0d09e3094ef27fbf61d2c59abac0cc40dd` (19 commits later, the M-XCONF-2 witness),
+  `8e90ef0d09e3` (19 commits later, the M-XCONF-2 witness),
   or to the current CEG `main` `1e2df8830a0d557f3dcf914e1103acbfefdf1a52`.
 - The specimen body below the header of `tests/fixtures/ceg/plasticos.spec.yaml` needs no
   change: CEG's `tests/fixtures/design_packs/plasticos/spec.yaml` is identical at
