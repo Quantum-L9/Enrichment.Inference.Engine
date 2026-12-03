@@ -1545,3 +1545,21 @@ def test_observed_writer_fixture_is_rail_key_material_with_sync_only() -> None:
             "tenants": ["synthneutral"],
             "actions": ["sync"],
         }
+
+
+def test_m2_obligation_reads_accepted_values_one_row_per_key(mp: pytest.MonkeyPatch) -> None:
+    # cypher() splits plain output on ", ": a list column would break the row (rail 20261203T233118Z).
+    answers = iter(
+        (
+            [['"accepted"', '"emit"', "NULL", '"e2"']],
+            [['"accepted_findings_digest"', '"d1"'], ['"accepted_key"', '"k1"']],
+        )
+    )
+    mp.setattr(rail, "cypher", lambda *a, **k: next(answers))
+    assert rail.m2_obligation("st-light-x") == {
+        "status": "accepted",
+        "decision": "emit",
+        "pending_key": None,
+        "evidence_revision": "e2",
+        "accepted": {"accepted_findings_digest": "d1", "accepted_key": "k1"},
+    }

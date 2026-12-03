@@ -3032,22 +3032,36 @@ def m2_station(station: str) -> dict:
 
 
 def m2_obligation(station: str) -> dict:
-    """CEG's obligation for one Station: status, decision, pending_key and every accepted_* value."""
+    """CEG's obligation for one Station: status, decision, pending_key and every accepted_* value.
+
+    cypher() splits plain output on ", ", so the accepted_* values are read one row per key.
+    """
+    match = (
+        "MATCH (o:CegInferenceObligation {tenant:'synthneutral', entity_type:'Station', "
+        f"entity_id:'{station}'}}) "
+    )
     rows = cypher(
         "synthneutral",
-        "MATCH (o:CegInferenceObligation {tenant:'synthneutral', entity_type:'Station', "
-        f"entity_id:'{station}'}}) RETURN o.status, o.decision, o.pending_key, o.evidence_revision, "
-        "[k IN keys(o) WHERE k STARTS WITH 'accepted_' | k + '=' + toString(o[k])]",
+        match + "RETURN o.status, o.decision, o.pending_key, o.evidence_revision",
     )
     if not rows:
         return {}
-    status, decision, pending, evidence, accepted = rows[0]
+
+    def _v(cell: str) -> str | None:
+        return cell.strip('"') if cell != "NULL" else None
+
+    status, decision, pending, evidence = (rows[0] + ["NULL"] * 4)[:4]
+    accepted = cypher(
+        "synthneutral",
+        match + "UNWIND [k IN keys(o) WHERE k STARTS WITH 'accepted_'] AS k "
+        "RETURN k, toString(o[k]) ORDER BY k",
+    )
     return {
-        "status": status.strip('"') if status != "NULL" else None,
-        "decision": decision.strip('"') if decision != "NULL" else None,
-        "pending_key": pending.strip('"') if pending != "NULL" else None,
-        "evidence_revision": evidence.strip('"') if evidence != "NULL" else None,
-        "accepted": accepted,
+        "status": _v(status),
+        "decision": _v(decision),
+        "pending_key": _v(pending),
+        "evidence_revision": _v(evidence),
+        "accepted": {_v(r[0]): _v(", ".join(r[1:])) for r in accepted if r},
     }
 
 
@@ -3151,7 +3165,7 @@ def c_m2_first_proof(p: str) -> list[Result]:
             send_completed_at_eie=len(graph_result_completions(results2, ingress2)) == 1,
             obligation_emit_accepted=(ob2.get("status"), ob2.get("decision"))
             == ("accepted", "emit"),
-            accepted_recorded=ob2.get("accepted") not in (None, "", "[]"),
+            accepted_recorded=bool(ob2.get("accepted")),
             eie_retained_region_west=any(
                 t["field"] == "region" and t["state"] == "retained" and M2_REGION in t["value"]
                 for t in targets2
