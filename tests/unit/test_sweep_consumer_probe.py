@@ -223,3 +223,94 @@ def test_the_rail_case_maps_the_probe_verdict_one_to_one(
     [result] = rail.c_sweep_consumer("ed25519")
     assert (result.id, result.verdict) == ("S03", expected)
     assert calls and calls[0][1].endswith("driver/sweep_probe.sh")
+
+
+# ── L1b: what the rail run of S03 showed (cartridge digest, cross-tenant refusal) ──
+
+
+def test_the_probe_pins_the_version_the_rail_cartridge_declares() -> None:
+    import yaml
+
+    spec = PROBE.parents[1] / "cartridges" / "synthneutral" / "spec.yaml"
+    assert yaml.safe_load(spec.read_text())["version"] == probe.CARTRIDGE_VERSION
+
+
+def test_a_null_digest_for_the_unpublished_rail_cartridge_passes() -> None:
+    evidence = _evidence()
+    for call in evidence["pages"]:
+        for row in call["payload"]["results"]:
+            row["response"]["resolution"]["cartridge_sha256"] = None
+    assert probe.judge(evidence)["verdict"] == probe.PASS
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("cartridge_sha256", "not-a-digest"),
+        ("cartridge_sha256", ""),
+        ("cartridge_version", "9.9.9"),
+    ],
+)
+def test_a_wrong_cartridge_pin_fails(key: str, value: Any) -> None:
+    evidence = _evidence()
+    evidence["pages"][0]["payload"]["results"][0]["response"]["resolution"][key] = value
+    assert probe.judge(evidence)["verdict"] == probe.FAIL
+
+
+def _returned_failure(error: str, message: str) -> dict[str, Any]:
+    """A worker refusal returned by Gate as a failure packet rather than raised."""
+    return {
+        "ok": True,
+        "response": {"packet_type": "failure"},
+        "payload": {"status": "failed", "error": error, "message": message},
+    }
+
+
+def test_a_cross_tenant_refusal_returned_as_a_failure_packet_passes() -> None:
+    evidence = _evidence()
+    evidence["other_tenant"] = _returned_failure("sweep_not_found", "sweep_not_found: sw-1")
+    assert probe.judge(evidence)["verdict"] == probe.PASS
+
+
+def test_a_cross_tenant_refusal_without_its_code_fails_as_unattributed_not_as_a_read() -> None:
+    evidence = _evidence()
+    evidence["other_tenant"] = _returned_failure("SweepRefusedError", "SweepRefusedError")
+    reasons = probe.judge(evidence)["reasons"]
+    assert any("without sweep_not_found" in reason for reason in reasons)
+    assert not any("could read" in reason for reason in reasons)
+
+
+def test_a_disabled_refusal_returned_as_a_failure_packet_is_blocked() -> None:
+    evidence = _evidence()
+    evidence["submit"] = _returned_failure("disabled", "disabled: enrichment sweep is disabled")
+    assert probe.judge(evidence)["verdict"] == probe.BLOCKED
+
+
+def test_stored_replies_that_are_all_failed_or_degraded_are_not_a_pass() -> None:
+    evidence = _evidence()
+    for state, call in zip(("failed", "degraded"), evidence["pages"], strict=True):
+        call["payload"]["results"][0]["response"]["state"] = state
+    for call in evidence["pages"]:
+        call["payload"]["stats"] = {
+            "enriched": 0,
+            "converge_state_failed": 1,
+            "converge_state_degraded": 1,
+        }
+    verdict = probe.judge(evidence)
+    assert verdict["verdict"] == probe.FAIL
+    assert any("completed" in reason for reason in verdict["reasons"])
+
+
+def test_a_returned_failure_is_judged_by_its_code_not_a_token_in_its_message() -> None:
+    evidence = _evidence()
+    evidence["other_tenant"] = _returned_failure(
+        "invalid_request", "invalid_request: sweep_not_found was expected"
+    )
+    reasons = probe.judge(evidence)["reasons"]
+    assert any("without sweep_not_found" in reason for reason in reasons)
+
+
+def test_a_raised_cross_tenant_refusal_naming_the_code_passes() -> None:
+    evidence = _evidence()
+    evidence["other_tenant"] = {"ok": False, "error": "GateResponseError: sweep_not_found: sw-1"}
+    assert probe.judge(evidence)["verdict"] == probe.PASS

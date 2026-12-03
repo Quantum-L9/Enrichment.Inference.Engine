@@ -29,3 +29,8 @@ b38c26a27d10a2e62984ac59dc82f7f133d7e7c4:.github/workflows/ci-quality.yml:postgr
 # ref, so the canary branch reached every EIE pull request. Exact commit only.
 a38e9aa93b41b6cab0c971217281e720e0b3a8f7:canary/eie_cutover/gitleaks_word_bad.py:eie-openai-api-key:3
 a38e9aa93b41b6cab0c971217281e720e0b3a8f7:canary/eie_cutover/gitleaks_word_bad.py:eie-generic-api-key:3
+#
+# fabricated test DSN, replaced at 427aa8f9d6ecf2ec2362b388a89e5222b93f69da; not a credential.
+# tests/unit/test_sweep_refusal_codes.py fixture (password "hunter2", host db) proving that
+# internal refusal detail never reaches the caller (L1b, #510). Core rule. Exact commit only.
+c81cabb64aefc566eded0800ec9ddfeed2acac44:tests/unit/test_sweep_refusal_codes.py:l9-postgres-url-password:81
