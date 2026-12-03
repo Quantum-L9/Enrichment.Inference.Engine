@@ -1,9 +1,10 @@
 # Phase 0 — rebind and freeze (EIE capability realization)
 
 Lane `eie-phase0`, campaign `eie-capability-realization`. Operator decision D2=A
-(2026-12-03): Phase 0 only. This document is read-only investigation output. It
-changes no product code, flag, provider call, spend or deployment, and it
-authorizes no Lane 1-3 execution.
+(2026-12-03): Phase 0 only. This document is read-only investigation output: it
+changes no product code, flag, provider call, spend or deployment. Operator
+decision D7 frames it as the activation plan the Lane 1-3 builders execute
+(section 6).
 
 ## 0. Bindings
 
@@ -150,140 +151,132 @@ out of scope (DEFERRED.md, ACCEPTANCE X01). No lane write set below touches it.
 | Lane 3 | Runbook command `native-domain-publication.md:149-152`: `tests/unit/test_native_domain_workflow.py`, `tests/integration/test_native_domain_publication.py`, `tests/test_schema_proposer.py`, `tests/contracts/tier2/test_schema_proposer_behavioral.py`; plus `tests/unit/test_effective_domain_reader.py`, `test_eie_native_e7_schema_proposal_publication.py`, `test_schema_proposal_*_ownership.py`, `tests/integration/test_schema_proposal_node_ownership.py`, `tests/services/test_schema_promotion_worker.py` |
 | Publication | EIE is not listed in governance `ops/config/publish-authority.json`, so the route is the governance default: `python3 ops/autonomy/l4_local.py authorize-release`, then as a separate call `PR_REMEDIATE=0 make pr` (`l9 pr` / `make -C "$GOV" pr WS="$PWD"`). EIE's own `Repo.mk:301 pr` is not the route. |
 
-## 6. Freeze
+## 6. Activation plan and freeze
 
-Write sets are **candidate** paths: a lane may write only within its set, and
-only where a demonstrated gap requires it. Any path outside its set is a new
-CTO-QUESTION.
+Operator decision D7 (relayed by CTO directive, supersedes D6): the campaign
+activates dormant and almost-finished components and wires them together.
+Every gap below therefore carries the EIE-side wiring that closes it. A
+dependency outside EIE (Gate, CEG, IB-Odoo_19, deployment) is recorded beside
+the EIE work that can land now; it is never a reason to stop that work. Flag
+defaults stay off in code and are turned on per environment (section 8).
+
+Write sets are frozen: a lane builder writes only inside its set. A path outside
+it is a CTO-QUESTION. New test files go under `tests/unit/`, `tests/contracts/`
+or `tests/integration/*_pg.py`, so the PR-fast coverage guard in #502 needs no
+`Repo.mk` edit. The e2e rail is the one exception and is listed explicitly.
 
 ### 6.1 Lane 1 — Sweep activation
 
-**Candidate write set**
-- `app/engines/enrichment_sweep.py`, `app/engines/sweep_handlers.py`, `app/services/sweep_store.py` — repairs of demonstrated gaps only
-- `docs/contracts/enrichment-sweep.md` — correct §1 lines 30-32 to cite Gate's now-existing ownership (`ENRICH-SWEEP-01`)
-- `tests/unit/test_enrichment_sweep*.py`, `tests/unit/test_sweep_*.py`, `tests/contracts/tier2/test_enrichment_sweep_*.py`, `tests/integration/test_sweep_*_pg.py`
-- `tests/e2e/gate_loop/driver/**`, `tests/e2e/gate_loop/probes/**` — a sweep probe on the existing real-Gate rail
-- Lane evidence doc under `docs/campaigns/eie-capability-realization-12-02-26/`
+**Gaps and the wiring that closes each**
 
-Excluded: `app/core/config.py` default for `l9_enrichment_sweep_enabled` (stays `false`), `app/main.py` advertisement logic, any scheduler, any new ledger, any CEG or Gate file.
+| Gap (evidence) | EIE wiring | External dependency recorded |
+|---|---|---|
+| No consumer drives the sweep. EIE's Odoo dependency contract names only `converge` (`docs/contracts/dependencies/odoo-crm.yaml:35-41`); the in-repo Odoo module is retired (`odoo_modules/plasticos_research_enrichment/__manifest__.py:1-6`) | (a) A reference consumer on the real-Gate e2e rail: a driver that sends `enrichment-sweep` then pages `enrichment-sweep-results` with the `odoo-gl` consumer key, which the rail already permits (`tests/e2e/gate_loop/compose.gate_loop.yml:33-35`). (b) Declare the sweep pair in `docs/contracts/dependencies/odoo-crm.yaml` as the interface the Odoo side calls | The production Odoo caller lives in IB-Odoo_19, outside the campaign set: route an owner task there with the frozen payload names from `enrichment-sweep.md` §1.1 and §6 |
+| The rail never enables the sweep: no `L9_ENRICHMENT_SWEEP_ENABLED` in the EIE service env (`compose.gate_loop.yml:44-55`) | Set `L9_ENRICHMENT_SWEEP_ENABLED: "true"` in the rail's EIE service only (`L9_ENVIRONMENT: test`, deterministic provider) | The rail's Gate image is built from `GL_GATE_RAIL` (`tests/e2e/gate_loop/scripts/rail.sh:4,17`); it must be a Gate revision at or after `142dec4` so the advertisement is accepted |
+| EIE contract says Gate routing is absent (`enrichment-sweep.md:30-32`) | Rewrite those lines to cite Gate `ENRICH-SWEEP-01` ownership (`Gate:.../hand_curated_owners.py:59-60`, `action_ownership.py:79-82, 97-101`) | Deployed Gate revision: UNKNOWN |
+| CEG readiness may refuse `batch_scan` under commercial mode below `discover` (`CEG:engine/health/api.py:202-204`) | Make that refusal visible: a unit test that a CEG failure packet maps to `readiness_failed` (`enrichment-sweep.md` §5, line 201) and shows in `enrichment-sweep-results` skips, so a mis-tiered CEG appears as a named skip reason rather than silent zero enrichment | CEG deployment tier: UNKNOWN (decision 9) |
+| No end-to-end proof of paging and expiry with a real store | PostgreSQL tests for paging, TTL purge and cross-tenant isolation | — |
 
-**Preserved contracts**: `docs/contracts/enrichment-sweep.md` §§1-7 (payload names, idempotency, budget rule, failure rule, refusals); advertised ⊆ implemented ⊆ runtime-allowed (`app/main.py`); GATE-OWN-01 rollout order; converge request v2 / response v2 unchanged; `sweep_budget_ledger` schema (migration 004); Gate `enrichment-sweep-route.md`; CEG `BatchHealthRequest`/`EntityHealthResponse` shape.
+**Ordered build list**
 
-**Acceptance cases and fixtures**
+1. `docs/contracts/enrichment-sweep.md`: replace lines 30-32 with the Gate ownership citation; add the rollout precondition "deployed Gate at or after `142dec4`".
+2. `tests/unit/test_enrichment_sweep.py` (extend): S01 flag-off refusal of both actions with converge still registered; S04 not-ready skip with zero converge calls; S06 replay returns the original answer with no reservation; S07 unknown spend charges the reservation (`enrichment_sweep.py:119-124`); CEG failure maps to `readiness_failed`.
+3. `tests/integration/test_sweep_store_pg.py` (extend): S05 concurrent reservations near the cap across two tenants and two UTC days; S09 paging, cursor, TTL purge, cross-tenant `sweep_not_found`.
+4. `tests/integration/test_sweep_interrupted_pg.py` (extend): S08 stale worker closed by `close_stale_sweeps` (`sweep_handlers.py:266`); partial failure never counted `completed`.
+5. `tests/services/test_gate_registration.py` (extend; already in PR-fast): S01/S02, flag off advertises exactly the converge set and flag on advertises the pair.
+6. `tests/e2e/gate_loop/compose.gate_loop.yml` and `compose.gate_loop.hmac.yml`: enable the sweep in the EIE service.
+7. `tests/e2e/gate_loop/driver/` and `tests/e2e/gate_loop/probes/`: sweep driver and probe (S03). `odoo-gl` submits candidates, CEG `health-assess` runs through real Gate, converge runs with the pinned cartridge, `odoo-gl` pages the results.
+8. `docs/contracts/dependencies/odoo-crm.yaml`: declare the sweep consumer interface.
+9. Repairs in `app/engines/enrichment_sweep.py`, `app/engines/sweep_handlers.py`, `app/services/sweep_store.py`, only where steps 2-7 go red.
+10. S10 live proof in the environment and under the cap chosen in section 8; restore the flag if acceptance fails.
 
-| Case | Fixture strategy |
+**Frozen write set**: `docs/contracts/enrichment-sweep.md`; `docs/contracts/dependencies/odoo-crm.yaml`; `app/engines/enrichment_sweep.py`, `app/engines/sweep_handlers.py`, `app/services/sweep_store.py` (repairs only); `tests/unit/test_enrichment_sweep*.py`, `tests/unit/test_sweep_*.py`; `tests/contracts/tier2/test_enrichment_sweep_*.py`; `tests/integration/test_sweep_*_pg.py`; `tests/services/test_gate_registration.py`; `tests/e2e/gate_loop/compose.gate_loop.yml`, `tests/e2e/gate_loop/compose.gate_loop.hmac.yml`, `tests/e2e/gate_loop/driver/**`, `tests/e2e/gate_loop/probes/**`; a lane evidence doc in this campaign directory. Outside the set: the `app/core/config.py` default, the `app/main.py` advertisement logic, any scheduler or new ledger, any Gate or CEG file.
+
+**Preserved contracts**: `enrichment-sweep.md` §§1-7; advertised ⊆ implemented ⊆ runtime-allowed; GATE-OWN-01 rollout order; converge request/response v2; migration 004 ledger schema; Gate `enrichment-sweep-route.md`; CEG `BatchHealthRequest` / `EntityHealthResponse`.
+
+**Acceptance trace**: S01 → steps 2, 5; S02 → step 5 and the rail in step 7 (Gate's own `assert_canonical_actions`, never a mock); S03 → step 7; S04, S06, S07 → step 2; S05, S09 → step 3; S08 → step 4; S10 → step 10; C07, X02 → combined revision with Lane 2.
+
+### 6.2 Lane 2 — Corrective retrieval activation
+
+**Gaps and the wiring that closes each**
+
+| Gap (evidence) | EIE wiring |
 |---|---|
-| S01 | Unit: flag off → `disabled` for both actions; `advertised_actions` excludes both; converge handler still registered (extends `tests/services/test_gate_registration.py` pattern) |
-| S02 | Unit: registration payload with flag off is exactly the converge-only set. Gate's refusal-whole behavior proven against Gate's own `assert_canonical_actions` only in the e2e rail, never a mock |
-| S03 | e2e rail (`tests/e2e/gate_loop`, real Gate + real CEG, TEST_ONLY packs, deterministic provider double) driven by the `odoo-gl` consumer key; proves readiness call, pinned cartridge, stored result and paged retrieval by that consumer. A mocked consumer is not proof (ACCEPTANCE.md) |
-| S04 | Unit with deterministic `assess` stub returning no gap / absent entity → `readiness_absent`/not-ready skip, zero converge calls |
-| S05 | `tests/integration/test_sweep_store_pg.py` on disposable PostgreSQL: concurrent `reserve` near cap, two tenants, two UTC days |
-| S06 | Unit + PG: replayed `(tenant, idempotency_key)` returns original answer, no new reservation |
-| S07 | Unit: converge reply without valid `tokens_used` charges the reservation (`actual_cost`) |
-| S08 | `tests/integration/test_sweep_interrupted_pg.py`: stale worker closed by `close_stale_sweeps`; partial failure never counted `completed` |
-| S09 | Unit + PG: page size, cursor, TTL purge, cross-tenant `sweep_not_found` |
-| S10 | Live bounded proof — **blocked** until operator decisions 1-4 (section 7) |
-| C07, X02 | Combined revision with Lane 2, full `make test` + pg-integration |
+| No runtime caller (section 1.2) | Call the helpers from the controller's pass loop |
+| Input-shape mismatch: `extract_corrective_targets` reads `blocked_fields` and `rule_trace` through `getattr` defaults (`corrective_retrieval.py:151-152`), but the live bridge result carries `blocked: dict[str, FieldInferenceResult]` and `unlock_map` (`app/engines/inference_bridge_v2.py:271-289`). Fed the live result, the helper silently returns no targets | Adapt the helper to the live `InferenceResult`: read `blocked` (status from `FieldInferenceResult.status`, missing inputs from `.missing_inputs`) and `unlock_map`; keep `FieldTrace` only for the legacy path |
+| State-type mismatch: the helpers take `app.models.enrichment.ConvergenceState` (`corrective_retrieval.py:33`; `app/models/enrichment.py:17-30`); the controller uses its own `ConvergenceState` (`convergence_controller.py:175`) | Carry the corrective state on the controller's state object, beside `unlock_map` (`convergence_controller.py:189`), instead of the legacy `metadata["_corrective_targets"]`; keep the apply/consume semantics (inject once, pop once) |
+| The flag never reaches runtime: handlers build `ConvergenceConfig(max_passes=...)` only (`handlers.py:1519`); `from_domain_yaml` reads `config/domains/{domain}.yaml` (`convergence_config.py:45-72`) and nothing calls it; the controller takes the defaults (`convergence_controller.py:298`) | Source `corrective_retrieval_enabled` from the tenant cartridge's `convergence_settings` through the domain reader converge already uses; default `false` |
 
-**Blockers and decision gates**
+**Ordered build list**
 
-| Gate | Trips now? |
-|---|---|
-| CAMPAIGN "activation blocked if either Gate action or actual authorized consumer is missing" | Gate action: **does not trip in source** (Gate main owns both); deployed Gate revision UNKNOWN. Consumer: **trips** — no consumer implementation is verifiable from the campaign repository set; only Gate caller-policy entries exist. S03/S10 cannot pass until an authorized consumer is identified (operator decision 5). |
-| CEG `batch_scan` capability in deployment | UNKNOWN; trips if commercial mode is on below `discover` |
-| Live spend / flag | Requires operator decisions 1-4 |
-| Overlap #502 | Conditional: new tests stay in PR-fast directories or `*_pg.py` |
+1. C01 harness first, before any wiring: `tests/unit/test_corrective_paired_baseline.py` runs `convergence_controller` with a scripted deterministic provider over the five baseline cases (unresolved required, low confidence, contradictory, withheld, off-schema), recording valid-field completion, provider calls and tokens with the flag off.
+2. `app/engines/convergence/corrective_retrieval.py`: accept the live bridge `InferenceResult` (`blocked`, `unlock_map`, `FieldInferenceResult.missing_inputs`); extend `tests/engines/convergence/test_corrective_retrieval.py` with live-shape cases.
+3. `app/engines/convergence_controller.py`: after inference (`convergence_controller.py:621-654`) build the next pass's corrective state. At planning (`convergence_controller.py:403-443`), when `should_apply_corrective(pass_num, config)` holds, merge the targets into `search_plan.priority_fields` after the unlock reorder, only for fields already eligible (declared, not withheld, not excluded, not refused), then consume them.
+4. `app/engines/convergence/convergence_config.py` and the converge config construction in `app/engines/handlers.py` (near `:1519`): carry `corrective_retrieval_enabled` from the cartridge's `convergence_settings`; default `false`.
+5. Guard tests: C02 off-schema and withheld targets are never planned; C03 descendants of a refused input are absent; C04 a graph-return target alone starts nothing (`graph_return_intake.md` rule 7, lines 112-116); C06 with budget or passes exhausted, corrective adds no pass and no tokens.
+6. C05 on `tests/integration/test_graph_return_store_pg.py`: graph-return lease and settle unchanged with corrective on; each target applied once.
+7. Re-run C01 with the flag on and record the delta against the threshold chosen in section 8. A zero delta closes the lane as already satisfied, with the evidence, and leaves the flag off.
+8. C07 with Lane 1 on one combined revision.
 
-### 6.2 Lane 2 — Corrective retrieval consolidation
+**Frozen write set**: `app/engines/convergence/corrective_retrieval.py`; `app/engines/convergence_controller.py` (the pass-planning and post-inference blocks, and the state dataclass at `:175-190`); `app/engines/convergence/convergence_config.py`; `app/engines/handlers.py` (converge config construction only); `tests/engines/convergence/test_corrective_retrieval.py`; new `tests/unit/test_corrective_*.py`; `tests/integration/test_graph_return_store_pg.py`; a lane evidence doc in this campaign directory. Outside the set: `app/services/graph_return_channel.py`, `app/services/outcome_delegator.py`, provider clients, persistence models, `app/models/enrichment.py`.
 
-**Candidate write set**
-- `app/engines/convergence/corrective_retrieval.py`
-- `app/engines/convergence_controller.py` — only the pass-planning block (lines 389-443 region), only if C01 shows incremental value
-- `app/engines/meta_prompt_planner.py` — only if the incremental signal must enter `plan_pass` inputs
-- `tests/engines/convergence/test_corrective_retrieval.py` (existing), new tests under `tests/unit/` or `tests/contracts/tier2/`
-- Lane evidence doc under `docs/campaigns/eie-capability-realization-12-02-26/`
+**Preserved contracts**: converge request/response v2 and provenance; `graph_return_intake.md` states and rules 1-8; the unlock map reorders only; `CostTracker` budget and stopping reasons; the planner never receives `U_mean` (`convergence_controller.py:404`).
 
-Excluded: `app/services/graph_return_channel.py`, `app/services/outcome_delegator.py`, provider clients, persistence models, `convergence_config.py` default for `corrective_retrieval_enabled` (stays `false`).
+**Acceptance trace**: C01 → steps 1, 7; C02, C03, C04, C06 → step 5; C05 → step 6; C07 → step 8.
 
-**Preserved contracts**: converge request v2 / response v2 and provenance; `graph_return_intake.md` states and rules 1-8 (leased consumption, bounded wait, evidence-not-writeback, schema refusal); unlock map reorders only; `CostTracker` budget and stopping reasons; planner never receives `U_mean` (`convergence_controller.py:403-404`).
+### 6.3 Lane 3 — Governed schema evolution activation
 
-**Acceptance cases and fixtures**
+**Gaps and the wiring that closes each**
 
-| Case | Fixture strategy |
-|---|---|
-| C01 | Paired deterministic runs of `convergence_controller` with a scripted provider double over the five baseline cases (unresolved required, low confidence, contradictory, withheld, off-schema); record valid-field completion, calls, cost. No-op disposition if no delta |
-| C02 | Off-schema and withheld targets: assert never in `priority_fields` nor emitted |
-| C03 | Refused input → descendants absent (reuse refused-value path `convergence_controller.py:626`) |
-| C04 | Graph-return target alone: no converge, sweep or provider call starts (`graph_return_intake.md` rule 7) |
-| C05 | `tests/integration/test_graph_return_store_pg.py`: lease, settle, expiry; target applied once |
-| C06 | Budget exhausted / max passes: corrective cannot add a pass or tokens |
-| C07 | Combined with Lane 1 on one revision |
+| Gap (evidence) | EIE wiring | External dependency recorded |
+|---|---|---|
+| The decision step cannot run in a tenant-serving environment: `approve_proposals` is refused outside local/dev/test (`converge.py:976`, `auth.py:49`), and `materialize` builds only from decisions that route persisted (`scripts/domain_spec_operator.py:94-124`, `--batch-run-id`) | If the replay (step 1) confirms it, an operator CLI subcommand in `scripts/domain_spec_operator.py` that records a named-reviewer decision for one bound run through the existing `schema_proposer.validate_ownership` and audit persistence. Operator tooling, not an HTTP route (CAMPAIGN Lane 3 step 2) | How operators record decisions today: UNKNOWN |
+| No real-PostgreSQL replay: the runbook's tests mock the audit seam (`native-domain-publication.md:159`) | Disposable-PostgreSQL replay of discovery → proposal → decision → materialize → publish → reader | — |
+| Proof that the runtime reader sees exact published bytes is unit-level only | The replay ends with `DomainYamlReader(require_published=True)` over the published root | Which production tenants have publications: UNKNOWN |
+| The `schema-proposal` SDK action is acknowledgement-only (`chassis_handlers.py:78-107`) and has no Gate owner | None this campaign: the runbook holds it (`native-domain-publication.md:140`); G09 locks the hold | A producer and a Gate owner would be a separate decision |
+| `SchemaPromotionWorker` has no startup (section 1.3) | None: held outside the effective-spec chain (`native-domain-publication.md:139`); G08 proves it cannot touch the native root | — |
 
-**Blockers and decision gates**
+**Ordered build list**
 
-| Gate | Trips now? |
-|---|---|
-| "If paired comparison shows no incremental value, close with evidence" | Not yet evaluated (needs C01). Static reading: the planner already receives every input the helpers derive except `missing_inputs`/`unlock_score` per field (`corrective_retrieval.py:116-138`), and unlock scores already reorder. Incremental value is **UNKNOWN** until C01 runs |
-| Shared convergence with Lane 1 | Lane 1 baseline must land first; combined acceptance required |
-| Default flag change | Requires operator decision 7 |
+1. `tests/integration/test_native_domain_replay_pg.py` (new): disposable PostgreSQL and a temp publication root. Discovery run in `HUMAN_HOLD` → proposal → decision through the existing API under `TESTING` → `materialize` → `publish` → `DomainYamlReader(require_published=True)` reads the published bytes (G01, G04, G06). Record each friction point it hits.
+2. Same file: G02 wrong owner/domain/node/digest refused with the pointer unchanged; G03 a rejected or stale decision cannot publish; G05 two publishers, one CAS winner; G07 rollback through `domain_spec_operator rollback`.
+3. `tests/unit/test_native_domain_workflow.py` (extend): G08 the promotion worker against a temp KB root leaves the native root untouched; G09 `handle_schema_proposal` never reports approval or publication.
+4. `scripts/domain_spec_operator.py` (and `app/services/domain_spec_workflow.py` only if needed): the operator decision recorder, when step 1 shows a tenant-serving environment cannot record a decision; unit tests in `tests/unit/test_domain_spec_operator_*.py`.
+5. `docs/runbooks/native-domain-publication.md`: the end-to-end operator procedure, with the reader-consumption evidence from step 1.
 
-### 6.3 Lane 3 — Governed schema evolution
+**Frozen write set**: `scripts/domain_spec_operator.py`; `app/services/domain_spec_workflow.py` (missing step only); `docs/runbooks/native-domain-publication.md`; `tests/unit/test_native_domain_workflow.py`, `tests/unit/test_effective_domain_reader.py`, new `tests/unit/test_domain_spec_operator_*.py`; `tests/integration/test_native_domain_publication.py`, new `tests/integration/*_pg.py`; a lane evidence doc in this campaign directory. Outside the set: `app/api/v1/converge.py`, `app/core/auth.py` (#488), `app/services/workers/schema_promotion_worker.py`, `app/services/chassis_handlers.py`, any HTTP approval route.
 
-**Candidate write set**
-- `scripts/domain_spec_operator.py`, `app/services/domain_spec_workflow.py` — only for a demonstrated missing step
-- `docs/runbooks/native-domain-publication.md` — operator procedure and reader-consumption evidence
-- `tests/unit/test_native_domain_workflow.py`, `tests/unit/test_effective_domain_reader.py`, new tests under `tests/unit/`, `tests/integration/test_native_domain_publication.py`, new `tests/integration/*_pg.py`
-- Lane evidence doc under `docs/campaigns/eie-capability-realization-12-02-26/`
+**Preserved contracts**: EIE-SEC-03 direct access only in local/dev/test; approval binds owner/tenant/domain/node/digest, a named reviewer and a reference; the proposal DB is audit-only; a revision is exactly `spec.yaml` + `receipt.json`; `current.json` CAS via `expected_previous_sha256`; the reader never falls back (`DomainPublicationError`); the runbook holds at lines 139-141.
 
-Excluded: `app/api/v1/converge.py` approval route (no new or widened API), `app/core/auth.py` (#488 territory), `app/services/workers/schema_promotion_worker.py`, `app/services/chassis_handlers.py`, any production approval route.
+**Acceptance trace**: G01, G04, G06 → step 1; G02, G03, G05, G07 → step 2; G08, G09 → step 3; X02 → combined revision.
 
-**Preserved contracts**: EIE-SEC-03 direct access only in local/dev/test; approval binds owner/tenant/domain/node/digest, named reviewer and reference; proposal DB audit-only; revision = exactly `spec.yaml` + `receipt.json`; `current.json` CAS via `expected_previous_sha256`; reader never falls back (`DomainPublicationError`); runbook holds at lines 139-141.
+### 6.4 Sequencing
 
-**Acceptance cases and fixtures**
-
-| Case | Fixture strategy |
-|---|---|
-| G01 | Unit: discovery → proposal leaves reader output unchanged |
-| G02 | Unit/API (TESTING env): wrong owner/domain/node/digest → 409/422, `current.json` unchanged |
-| G03 | Rejected / stale approval → `materialize`/`publish` refuse, pointer unchanged |
-| G04 | Temp publication root: spec bytes and receipt digest match, reviewer and reference present |
-| G05 | Two publishers with the same predecessor: one wins, the other fails CAS |
-| G06 | `DomainYamlReader(require_published=True)` over the temp root reads published bytes; seeded PG audit rows do not change the result |
-| G07 | Rollback through `scripts/domain_spec_operator.py rollback` restores the prior revision |
-| G08 | `SchemaPromotionWorker` driven against a temp KB root: effective native root untouched |
-| G09 | `handle_schema_proposal` reply never carries approval/publication status |
-| X02 | Combined revision regression |
-
-Real PostgreSQL for the audit transaction (`tests/integration/*_pg.py`); file-system publication on a disposable temp root.
-
-**Blockers and decision gates**
-
-| Gate | Trips now? |
-|---|---|
-| "If existing workflow already satisfies requirements, close with replay evidence" | Not yet evaluated; the runbook (line 159) states its tests use mocked PostgreSQL audit seams, so a real-PG replay is the open gap |
-| "If production approval route is genuinely required, return for architecture approval" | Does not trip yet; no evidence a route is required |
-| Production publication state | UNKNOWN (operator decision 8) |
-| Overlap #488 | Trips only if Lane 3 must edit the converge-endpoint tests |
+Lanes 1 and 3 start at once; their write sets are disjoint. Lane 2 starts at
+once with its C01 harness (step 1), which touches no Lane 1 file. Its
+controller wiring (step 3) merges after Lane 1's baseline tests land, and C07
+runs on the combined revision. No write set intersects an open PR's files;
+Lane 3 must not edit the #488 test files.
 
 ## 7. Unknowns (stated once)
 
 1. Deployed Gate revision and whether it carries `ENRICH-SWEEP-01` ownership — no deployment inventory reachable.
-2. The actual sweep consumer implementation and whether it retrieves results — lives in IB-Odoo_19, outside the campaign repository set.
-3. CEG deployment `health_commercial_mode_enabled` / `health_entitled_tier` — deployment config not in source.
-4. Whether any production tenant has a native publication (`current.json`) — no deployment data.
+2. The production sweep consumer — it lives in IB-Odoo_19, outside the campaign repository set; EIE's own contract names only `converge` for Odoo.
+3. CEG deployment `health_commercial_mode_enabled` / `health_entitled_tier` — deployment configuration is not in source.
+4. How operators record schema decisions in tenant-serving environments today, and which tenants have native publications.
 5. EIE product manifest — absent from `.github` @ `acbd296`.
-6. Incremental value of corrective helpers — requires C01; not inferable statically.
+6. Incremental value of corrective retrieval — measured by C01, not inferable statically.
 7. Real provider invoice reconciliation for sweep spend — no billing source in the repository.
 
-## 8. Operator decisions required before Lane 1-3 execution
+## 8. Operator decisions (activation settings; none stops the builds in section 6)
 
-1. **Sweep live spend cap.** What daily cap per tenant applies to the bounded live proof (S10)? Options: (a) keep the default $5/tenant/UTC day; (b) a lower cap, e.g. $1; (c) no live proof in this campaign — S10 stays BLOCKED.
-2. **Sweep proof environment.** Where may S03 and S10 run? Options: (a) the existing e2e `gate_loop` rail only (real Gate + CEG, deterministic provider, no spend); (b) a named staging environment with a real provider; (c) both, rail first.
-3. **Sweep flag.** May `L9_ENRICHMENT_SWEEP_ENABLED=true` be set in that environment for the proof, with mandatory restore on failure? Options: (a) yes, proof environment only; (b) no.
-4. **Live candidate set.** How many candidates and which tenant for S10? Options: (a) ≤ 10 records of `plasticos`; (b) ≤ 10 records of the synthetic `synthneutral` tenant; (c) operator supplies the list.
-5. **Sweep consumer.** Which authorized consumer proves S03/S10, given none is in the campaign repository set? Options: (a) add IB-Odoo_19 read-only to the campaign repository set to verify the `odoo-plasticos-v1` consumer; (b) accept the e2e rail's `odoo-gl` consumer as the nonproduction proof and route a separate owner task for the production consumer; (c) Lane 1 stops at S09 and routes a consumer owner task.
-6. **Numeric improvement threshold for corrective (C01).** What minimum gain in valid-field completion justifies integration? Options: (a) any strictly positive gain with no extra provider calls; (b) ≥ 5 percentage points with cost ≤ baseline; (c) operator sets a value.
-7. **Corrective default flag.** If C01 passes, may `corrective_retrieval_enabled` default change? Options: (a) no — stays `false`, separate approval later (CAMPAIGN default); (b) yes, after C07.
-8. **Schema replay storage.** Where does the Lane 3 replay publish? Options: (a) disposable temp root plus disposable PostgreSQL only; (b) a named non-production publication root.
-9. **CEG deployment tier.** Confirm CEG's deployed health capability for the proof environment. Options: (a) commercial mode off (full capability); (b) commercial mode on with `discover` or higher; (c) unknown — Lane 1 live proof waits.
-10. **Lane sequencing.** Options: (a) Lane 1 baseline first, then Lane 2, Lane 3 in parallel after its write set is confirmed disjoint (CAMPAIGN default); (b) Lane 3 alone first; (c) all three in parallel with combined acceptance at the end.
+1. **Sweep live spend cap** for S10. Options: (a) keep the $5/tenant/UTC-day default; (b) lower, e.g. $1; (c) no paid run this campaign, S10 recorded as not run.
+2. **Sweep proof environment.** Options: (a) the e2e `gate_loop` rail only (real Gate + CEG, deterministic provider, no spend); (b) a named staging environment with the real provider; (c) the rail first, then staging.
+3. **Sweep flag outside the rail.** May `L9_ENRICHMENT_SWEEP_ENABLED=true` be set in the staging environment of decision 2, restored on failure? Options: (a) yes; (b) rail only.
+4. **Live candidate set** for S10. Options: (a) at most 10 `plasticos` records; (b) at most 10 `synthneutral` records; (c) the operator supplies the list.
+5. **Production sweep consumer.** Options: (a) add IB-Odoo_19 to the campaign set and wire its caller in a separate lane; (b) accept the rail's `odoo-gl` driver as the proof now and route an owner task to IB-Odoo_19.
+6. **Corrective improvement threshold** for C01. Options: (a) any strictly positive valid-field gain with no extra provider calls; (b) at least 5 percentage points at cost no higher than baseline; (c) the operator sets a value.
+7. **Corrective flag in cartridges.** If C01 passes, may a tenant cartridge set `corrective_retrieval_enabled: true`? Options: (a) yes, for named tenants after C07; (b) the code ships off everywhere and a later decision turns it on.
+8. **Schema replay storage.** Options: (a) a disposable temp root and disposable PostgreSQL only; (b) a named non-production publication root.
+9. **CEG health tier in the proof environment.** Options: (a) commercial mode off (full capability); (b) commercial mode on with `discover` or higher.
+10. **Schema decision recorder.** If Lane 3 step 1 confirms the gap, may Lane 3 add the operator CLI decision subcommand (step 4)? Options: (a) yes; (b) no, document the local/dev procedure only.
