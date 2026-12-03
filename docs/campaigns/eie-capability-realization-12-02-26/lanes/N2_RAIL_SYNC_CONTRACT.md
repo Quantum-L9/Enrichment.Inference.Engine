@@ -149,9 +149,12 @@ refusal, and P05 should pass the same way P07, P18 and P14 did.
 ## Cross-repository owner task: synthneutral P05 (operator morning report)
 
 CTO decision: P05 is deferred. The CEG half is a change to Cognitive.Engine.Graphs,
-which is read-only for this campaign. The rail and the nightly both pin CEG at
-`296082d` (`tests/contracts/ceg_revision.py:14`), so an EIE-only cartridge change
-cannot make P05 pass on its own. This is an owner task for each repository. At
+which is read-only for this campaign. The nightly pins CEG at `296082d`
+(`tests/contracts/ceg_revision.py:14`). The rail does not pin anything: it mounts
+whatever checkout the caller passes as `GL_CEG_REPO`
+(`tests/e2e/gate_loop/scripts/rail.sh:18`, `:51`) and never reads `CEG_REVISION`
+or verifies HEAD. The CTO's rail runs used a `296082d` checkout. An EIE-only
+cartridge change therefore cannot make P05 pass on its own. This is an owner task for each repository. At
 `#509` the rail already has the env it needs.
 
 ### The two declarations
@@ -199,9 +202,15 @@ After the CEG PR merges, make one EIE PR containing declaration 2 and:
    commit. CI and the nightly read only this constant
    (`.github/workflows/ci.yml:236-239`, `:458`, `:505-508`;
    `pr-pipeline.yml:144-147`, `:273-276`; `l9-contract-control.yml:168-171`).
-2. Per the docstring (`ceg_revision.py:1-11`), refresh the specimen bytes at
-   `CEG_SPECIMEN` (`tests/fixtures/design_packs/plasticos/spec.yaml`) from that
-   revision.
-3. Run the rail with `GL_CEG_REPO` checked out at the new revision. The rail reads
-   packs from `$GL_CEG_REPO/tests/fixtures/test_only_packs`
-   (`tests/e2e/gate_loop/scripts/rail.sh:51`), so the checkout must match the pin.
+2. Per the docstring (`ceg_revision.py:1-11`), refresh EIE's vendored snapshot
+   `tests/fixtures/ceg/plasticos.spec.yaml` from the bytes of `CEG_SPECIMEN`
+   (`tests/fixtures/design_packs/plasticos/spec.yaml`, a path inside CEG) at the new
+   revision. In the same PR, update `tests/fixtures/ceg/plasticos.spec.provenance.json`:
+   `source_commit`, `source_sha256` and `snapshot_sha256`, plus the snapshot header's
+   commit and source sha. Otherwise
+   `test_snapshot_is_pinned_to_its_source_commit_and_digest`
+   (`tests/contracts/test_cross_engine_domain_compatibility.py:66-77`) fails.
+3. Run the rail with `GL_CEG_REPO` checked out at the new revision, and check that
+   checkout's HEAD by hand (`git -C "$GL_CEG_REPO" rev-parse HEAD`). `rail.sh` does not
+   check it; it reads packs from `$GL_CEG_REPO/tests/fixtures/test_only_packs` (`:51`).
+   A rail result counts as evidence for the pin only when the two match.
