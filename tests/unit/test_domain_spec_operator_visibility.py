@@ -172,3 +172,23 @@ def test_show_effective_never_falls_back_without_a_publication(
     code, out = _run(capsys, "show-effective", "--root", str(root), "--tenant", TENANT)
     assert code == 2
     assert out["status"] == "refused"
+
+
+def test_concurrent_in_process_calls_keep_stdout_routing(tmp_path: Path, capsys) -> None:
+    """Each result reaches the real stdout, and sys.stdout is restored afterwards."""
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = tmp_path / "store"
+    _publish(root)
+    stdout = sys.stdout
+    argv = ["show-effective", "--root", str(root), "--tenant", TENANT]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(lambda _: operator.main(argv), range(16)))
+    assert codes == [0] * 16
+    assert sys.stdout is stdout
+    captured = capsys.readouterr()
+    lines = captured.out.strip().splitlines()
+    assert len(lines) == 16
+    assert all(json.loads(line)["status"] == "effective_published_revision" for line in lines)
+    assert "effective_published_revision" not in captured.err

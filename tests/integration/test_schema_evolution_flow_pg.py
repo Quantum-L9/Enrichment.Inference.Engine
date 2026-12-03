@@ -492,7 +492,7 @@ async def test_rejected_or_stale_approval_never_materializes_or_publishes(db, ap
 
 
 async def test_two_publishers_one_predecessor_exactly_one_wins(db, api) -> None:
-    """G05: both observed the same current.json; the CAS admits exactly one."""
+    """G05: two operator processes observed one current.json; the CAS admits exactly one."""
     root: Path = api["root"]
     base_sha = _digest(api["base"])
     review = api["tmp"] / "review"
@@ -504,9 +504,18 @@ async def test_two_publishers_one_predecessor_exactly_one_wins(db, api) -> None:
         path.write_bytes(value)
         paths.append((path, _digest(value)))
 
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])),
+    }
+
     def publish(path: Path, digest: str) -> int:
-        return operator.main(
+        # Two separate operator processes, as two real publishers would be.
+        return subprocess.run(
             [
+                sys.executable,
+                "-m",
+                "scripts.domain_spec_operator",
                 "publish",
                 "--root",
                 str(root),
@@ -522,8 +531,13 @@ async def test_two_publishers_one_predecessor_exactly_one_wins(db, api) -> None:
                 f"test-fixture-only/{digest[:8]}",
                 "--expected-previous-sha256",
                 base_sha,
-            ]
-        )
+            ],
+            cwd=REPO,
+            env=env,
+            capture_output=True,
+            timeout=120,
+            check=False,
+        ).returncode
 
     codes = await asyncio.gather(*(asyncio.to_thread(publish, p, d) for p, d in paths))
     assert sorted(codes) == [0, 2]

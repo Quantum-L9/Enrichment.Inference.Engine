@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, redirect_stdout
 from datetime import datetime
@@ -382,26 +383,34 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     return {"status": "restored_original_approved_revision", "receipt": receipt}
 
 
+_STDOUT_ROUTING = threading.Lock()
+
+
 def main(argv: list[str] | None = None) -> int:
     """Execute one explicitly requested offline operation, returning exit status."""
     args = build_parser().parse_args(argv)
-    result_stream = sys.stdout
-    try:
-        # stdout carries exactly one JSON result line. Library diagnostics
-        # (for example pg_store's engine log lines) go to stderr instead.
-        with redirect_stdout(sys.stderr):
-            result = asyncio.run(_run(args))
-    except Exception as exc:
-        # Avoid echoing CRM data, DB strings, credentials or response bodies.
-        # Validation diagnostics are operator-safe; service failures are redacted.
-        if isinstance(exc, (ValueError, OSError)):
-            message = str(exc) if isinstance(exc, DomainPublicationError) else type(exc).__name__
-        else:
-            message = f"{type(exc).__name__}: operation failed; no automatic publication/retry"
-        sys.stderr.write(json.dumps({"status": "refused", "error": message}) + "\n")
-        return 2
-    result_stream.write(json.dumps(result, sort_keys=True) + "\n")
-    return 0
+    # stdout carries exactly one JSON result line; library diagnostics (for
+    # example pg_store's engine log lines) go to stderr. redirect_stdout swaps
+    # the process-wide sys.stdout, so in-process callers take turns: each one
+    # captures the real stdout and restores it before the next can redirect.
+    with _STDOUT_ROUTING:
+        result_stream = sys.stdout
+        try:
+            with redirect_stdout(sys.stderr):
+                result = asyncio.run(_run(args))
+        except Exception as exc:
+            # Avoid echoing CRM data, DB strings, credentials or response bodies.
+            # Validation diagnostics are operator-safe; service failures are redacted.
+            if isinstance(exc, (ValueError, OSError)):
+                message = (
+                    str(exc) if isinstance(exc, DomainPublicationError) else type(exc).__name__
+                )
+            else:
+                message = f"{type(exc).__name__}: operation failed; no automatic publication/retry"
+            sys.stderr.write(json.dumps({"status": "refused", "error": message}) + "\n")
+            return 2
+        result_stream.write(json.dumps(result, sort_keys=True) + "\n")
+        return 0
 
 
 if __name__ == "__main__":
