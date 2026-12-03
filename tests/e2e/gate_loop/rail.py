@@ -2419,6 +2419,65 @@ def c_graph_trigger(p: str) -> list[Result]:
     ]
 
 
+def sweep_probe_document(stdout: str, stderr: str) -> dict | None:
+    """The probe's JSON evidence document from the launcher's output, or None.
+
+    `driver/sweep_probe.sh` tees the probe's one-line JSON document to stderr and exits
+    non-zero unless its verdict is PASS, so the document is read from the last JSON line
+    of either stream rather than from the exit status.
+    """
+    for line in reversed((stdout + "\n" + stderr).splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                doc = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(doc, dict) and "verdict" in doc:
+                return doc
+    return None
+
+
+def c_sweep_consumer(p: str) -> list[Result]:
+    """S03 (lane L1): the odoo-gl consumer runs the enrichment sweep through real Gate.
+
+    The probe (probes/sweep_consumer_probe.py) submits `enrichment-sweep` for synthneutral,
+    waits for EIE's run (CEG `health-assess` through Gate, canonical converge with the pinned
+    cartridge on the deterministic provider), pages `enrichment-sweep-results`, replays the key
+    and reads cross-tenant. Its verdict maps one to one: PASS -> PASS (on the target profile),
+    FAIL -> FAIL, BLOCKED -> BLOCKED; no document -> NOT_RUN.
+    """
+    a = (
+        "S03: the odoo-gl consumer submits enrichment-sweep, EIE assesses through CEG health-assess "
+        "and converges with the pinned cartridge, and the consumer pages the stored results"
+    )
+    r = sh(["bash", str(HERE / "driver" / "sweep_probe.sh"), json.dumps({})], timeout=600)
+    doc = sweep_probe_document(r.stdout, r.stderr)
+    if doc is None:
+        why = f"launcher rc {r.returncode}: {redact(r.stderr or r.stdout)[-400:]}"
+        return [not_run("S03", "L1", p, a, why)]
+    reasons = [str(x) for x in doc.get("reasons") or []]
+    obs = {
+        key: doc.get(key)
+        for key in ("verdict", "reasons", "sweep_id", "results", "pages", "stats", "key")
+    }
+    obs["launcher_rc"] = r.returncode
+    probe_verdict = doc.get("verdict")
+    if probe_verdict == "BLOCKED":
+        return [Result("S03", "L1", p, a, "BLOCKED", reason="; ".join(reasons), observed=obs)]
+    return [
+        Result(
+            "S03",
+            "L1",
+            p,
+            a,
+            verdict(probe_verdict == "PASS", p, signed_claim=True),
+            reason="; ".join(reasons) or "probe verdict PASS",
+            observed=obs,
+        )
+    ]
+
+
 CASES: dict[str, Callable[[str], list[Result]]] = {
     "isolation": c_isolation,
     "policy": c_policy,
@@ -2436,6 +2495,7 @@ CASES: dict[str, Callable[[str], list[Result]]] = {
     "gate_rail_policy": c_gate_rail_policy,
     "feedback": c_feedback,
     "graph_trigger": c_graph_trigger,
+    "sweep_consumer": c_sweep_consumer,
 }
 
 # Ledger case ids each scenario produces; test_gate_loop.py derives its expectations from this map.
@@ -2456,6 +2516,7 @@ CASE_IDS: dict[str, tuple[str, ...]] = {
     "gate_rail_policy": ("F-A1-11",),
     "feedback": ("P27", "P30"),
     "graph_trigger": ("P22",),
+    "sweep_consumer": ("S03",),
 }
 
 

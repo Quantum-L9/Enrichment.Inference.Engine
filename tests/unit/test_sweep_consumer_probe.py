@@ -176,3 +176,50 @@ def test_the_launcher_exits_non_zero_unless_the_verdict_is_pass() -> None:
     text = launcher.read_text()
     assert "set -Eeuo pipefail" in text
     assert 'sys.exit(0 if verdict == "PASS" else 1)' in text
+
+
+# ── The rail case that runs the probe (rail.py `sweep_consumer` -> S03) ────
+
+
+def _rail() -> ModuleType:
+    sys.path.insert(0, str(PROBE.parents[1]))
+    try:
+        import rail
+    finally:
+        sys.path.pop(0)
+    return rail
+
+
+def test_the_rail_registers_the_sweep_consumer_case_as_s03() -> None:
+    rail = _rail()
+    assert rail.CASES["sweep_consumer"] is rail.c_sweep_consumer
+    assert rail.CASE_IDS["sweep_consumer"] == ("S03",)
+
+
+@pytest.mark.parametrize(
+    ("probe_verdict", "rc", "expected"),
+    [("PASS", 0, "PASS"), ("FAIL", 1, "FAIL"), ("BLOCKED", 1, "BLOCKED"), (None, 1, "NOT_RUN")],
+)
+def test_the_rail_case_maps_the_probe_verdict_one_to_one(
+    monkeypatch: pytest.MonkeyPatch, probe_verdict: str | None, rc: int, expected: str
+) -> None:
+    import json
+    import subprocess
+
+    rail = _rail()
+    calls: list[list[str]] = []
+    document = (
+        "" if probe_verdict is None else json.dumps({"verdict": probe_verdict, "reasons": []})
+    )
+
+    def fake_sh(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, rc, "", f"noise\n{document}\n")
+
+    # PASS also needs the observed target signing profile; that check reads live
+    # containers, so here it is replaced by the plain ok -> PASS / not ok -> FAIL.
+    monkeypatch.setattr(rail, "sh", fake_sh)
+    monkeypatch.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    [result] = rail.c_sweep_consumer("ed25519")
+    assert (result.id, result.verdict) == ("S03", expected)
+    assert calls and calls[0][1].endswith("driver/sweep_probe.sh")

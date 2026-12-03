@@ -48,6 +48,8 @@ services:
       # refuses a packet that is not Gate's. Recorded as F-A1-12.
       L9_ENVIRONMENT: test
       L9_ENRICHMENT_PROVIDER: deterministic
+      # Lane L1 S03 (D9.3): the sweep is on inside this rail only; the code default stays false.
+      L9_ENRICHMENT_SWEEP_ENABLED: "true"
       L9_GATE_SIGNING_KEY_IDS: gate-gl
       GATE_ADMIN_TOKEN: ${GL_ADMIN_TOKEN:?}
       L9_SIGNING_ALGORITHM: ed25519
