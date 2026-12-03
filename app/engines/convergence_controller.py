@@ -30,6 +30,7 @@ from typing import Any
 import structlog
 
 from ..core.config import Settings
+from ..core.sonar_clamp import clamp_from
 from ..models.loop_schemas import PassContext
 from ..models.schemas import (
     DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
@@ -75,6 +76,8 @@ from .search_optimizer import (
     EntitySignals,
     SonarConfig,
     cap_variations,
+    clamp_sonar_config,
+    clamped_rate_per_1k,
     resolve_from_classification,
 )
 from .spec_types import SCALAR_ALIASES, SCALAR_TYPES, graph_only_properties, value_defects
@@ -353,6 +356,12 @@ async def run_convergence_loop(
         # A per-run cap can only lower the deployment's budget (F-007).
         max_budget = min(max_budget, config.max_budget_tokens)
     cost_tracker = CostTracker(max_budget_tokens=max_budget)
+    # D11: under the operator's spend clamp the tracker prices the model and
+    # context that are sent, including the settings-fallback path that resolves
+    # no SonarConfig; a resolved config re-sets the same rate each pass.
+    clamped_rate = clamped_rate_per_1k(clamp_from(settings), str(settings.perplexity_model))
+    if clamped_rate is not None:
+        cost_tracker._rate_per_1k = clamped_rate
     # Only the default enricher takes the planner's authorization keyword.
     default_enricher = enricher is None
 
@@ -500,6 +509,9 @@ async def run_convergence_loop(
                 authorized_variations=pass_cap,
             )
             sonar_config = cap_variations(sonar_config, pass_cap)
+            # D11: the operator's spend clamp pins model and context, and the
+            # cost estimate below follows what will actually be sent.
+            sonar_config = clamp_sonar_config(sonar_config, clamp_from(settings))
             logger.info(
                 "sonar_config_resolved",
                 pass_number=pass_num,

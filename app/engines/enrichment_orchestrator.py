@@ -24,6 +24,7 @@ from typing import Any
 import structlog
 
 from ..core.config import Settings
+from ..core.sonar_clamp import clamp_from, effective_model
 from ..engines.convergence.field_evidence import withheld_fields
 from ..models.schemas import (
     DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
@@ -200,6 +201,8 @@ async def enrich_entity(
 
         # Determine model — sonar_config overrides settings default
         model = sonar_config.model.value if sonar_config else settings.perplexity_model
+        # D11: log and build the prompt for the model the clamp will actually send.
+        model = effective_model(model, clamp_from(settings))
 
         logger.info(
             "pipeline_started",

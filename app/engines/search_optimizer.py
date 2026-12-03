@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from ..core.sonar_clamp import SonarClamp
+
 logger = logging.getLogger(__name__)
 
 
@@ -351,6 +353,51 @@ def _select_max_tokens(mode: str, target_field_count: int) -> int:
     if mode == "targeted":
         return max(512, target_field_count * 200)
     return 2048
+
+
+def clamp_sonar_config(config: SonarConfig, clamp: SonarClamp) -> SonarConfig:
+    """Pin a resolved config to the operator's spend clamp (D11).
+
+    The clamped model and search context replace the optimizer's choice, the
+    reasoning effort is dropped (it applies to reasoning models only), and the
+    cost estimate is recomputed for what will be sent, so the budget the loop
+    tracks matches the request. With the clamp unset the config is returned
+    unchanged.
+    """
+    if not clamp.active:
+        return config
+    pinned = copy(config)
+    if clamp.model is not None:
+        pinned.model = SonarModel(clamp.model)
+        pinned.reasoning_effort = None
+    if clamp.context is not None:
+        pinned.search_context_size = SearchContextSize(clamp.context)
+    pinned.estimated_cost_per_call = estimate_call_cost(
+        pinned.model, pinned.search_context_size, pinned.max_tokens, pinned.variations
+    )
+    pinned.resolution_reason = (
+        f"{config.resolution_reason} clamped→{pinned.model.value}/{pinned.search_context_size.value}"
+        if config.resolution_reason
+        else f"clamped→{pinned.model.value}/{pinned.search_context_size.value}"
+    )
+    return pinned
+
+
+def clamped_rate_per_1k(clamp: SonarClamp, fallback_model: str) -> float | None:
+    """USD per 1K tokens for the model and context the clamp sends, else None.
+
+    `fallback_model` is the model a request uses when the clamp pins only the
+    context (the settings model). An unknown fallback leaves the rate unset.
+    """
+    if not clamp.active:
+        return None
+    model_id = clamp.model or fallback_model
+    try:
+        model = SonarModel(model_id)
+    except ValueError:
+        return None
+    context = SearchContextSize(clamp.context) if clamp.context else SearchContextSize.MEDIUM
+    return MODEL_COST_PER_1K[model] * CONTEXT_COST_MULTIPLIER[context]
 
 
 # ──────────────────────────────────────────────
