@@ -10,7 +10,7 @@
 | Migration | `migrations/versions/006_graph_return_targets.py` (revision `006`, after `005`) |
 | Writer | `GraphReturnChannel.submit` → `pg_store.retain_graph_return_targets` (one transaction per packet) |
 | Consumer | `run_convergence_loop` → `GraphReturnChannel.claim_for_entity` / `settle` → `pg_store.claim_graph_return_targets` / `settle_graph_return_targets` |
-| Ingress | Gate only: SDK runtime `graph-inference-result` → `handle_graph_inference_result` |
+| Ingress | Gate only: SDK runtime `graph-inference-result` → `handle_graph_inference_result`, and SDK runtime `community-export` → `chassis_handlers.handle_community_export`, which wraps community labels in a `graph-inference-result` envelope carrying `community-export:<outer producer key>` as its `idempotency_key` (Realization II A-5) |
 | Visibility | Internal. No TransportPacket field, payload key, Gate action or domain-spec key carries any column. The packet stays `inference_outputs`; the answer keeps `status`, `targets_queued`, `packet_id`, `tenant`. |
 | Contract test | `tests/contracts/tier2/test_graph_return_intake_contract.py` |
 

@@ -65,7 +65,7 @@ from ...engines.domain_yaml_reader import (
     enrichment_hints_for,
     is_legal_tenant_id,
 )
-from ...models.loop_schemas import ApprovalMode
+from ...models.loop_schemas import ApprovalMode, CostSummary
 from ...models.schemas import EnrichRequest, validate_tenant_id
 from ...services import pg_store
 from ...services.crm_field_scanner import (
@@ -535,6 +535,20 @@ def _discovery_snapshot(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+def _record_cost(state: LoopState, response: Any) -> None:
+    """Keep the loop's cost summary on the run (C-K2).
+
+    `GET /v1/converge/{run_id}` reports `state.cost_summary`, which nothing
+    wrote, so a finished run reported zero cost. A response without a summary
+    leaves the field untouched rather than inventing one. The run's schema
+    (`models.loop_schemas.CostSummary`) is unchanged: keys it does not declare
+    stay in the converge answer only.
+    """
+    summary = (response.feature_vector or {}).get("cost_summary")
+    if isinstance(summary, dict):
+        state.cost_summary = CostSummary.model_validate(summary)
+
+
 def _retain_discovery_evidence(state: LoopState, response: Any) -> None:
     """Retain measured confidence and all observed sources, never choose a winner."""
     feature = response.feature_vector or {}
@@ -724,6 +738,7 @@ async def converge_single(
 
     state.accumulated_fields = conv_response.fields or {}
     _retain_discovery_evidence(state, conv_response)
+    _record_cost(state, conv_response)
     state.current_pass = conv_response.pass_count
     if conv_response.state != "completed":
         state.status = LoopStatus.FAILED
@@ -843,6 +858,7 @@ async def converge_batch(
             )
             state.accumulated_fields = resp.fields or {}
             _retain_discovery_evidence(state, resp)
+            _record_cost(state, resp)
             state.current_pass = resp.pass_count
             state.status = (
                 LoopStatus.FAILED

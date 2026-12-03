@@ -447,6 +447,17 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > `kb_resolver.py` until lane N15, and the `simulation_bridge.py` demo until its
 > retirement PR. Domain-owner follow-ups are cryptoxdog/IB-Odoo_19 #729-#732.
 
+> **2026-12-03 correction (additive; append-only):** the "Lint / test gotchas"
+> note that `tests/services/test_outcome_delegator.py` fails at collection on
+> `main` (`OutcomeVerdict.GRAPH_REJECTED`) is stale: by 2026-12-03 all 21 of its
+> tests collected and passed. The file no longer exists. Realization II (A-1,
+> `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/A_OUTCOME_FEEDBACK.md`)
+> retired `app/services/outcome_delegator.py`, `app/models/events.py` and that
+> test, because nothing in EIE produced or consumed an `OutcomeEvent`. D-1
+> retired `app/agents/data_hygiene.py` (`DataHygieneAgent`) and
+> `tests/test_agents.py::TestDataHygiene`. The MCP tool named `data_hygiene` is
+> a different symbol and is unchanged.
+
 > **2026-12-03 correction (additive; append-only), N14 follow-up:** the
 > PREVIEW-01 simulation demo is retired (CTO ruling 2026-12-03 22:35Z). Deleted:
 > `app/services/simulation_bridge.py`, `handlers.handle_simulate`,
