@@ -27,9 +27,16 @@ from CEG's answer. Shared code names no tenant, domain, node or field.
 Both actions are registered with the SDK runtime, listed in
 `app.main.RUNTIME_ALLOWED_ACTIONS` and advertised in `app.main.ADVERTISED_ACTIONS`
 (advertised ⊆ implemented ⊆ runtime_allowed). Both refuse with `disabled` while
-`L9_ENRICHMENT_SWEEP_ENABLED` is false (the default). Gate routing for both
-actions, and Gate permission for EIE to call `health-assess`, are not in this
-repository (Gate #43).
+`L9_ENRICHMENT_SWEEP_ENABLED` is false (the default). Gate owns the routing
+for both actions (ENRICH-SWEEP-01, Constellation.Gate `142dec4`):
+`routing/hand_curated_owners.py` maps `enrichment-sweep` and
+`enrichment-sweep-results` to owner `eie`, `routing/action_ownership.py`
+classes both as consumer actions, and the Gate route contract is
+`docs/contracts/enrichment-sweep-route.md`. Gate also owns EIE's permission to
+call `health-assess`: the action is owned by `ceg`, operator-only, and
+`enrichment-engine` is the one worker allowed to originate it
+(`routing/action_ownership.py`, `docs/contracts/health-assess-operator-route.md`).
+Rollout precondition: the deployed Gate is at or after `142dec4`.
 
 ### 1.1 Payload field names (exact)
 
