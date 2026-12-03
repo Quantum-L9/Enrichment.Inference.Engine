@@ -5,8 +5,12 @@ Campaign `eie-capability-realization`. Acceptance row S10
 consumer retrieves results; actual spend is reconciled where available; the
 operator-approved cap is respected.*
 
-Status: **BLOCKED before any Perplexity request**. The live sweep has not run
-and nothing has been spent. See [Evidence](#evidence).
+Status: **PROVEN (2026-12-03, sweep `ff4b685bc26053b1aa30dcc453595fc9`)**.
+Ten real plasticos facilities were enriched through Gate on the real
+provider. Every one of the 107 Perplexity requests was `sonar`/`low`. EIE's
+ledger records **$0.244863** against the $1 cap, and the invoice amount is
+UNKNOWN. Receipt:
+[`receipts/s10/s10_live_receipt.json`](../receipts/s10/s10_live_receipt.json).
 
 ## Specification
 
@@ -99,10 +103,94 @@ Acceptance:
 
 ## Evidence
 
+Machine form:
+[`receipts/s10/s10_live_receipt.json`](../receipts/s10/s10_live_receipt.json).
+It contains no key material and no proxy credentials.
+
+### Setup
+
 | Step | Result |
 |---|---|
-| Images | Built from clean pins. Gate 9e4d9431 (`sha256:6c630060…`), EIE 8cd64131 (`sha256:bd142b54…`), CEG 8e90ef0d (`sha256:21ee0db8…`). SDK code digest 1.3.4 `08b78717…` in all three processes. |
-| S03 deterministic | **PASS** (rail evidence stamp `20261203T174618Z-ed25519`, leak check clean, $0). |
-| Key binding | `capability_bind.py --check PERPLEXITY_API_KEY`: bound, source infisical. The value was never read into this session. |
-| Relay (step 4) | **BLOCKED**. The session's permission classifier refused to start the relay process (`[Unauthorized Access]`). |
-| Live sweep, reconciliation | NOT RUN. Spend: $0. |
+| Images | Built from clean pins: Gate 9e4d9431 (`sha256:6c630060…`), EIE 8cd64131 (`sha256:bd142b54…`), CEG 8e90ef0d (`sha256:21ee0db8…`). SDK code digest 1.3.4 `08b78717…` in all three processes. |
+| S03 deterministic | **PASS** twice, before and after a container restart (`20261203T174618Z-ed25519`, `20261203T182815Z-ed25519`). Leak check clean, $0. |
+| Key binding | `capability_bind.py --check PERPLEXITY_API_KEY`: bound, source infisical. The value was bound in-process and passed only in the compose subprocess's environment. It was never printed or written to a file. |
+| Relay | The first attempt was refused by the session's permission classifier. The operator then approved the relay in the executing session, for this run only. A container on `l9e2e_eie_data` reached `https://api.perplexity.ai/` through `172.20.0.1:43812` (HTTP 404 at the root, TLS OK). The relay carried 56 connections and was stopped right after the sweep. |
+| EIE live settings | Read inside the recreated container: provider `perplexity`, model `sonar`, clamp `sonar`/`low`, cap 1.0, rate 0.0025, `max_budget_tokens` 50 000, key present. |
+| Teardown | Relay stopped, `rail.sh down` run (containers and networks removed), override file deleted. |
+
+### Sweep through Gate (consumer `odoo-gl`, tenant `plasticos`, node `Facility`)
+
+| Check | Result |
+|---|---|
+| Submit | 10 accepted, 0 rejected |
+| Completion | `completed` 18:33:24Z → 18:36:08Z. Stats `{"enriched": 10, "targets_dropped_undeclared": 160}`, 0 skips. |
+| Paging | 1 page, 10 results. Each is `eie.converge.response/v2`, state `completed`, resolution `plasticos`/`Facility`/`0.6.3`, `cartridge_sha256` `55e337c9…` (non-null, equal to the EIE plasticos pack digest). |
+| Replay, same key | Same answer as the submit. Exactly one sweep row exists for the key, and the ledger equals that sweep's summed cost, so the replay spent nothing. |
+| Cross-tenant read (`synthneutral`) | Refused with `sweep_not_found` |
+| S03 probe verdict, retargeted | **PASS**, no reasons |
+
+### S10a: request shape
+
+- 107 `perplexity_request_effective` lines, all `model=sonar`,
+  `search_context_size=low`, `clamped=true`.
+- The candidates' `variation_count` values sum to 107, so every converge
+  variation is accounted for.
+- `reasoning_effort` appears in no log line. `clamp_payload` removes it whenever
+  a model clamp is set.
+- 5 calls failed on timeouts (3 `APITimeoutError`, 2 `TimeoutError`). Those
+  variations were dropped. Whether Perplexity billed them is UNKNOWN.
+- Before the clamp, the optimizer resolved `sonar-pro`/`high` for these
+  converges. The clamp in `perplexity_client` overrode that on every request,
+  which is the purpose of #522.
+
+### Spend reconciliation
+
+| Source | USD |
+|---|---|
+| `sweep_budget_ledger` (plasticos, 2026-12-03) | spent **0.244863**, reserved 0.000000 |
+| Σ `enrichment_sweep_results.cost_usd` (10 rows) | 0.244863 |
+| Σ `tokens_used` (97 944) × $0.0025/1k | 0.244860 |
+| EIE's own per-pass `sonar_cost` estimate (Σ `inferences[].sonar_cost`) | 0.1136 |
+| Cap | 1.00, respected with no budget skip |
+| Invoice | **UNKNOWN**: no billing source |
+
+How the sources relate:
+
+- The ledger equals the summed per-result cost exactly.
+- Recomputing from tokens comes out $0.000003 lower. Each result's cost is
+  rounded to six decimals before it is summed (`money()`); the total is not.
+- The reservation rate prices every token at $0.0025/1k. The optimizer's
+  estimate is lower ($0.1136), which suggests the rate is conservative for
+  tokens.
+- Per-request tokens are UNKNOWN. EIE records tokens per converge, not per
+  request.
+- Perplexity's per-request search fee, if one applies to `sonar`/`low`, is not
+  part of `tokens_used`, so EIE's ledger does not include it. The official
+  pricing pages (docs.perplexity.ai, read 2026-12-03) list no `sonar` token
+  price and no per-request fee. The fee is UNKNOWN, and the gap between the
+  ledger and the invoice cannot be quantified from here. With 107 requests, a
+  fee of $5 per 1000 requests would add about $0.54.
+
+### Per candidate (fields EIE produced)
+
+| Candidate | Facility | Tokens | Cost USD | Passes / variations | Fields |
+|---|---|---|---|---|---|
+| s10-f-01 | KW Plastics, Troy AL | 5 009 | 0.012523 | 2 / 6 | capacity_tons_month, contamination_tolerance, max/min_density, max/min_mfi, processed_polymers, tier |
+| s10-f-02 | Envision Plastics, Reidsville NC | 9 645 | 0.024113 | 3 / 11 | same 8 |
+| s10-f-03 | PureCycle Ironton, OH | 857 | 0.002143 | 1 / 1 | same 8 |
+| s10-f-04 | Clear Path Recycling, Fayetteville NC | 13 077 | 0.032693 | 3 / 15 | capacity_tons_month, processed_polymers, tier |
+| s10-f-05 | rPlanet Earth, Vernon CA | 15 698 | 0.039245 | 3 / 15 | min_mfi, tier |
+| s10-f-06 | Unifi Repreve BPC, Yadkinville NC | 9 930 | 0.024825 | 3 / 15 | the 8 except tier |
+| s10-f-07 | Phoenix Technologies, Bowling Green OH | 6 630 | 0.016575 | 3 / 7 | same 8 |
+| s10-f-08 | Evergreen Plastics, Clyde OH | 6 641 | 0.016603 | 3 / 7 | same 8 |
+| s10-f-09 | Merlin Plastics, Delta BC | 15 637 | 0.039093 | 3 / 15 | processed_polymers |
+| s10-f-10 | Plastipak Clean Tech, Jackson Center OH | 14 820 | 0.037050 | 3 / 15 | processed_polymers, tier |
+
+### Observation outside S10's acceptance
+
+EIE's graph leg for these results did not complete. There were 42
+`graph_sync_failed` lines: Gate-routed `sync` to graph answered with a failure
+packet (`ExecutionError`), and there were 42 `graph_sync_contract_unproven`
+lines for plasticos. The intents stayed deferred or unacknowledged. S10
+requires no graph write, so this is recorded as evidence and not judged
+here.
