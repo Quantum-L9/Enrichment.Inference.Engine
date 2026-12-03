@@ -1165,6 +1165,29 @@ def _p14_reason(
     return "; ".join(parts)
 
 
+# CEG's two-writer admission (CEG flags in compose.gate_loop.yml, since #509) refuses a
+# Facility row whose target declares `line_provenance` unless the row carries the writer
+# marker and every keyed line item carries the same `provenance` (CEG engine/sync/
+# row_contract.py `_row_refusal`; TEST_ONLY plasticos Facility declares it). EIE stamps
+# both as `enriched` on every row it sends (app/engines/sync_field_set.py `label`). A
+# hand-built probe row sent with the eie-gl key must carry them too, or CEG refuses it
+# `line_provenance_absent` before the behaviour the case measures is reached.
+EIE_WRITER_PROVENANCE = "enriched"
+FACILITY_LINE_FIELD = "processed_polymers"
+
+
+def eie_writer_row(row: dict) -> dict:
+    """A hand-built plasticos Facility sync row stamped as EIE's writer stamps it."""
+    out = {**row, "line_provenance": EIE_WRITER_PROVENANCE}
+    lines = row.get(FACILITY_LINE_FIELD)
+    if isinstance(lines, list):
+        out[FACILITY_LINE_FIELD] = [
+            {**item, "provenance": EIE_WRITER_PROVENANCE} if isinstance(item, dict) else item
+            for item in lines
+        ]
+    return out
+
+
 def c_sync_rejects(p: str) -> list[Result]:
     """P17 / P19 through Gate with the misassigned EIE key (rig): CEG ingress and write behaviour."""
     run = uuid.uuid4().hex[:6]
@@ -1178,8 +1201,10 @@ def c_sync_rejects(p: str) -> list[Result]:
             "payload": {
                 "entity_type": "facilities",
                 "batch": [
-                    {"facility_id": bad_ids[0], "name": "ok row"},
-                    {"facility_id": bad_ids[1], "name": "bad row", "min_density": "0.9"},
+                    eie_writer_row({"facility_id": bad_ids[0], "name": "ok row"}),
+                    eie_writer_row(
+                        {"facility_id": bad_ids[1], "name": "bad row", "min_density": "0.9"}
+                    ),
                 ],
             },
         },
@@ -1194,13 +1219,15 @@ def c_sync_rejects(p: str) -> list[Result]:
         },
     )
     fid = f"gl-p19-{run}"
-    row = {
-        "facility_id": fid,
-        "name": "dup",
-        "processed_polymers": [
-            {"code": "PP", "line_id": f"{fid}-l1", "direction": "in", "form": "Pellet"}
-        ],
-    }
+    row = eie_writer_row(
+        {
+            "facility_id": fid,
+            "name": "dup",
+            "processed_polymers": [
+                {"code": "PP", "line_id": f"{fid}-l1", "direction": "in", "form": "Pellet"}
+            ],
+        }
+    )
     acks = [
         drive(
             "execute",
@@ -1285,7 +1312,7 @@ def c_match(p: str) -> list[Result]:
     also match; they are recorded under off_fixture_candidates and never asserted on.
     """
     vec = json.loads((HERE / "vectors/sync_rows.json").read_text())
-    rows = [v["row"] for v in vec["vectors"] if v["id"].startswith("PX-POS")]
+    rows = [eie_writer_row(v["row"]) for v in vec["vectors"] if v["id"].startswith("PX-POS")]
     # The fixture set is exactly what this case seeds; any other returned id (rows written by
     # other cases, e.g. converge_plasticos's tp-fac-010) is recorded, never asserted on.
     seeded = {r["facility_id"] for r in rows}

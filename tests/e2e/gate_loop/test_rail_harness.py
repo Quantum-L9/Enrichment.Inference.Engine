@@ -960,3 +960,103 @@ def test_registration_static_counts_only_with_an_unchanged_registry() -> None:
     assert not rail.registration_refused_as_static(
         {"http_status": 401, "body": "registration_static"}
     )
+
+
+# ── N10: hand-built plasticos Facility sync rows carry the EIE writer marker ──
+
+
+class _StopAfterSyncError(Exception):
+    """Raised by the stubbed drive once the case has sent what this test inspects."""
+
+
+def _facility_sync_rows(sent: list[dict]) -> list[dict]:
+    return [
+        row
+        for body in sent
+        if body.get("action") == "sync"
+        and body.get("tenant") == "plasticos"
+        and (body.get("payload") or {}).get("entity_type") == "facilities"
+        for row in body["payload"]["batch"]
+    ]
+
+
+def _assert_eie_writer_rows(rows: list[dict]) -> None:
+    assert rows
+    for row in rows:
+        assert row["line_provenance"] == "enriched", row
+        for item in row.get("processed_polymers") or []:
+            assert item["provenance"] == "enriched", row
+
+
+def test_eie_writer_row_stamps_the_row_and_every_line_item() -> None:
+    row = {
+        "facility_id": "f1",
+        "processed_polymers": [
+            {"code": "PP", "line_id": "f1-l1"},
+            {"code": "PE", "line_id": "f1-l2"},
+        ],
+    }
+    stamped = rail.eie_writer_row(row)
+    _assert_eie_writer_rows([stamped])
+    assert "line_provenance" not in row  # the source row is not mutated
+    assert "provenance" not in row["processed_polymers"][0]
+    assert rail.eie_writer_row({"facility_id": "f2"}) == {
+        "facility_id": "f2",
+        "line_provenance": "enriched",
+    }
+
+
+def test_p17_and_p19_probe_rows_carry_the_eie_writer_marker(mp) -> None:  # type: ignore[no-untyped-def]
+    sent: list[dict] = []
+
+    def fake_drive(kind: str, body: dict) -> dict:
+        sent.append(body)
+        return {}
+
+    def no_graph(*a, **k):  # type: ignore[no-untyped-def]
+        raise rail.ProbeError("graph not read in this test")
+
+    mp.setattr(rail, "drive", fake_drive)
+    mp.setattr(rail, "cypher", no_graph)
+    rail.c_sync_rejects("ed25519")
+    rows = _facility_sync_rows(sent)
+    # Two P17 rows, then the P19 row once per delivery.
+    assert [("gl-p17" in r["facility_id"], "gl-p19" in r["facility_id"]) for r in rows] == [
+        (True, False),
+        (True, False),
+        (False, True),
+        (False, True),
+    ], rows
+    _assert_eie_writer_rows(rows)
+    # P17 still measures the type refusal: the bad row keeps its wrong-typed value.
+    assert any(r.get("min_density") == "0.9" for r in rows)
+
+
+def test_match_seed_rows_carry_the_eie_writer_marker(mp) -> None:  # type: ignore[no-untyped-def]
+    sent: list[dict] = []
+
+    def fake_drive(kind: str, body: dict) -> dict:
+        sent.append(body)
+        raise _StopAfterSyncError
+
+    mp.setattr(rail, "drive", fake_drive)
+    with pytest.raises(_StopAfterSyncError):
+        rail.c_match("ed25519")
+    rows = _facility_sync_rows(sent)
+    assert len(rows) >= 3
+    _assert_eie_writer_rows(rows)
+
+
+def test_the_driver_policy_probe_facility_row_carries_the_eie_writer_marker() -> None:
+    # The driver reads its keys from the environment at import, so its probe row is
+    # read from source: the dict literal holding facility_id "tp-policy-probe".
+    import ast
+
+    tree = ast.parse((Path(__file__).resolve().parent / "driver/gate_loop_driver.py").read_text())
+    probes = [
+        ast.literal_eval(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Dict)
+        and any(isinstance(k, ast.Constant) and k.value == "facility_id" for k in node.keys)
+    ]
+    assert probes and all(p.get("line_provenance") == "enriched" for p in probes), probes
