@@ -43,6 +43,8 @@ from typing import Any
 import structlog
 from perplexity import Perplexity, PerplexityError
 
+from ..core.config import get_settings
+from ..core.sonar_clamp import clamp_from, clamp_payload
 from .request_deadline import (
     MIN_PROVIDER_ATTEMPT_SECONDS,
     current_deadline,
@@ -281,6 +283,18 @@ async def query_perplexity(
     """
     if breaker and not breaker.allow():
         raise RuntimeError("circuit_open")
+
+    # D11: the one place every Perplexity request passes. The operator's spend
+    # clamp pins model and search context here, whatever built the payload.
+    clamp = clamp_from(get_settings())
+    if clamp.active:
+        payload = clamp_payload(payload, clamp)
+    logger.info(
+        "perplexity_request_effective",
+        model=payload.get("model"),
+        search_context_size=(payload.get("web_search_options") or {}).get("search_context_size"),
+        clamped=clamp.active,
+    )
 
     if breaker is None:
         return await asyncio.to_thread(_sync_call, payload, api_key, timeout)

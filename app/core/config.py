@@ -20,6 +20,8 @@ from functools import lru_cache
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .sonar_clamp import SONAR_CONTEXT_SIZES, SONAR_MODEL_IDS, validate_clamp_value
+
 ENRICHMENT_PROVIDERS: frozenset[str] = frozenset({"perplexity", "deterministic"})
 # EIE-212-F002: the deterministic source invents numeric and boolean values that
 # carry no marker, so the only place it can run is one that serves no real
@@ -31,6 +33,14 @@ DETERMINISTIC_PROVIDER_ENVIRONMENTS: frozenset[str] = frozenset({"local", "dev",
 class Settings(BaseSettings):
     perplexity_api_key: str = ""
     perplexity_model: str = "sonar-reasoning"
+    # D11 operator spend clamp (app/core/sonar_clamp.py). When set, every
+    # outbound Perplexity request uses exactly this model / search context size,
+    # whatever the optimizer or the settings fallback chose. None (the default)
+    # leaves requests unchanged. A value outside the Sonar model / low|medium|high
+    # enums refuses at load. C-09: new controls, so the env names are
+    # L9_SONAR_MODEL_CLAMP and L9_SONAR_CONTEXT_CLAMP.
+    l9_sonar_model_clamp: str | None = None
+    l9_sonar_context_clamp: str | None = None
 
     # EIE-009: which source `enrich` actually asks. "perplexity" is the live
     # paid provider. "deterministic" computes the answer locally from the entity
@@ -210,6 +220,15 @@ class Settings(BaseSettings):
                 f"in {sorted(DETERMINISTIC_PROVIDER_ENVIRONMENTS)}"
             )
             raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_sonar_clamps(self) -> Settings:
+        """Refuse a spend clamp that names no real Sonar model or context size."""
+        validate_clamp_value("L9_SONAR_MODEL_CLAMP", self.l9_sonar_model_clamp, SONAR_MODEL_IDS)
+        validate_clamp_value(
+            "L9_SONAR_CONTEXT_CLAMP", self.l9_sonar_context_clamp, SONAR_CONTEXT_SIZES
+        )
         return self
 
     @model_validator(mode="after")
