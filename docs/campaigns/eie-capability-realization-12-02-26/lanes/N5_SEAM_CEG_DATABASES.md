@@ -40,3 +40,9 @@ The observed-relationship seam (`test_observed_relationship_producer.py`) alread
 - `ruff check` and `ruff format --check` on both modules: PASS. `make check`: see the commit message.
 - **Stub-harness check:** I called `Stack._create_ceg_databases()` in both modules against a stand-in harness whose pack root holds `plasticos/spec.yaml` and one non-pack directory. In each module the driver was invoked once with `{"databases": ["plasticos"]}`, the non-pack directory was ignored, and the driver source compiles.
 - **Live seam run: NOT RUN.** This session's container has no running Docker daemon (`Cannot connect to the Docker daemon`), so neither a Neo4j Enterprise container (CI pins `neo4j:5.18-enterprise`) nor the pinned Gate and CEG peers could be started. The CTO verifies the fix by re-dispatching the deep tier.
+
+## Follow-up N5b: result check matched exactly
+
+Deep rerun `47073232170`, on `main` after #515 merged as `d27ebbb`, showed that the database creation worked. The result check then failed: `run_in_peer` returns the driver's JSON plus the harness's diagnostic keys `_stderr_tail` and `_stdout_tail`. The observed result was `{'ok': True, 'databases': ['plasticos'], '_stderr_tail': '', '_stdout_tail': '{"ok": true, "databases": ["plasticos"]}\n'}`. The check compared the whole dict for equality, so the diagnostic keys made it fail.
+
+Both modules now assert `created["ok"] is True` and `created["databases"] == databases`, and the failure message still shows the whole result. The guard stays exactly as strict on the driver's own result and ignores only the harness's diagnostics. Local runs: `ruff check` and `ruff format --check` PASS. The live seam was NOT RUN because there is no Docker daemon; the CTO re-dispatches the deep tier.

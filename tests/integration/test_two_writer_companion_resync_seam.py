@@ -223,7 +223,8 @@ class Stack:
             CREATE_DATABASES_DRIVER,
             {**self.ctx.ceg_env(self.spec), "SEAM_ARGS": json.dumps({"databases": databases})},
         )
-        assert created == {"ok": True, "databases": databases}, created
+        assert created["ok"] is True, created
+        assert created["databases"] == databases, created
 
     def start(self) -> None:
         import subprocess
