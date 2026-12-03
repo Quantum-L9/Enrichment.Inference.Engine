@@ -64,7 +64,7 @@ Limits of this evidence: it is a fixture proof over a scripted double (no live p
 
 | ID | Test |
 |---|---|
-| C02 | `test_corrective_consolidation_guards.py`: an undeclared, withheld or excluded input is never returned; the loop never asks for `grade` (withheld) or `phantom` (off-schema) |
+| C02 | `tests/contracts/tier2/test_corrective_consolidation_guards.py`: an undeclared, withheld or excluded input is never returned; the loop never asks for `grade` (withheld) or `phantom` (off-schema) |
 | C03 | the same file: a blocked derivation naming a refused input contributes nothing; the loop asks for a refused `grade` once and not again |
 | C04 | the same file: the signal module imports no orchestrator, sweep, handler or graph-return channel, and runs with the provider forbidden |
 | C05 | `tests/integration/test_corrective_graph_return_pg.py`: a graph-return target is leased, consumed once with outcome `seeded`, and not re-offered; provider calls equal the baseline; concurrent leases stay exclusive. Lease expiry and fencing stay proven in `test_graph_return_store_pg.py` |
