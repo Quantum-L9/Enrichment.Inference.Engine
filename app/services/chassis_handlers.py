@@ -12,10 +12,12 @@ from typing import Any
 
 import structlog
 from constellation_node_sdk.runtime.handlers import register_handler, registered_actions
+from constellation_node_sdk.transport import TransportPacket
 
 from .graph_return_channel import (
     build_graph_inference_result_envelope,
     handle_graph_inference_result,
+    producer_key,
 )
 
 logger = structlog.get_logger(__name__)
@@ -24,6 +26,7 @@ logger = structlog.get_logger(__name__)
 async def handle_community_export(
     tenant: str,
     payload: dict[str, Any],
+    packet: TransportPacket | None = None,
 ) -> dict[str, Any]:
     """
     Handle community_export packets from GRAPH node.
@@ -35,6 +38,12 @@ async def handle_community_export(
     argument the SDK runtime passes — and nothing else. A ``tenant_id`` in the
     payload is caller-asserted data and is not read; it must never redirect
     one tenant's communities into another tenant's enrichment queue.
+
+    Replay identity (Realization II A-5): the SDK runtime passes the outer
+    Gate packet as the third argument. The envelope carries that packet's
+    producer key, so a retransmit of one export maps to one intake key and is
+    recorded or queued once. Without a packet (a direct call), the envelope
+    has no key and each call is a new delivery, as before.
     """
     from .graph_return_channel import GraphReturnChannel
 
@@ -60,18 +69,21 @@ async def handle_community_export(
     if not inference_outputs:
         return {"status": "ok", "targets_queued": 0}
 
-    packet = build_graph_inference_result_envelope(
+    envelope = build_graph_inference_result_envelope(
         tenant_id=tenant_id,
         inference_outputs=inference_outputs,
+        idempotency_key=(
+            f"community-export:{producer_key(packet)}" if packet is not None else None
+        ),
     )
 
     channel = GraphReturnChannel.get_instance()
-    count = await channel.submit(packet)
+    count = await channel.submit(envelope)
 
     return {
         "status": "accepted",
         "targets_queued": count,
-        "packet_id": str(packet.header.packet_id),
+        "packet_id": str(envelope.header.packet_id),
     }
 
 

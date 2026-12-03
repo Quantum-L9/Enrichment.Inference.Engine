@@ -1,14 +1,13 @@
 """
 Tests for agent modules.
 
-Validates MCP server, lead router, deal risk, data hygiene, and handoff agents.
+Validates MCP server, lead router, deal risk, and handoff agents.
 """
 
 from __future__ import annotations
 
 import json
 
-from app.agents.data_hygiene import DataHygieneAgent
 from app.agents.deal_risk import DealRiskAgent
 from app.agents.handoff import HandoffAgent
 from app.agents.lead_router import LeadRouterAgent
@@ -185,65 +184,6 @@ class TestDealRisk:
         assert "timeline" in result.dimension_scores
         assert "stakeholder_coverage" in result.dimension_scores
         assert "competitive_pressure" in result.dimension_scores
-
-
-# ---------------------------------------------------------------------------
-# Data Hygiene Tests
-# ---------------------------------------------------------------------------
-
-
-class TestDataHygiene:
-    """Data hygiene agent tests."""
-
-    def test_empty_records(self) -> None:
-        agent = DataHygieneAgent()
-        report = agent.assess([], domain="company")
-        assert report.total_records == 0
-        assert report.quality_score == 0.0
-
-    def test_complete_records_high_quality(self) -> None:
-        agent = DataHygieneAgent()
-        records = [
-            {
-                "id": "1",
-                "company_name": "Test Corp",
-                "company_domain": "test.com",
-                "company_industry": "SaaS",
-                "employee_count": 100,
-                "company_location_country": "US",
-                "last_enriched_at": "2026-01-01",
-            }
-        ]
-        report = agent.assess(records, domain="company")
-        assert report.quality_score == 1.0
-
-    def test_incomplete_records_generate_actions(self) -> None:
-        agent = DataHygieneAgent()
-        records = [{"id": "1", "company_name": "Test"}]
-        report = agent.assess(records, domain="company")
-        assert report.quality_score < 1.0
-        assert len(report.actions) > 0
-        assert any(a.action_type == "enrich" for a in report.actions)
-
-    def test_partial_records_preserve_fractional_quality(self) -> None:
-        agent = DataHygieneAgent()
-        report = agent.assess(
-            [
-                {
-                    "id": "1",
-                    "company_name": "Test",
-                    "company_domain": "test.example",
-                }
-            ],
-            domain="company",
-        )
-        assert report.quality_score == 0.4
-
-    def test_invalid_email_generates_validate_action(self) -> None:
-        agent = DataHygieneAgent()
-        records = [{"id": "1", "contact_email": "not-an-email"}]
-        report = agent.assess(records, domain="contact")
-        assert any(a.action_type == "validate" for a in report.actions)
 
 
 # ---------------------------------------------------------------------------

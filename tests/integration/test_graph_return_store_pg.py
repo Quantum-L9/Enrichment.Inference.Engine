@@ -303,3 +303,28 @@ async def test_a_converge_refusal_is_recorded_and_unsettled_targets_return(db: N
     assert rows["x"][0] == "consuming"  # unsettled: left to lease expiry
     counts = await pg_store.graph_return_status_counts(TENANT)
     assert counts == {"rejected": 1, "consumed": 1, "consuming": 1}
+
+
+@pytest.mark.asyncio
+async def test_a_replayed_community_export_is_retained_once(db: None) -> None:
+    """A02, community-export arm (Realization II A-5), durable store.
+
+    One outer community-export packet delivered 3 times records exactly one
+    row: the envelope carries the outer packet's producer key, so the replays
+    are exact intake duplicates, not semantic `unchanged_fact` rejections.
+    """
+    from app.services.chassis_handlers import handle_community_export
+
+    outer = create_transport_packet(
+        action="community-export",
+        payload={"communities": [{"entity_id": "d-1", "community_id": 7}]},
+        tenant=TENANT,
+        source_node="gate",
+        destination_node="enrichment-engine",
+        reply_to="gate",
+        idempotency_key="export-1",
+    )
+    answers = [await handle_community_export(TENANT, outer.payload, outer) for _ in range(3)]
+    assert [a["targets_queued"] for a in answers] == [1, 1, 1]
+    rows = await _rows()
+    assert [(r.field_name, r.state, r.reason) for r in rows] == [("community_id", "retained", None)]
