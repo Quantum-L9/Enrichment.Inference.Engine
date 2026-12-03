@@ -189,9 +189,10 @@ def _fetch(url: str) -> bytes:
 
     try:
         with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 - fixed https URL
-            return bytes(response.read())
+            body = bytes(response.read())
     except OSError as exc:
         pytest.fail(f"cannot read {url}: {exc}; the accepted rule ids are unknown", pytrace=False)
+    return body
 
 
 @functools.cache
