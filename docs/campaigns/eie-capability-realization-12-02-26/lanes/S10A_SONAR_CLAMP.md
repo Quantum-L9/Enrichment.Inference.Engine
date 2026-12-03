@@ -20,7 +20,7 @@ The clamp bounds what each request costs, not how many are made. The aggregate c
 - `L9_SWEEP_MAX_DAILY_BUDGET_USD=1`, so a request asking for more still cannot exceed $1 (the caller can lower the cap, never raise it);
 - `L9_SONAR_MODEL_CLAMP=sonar` and `L9_SONAR_CONTEXT_CLAMP=low`.
 
-The sweep reserves each converge at `max_budget_tokens` × `token_rate_usd_per_1k` (50,000 × 0.005 / 1000 = $0.25 by default). Under a $1 ceiling that admits four converges, whatever the clamp makes them actually cost. Setting `TOKEN_RATE_USD_PER_1K=0.0003`, the clamped rate, would reserve about $0.015 each. That is an operator choice and is not changed here.
+The sweep reserves each converge at `max_budget_tokens` × `token_rate_usd_per_1k` (50,000 × 0.005 / 1000 = $0.25 by default). Under a $1 ceiling that admits four converges, whatever the clamp makes them actually cost. Leave `TOKEN_RATE_USD_PER_1K` at its default for the proof. The reservation counts model tokens only: Perplexity's published pricing adds per-request search fees on top of tokens, so it is not a billing upper bound, and lowering the rate would let real spend run past the ceiling. The model and context clamp lowers what each request costs; it is not a dollar guarantee, and this lane does not change the sweep's accounting.
 
 ## Where the clamp applies
 
@@ -59,4 +59,4 @@ Two mutations were checked: removing the transport clamp fails nine tests, and r
 
 ## Not changed
 
-The sweep reserves budget at the flat `token_rate_usd_per_1k` setting (0.005 per 1K tokens by default), independent of model and context. Under the clamp the true rate is 0.0003 per 1K (`sonar` 0.0005 × `low` 0.6), so the sweep's reservation is about 16 times the real spend. It never under-reserves, so it is safe for a spend cap, and it is left as configured. To have the sweep reserve at the clamped rate, set `TOKEN_RATE_USD_PER_1K=0.0003` (see Dollar cap).
+The sweep reserves budget at the flat `token_rate_usd_per_1k` setting (0.005 per 1K tokens by default), independent of model and context, and settles from `tokens_used` at the same rate. That is a token-only estimate. It does not include per-request or tool fees, so it is not a billing upper bound. The clamped token rate, 0.0003 per 1K (`sonar` 0.0005 × `low` 0.6), is the internal estimate the convergence loop's `CostTracker` uses; it is not a value to set `TOKEN_RATE_USD_PER_1K` to. Unpinning the clamp later restores the optimizer's selection but would not restore a lowered sweep rate, which is a further reason to leave the rate alone.
