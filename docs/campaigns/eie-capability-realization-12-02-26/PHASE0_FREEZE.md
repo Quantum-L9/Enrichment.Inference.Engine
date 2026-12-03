@@ -12,8 +12,8 @@ decision D7 frames it as the activation plan the Lane 1-3 builders execute
 |---|---|
 | EIE `origin/main` (fetched 2026-12-03T03:58Z, `git ls-remote`) | `9804a499dc0c9278a6979819d313a8974e965978` |
 | Pack audit baseline | `9804a499dc0c9278a6979819d313a8974e965978` |
-| Commits `9804a49..origin/main` | **0** (`git log --oneline 9804a49..origin/main` is empty; `git diff` is empty) |
-| Campaign pack source | PR #503, branch `docs/eie-capability-realization-campaign`, head `1c0c33deb0` (not on main) |
+| Commits `9804a49..origin/main` | **0** at the rebind (03:58Z). Refreshed 2026-12-03T04:3xZ: `origin/main` = `1c12649` (#503 merged). `git diff --stat 9804a49 1c12649` touches only the 8 pack files under `docs/campaigns/eie-capability-realization-12-02-26/`; no seam cited below changed |
+| Campaign pack source | PR #503, merged to main as `1c12649` |
 | `Quantum-L9/.github` authority checkout | `acbd296b0714d83000e4262c737e4aa34ace32d3` (non-shallow, HEAD == origin/main) |
 | Coding-agent projection | `l9.projection/coding-agent-execution@1`, bundle `f8e44d1536cb`, `ADMITTED_AND_CURRENT` |
 | Constellation.Gate (read-only) | `main` `142dec4950be30e152dfa15211c6620e6993fc1a` (2026-12-02) |
@@ -89,7 +89,7 @@ out of scope (DEFERRED.md, ACCEPTANCE X01). No lane write set below touches it.
 | #488 `scan-auth/hash-api-key-helper` | `67baca6c74` | `app/core/auth.py`, `tests/integration/test_converge_api.py`, `tests/test_pr22_converge_endpoint.py`, `tests/test_pr22_fields_endpoint.py`, `tests/unit/test_auth_hash_api_key.py`, docs, CHANGELOG | **Lane 3 indirect.** `auth.py` holds the direct-access rule Lane 3 must preserve; the two converge-endpoint test files exercise the approval API. Lane 3's frozen write set excludes them; if Lane 3 needs to touch either test file it must merge #488's base first. |
 | #500 `ci-core-analyze-01/deep-guard` | `1b4d04345b` | `.github/workflows/ci.yml`, `docs/ci/CI-DEDUP-EIE.md`, `tools/changed_integration.py`, `tests/ci/*`, `tests/deep_guard_selection.py` | No file intersection. Operational: changes which `tests/integration` files run on a PR, which affects where Lane 1 and Lane 3 PostgreSQL cases execute. |
 | #502 `ci/pr-fast-coverage` | `dffc51ae0a` | `Repo.mk`, `tests/ci/pr_service_bound_tests.json`, `tests/ci/test_pr_test_coverage.py`, lane doc | No file intersection today. **Conditional:** once merged, a new test file outside `tests/unit`, `tests/contracts`, `tests/ci` must be added to `repo-test-fast` in `Repo.mk` or to `tests/ci/pr_service_bound_tests.json`, or its guard fails. The guard counts a file as covered when any `pull_request` job runs it, and it treats the `pg-integration` glob as such a job: `test_postgres_modules_are_covered_by_the_pg_integration_glob` (`tests/ci/test_pr_test_coverage.py:847` at #502 head `dffc51ae0a`). So new `tests/integration/*_pg.py` files need no registration. `tests/e2e/gate_loop/test_gate_loop.py` is a named deferred exception there (same file, line 78). A **new** `test_*.py` under `tests/e2e/` would need registration, so Lane 1 adds rail drivers and probes, not a new `test_*.py`. The frozen write sets therefore place new test files under `tests/unit`, `tests/contracts` or `tests/integration/*_pg.py` only. |
-| #503 campaign pack | `1c0c33deb0` | `docs/campaigns/eie-capability-realization-12-02-26/*` (8 files) | Same directory as this file, different file name. No textual conflict. This file does not edit `SHA256SUMS`. |
+| #503 campaign pack | merged (`1c12649`) | `docs/campaigns/eie-capability-realization-12-02-26/*` (8 files) | Now on main. Same directory as this file, different file name; merged into this branch without conflict. This file does not edit `SHA256SUMS`. |
 
 ## 3. Seams confirmed from code
 
