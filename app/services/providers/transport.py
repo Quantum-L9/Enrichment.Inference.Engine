@@ -55,7 +55,7 @@ logger = structlog.get_logger("provider_transport")
 OPENAI_BASE = "https://api.openai.com/v1"
 DEEPSEEK_BASE = "https://api.deepseek.com"
 ANTHROPIC_BASE = "https://api.anthropic.com"
-# The version app/services/anthropic_client.py already sends.
+# The version the retired app/services/anthropic_client.py sent (P1).
 ANTHROPIC_VERSION = "2023-06-01"
 
 _RETRY_STATUS = frozenset({429, 500, 502, 503})

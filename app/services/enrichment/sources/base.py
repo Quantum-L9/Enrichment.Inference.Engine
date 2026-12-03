@@ -2,8 +2,8 @@
 Base enrichment source interfaces and contracts.
 
 Defines the abstract interface that all enrichment sources must implement.
-Each source is a self-contained adapter that can be used within the
-WaterfallEngine for multi-source enrichment with quality-based fallback.
+Each source is a self-contained vendor lookup adapter, called from the
+active owner through app/services/providers/lookup.py (P1).
 
 L9 Architecture Note:
     This module is chassis-agnostic. Sources never import FastAPI.

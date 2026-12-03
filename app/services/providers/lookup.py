@@ -13,7 +13,7 @@ otherwise it reports ``unconfigured`` and is skipped:
 * its key,
 * its base URL, ``L9_<VENDOR>_BASE_URL``. No endpoint is guessed: A12 (ZoomInfo) and
   #9/A11 (Clearbit/Hunter path doubling) are unknown or conditional,
-* its per-call price, ``<VENDOR>_COST_USD_PER_CALL``.
+* its per-call price, ``L9_<VENDOR>_COST_USD_PER_CALL``.
 
 Its reply keeps only fields the request asked for. It votes with the confidence the
 operator asserts for lookups, ``L9_LOOKUP_ASSERTED_CONFIDENCE``. Without one it

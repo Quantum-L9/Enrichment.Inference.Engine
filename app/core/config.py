@@ -88,8 +88,8 @@ class Settings(BaseSettings):
     deepseek_api_key: str = ""
     # Models the llm providers send (app/services/providers/catalog.py). Each must
     # have a recorded list price; settings refuse one that has none.
-    openai_model: str = "gpt-6-luna"
-    anthropic_model: str = "claude-haiku-5-5"
+    l9_openai_model: str = "gpt-6-luna"
+    l9_anthropic_model: str = "claude-haiku-5-5"
     # DeepSeek's thinking mode (on by default at the vendor) bills reasoning
     # tokens. EIE sends it disabled unless the operator turns it on.
     l9_deepseek_thinking: bool = False
@@ -112,10 +112,10 @@ class Settings(BaseSettings):
     l9_zoominfo_base_url: str = ""
     l9_apollo_base_url: str = ""
     l9_hunter_base_url: str = ""
-    clearbit_cost_usd_per_call: float | None = Field(default=None, ge=0)
-    zoominfo_cost_usd_per_call: float | None = Field(default=None, ge=0)
-    apollo_cost_usd_per_call: float | None = Field(default=None, ge=0)
-    hunter_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_clearbit_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_zoominfo_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_apollo_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_hunter_cost_usd_per_call: float | None = Field(default=None, ge=0)
     # The confidence a lookup reply votes with. None: it carries none (counts 0).
     l9_lookup_asserted_confidence: float | None = Field(default=None, ge=0, le=1)
 
@@ -290,7 +290,10 @@ class Settings(BaseSettings):
                     f"not one of {sorted(LOOKUP_PROVIDERS)}"
                 )
                 raise ValueError(msg)
-        for setting, provider in (("openai_model", "openai"), ("anthropic_model", "anthropic")):
+        for setting, provider in (
+            ("l9_openai_model", "openai"),
+            ("l9_anthropic_model", "anthropic"),
+        ):
             value = getattr(self, setting)
             if value not in PROVIDERS[provider].models:
                 msg = (

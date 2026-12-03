@@ -105,6 +105,126 @@ variables:
     validation: "development | staging | production"
 
   # ── Enrichment source selection ─────────────────────────────
+  - name: L9_ENRICHMENT_FALLBACK_PROVIDERS
+    type: json-list
+    required: false
+    default: "[]"
+    description: "Ordered llm providers (perplexity, openai, anthropic, deepseek_pro, deepseek_flash) tried when the primary call produces no answer. Empty keeps single-provider behavior. An unconfigured fallback is skipped with a logged reason (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_ENRICHMENT_LOOKUP_PROVIDERS
+    type: json-list
+    required: false
+    default: "[]"
+    description: "Vendor lookups (clearbit, zoominfo, apollo, hunter) asked once per enrich, each one extra reply (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_PROVIDER_MODEL_CLAMPS
+    type: json-object
+    required: false
+    default: "{}"
+    description: "Operator model clamp per llm provider, e.g. {\"openai\": \"gpt-6-luna\", \"deepseek_pro\": \"deepseek-flash\"}. Perplexity keeps L9_SONAR_MODEL_CLAMP (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_OPENAI_MODEL
+    type: string
+    required: false
+    default: gpt-6-luna
+    description: "Model the openai provider sends; must have a recorded list price (app/services/providers/catalog.py)."
+    sensitive: false
+    source: env
+
+  - name: L9_ANTHROPIC_MODEL
+    type: string
+    required: false
+    default: claude-haiku-5-5
+    description: "Model the anthropic provider sends; must have a recorded list price."
+    sensitive: false
+    source: env
+
+  - name: L9_DEEPSEEK_THINKING
+    type: bool
+    required: false
+    default: false
+    description: "Send DeepSeek requests with thinking enabled (billed reasoning tokens). Off by default."
+    sensitive: false
+    source: env
+
+  - name: L9_LOOKUP_ASSERTED_CONFIDENCE
+    type: float
+    required: false
+    default: null
+    description: "Confidence a lookup reply votes with, 0..1. Unset: none (counts 0, never inflates a field)."
+    sensitive: false
+    source: env
+
+  - name: L9_CLEARBIT_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Clearbit API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_CLEARBIT_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Clearbit call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_ZOOMINFO_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Zoominfo API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_ZOOMINFO_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Zoominfo call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_APOLLO_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Apollo API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_APOLLO_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Apollo call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_HUNTER_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Hunter API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_HUNTER_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Hunter call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
   - name: L9_ENRICHMENT_PROVIDER
     type: string
     required: false
@@ -285,7 +405,7 @@ variables:
     type: secret
     required: false
     default: ""
-    description: OpenAI API key (e.g. consensus / GPT clients via OpenAIClient).
+    description: OpenAI API key; the openai provider (app/services/providers/transport.py, P1).
     sensitive: true
     source: env
 
@@ -293,7 +413,15 @@ variables:
     type: secret
     required: false
     default: ""
-    description: Anthropic API key (e.g. Claude via AnthropicClient).
+    description: Anthropic API key; the anthropic provider (app/services/providers/transport.py, P1).
+    sensitive: true
+    source: env
+
+  - name: DEEPSEEK_API_KEY
+    type: secret
+    required: false
+    default: ""
+    description: "DeepSeek API key; the deepseek_pro and deepseek_flash providers (P1, D14)."
     sensitive: true
     source: env
 

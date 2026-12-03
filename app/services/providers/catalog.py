@@ -101,9 +101,9 @@ _DEEPSEEK_PRO_PRICE = ModelPrice(1.32, 3.96)
 
 PROVIDERS: dict[str, ProviderSpec] = {
     PERPLEXITY: ProviderSpec(PERPLEXITY, "llm", "perplexity_api_key", "perplexity_model"),
-    OPENAI: ProviderSpec(OPENAI, "llm", "openai_api_key", "openai_model", prices=_OPENAI_PRICES),
+    OPENAI: ProviderSpec(OPENAI, "llm", "openai_api_key", "l9_openai_model", prices=_OPENAI_PRICES),
     ANTHROPIC: ProviderSpec(
-        ANTHROPIC, "llm", "anthropic_api_key", "anthropic_model", prices=_ANTHROPIC_PRICES
+        ANTHROPIC, "llm", "anthropic_api_key", "l9_anthropic_model", prices=_ANTHROPIC_PRICES
     ),
     # Two models of one vendor, selectable separately (D14 "deepseek pro and flash").
     # The generic clamp may pin either entry to the cheaper flash model.
@@ -122,16 +122,16 @@ PROVIDERS: dict[str, ProviderSpec] = {
         prices={"deepseek-flash": _DEEPSEEK_FLASH_PRICE},
     ),
     CLEARBIT: ProviderSpec(
-        CLEARBIT, "lookup", "clearbit_api_key", price_setting="clearbit_cost_usd_per_call"
+        CLEARBIT, "lookup", "clearbit_api_key", price_setting="l9_clearbit_cost_usd_per_call"
     ),
     ZOOMINFO: ProviderSpec(
-        ZOOMINFO, "lookup", "zoominfo_api_key", price_setting="zoominfo_cost_usd_per_call"
+        ZOOMINFO, "lookup", "zoominfo_api_key", price_setting="l9_zoominfo_cost_usd_per_call"
     ),
     APOLLO: ProviderSpec(
-        APOLLO, "lookup", "apollo_api_key", price_setting="apollo_cost_usd_per_call"
+        APOLLO, "lookup", "apollo_api_key", price_setting="l9_apollo_cost_usd_per_call"
     ),
     HUNTER: ProviderSpec(
-        HUNTER, "lookup", "hunter_api_key", price_setting="hunter_cost_usd_per_call"
+        HUNTER, "lookup", "hunter_api_key", price_setting="l9_hunter_cost_usd_per_call"
     ),
 }
 

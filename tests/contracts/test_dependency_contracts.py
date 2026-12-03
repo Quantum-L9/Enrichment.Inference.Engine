@@ -14,6 +14,7 @@ EXPECTED_DEPS = {
     "perplexity-sonar": {"env_key": "PERPLEXITY_API_KEY", "type": "external"},
     "openai": {"env_key": None, "type": "external"},
     "anthropic": {"env_key": None, "type": "external"},
+    "deepseek": {"env_key": "DEEPSEEK_API_KEY", "type": "external"},
     "clearbit": {"env_key": "CLEARBIT_API_KEY", "type": "external"},
     "zoominfo": {"env_key": "ZOOMINFO_API_KEY", "type": "external"},
     "apollo": {"env_key": "APOLLO_API_KEY", "type": "external"},

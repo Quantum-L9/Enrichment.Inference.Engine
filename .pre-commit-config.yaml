@@ -138,8 +138,6 @@ repos:
           - tests/test_telemetry.py
           - tests/test_uncertainty_engine.py
           - tests/test_validation_engine.py
-          - tests/test_waterfall_autoregister.py
-          - tests/test_waterfall_enrichment.py
         language: system
         pass_filenames: false
         always_run: true

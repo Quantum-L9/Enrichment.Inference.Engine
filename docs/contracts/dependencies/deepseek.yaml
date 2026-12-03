@@ -1,0 +1,25 @@
+# ═══════════════════════════════════════════════════════════════
+# Contract: DeepSeek API Dependency
+# Source:   app/services/providers/transport.py (P1, D14)
+# Version:  1.0.0
+# Updated:  2026-12-03
+# ═══════════════════════════════════════════════════════════════
+
+service_name: DeepSeek
+type: external
+protocol: http
+auth_method: Bearer token (DEEPSEEK_API_KEY)
+base_url: https://api.deepseek.com
+base_url_env: null
+endpoint: POST /chat/completions (OpenAI-compatible; response_format json_object)
+docs: https://api-docs.deepseek.com/quick_start/pricing (read 2026-12-03)
+
+role: >-
+  Two LLM enrichment providers in the active owner: "deepseek_pro" (model
+  deepseek-v4-pro) and "deepseek_flash" (model deepseek-flash), each selectable
+  as primary or fallback.
+thinking: >-
+  On by default at the vendor; EIE sends {"thinking": {"type": "disabled"}}
+  unless L9_DEEPSEEK_THINKING is true.
+model_clamp: L9_PROVIDER_MODEL_CLAMPS["deepseek_pro"] may pin pro to deepseek-flash
+prices: peak list price, cache miss (app/services/providers/catalog.py)
