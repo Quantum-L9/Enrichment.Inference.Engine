@@ -61,8 +61,8 @@ Enriches CRM entity records (Odoo + Salesforce) with structured intelligence ext
 ┌──────────────────────────┐       ┌─────────────────────────────┐
 │  Inference Engine        │       │  External Services          │
 │  (app/engines/inference) │       │  tools/pplx_research.py     │
-│  grade_engine.py         │       │  (Perplexity sonar)         │
-│  rule_engine.py          │       └─────────────────────────────┘
+│  rule_engine.py          │       │  (Perplexity sonar)         │
+│  rule_loader.py          │       └─────────────────────────────┘
 │  nary_inference_engine.py│
 └──────────────────────────┘
               │

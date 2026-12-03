@@ -6,9 +6,10 @@ an error. Each flagged handler is exercised on its failure path:
 
 * real defects (failure was silent): the loop-state fallback in ``app.main``
   and the availability probes of the Anthropic and OpenAI clients now log;
-* non-defects (failure already re-raised or logged): the descriptor tracker,
-  the Perplexity breaker wrapper and the inference-rule runner keep exactly
-  their behaviour, pinned here.
+* non-defects (failure already re-raised or logged): the descriptor tracker
+  and the Perplexity breaker wrapper keep exactly their behaviour, pinned
+  here. The inference-rule runner's handler left with its module
+  (app.services.inference_rule_registry, retired by N14: domain logic).
 """
 
 from __future__ import annotations
@@ -169,20 +170,3 @@ async def test_perplexity_wrapper_counts_logs_and_reraises_a_provider_error() ->
     assert (breaker.failures, breaker.successes) == (1, 0)
     entry = next(e for e in logs if e["event"] == "perplexity_call_failed")
     assert entry["error_type"] == "_BoomError"
-
-
-def test_a_raising_inference_rule_is_logged_and_yields_no_result(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    from app.services import inference_rule_registry as registry
-
-    def _raising(entity: Any, context: Any) -> Any:
-        raise _BoomError("rule bug")
-
-    with (
-        patch.object(registry, "get_rule", return_value=_raising),
-        caplog.at_level("ERROR", logger=registry.logger.name),
-    ):
-        assert registry.execute_rule("scan72-rule", {}, object()) is None
-    assert any("scan72-rule" in r.getMessage() for r in caplog.records)
-    assert any(r.exc_info for r in caplog.records)

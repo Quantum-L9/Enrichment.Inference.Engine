@@ -1,12 +1,5 @@
-"""Deterministic inference engine — rule evaluation, grading, YAML rule loading."""
+"""Deterministic inference engine — rule evaluation and YAML rule loading."""
 
-from .grade_engine import (
-    GradeCondition,
-    GradeDefinition,
-    GradeResult,
-    classify,
-    load_grade_definitions,
-)
 from .rule_engine import (
     InferenceResult,
     RuleFired,
@@ -41,10 +34,4 @@ __all__ = [
     "RuleFired",
     "InferenceResult",
     "infer",
-    # grade_engine.py
-    "GradeCondition",
-    "GradeDefinition",
-    "GradeResult",
-    "classify",
-    "load_grade_definitions",
 ]

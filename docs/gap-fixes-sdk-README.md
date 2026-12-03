@@ -32,7 +32,7 @@ pip install constellation-node-sdk
 |------|-----|---------|
 | `enrich/graph_return_channel.py` | Gap-2 | GRAPH→ENRICH bidirectional return channel |
 | `enrich/convergence_controller_patch.py` | Gap-2,4,7,8 | Convergence loop patches |
-| `enrich/inference_rule_registry.py` | Gap-3 | Production inference rules |
+| `enrich/inference_rule_registry.py` | Gap-3 | Production inference rules — retired by N14 (2026-12-03): landed as `app/services/inference_rule_registry.py`, never wired, domain logic; rules belong to domain cartridges |
 | `shared/audit_persistence.py` | Gap-5 | PostgreSQL audit persistence |
 | `graph/community_export.py` | Gap-6 | Louvain community export to ENRICH |
 | `shared/inference_bridge_v1_guard.py` | Gap-9 | v1 bridge import guard |

@@ -115,7 +115,6 @@ repos:
           - tests/test_field_classifier.py
           - tests/test_field_confidence.py
           - tests/test_field_evidence_response_v2.py
-          - tests/test_grade_engine.py
           - tests/test_inference_bridge_adapter.py
           - tests/test_kb_resolver.py
           - tests/test_loop_schemas.py

@@ -429,3 +429,20 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > toolchain lock and runs them in the org-required `Analyze (central Core)`.
 > No local `make` target called either tool.
 > `tests/unit/test_core_toolchain_pins.py` now includes both in `CORE_TOOLS`.
+
+> **2026-12-03 correction (additive; append-only), N14 / operator decision D14:**
+> EIE holds no domain logic; rules, thresholds, vocabularies and scoring load
+> from the domain cartridge (`domains/<id>/spec.yaml`). Retired, with no
+> runtime caller: `app/services/inference_rule_registry.py`,
+> `app/score/score_icp_plastics.py`, `app/engines/inference/grade_engine.py`
+> and `kb/plastics_recycling.yaml` (an unread rule block; `kb/` now holds only
+> a README). `NAryInferenceEngine` starts with no rules, `KBResolver` no longer indexes KB rules
+> (`kb_rules` in `/api/v1/health` is now always 0) and `prompt_builder` names no
+> industry and no model of its own. Any line above that names those modules, or
+> the plastics ICP under `app/score/`, no longer applies.
+> `tests/contracts/test_no_domain_vocabulary.py` refuses domain vocabulary in
+> engine code under `app/` (constant strings, including concatenated and
+> f-string forms) and in data files under `app/`, `kb/` and `config/`, except
+> for its justified, shrink-only allowlist: `polymer_capability.py` and
+> `kb_resolver.py` until lane N15, and the `simulation_bridge.py` demo until its
+> retirement PR. Domain-owner follow-ups are cryptoxdog/IB-Odoo_19 #729-#732.

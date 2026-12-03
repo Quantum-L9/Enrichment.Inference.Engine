@@ -6,7 +6,6 @@ Exports:
     DecayEngine         — Temporal decay processor
     ScoreExplainer      — Human-readable explanations
     score_models        — All data models (ScoreRecord, ScoringProfile, etc.)
-    score_icp_plastics  — Plastics recycling domain ICP
     router              — FastAPI router for /score endpoints
 """
 
