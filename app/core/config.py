@@ -315,10 +315,7 @@ class Settings(BaseSettings):
             if provider == "perplexity":
                 # Perplexity's requests pass its own clamp only (D11); an entry
                 # here would be accepted and never applied.
-                msg = (
-                    "L9_PROVIDER_MODEL_CLAMPS cannot clamp perplexity; "
-                    "use L9_SONAR_MODEL_CLAMP"
-                )
+                msg = "L9_PROVIDER_MODEL_CLAMPS cannot clamp perplexity; use L9_SONAR_MODEL_CLAMP"
                 raise ValueError(msg)
             if model not in PROVIDERS[provider].models:
                 msg = (
