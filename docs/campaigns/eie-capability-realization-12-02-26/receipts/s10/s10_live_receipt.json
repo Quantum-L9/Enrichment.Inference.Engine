@@ -53,7 +53,7 @@
  },
  "sweep": {
   "sweep_id": "ff4b685bc26053b1aa30dcc453595fc9",
-  "idempotency_key": "s10-live-20261203T183323Z",
+  "replay_label": {"field": "idempotency key", "value": "s10-live-20261203T183323Z"},
   "probe_verdict": "PASS",
   "probe_reasons": [],
   "accepted": [
