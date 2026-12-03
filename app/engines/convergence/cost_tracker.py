@@ -16,6 +16,10 @@ class CostSummary(BaseModel):
     tokens_per_pass: list[int] = Field(default_factory=list)
     cost_per_field: float = 0.0
     budget_utilization_pct: float = 0.0
+    # Provider requests the enricher issued, summed over passes (Realization II
+    # C-K1). A request is one variation call: transport retries inside the
+    # provider client are not counted here.
+    provider_calls: int = 0
 
 
 class CostTracker:
@@ -23,6 +27,7 @@ class CostTracker:
 
     __slots__ = (
         "_max_tokens",
+        "_provider_calls",
         "_rate_per_1k",
         "_tokens_used",
         "_tokens_per_pass",
@@ -39,11 +44,15 @@ class CostTracker:
         self._rate_per_1k = rate_per_1k
         self._tokens_used = 0
         self._tokens_per_pass: list[int] = []
+        self._provider_calls = 0
 
-    def record_pass(self, pass_number: int, tokens_used: int) -> None:
+    def record_pass(self, pass_number: int, tokens_used: int, provider_calls: int = 0) -> None:
         if tokens_used < 0:
             raise ValueError("tokens_used cannot be negative")
+        if provider_calls < 0:
+            raise ValueError("provider_calls cannot be negative")
         self._tokens_used += tokens_used
+        self._provider_calls += provider_calls
         while len(self._tokens_per_pass) < pass_number:
             self._tokens_per_pass.append(0)
         self._tokens_per_pass[pass_number - 1] = tokens_used
@@ -51,6 +60,7 @@ class CostTracker:
             "cost_tracker.record",
             pass_number=pass_number,
             tokens=tokens_used,
+            provider_calls=provider_calls,
             total=self._tokens_used,
             budget=self._max_tokens,
         )
@@ -58,6 +68,10 @@ class CostTracker:
     @property
     def total_tokens(self) -> int:
         return self._tokens_used
+
+    @property
+    def provider_calls(self) -> int:
+        return self._provider_calls
 
     @property
     def total_cost_usd(self) -> float:
@@ -84,4 +98,5 @@ class CostTracker:
             tokens_per_pass=list(self._tokens_per_pass),
             cost_per_field=self.cost_per_field(total_fields_discovered),
             budget_utilization_pct=round(utilization, 2),
+            provider_calls=self._provider_calls,
         )
