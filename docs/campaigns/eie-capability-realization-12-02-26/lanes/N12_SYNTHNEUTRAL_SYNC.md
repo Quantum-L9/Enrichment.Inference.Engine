@@ -73,4 +73,3 @@ Run `20261203T184314Z-ed25519`, cases `converge_synthneutral,graph_trigger,feedb
 | P30 | BLOCKED | All functional parts were observed: the changed fact in the converge answer, the resync to CEG (`Station.region = West`) and the plasticos justified no-op. The verdict is fixed at BLOCKED (`rail.py` `c_feedback`) because the inference comes from the driver's `ceg-gl` rig: CEG has no Gate-routable inference trigger (F-A1-02, CEG-W). That limit is outside this lane. |
 
 A first run, without the `rail.sh` export, failed at boot (`required variable L9E2E_CEG_PACK_ROOT is missing a value`).
-
