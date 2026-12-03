@@ -93,16 +93,15 @@ STAGED_ARTIFACTS = {
 # same spirit as .l9/baselines/. These were NOT triaged when this rule landed:
 # they were invisible to the 0%-coverage audit that found the others, because
 # each has a dedicated test importing it directly. Coverage does not prove
-# reachability — app/services/outcome_delegator.py is 100% covered and still
-# imported by nothing under app/. (This note used to say outcome feedback was
-# produced through orchestration_layer.run_outcome_feedback. It was not: that
-# function had no caller either, and it is gone — EIE-006.)
+# reachability: a module can be fully covered and still imported by nothing
+# under app/. (app/services/outcome_delegator.py was such a module; it and
+# app/models/events.py were retired in Realization II, A-1. app/agents/
+# data_hygiene.py was retired the same way, D-1.)
 #
 # This list may only shrink. Adding to it is a rule violation; removing from it
 # (by wiring the module up or deleting it) is the point. test_baseline_is_shrink_only
 # fails if an entry here has since become reachable and was not removed.
 UNREACHABLE_BASELINE = {
-    "app.agents.data_hygiene",
     "app.agents.deal_risk",
     "app.agents.handoff",
     "app.agents.lead_router",
@@ -110,7 +109,6 @@ UNREACHABLE_BASELINE = {
     "app.score.score_icp_plastics",
     "app.services.contract_enforcement",
     "app.services.inference_rule_registry",
-    "app.services.outcome_delegator",
 }
 
 

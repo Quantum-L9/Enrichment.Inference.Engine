@@ -94,7 +94,7 @@ this section that has not been started.
 | **HANDOFF** | Automated handoff orchestration | `app/handoff/` (4 files) | not started |
 
 ### GRAPH Engine Gaps
-- [x] Outcome recording endpoint (`POST /v1/outcomes`) — live in `app/api/v1/chassis_endpoint.py`; `app/services/outcome_delegator.py` is 100% covered
+- [x] Outcome recording endpoint (`POST /v1/outcomes`) — retired 2026-09-02 (EIE-SIDE-DOOR-04): outcome feedback is a CEG-owned Gate action and never enters EIE. The unwired `app/services/outcome_delegator.py` was retired in Realization II (A-1).
 - [ ] CO-OCCURRED_WITH edge generation — collaborative filtering
 - [ ] Entity resolution pre-match hook — deduplication before matching
 - [ ] Graph→enrichment feedback channel — tell ENRICH which entities need work
