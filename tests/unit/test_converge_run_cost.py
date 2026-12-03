@@ -4,25 +4,27 @@
 wrote it, so every finished run reported zero tokens and zero cost
 (lanes/C_PROVIDER_INTELLIGENCE.md §7, C-K2). `POST /v1/converge` now copies
 the loop's `feature_vector.cost_summary` onto the run it saves.
+
+The route function is called directly: API-key auth is a router dependency
+and is not what this test is about.
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from app.api.v1.converge import _record_cost
+import app.api.v1.converge as cm
+from app.api.v1.converge import ConvergeRequestBody, _record_cost, converge_single
 from app.core.config import get_settings
 from app.engines.convergence.loop_state import LoopState, LoopStateStore
 from app.models.loop_schemas import CostSummary
 from app.models.schemas import EnrichResponse
+from app.services.enrichment_profile import ProfileRegistry
 
-# sha256("pass"): the literal digest tests/test_pr22_converge_endpoint.py uses.
-_TEST_API_KEY_HASH = "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1"
 _SUMMARY = {
     "total_tokens": 800,
     "total_cost_usd": 0.004,
@@ -33,16 +35,6 @@ _SUMMARY = {
 }
 # The run's schema (T5, unchanged) keeps every key it declares.
 _RUN_COST = {k: v for k, v in _SUMMARY.items() if k != "provider_calls"}
-
-
-@pytest.fixture(autouse=True)
-def _api_key_env() -> Iterator[None]:
-    with patch.dict(os.environ, {"API_KEY_HASH": _TEST_API_KEY_HASH}):
-        get_settings.cache_clear()
-        try:
-            yield
-        finally:
-            get_settings.cache_clear()
 
 
 class _Store(LoopStateStore):
@@ -57,6 +49,23 @@ class _Store(LoopStateStore):
 
     async def list_active(self, domain: str | None = None) -> list[LoopState]:
         return []
+
+
+@pytest.fixture
+def store() -> Iterator[_Store]:
+    original = cm._state_store
+    fresh = _Store()
+    cm.configure(
+        state_store=fresh,
+        profile_registry=ProfileRegistry(),
+        domain_specs={},
+        kb_resolver=None,
+        idem_store=None,
+    )
+    try:
+        yield fresh
+    finally:
+        cm._state_store = original
 
 
 def _response(feature_vector: dict[str, Any] | None) -> EnrichResponse:
@@ -83,42 +92,14 @@ def test_record_cost_without_a_summary_leaves_the_field_untouched() -> None:
 
 
 @pytest.mark.asyncio
-async def test_post_converge_saves_the_cost_summary() -> None:
-    from httpx import ASGITransport, AsyncClient
-
-    import app.api.v1.converge as cm
-    from app.main import app
-    from app.services.enrichment_profile import ProfileRegistry
-
+async def test_converge_single_saves_the_cost_summary(store: _Store) -> None:
     async def run_loop(*_: Any, **__: Any) -> EnrichResponse:
         return _response({"cost_summary": _SUMMARY})
 
-    store = _Store()
-    original = cm._state_store
-    try:
-        with patch("app.engines.convergence_controller.run_convergence_loop", side_effect=run_loop):
-            async with AsyncClient(
-                transport=ASGITransport(app=app), base_url="https://test"
-            ) as client:
-                cm.configure(
-                    state_store=store,
-                    profile_registry=ProfileRegistry(),
-                    domain_specs={},
-                    kb_resolver=None,
-                    idem_store=None,
-                )
-                resp = await client.post(
-                    "/v1/converge",
-                    json={
-                        "entity": {"id": "e-1", "Name": "Acme"},
-                        "object_type": "Account",
-                        "objective": "cost",
-                    },
-                    headers={"X-API-Key": "pass"},
-                )
-    finally:
-        cm._state_store = original
+    body = ConvergeRequestBody.model_validate(
+        {"entity": {"id": "e-1", "Name": "Acme"}, "object_type": "Account", "objective": "cost"}
+    )
+    with patch("app.engines.convergence_controller.run_convergence_loop", side_effect=run_loop):
+        answer = await converge_single(body, settings=get_settings())
 
-    assert resp.status_code == 200
-    run = store.states[resp.json()["run_id"]]
-    assert run.cost_summary.model_dump() == _RUN_COST
+    assert store.states[answer.run_id].cost_summary.model_dump() == _RUN_COST
