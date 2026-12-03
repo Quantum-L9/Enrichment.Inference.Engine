@@ -85,3 +85,7 @@ Contract: `docs/contracts/enrichment-sweep.md` §1 now cites Gate's ENRICH-SWEEP
 (Constellation.Gate `142dec4`: `routing/hand_curated_owners.py`, `routing/action_ownership.py`,
 `docs/contracts/enrichment-sweep-route.md`) and the rollout precondition "deployed Gate at or
 after `142dec4`". The deployed Gate revision is UNKNOWN.
+
+Repository gates at the builder head: `make check` pass (ruff, format, strict mypy, ratchet);
+`make test-fast` pass (`PR-fast: tests=4753 passed=4750 skipped=3`). The pg-integration job and
+the deep-tier rail run are CI's.
