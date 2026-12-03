@@ -182,12 +182,24 @@ It contains no key material and no proxy credentials.
   retry resends the same clamped payload, so S10a holds for every attempt. The
   line is written before `_sync_call` checks the deadline. One call was skipped
   at attempt 0 (`provider_attempt_skipped_deadline`, 18:35:02Z) and sent nothing
-  over HTTP. So at least 106 calls reached the network, and HTTP attempts number
-  at least 106. The exact count is UNKNOWN, and the timed-out calls below were
-  likely retried.
+  over HTTP. The lower bound
+  comes from the run's log:
+  - 107 effective lines and 5 `perplexity_call_failed` lines.
+  - 102 calls returned a parsed completion. That needs a provider response, so
+    each sent at least one attempt.
+  - 4 calls failed with `APITimeoutError`. The SDK raises it on a request
+    already in flight, so each sent at least one attempt.
+  - 1 call failed with `TimeoutError` from the deadline skip at attempt 0. It
+    sent nothing.
+  - No `circuit_open`, and the breaker check runs before the effective line in
+    any case.
+
+  So HTTP attempts number at least 102 + 4 = 106. The exact count is UNKNOWN:
+  retries log no line, and the timed-out calls were likely retried.
 - `reasoning_effort` appears in no log line. `clamp_payload` removes it whenever
   a model clamp is set.
-- 5 calls failed on timeouts (3 `APITimeoutError`, 2 `TimeoutError`). Those
+- 5 calls failed on timeouts (4 `APITimeoutError`, 1 `TimeoutError`
+  from the deadline skip). Those
   variations were dropped. Whether Perplexity billed them is UNKNOWN.
 - Before the clamp, the optimizer resolved `sonar-pro`/`high` for these
   converges. The clamp in `perplexity_client` overrode that on every request,
