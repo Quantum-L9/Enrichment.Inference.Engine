@@ -178,3 +178,26 @@ def test_c06_exhausted_budget_or_passes_add_no_pass_and_no_tokens(
     main, candidate = paired(case, monkeypatch)
     assert candidate.provider_calls == main.provider_calls == 1
     assert candidate.tokens == main.tokens == 100
+
+
+def test_a_derivation_target_is_never_offered_as_a_provider_input() -> None:
+    # raw -> mid -> final: mid is blocked (missing raw) and final names mid as a
+    # missing input. Only the searchable leaf, raw, may be offered.
+    result = _Live(
+        blocked_fields={"mid": "inputs_missing", "final": "inputs_missing"},
+        rule_trace=[
+            {"status": "inputs_missing", "field": "mid", "missing": ["raw"]},
+            {"status": "inputs_missing", "field": "final", "missing": ["mid"]},
+        ],
+        unlock_map={"raw": 1.0, "mid": 1.0},
+    )
+    declared = frozenset({"raw", "mid", "final"})
+    assert planner_unlock_inputs(result, declared=declared) == {"raw": 1.0}
+    # A declared-computed field is barred even when it is not itself blocked.
+    only_final = _Live(
+        blocked_fields={"final": "inputs_missing"},
+        rule_trace=[{"status": "inputs_missing", "field": "final", "missing": ["mid"]}],
+        unlock_map={"mid": 1.0},
+    )
+    assert planner_unlock_inputs(only_final, declared=declared, derived=frozenset({"mid"})) == {}
+

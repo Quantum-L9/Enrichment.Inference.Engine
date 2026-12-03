@@ -227,6 +227,7 @@ def planner_unlock_inputs(
     excluded: frozenset[str] = frozenset(),
     withheld: frozenset[str] = frozenset(),
     refused: frozenset[str] = frozenset(),
+    derived: frozenset[str] = frozenset(),
 ) -> dict[str, float]:
     """Eligible missing inputs of blocked derivations, mapped to their unlock score.
 
@@ -238,6 +239,10 @@ def planner_unlock_inputs(
         an off-schema input is never a target);
       - it is not excluded (graph-only), not withheld by an earlier reply, and
         not itself refused at the admission boundary;
+      - it is a searchable leaf input: a derivation target (declared computed /
+        ``derived_from``, or itself blocked) is produced by its rule, never
+        asked of a provider, so in ``raw -> mid -> final`` only ``raw`` is
+        offered;
       - the derivation is not a descendant of a refused input: a blocked target
         that names any refused field contributes none of its inputs.
 
@@ -247,9 +252,10 @@ def planner_unlock_inputs(
     if not declared:
         return {}
     unlock = getattr(inference_result, "unlock_map", None) or {}
-    barred = excluded | withheld | refused
+    blocked_rows = _blocked_derivations(inference_result)
+    barred = excluded | withheld | refused | derived | {t for t, _s, _m in blocked_rows}
     eligible: dict[str, float] = {}
-    for _target, status, missing in _blocked_derivations(inference_result):
+    for _target, status, missing in blocked_rows:
         if status not in _TRIGGER_STATUSES:
             continue
         if any(name in refused for name in missing):

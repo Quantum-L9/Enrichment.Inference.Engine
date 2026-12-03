@@ -674,6 +674,7 @@ async def run_convergence_loop(
                 | latest_withheld([pass_result.withheld_fields])
             ),
             refused=frozenset(state.refused_fields),
+            derived=_derivation_targets(declarations),
         )
 
         # --- UNCERTAINTY (WU-02 / F-002, D-9 v2) ---
@@ -1550,6 +1551,15 @@ def _capture_cut(
             and name not in observed
             and value is not None
         }
+    )
+
+
+def _derivation_targets(declarations: FieldDeclarations | None) -> frozenset[str]:
+    """Declared fields a rule produces (``derived_from`` or computed): never provider asks."""
+    return frozenset(
+        name
+        for name, props in (declarations or {}).items()
+        if any(p.get("derived_from") or p.get("managed_by") == "computed" for p in props)
     )
 
 
