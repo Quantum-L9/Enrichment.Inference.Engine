@@ -4,7 +4,7 @@ Campaign `eie-capability-realization` · lane N7 · docs only.
 
 ## Classification: (b), CEG at the pin
 
-**CEG at the pinned revision `296082d69f7cda1f633a9f1d11b6366bbc976be4` cannot store an
+**CEG at the pinned revision `296082d` cannot store an
 `X_confidence` companion.** Its declared projection keeps only the properties the pack
 declares, and its plasticos design pack does not declare `name_confidence`, so CEG drops
 the companion before the write. EIE sends it. The seam's spec and flags match what the
@@ -88,13 +88,17 @@ feature the test witnesses.
 Move EIE's CEG pin past the companion work:
 
 - `tests/contracts/ceg_revision.py`: `CEG_REVISION` from
-  `296082d69f7cda1f633a9f1d11b6366bbc976be4` to at least
+  `296082d` to at least
   `8e90ef0d09e3094ef27fbf61d2c59abac0cc40dd` (19 commits later, the M-XCONF-2 witness),
   or to the current CEG `main` `1e2df8830a0d557f3dcf914e1103acbfefdf1a52`.
-- The specimen `tests/fixtures/ceg/plasticos.spec.yaml` needs no byte change: CEG's
-  `tests/fixtures/design_packs/plasticos/spec.yaml` is identical at `296082d`, `8e90ef0`
-  and `1e2df88` (`git diff --stat` is empty). Its provenance record still has to name
-  the new revision.
+- The specimen body below the header of `tests/fixtures/ceg/plasticos.spec.yaml` needs no
+  change: CEG's `tests/fixtures/design_packs/plasticos/spec.yaml` is identical at
+  `296082d`, `8e90ef0` and `1e2df88` (`git diff --stat` is empty). The specimen still
+  changes, because its header names the source commit
+  (`test_snapshot_is_pinned_to_its_source_commit_and_digest` requires it). Update three
+  places together: the header's `commit:` line, then `source_commit` and the recomputed
+  `snapshot_sha256` in `plasticos.spec.provenance.json`, then `ceg_source_revision` in
+  `plasticos.pair.json`. `source_sha256` stays the same.
 - Every workflow reads the pin from that one constant (`ci.yml` lines 236, 505;
   `pr-pipeline.yml` line 144; `l9-contract-control.yml` line 168). No workflow edit.
 - After the bump, rerun the deep tier: all three seam passes. The default and
