@@ -105,7 +105,8 @@
   },
   "reasoning_effort": "absent: clamp_payload drops it under a model clamp (app/core/sonar_clamp.py); no log line names it",
   "per_request_tokens": "UNKNOWN: EIE records tokens per converge (tokens_used), not per request",
-  "http_attempts": "at least 107, exact count UNKNOWN: _sync_call retries on 429/500/502/503 and non-provider exceptions without a per-attempt log line; each retry resends the same clamped payload"
+  "http_attempts": "at least 106, exact count UNKNOWN: the effective line is logged before the deadline check, and one call was skipped at attempt 0 (provider_attempt_skipped_deadline 18:35:02Z); _sync_call retries on 429/500/502/503 and non-provider exceptions without a per-attempt log line; each retry resends the same clamped payload",
+  "per_request_fee_if_billed": "conditional and UNKNOWN: if a $5 per 1000 requests fee applied to every HTTP attempt, at least $0.53 (lower bound); not in EIE's ledger"
  },
  "spend": {
   "ledger_row": {

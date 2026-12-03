@@ -7,7 +7,8 @@ operator-approved cap is respected.*
 
 Status: **PROVEN (2026-12-03, sweep `ff4b685bc26053b1aa30dcc453595fc9`)**.
 Ten real plasticos facilities were enriched through Gate on the real
-provider. Every one of the 107 Perplexity requests was `sonar`/`low`. EIE's
+provider. All 107 effective Perplexity calls, and so every HTTP attempt they
+made, were `sonar`/`low`. EIE's
 ledger records **$0.244863** against the $1 cap, and the invoice amount is
 UNKNOWN. Receipt:
 [`receipts/s10/s10_live_receipt.json`](../receipts/s10/s10_live_receipt.json).
@@ -179,8 +180,11 @@ It contains no key material and no proxy credentials.
   attempts. `_sync_call` retries a call on 429/500/502/503 and on non-provider
   exceptions, including transport timeouts, and logs no line per attempt. Each
   retry resends the same clamped payload, so S10a holds for every attempt. The
-  number of attempts is at least 107. The exact count is UNKNOWN, and the 5
-  timed-out calls below were likely retried.
+  line is written before `_sync_call` checks the deadline. One call was skipped
+  at attempt 0 (`provider_attempt_skipped_deadline`, 18:35:02Z) and sent nothing
+  over HTTP. So at least 106 calls reached the network, and HTTP attempts number
+  at least 106. The exact count is UNKNOWN, and the timed-out calls below were
+  likely retried.
 - `reasoning_effort` appears in no log line. `clamp_payload` removes it whenever
   a model clamp is set.
 - 5 calls failed on timeouts (3 `APITimeoutError`, 2 `TimeoutError`). Those
@@ -214,9 +218,10 @@ How the sources relate:
   part of `tokens_used`, so EIE's ledger does not include it. The official
   pricing pages (docs.perplexity.ai, read 2026-12-03) list no `sonar` token
   price and no per-request fee. The fee is UNKNOWN, and the gap between the
-  ledger and the invoice cannot be quantified from here. With at least 107 HTTP
-  attempts, a fee of $5 per 1000 requests would add at least $0.54. That is a
-  lower bound, because retried attempts are not counted.
+  ledger and the invoice cannot be quantified from here. If a $5 per 1000 requests fee
+  applied to every HTTP attempt, the at least 106 attempts would add at least
+  $0.53. That is conditional on the fee existing and on each attempt being
+  billable, and it is a lower bound, because retried attempts are not counted.
 
 ### Per candidate (fields EIE produced)
 
