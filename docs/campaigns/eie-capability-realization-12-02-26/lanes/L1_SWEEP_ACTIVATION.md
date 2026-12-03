@@ -56,3 +56,32 @@ Graph-return must never launch a converge, sweep or provider call (F4).
 
 - The production consumer `odoo-plasticos-v1` (IB-Odoo_19) is an owner task outside this
   repository (D9.5). S10, the live bounded proof, is deferred: no paid calls tonight (D9.1).
+
+## Evidence
+
+Builder evidence on branch `agent/eie/l1-sweep-activation` from `origin/main` `9804a49`. Local
+runs used a disposable PostgreSQL 16 container (`EIE_REQUIRE_INTEGRATION=1`, so nothing skips).
+
+| Case | Proof | Local result |
+|---|---|---|
+| S01 | `tests/unit/test_sweep_activation.py` `test_s01_*` (three tests: both actions `disabled` with no CEG call, converge or reservation; neither action advertised; converge and both sweep handlers still registered and runtime-allowed; code default false) | pass |
+| S02 | `test_s02_flag_off_registration_is_exactly_the_converge_only_set` (`build_node_registration` → `converge`, `graph-inference-result`, `enrich`, `enrich-and-sync`); `test_s02_flag_on_registration_adds_exactly_the_sweep_pair` | pass |
+| S03 | `tests/e2e/gate_loop/probes/sweep_consumer_probe.py` is the `odoo-gl` consumer: submit → poll → page by cursor → replay → cross-tenant read, all through Gate with the driver's real `GateClient`; launcher `tests/e2e/gate_loop/driver/sweep_probe.sh`. Its verdict is held to this text by `tests/unit/test_sweep_consumer_probe.py` (PASS needs every part; each missing part is a named FAIL; `disabled` is BLOCKED) | **NOT RUN**: rail unavailable in the builder container (`/root/l9e2e/gate_loop/run.env: No such file or directory`; no rail images). The rail EIE service also needs `L9_ENRICHMENT_SWEEP_ENABLED: "true"` in `compose.gate_loop.yml`, which is outside this lane's write set (CTO-QUESTION). Runs in CI's deep tier |
+| S04 | `test_s04_not_ready_candidates_are_skipped_with_zero_converge[no-gap, absent-entity]`: `no_readiness_gaps` / `readiness_absent`, zero converge, zero reservations | pass |
+| S05 | `tests/integration/test_sweep_activation_pg.py` `test_s05_*`: 100 interleaved concurrent `reserve` calls over two tenants × two UTC days, each cell at $4.40 of $5.00; exactly two $0.30 grants per cell, never over the cap; a capped cell never blocks another | pass |
+| S06 | `test_s06_replay_returns_the_original_answer_with_no_new_reservation` (unit) and `test_s06_a_replay_returns_the_original_answer_and_reserves_nothing` (PostgreSQL: ledger, result rows and sweep rows unchanged) | pass |
+| S07 | `test_s07_a_reply_without_valid_tokens_used_charges_the_reservation[absent, null, bool, negative, string]`: spent = the full reservation; `test_s07_a_valid_tokens_used_charges_only_what_was_spent` | pass |
+| S08 | `test_s08_a_partial_failure_counts_only_completed_replies_as_enriched` (completed, degraded, raised, failed → `enriched` 1); `test_s08_a_stale_sweep_is_closed_*` (unit) and `test_s08_close_stale_sweeps_closes_a_dead_worker_and_counts_only_completed` (PostgreSQL, through `sweep_handlers.close_stale_sweeps`) | pass |
+| S09 | `test_s09_results_page_by_the_configured_size_and_cursor` (page size 2 → 2, 2, 1; cursors `2`, `4`, end; a repeated request is the same page), `test_s09_an_expired_sweep_is_not_found_then_purged_by_the_sweep_action`, `test_s09_another_tenant_gets_sweep_not_found` (PostgreSQL) | pass |
+| CEG refusal visible | `test_a_ceg_failure_packet_is_readiness_failed_in_the_results`: the production `_gate_assess` over a router answering `NodeOperationFailedError` → every candidate skipped `readiness_failed` in `enrichment-sweep-results`, zero converge | pass |
+| EIE → CEG seam | `test_the_production_assess_sends_only_health_assess_to_the_graph_node`: the only route is `(GRAPH, health-assess, tenant)` with the sweep's assess idempotency key | pass |
+| No CRM mutation | `test_no_crm_mutation_path_is_reachable_from_the_sweep` (no writeback/Odoo/CRM import or name in the three sweep modules); `test_the_sweep_handlers_reach_only_health_assess_and_canonical_converge` | pass |
+| F4 | `test_graph_return_never_starts_a_converge_sweep_or_provider_call` (`app/services/graph_return_channel.py` imports no handler or sweep module and names no converge, sweep or enrichment entry point) | pass |
+
+Repairs: none. Every acceptance case passed against the existing engine, handlers and store, so
+no gap was demonstrated and `app/` is unchanged (lane rule: repair only demonstrated gaps).
+
+Contract: `docs/contracts/enrichment-sweep.md` §1 now cites Gate's ENRICH-SWEEP-01 ownership
+(Constellation.Gate `142dec4`: `routing/hand_curated_owners.py`, `routing/action_ownership.py`,
+`docs/contracts/enrichment-sweep-route.md`) and the rollout precondition "deployed Gate at or
+after `142dec4`". The deployed Gate revision is UNKNOWN.
