@@ -38,9 +38,14 @@ The CTO ran it at 2026-12-03 07:04Z (stamp `20261203T070438Z`) with these cases 
 - The probe detail was reported by the CTO from the original file, and is not verifiable from the files committed here: `sweep_id` `36140d047ea35492b30126ca31a02952`, `results` 2, `pages` 1, `launcher_rc` 0.
 - The original `S03.json` is retained in the CTO's rail evidence at `evidence/20261203T070438Z-ed25519`.
 
-## P05 is a known cross-repo item
+## P05 is a known cross-repo item (both halves)
 
-P05 failed: no row reached CEG, and the child list was stored as a node property (a stringified map) with no typed edge. The cause is not in this repository. The synthneutral Station needs `line_provenance` in the CEG `TEST_ONLY` pack, plus a CEG pin bump. See [`lanes/N2_RAIL_SYNC_CONTRACT.md`](../../lanes/N2_RAIL_SYNC_CONTRACT.md) and #511.
+P05 failed: no row reached CEG, and the child list was stored as a node property (a stringified map) with no typed edge. The fix spans two repositories, and neither half alone is enough (`lanes/N2_RAIL_SYNC_CONTRACT.md`):
+
+1. **CEG:** the synthneutral `Station` needs `line_provenance` in the CEG `TEST_ONLY` pack, plus a CEG pin bump.
+2. **EIE:** `tests/e2e/gate_loop/cartridges/synthneutral/spec.yaml` must declare the same `line_provenance` under `Station`. It does not today. Without it EIE does not stamp the writer marker, and CEG refuses each live row with `line_provenance_absent`.
+
+See [`lanes/N2_RAIL_SYNC_CONTRACT.md`](../../lanes/N2_RAIL_SYNC_CONTRACT.md) and #511. P05 stays unproven until both halves land and the rail is re-run.
 
 ## What this receipt does not cover
 
