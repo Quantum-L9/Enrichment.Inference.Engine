@@ -129,42 +129,58 @@ def test_c04_the_signal_module_can_start_no_provider_converge_or_sweep() -> None
         assert not any(forbidden in name for name in imported), (forbidden, imported)
 
 
-def test_c04_a_graph_return_target_alone_adds_no_provider_call(
+@pytest.mark.asyncio
+async def test_c04_a_submitted_graph_return_target_alone_starts_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A leased graph-return target changes what the loop knows, never how often it calls."""
-    from app.services.graph_return_channel import EnrichmentTarget
+    """Receiving a graph-inference-result queues the target; it launches no converge,
+    sweep or provider call. Only a converge request consumes it."""
+    from constellation_node_sdk.transport import create_transport_packet
 
-    case = next(c for c in CASES if c.name == "low_confidence")
-    target = EnrichmentTarget(
-        entity_id="d-1",
-        tenant_id="synthco",
-        field_name="grade",
-        seed_value="A",
-        source_confidence=0.9,
-        origin_packet_id="p-1",
-        origin_inference_rule="r1",
+    from app.engines import sweep_handlers
+    from app.services.graph_return_channel import (
+        GraphReturnChannel,
+        handle_graph_inference_result,
     )
 
-    async def _no_targets(*_a: Any, **_k: Any) -> list[Any]:
-        return []
+    launched: list[str] = []
 
-    async def _one_target(*_a: Any, **_k: Any) -> list[Any]:
-        return [target]
+    def _forbid(name: str) -> Any:
+        async def _boom(*_a: Any, **_k: Any) -> None:
+            launched.append(name)
+            raise AssertionError(f"a graph-return target started {name}")
 
-    async def _settle(*_a: Any, **_k: Any) -> None:
-        return None
+        return _boom
 
-    monkeypatch.setattr(controller, "_settle_graph_consumption", _settle)
-
-    def _calls(claim: Any) -> int:
-        with monkeypatch.context() as scoped:
-            scoped.setattr(controller, "_claim_graph_targets", claim)
-            return _run(
-                case, signal=True, monkeypatch=scoped, tenant_id="synthco", entity_id="d-1"
-            ).provider_calls
-
-    assert _calls(_one_target) <= _calls(_no_targets) == 2
+    monkeypatch.setattr(controller, "run_convergence_loop", _forbid("converge"))
+    monkeypatch.setattr(sweep_handlers, "handle_enrichment_sweep", _forbid("sweep"))
+    monkeypatch.setattr("app.engines.enrichment_orchestrator.enrich_entity", _forbid("provider"))
+    GraphReturnChannel.reset_instance()
+    packet = create_transport_packet(
+        action="graph-inference-result",
+        payload={
+            "inference_outputs": [
+                {
+                    "entity_id": "d-1",
+                    "field": "grade",
+                    "value": "A",
+                    "confidence": 0.9,
+                    "rule": "r1",
+                }
+            ]
+        },
+        tenant="synthco",
+        source_node="gate",
+        destination_node="enrichment-engine",
+        reply_to="gate",
+        idempotency_key="c04-1",
+    )
+    reply = await handle_graph_inference_result("synthco", packet.payload, packet)
+    assert reply["status"] == "accepted" and launched == []
+    # The target waits for a converge request; nothing consumed it.
+    claim = await GraphReturnChannel.get_instance().claim_for_entity("synthco", "d-1")
+    assert [t.field_name for t in claim.targets] == ["grade"] and launched == []
+    GraphReturnChannel.reset_instance()
 
 
 def test_c02_loop_never_asks_for_withheld_or_off_schema_fields(
