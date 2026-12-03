@@ -17,6 +17,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...providers.spend import count_request
+
 
 @dataclass
 class SourceConfig:
@@ -56,6 +58,11 @@ class BaseSource(ABC):
 
     def __init__(self, config: SourceConfig) -> None:
         self.config = config
+
+    def _count_request(self) -> None:
+        """Called just before each vendor request is sent (C-K1): a lookup that
+        sends nothing counts nothing."""
+        count_request(self.config.name)
 
     @abstractmethod
     async def enrich(self, domain: str, payload: dict[str, Any]) -> EnrichmentResult:

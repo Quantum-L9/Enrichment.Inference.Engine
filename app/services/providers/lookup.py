@@ -15,6 +15,8 @@ otherwise it reports ``unconfigured`` and is skipped:
   #9/A11 (Clearbit/Hunter path doubling) are unknown or conditional,
 * its per-call price, ``L9_<VENDOR>_COST_USD_PER_CALL``.
 
+It is charged that price, and counted (C-K1), only when its adapter sent a request.
+
 Its reply keeps only fields the request asked for. It votes with the confidence the
 operator asserts for lookups, ``L9_LOOKUP_ASSERTED_CONFIDENCE``. Without one it
 carries no confidence, which ``normalize_confidence`` reads as 0, so it can never
@@ -33,6 +35,7 @@ from ..enrichment.sources import SOURCE_REGISTRY
 from ..enrichment.sources.base import SourceConfig
 from ..perplexity_client import SonarResponse
 from .catalog import PROVIDERS
+from .spend import RequestCounter, count_request, counting_requests
 
 logger = structlog.get_logger("provider_lookup")
 
@@ -112,8 +115,15 @@ async def query_lookup(
     source = SOURCE_REGISTRY[name](config)
     start = time.monotonic()
     logger.info("lookup_request_effective", provider=name, domain=domain)
-    result = await source.enrich(domain, lookup_payload(entity))
-    cost = config.cost_per_call
+    # Count this lookup's own requests, then pass them to the enclosing counter:
+    # a lookup is charged only when it sent a request.
+    sent = RequestCounter()
+    with counting_requests(sent):
+        result = await source.enrich(domain, lookup_payload(entity))
+    requests = sent.counts.get(name, 0)
+    for _ in range(requests):
+        count_request(name)
+    cost = config.cost_per_call if requests else 0.0
     if result.error:
         logger.warning("lookup_failed", provider=name, error=result.error)
         return SonarResponse(

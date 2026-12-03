@@ -74,6 +74,7 @@ class ClearbitSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.get(url, params=params, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
@@ -117,6 +118,7 @@ class ClearbitSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.get(url, params=params, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()

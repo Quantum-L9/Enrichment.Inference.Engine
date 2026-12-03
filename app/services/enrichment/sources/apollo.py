@@ -77,6 +77,7 @@ class ApolloSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.post(url, json=body, headers=headers)
                 resp.raise_for_status()
                 data = resp.json().get("organization", {})
@@ -147,6 +148,7 @@ class ApolloSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.post(url, json=body, headers=headers)
                 resp.raise_for_status()
                 data = resp.json().get("person", {})

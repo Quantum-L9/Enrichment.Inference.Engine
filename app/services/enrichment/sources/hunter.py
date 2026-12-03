@@ -83,6 +83,7 @@ class HunterSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.get(url, params=params, headers=self._auth_headers())
                 resp.raise_for_status()
                 data = resp.json().get("data", {})
@@ -135,6 +136,7 @@ class HunterSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.get(url, params=params, headers=self._auth_headers())
                 resp.raise_for_status()
                 data = resp.json().get("data", {})

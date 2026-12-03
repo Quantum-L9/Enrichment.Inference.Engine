@@ -595,23 +595,23 @@ async def _collect_lookups(
         for name in names:
             logger.info("provider_skipped", provider=name, role="lookup", reason="deadline")
         return []
-    # Each vendor adapter sends at most one request per lookup.
-    for name in names:
-        requests_sent.add(name)
-    replies = await asyncio.gather(
-        *[
-            query_lookup(
-                name,
-                entity=request.entity,
-                object_type=request.object_type,
-                target_schema=target_schema,
-                settings=settings,
-                timeout=timeout,
-            )
-            for name in names
-        ],
-        return_exceptions=True,
-    )
+    # C-K1: each adapter counts the requests it sends; a lookup that sends
+    # nothing (no adapter domain, no identifier) counts nothing.
+    with counting_requests(requests_sent):
+        replies = await asyncio.gather(
+            *[
+                query_lookup(
+                    name,
+                    entity=request.entity,
+                    object_type=request.object_type,
+                    target_schema=target_schema,
+                    settings=settings,
+                    timeout=timeout,
+                )
+                for name in names
+            ],
+            return_exceptions=True,
+        )
     return [r for r in replies if r is not None]
 
 

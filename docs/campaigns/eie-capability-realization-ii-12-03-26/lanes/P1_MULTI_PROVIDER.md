@@ -181,8 +181,9 @@ pinned caller set; the pin still refuses any new caller.
   `total_cost_usd`.
 - **Calls.** Each transport counts every request it sends, EIE's own retries
   included, so recorded calls equal provider requests (C-K1); a call that sent
-  nothing (open circuit, deadline, unconfigured) counts nothing. Lookups count one
-  per lookup started, the most an adapter sends. Recorded in the spend scope and
+  nothing (open circuit, deadline, unconfigured) counts nothing. Lookup adapters
+  count each vendor request they send; a lookup that sends nothing (no adapter
+  domain, no identifier) is neither counted nor charged. Recorded in the spend scope and
   logged on `pipeline_completed` as `provider_calls` and `provider_cost_usd`.
 
 ## 6. Quality and consensus (unchanged contract)
