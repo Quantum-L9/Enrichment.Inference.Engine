@@ -1732,12 +1732,19 @@ def restore_failure(restore: dict, actions: object, read_url: Callable[[], objec
     A restore answered with anything but 200/201 is accepted only when the registry still
     equals GRAPH_REG (the registration was never changed, e.g. registration is static).
     The URL is read only after the action set matched, so a wrong action set stops the run
-    without depending on a second registry read.
+    without depending on a second registry read, and a URL read that fails stops it too.
     """
     status = restore.get("http_status")
     if actions != sorted(GRAPH_REG["supported_actions"]):
         return f"graph registration not restored (HTTP {status}); stop using this stack"
-    if read_url() != GRAPH_REG["internal_url"]:
+    try:
+        url = read_url()
+    except Exception as exc:  # noqa: BLE001 - an unverifiable restore must stop the run
+        return (
+            f"graph registration could not be verified after restore (HTTP {status}, "
+            f"{type(exc).__name__}); stop using this stack"
+        )
+    if url != GRAPH_REG["internal_url"]:
         return "graph registration restored with the wrong internal_url; stop using this stack"
     return None
 

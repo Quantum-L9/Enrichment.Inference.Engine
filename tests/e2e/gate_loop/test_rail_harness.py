@@ -909,6 +909,9 @@ def test_a_wrong_action_set_stops_the_run_without_reading_the_url() -> None:
 
     failure = rail.restore_failure(dict(_STATIC), ["match"], unreadable)
     assert failure is not None and "not restored (HTTP 403)" in failure
+    # Actions matched but the URL cannot be read: unverified, so the run still stops.
+    failure = rail.restore_failure(dict(_STATIC), _GRAPH_ACTIONS, unreadable)
+    assert failure is not None and "could not be verified" in failure
 
 
 def test_registration_verdicts_keep_the_witness_for_a_gate_that_accepts_registration() -> None:

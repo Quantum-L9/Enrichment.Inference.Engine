@@ -10,7 +10,8 @@ code and `docs/contracts/api/openapi.yaml` (`cartridge_sha256: {type: string, nu
 already say otherwise. The row now reads: type `string or null`, always present, the digest
 of the published `spec.yaml` bytes served, or null when the revision served is unpublished.
 In `local`, `dev` and `test` the reader serves the checked-in cartridge unpublished when the
-tenant has no `current.json` and was not published earlier in the process (`app/main.py`
+tenant has no `current.json` and the reader has not taken the published path for it earlier
+in the process (a refused `current.json` counts) (`app/main.py`
 `require_published`; `app/engines/domain_yaml_reader.py` `load`), and
 `app/engines/converge_request_v2.py` `resolution_echo` echoes its `None` digest. No doc-contract test pins this row's text.
 
@@ -37,7 +38,8 @@ Changes in `tests/e2e/gate_loop/rail.py`, as pure functions beside `c_registrati
 - `restore_failure`: after the case, the `graph` registration must equal `GRAPH_REG`
   (actions and `internal_url`). A restore answered with anything but 200/201 is accepted
   only when it does; otherwise the case still raises `StackUnusableError`. The URL is read
-  only after the action set matched, so a wrong action set stops the run as before.
+  only after the action set matched, so a wrong action set stops the run as before; a URL
+  read that fails also stops it.
 - `registration_verdicts`, F-A1-05: `WITNESSED` exactly as before for a Gate that accepts the
   repoint and dispatches to the replacement. When the hijack got 403 `registration_static`
   and the registry read right after it is unchanged, the verdict is `MITIGATED`, and the
