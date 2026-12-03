@@ -103,22 +103,76 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+@contextmanager
+def _read_store(root: str, tenant_id: str) -> Iterator[tuple[int, int]]:
+    """Open an existing store read-only: no-follow descriptors, no lock, no creation.
+
+    The inspection views and the pre-publication ledger check only read, so
+    they never open (or create) ``.publication.lock`` read-write and never
+    contend with a publisher or a recovery. ``current.json`` is replaced by
+    atomic rename, so an unlocked read sees either the old or the new pointer.
+    """
+    tenant = workflow._tenant(tenant_id)
+    root_path = Path(root).expanduser()
+    if ".." in root_path.parts:
+        raise DomainPublicationError("Publication root cannot contain path traversal")
+    root_path = root_path.absolute()
+    descriptors: list[int] = []
+    try:
+        opened = os.open(root_path.anchor, workflow._DIRECTORY_FLAGS)
+        current_fd = workflow._track_descriptor(descriptors, opened)
+        for component in (*root_path.parts[1:], tenant):
+            opened = workflow._open_directory(current_fd, component, create=False)
+            current_fd = workflow._track_descriptor(descriptors, opened)
+        tenant_fd = current_fd
+        opened = workflow._open_directory(tenant_fd, "revisions", create=False)
+        revisions_fd = workflow._track_descriptor(descriptors, opened)
+        yield tenant_fd, revisions_fd
+    finally:
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
+
+
 def _retained_revision_path(root: str, tenant: str, digest: str) -> str | None:
     """Path of a retained, receipt-verified revision, or ``None`` when absent."""
     try:
-        with workflow._store(root, tenant, create=False) as (_, revisions_fd):
+        with _read_store(root, tenant) as (_, revisions_fd):
             workflow._revision(revisions_fd, tenant, digest)
-    except (FileNotFoundError, DomainPublicationError):
+    except (OSError, DomainPublicationError):
         return None
     return str(Path(root).absolute() / tenant / "revisions" / digest / "spec.yaml")
 
 
 def _current_pointer(root: str, tenant: str) -> str | None:
     try:
-        with workflow._store(root, tenant, create=False) as (tenant_fd, revisions_fd):
+        with _read_store(root, tenant) as (tenant_fd, revisions_fd):
             return workflow._current(tenant_fd, revisions_fd, tenant)
     except FileNotFoundError:
         return None
+
+
+def _already_effective(root: str, tenant: str, spec_bytes: bytes, args: argparse.Namespace) -> bool:
+    """True when these exact bytes are current with exactly this review evidence.
+
+    That publish is an idempotent retry: the publisher returns the existing
+    immutable receipt and changes nothing, so it needs no fresh ledger read
+    (and a ledger outage cannot block recovering a lost acknowledgement).
+    """
+    digest = hashlib.sha256(spec_bytes).hexdigest()
+    try:
+        with _read_store(root, tenant) as (tenant_fd, revisions_fd):
+            if workflow._current(tenant_fd, revisions_fd, tenant) != digest:
+                return False
+            stored, receipt = workflow._revision(revisions_fd, tenant, digest)
+    except (OSError, DomainPublicationError):
+        return False
+    return (
+        stored == spec_bytes
+        and receipt.get("reviewed_input_sha256") == args.reviewed_input_sha256
+        and receipt.get("reviewed_by") == args.reviewed_by
+        and receipt.get("approval_ref") == args.approval_ref
+        and receipt.get("approval_batches") == list(args.approval_batch)
+    )
 
 
 async def _proposals(args: argparse.Namespace) -> dict[str, Any]:
@@ -454,7 +508,8 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
         spec_bytes = _read(args.spec)
         # Every cited batch must be approved ledger evidence for exactly these
         # bytes BEFORE publication writes anything (G03, CTO remediation #507).
-        await _verify_approval_batches(args.root, args.tenant, spec_bytes, args.approval_batch)
+        if not _already_effective(args.root, args.tenant, spec_bytes, args):
+            await _verify_approval_batches(args.root, args.tenant, spec_bytes, args.approval_batch)
         receipt = workflow.publish_effective_spec(
             args.root,
             args.tenant,

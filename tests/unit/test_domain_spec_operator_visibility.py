@@ -229,3 +229,77 @@ def test_help_reaches_stdout_while_another_call_holds_the_redirect(capsys) -> No
     captured = capsys.readouterr()
     assert "proposals" in captured.out and "show-effective" in captured.out
     assert captured.err == ""
+
+
+def test_inspection_views_take_no_lock_and_create_nothing(
+    tmp_path: Path, ledger: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """proposals --root and show-effective only read: no lock file is (re)created."""
+    root = tmp_path / "store"
+    base = _publish(root)
+    digest = hashlib.sha256(base).hexdigest()
+    ledger.approved.return_value = [_row("dock_count", "approved", digest)]
+    lock = root / TENANT / ".publication.lock"
+    lock.unlink()
+    for argv in (
+        ["proposals", "--tenant", TENANT, "--domain", TENANT, "--root", str(root)],
+        ["show-effective", "--root", str(root), "--tenant", TENANT],
+    ):
+        assert operator.main(argv) == 0
+        capsys.readouterr()
+    assert not lock.exists()
+
+
+def _publish_args(root: Path, spec: Path, digest: str, reviewer: str) -> list[str]:
+    return [
+        "publish",
+        "--root",
+        str(root),
+        "--tenant",
+        TENANT,
+        "--spec",
+        str(spec),
+        "--reviewed-input-sha256",
+        digest,
+        "--reviewed-by",
+        reviewer,
+        "--approval-ref",
+        "test-fixture-only/cited",
+        "--approval-batch",
+        "b-1",
+    ]
+
+
+def test_identical_effective_retry_needs_no_ledger_but_new_evidence_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A lost acknowledgement is recoverable during a ledger outage; nothing new is."""
+    raw = yaml.safe_load((REPO / "domains/plasticos/spec.yaml").read_bytes())
+    raw["name"] = TENANT
+    raw["version"] = "1.0.0"
+    value = yaml.safe_dump(raw, sort_keys=False, allow_unicode=True).encode()
+    digest = hashlib.sha256(value).hexdigest()
+    root = tmp_path / "store"
+    original = workflow.publish_effective_spec(
+        root,
+        TENANT,
+        value,
+        reviewed_input_sha256=digest,
+        reviewed_by="Fixture Reviewer",
+        approval_ref="test-fixture-only/cited",
+        approval_batches=["b-1"],
+    )
+    spec = tmp_path / "candidate.yaml"
+    spec.write_bytes(value)
+    outage = AsyncMock(side_effect=ConnectionRefusedError("ledger down"))
+    monkeypatch.setattr(pg_store, "get_approved_schema_proposals", outage)
+    monkeypatch.setattr(pg_store, "_session_factory", object())
+
+    code, out = _run(capsys, *_publish_args(root, spec, digest, "Fixture Reviewer"))
+    assert code == 0
+    assert out["receipt"] == original
+    outage.assert_not_awaited()
+
+    code, out = _run(capsys, *_publish_args(root, spec, digest, "Another Reviewer"))
+    assert code == 2  # different evidence is not a retry: the ledger must answer
+    outage.assert_awaited_once()

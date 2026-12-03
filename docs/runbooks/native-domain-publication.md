@@ -178,7 +178,9 @@ The result's status is `audit_only_not_effective`. It lists pending and approved
 - the batch names exactly one discovery digest, and that digest is a retained, receipt-verified revision of this store, so a batch discovered against bytes the store never published is refused as stale;
 - every approved field is present, with its approved type and on its recorded owner node, in the exact bytes being published.
 
-Any failure refuses before the store or `current.json` changes. A publication that cites no batch (a base or hand-authored revision) is bound by exact-byte review alone. The check needs `DATABASE_URL` only when a batch is cited.
+Any failure refuses before the store or `current.json` changes. A publication that cites no batch (a base or hand-authored revision) is bound by exact-byte review alone. The check needs `DATABASE_URL` only when a batch is cited. An identical retry of an already-effective revision skips the ledger read: the same exact bytes, already current, with the same reviewer, reference, digest and batches. The publisher only returns the existing receipt for that case, so a lost acknowledgement stays recoverable during a ledger outage. "Retained" means installed with a valid receipt, not that the revision was ever effective. A revision whose pointer replacement failed is retained, so the check does not prove activation. The converge approval route separately binds the effective discovery digest.
+
+`proposals` and `show-effective` only read. They open the store with no-follow descriptors and never take, or create, `.publication.lock`. The same applies to the pre-publication ledger check. `proposals` reads its pending and approved rows in two separate queries, so a decision committed between them can show one proposal in both states. Its output is a handoff aid, not a point-in-time audit record. Materialization and publication re-read the approved ledger themselves.
 
 After `publish`, reload exactly as native consumers do:
 

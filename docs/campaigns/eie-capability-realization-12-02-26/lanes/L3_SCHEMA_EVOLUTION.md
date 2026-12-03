@@ -80,10 +80,10 @@ No change was made to `app/api/v1/converge.py`, `app/core/auth.py`, `app/service
 
 ### Local runs
 
-These were measured on the tree committed by the commit that last changed this section (`git log -1 -- docs/campaigns/eie-capability-realization-12-02-26/lanes/L3_SCHEMA_EVOLUTION.md`). The PR's CI checks at its head are authoritative for the current head. Current-head validation counts as pending until those checks report.
+Measured revision: `dfc3fbd`, which is the G03 publish fix. Later commits change only tests, docs and the CLI's read-only paths, and each commit message records its own re-run. The PR's CI checks at its head are authoritative for the current head. Current-head validation counts as pending until those checks report.
 
-- `make check`: ruff, ruff format, the T20 print ban and strict mypy all PASS.
-- `make test-fast`: see the review-fix commit message for counts.
-- `pytest tests/integration/*_pg.py -p no:xdist` (the CI pg-integration invocation, with `EIE_REQUIRE_INTEGRATION=1`) against a disposable local PostgreSQL 16: see the review-fix commit message for counts.
-- Semgrep with the repository's `.semgrep/` rules and `--error`: rc 0.
+- `make check` at `dfc3fbd`: ruff, ruff format, the T20 print ban and strict mypy all PASS.
+- `make test-fast` at `dfc3fbd`: 4728 tests, 4725 passed, 3 skipped.
+- `pytest tests/integration/*_pg.py -p no:xdist` (the CI pg-integration invocation, with `EIE_REQUIRE_INTEGRATION=1`) against a disposable local PostgreSQL 16: 90 passed at `dfc3fbd`, and 93 at `ea7f6cd` once the auditor's two tests were added.
+- Semgrep with the repository's `.semgrep/` rules and `--error`: rc 0 at `dfc3fbd`.
 - Integration tests across lanes belong to the CTO and were not run here.
