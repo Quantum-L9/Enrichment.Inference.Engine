@@ -388,6 +388,12 @@ EIE_SPECS = {
     "synthneutral": HERE / "cartridges" / "synthneutral" / "spec.yaml",
 }
 CANDIDATE_NODE = {"plasticos": "Facility", "synthneutral": "Station"}
+# N12: a candidate node's required non-identity properties, which every converge schema names so
+# the provider echoes them from the request entity and EIE's sync row carries them. CEG's boot
+# init_schema (CEG #603, D8) makes each spec-`required` property a Neo4j existence constraint;
+# a Station EIE creates without `title` fails CEG's write (ConstraintValidationFailed, answered as
+# ExecutionError). PlasticOS names `name` (Facility's) in its default schema the same way.
+REQUIRED_SCHEMA = {"plasticos": {"name": "string"}, "synthneutral": {"title": "string"}}
 
 
 def child_declaration(tenant: str) -> dict:
@@ -487,9 +493,9 @@ def converge_payload(
         ent.pop(child, None)
     key = idem or f"gl:converge:{tenant}:{entity_id}:{uuid.uuid4().hex[:8]}"
     default_schema = (
-        {"name": "string", "capacity_tons_month": "float", "tier": "string"}
+        {**REQUIRED_SCHEMA["plasticos"], "capacity_tons_month": "float", "tier": "string"}
         if tenant == "plasticos"
-        else {"band": "string"}
+        else {**REQUIRED_SCHEMA["synthneutral"], "band": "string"}
     )
     req_schema = dict(schema or default_schema)
     if enrich_children:
@@ -2077,7 +2083,7 @@ def c_feedback(p: str) -> list[Result]:
             "payload": {"inference_outputs": [out]},
         },
     )
-    sch = {"region": "string", "band": "string"}
+    sch = {**REQUIRED_SCHEMA["synthneutral"], "region": "string", "band": "string"}
     targets_intake = graph_return_targets(eid)
     c1 = drive(
         "execute", converge_payload(eid, "synthneutral", extra={"postal_code": "94105"}, schema=sch)
@@ -2440,7 +2446,7 @@ def c_graph_trigger(p: str) -> list[Result]:
     no-change witness: the revisions are unchanged and nothing is sent.
     """
     eid = f"sn-tr-{uuid.uuid4().hex[:6]}"
-    sch = {"postal_code": "string", "band": "string"}
+    sch = {**REQUIRED_SCHEMA["synthneutral"], "postal_code": "string", "band": "string"}
     extra = {"postal_code": P22_POSTAL_CODE}
     try:
         operator_step = ceg_init_schema("synthneutral")
