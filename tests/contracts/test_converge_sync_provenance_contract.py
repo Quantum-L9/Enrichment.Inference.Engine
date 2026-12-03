@@ -46,19 +46,31 @@ pytestmark = [
 ]
 
 
-def _synth(root: Path, *, provenance: bool) -> Path:
+def _synth(root: Path, *, provenance: bool, rail: bool = False) -> Path:
+    """The synthneutral domain for one test, derived from the rail cartridge at test time.
+
+    ``rail=False`` (the M-F11 witnesses, N11): the cartridge with only
+    ``line_provenance`` removed -- the domain that does not opt out. The rail
+    cartridge declares that row marker since N11 (CEG #652). ``rail=True``: the
+    cartridge exactly as the rail serves it.
+    """
     target = root / "synthneutral"
     shutil.copytree(SYNTH, target)
+    if rail:
+        return root
+    spec_path = target / "spec.yaml"
+    spec = yaml.safe_load(spec_path.read_bytes())
+    node = spec["ontology"]["nodes"][0]
+    kept = [p for p in node["properties"] if p["name"] != "line_provenance"]
+    assert len(kept) == len(node["properties"]) - 1, "the rail cartridge declares line_provenance"
+    node["properties"] = kept
     if not provenance:
-        spec_path = target / "spec.yaml"
-        spec = yaml.safe_load(spec_path.read_bytes())
-        node = spec["ontology"]["nodes"][0]
         node["properties"] = [p for p in node["properties"] if p["name"] != "band_provenance"]
         for prop in node["properties"]:
             if prop["name"] == "handled_kinds":
                 items = prop["items"]["properties"]
                 prop["items"]["properties"] = [p for p in items if p["name"] != "provenance"]
-        spec_path.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+    spec_path.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
     return root
 
 
@@ -133,6 +145,29 @@ async def test_legacy_mode_is_admitted_fields_with_no_observed_value(tmp_path: P
     assert sink["graph_fields"] == admitted_fields(result)
     assert "handled_kinds" not in sink["graph_fields"]
     assert not any(name.endswith("_provenance") for name in sink["graph_fields"])
+
+
+async def test_the_rail_cartridge_stamps_enriched_and_sends_no_observed_line(
+    tmp_path: Path,
+) -> None:
+    """N11: the rail cartridge as served declares line_provenance (CEG #652)."""
+    from app.engines.domain_yaml_reader import DomainYamlReader
+    from app.engines.packet_router import project_graph_sync_row, resolve_graph_sync_contract
+
+    root = _synth(tmp_path, provenance=True, rail=True)
+    result, sink = await _converge(root, "synthneutral", _station_payload())
+
+    assert result["state"] == "completed"
+    fields = sink["graph_fields"]
+    assert fields["band"] == result["fields"]["band"]
+    assert fields["band_provenance"] == "enriched"
+    assert fields["line_provenance"] == "enriched"
+    assert "handled_kinds" not in fields
+    spec = DomainYamlReader(root, require_published=False).load("synthneutral").raw_spec
+    contract = resolve_graph_sync_contract(spec, node_label="Station")
+    projection = project_graph_sync_row(entity_id="st-1", fields=fields, contract=contract)
+    assert projection.defects == () and projection.row is not None
+    assert projection.row["line_provenance"] == "enriched"
 
 
 async def test_plasticos_two_writer_witness_labels_every_line_enriched() -> None:

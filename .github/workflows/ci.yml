@@ -874,6 +874,10 @@ jobs:
           "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --no-deps -r "$gate/constellation-gate/requirements.lock"
           "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --no-deps -e "$gate/constellation-gate"
           "$gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
+          # Gate's seam harness takes its interpreter only from GATE_ROOT/.venv
+          # (harness.py:671, _venv_python), and GATE_ROOT is constellation-gate.
+          ln -sfn "$gate/.venv" "$gate/constellation-gate/.venv"
+          "$gate/constellation-gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
       - name: Run the full catalog once
         env:
           TESTING: "true"
@@ -931,7 +935,11 @@ jobs:
           # each value is declared once.
           # The Gate harness needs L9_SEAM_EIE_DATABASE_URL for any live seam run
           # (Gate harness.py:193-196, Gate #82): the job's postgres service, taken
-          # from EIE_TEST_DATABASE_URL so no credential is declared twice.
+          # from EIE_TEST_DATABASE_URL so no credential is declared twice. This
+          # step's tests create EIE's tables in that database without alembic, so
+          # each seam pass below points L9_SEAM_EIE_DATABASE_URL at its own fresh
+          # database on the same service (eie_seam_<pass>), created at the start
+          # of that pass. The harness's `alembic upgrade head` then starts empty.
           export L9_SEAM_EIE_DATABASE_URL="$EIE_TEST_DATABASE_URL"
           env | grep '^L9_SEAM_' >> "$GITHUB_ENV"
           # The seam cases run in their own configuration passes below: in one pass,
@@ -955,6 +963,28 @@ jobs:
         run: |
           set -euo pipefail
           echo "Seam pass: default (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD flags-off"
+          # A fresh, empty EIE database for this pass (see "Run Integration Tests").
+          L9_SEAM_EIE_DATABASE_URL="$(.venv/bin/python - "$L9_SEAM_EIE_DATABASE_URL" eie_seam_default <<'PY'
+          import asyncio, sys
+
+          import asyncpg
+          from sqlalchemy.engine import make_url
+
+          base, name = make_url(sys.argv[1]), sys.argv[2]
+          admin = base.set(drivername="postgresql").render_as_string(hide_password=False)
+
+          async def create() -> None:
+              conn = await asyncpg.connect(admin)
+              try:
+                  await conn.execute(f'CREATE DATABASE "{name}"')
+              finally:
+                  await conn.close()
+
+          asyncio.run(create())
+          print(base.set(database=name).render_as_string(hide_password=False))
+          PY
+          )"
+          export L9_SEAM_EIE_DATABASE_URL
           cases=(
             "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[flags-off]"
           )
@@ -998,6 +1028,28 @@ jobs:
         run: |
           set -euo pipefail
           echo "Seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD unmapped, live; L10-c4 companion resync"
+          # A fresh, empty EIE database for this pass (see "Run Integration Tests").
+          L9_SEAM_EIE_DATABASE_URL="$(.venv/bin/python - "$L9_SEAM_EIE_DATABASE_URL" eie_seam_two_writer <<'PY'
+          import asyncio, sys
+
+          import asyncpg
+          from sqlalchemy.engine import make_url
+
+          base, name = make_url(sys.argv[1]), sys.argv[2]
+          admin = base.set(drivername="postgresql").render_as_string(hide_password=False)
+
+          async def create() -> None:
+              conn = await asyncpg.connect(admin)
+              try:
+                  await conn.execute(f'CREATE DATABASE "{name}"')
+              finally:
+                  await conn.close()
+
+          asyncio.run(create())
+          print(base.set(database=name).render_as_string(hide_password=False))
+          PY
+          )"
+          export L9_SEAM_EIE_DATABASE_URL
           cases=(
             "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[unmapped]" \
             "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[live]"

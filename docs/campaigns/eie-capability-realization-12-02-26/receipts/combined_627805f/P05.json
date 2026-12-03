@@ -1,0 +1,109 @@
+{
+ "id": "P05",
+ "slice": "A8",
+ "profile": "ed25519",
+ "assertion": "synthetic neutral tenant converges and syncs enriched handled_kinds via Gate as typed HANDLES edges with slot identity and direction, with no PlasticOS literal",
+ "verdict": "FAIL",
+ "reason": "no row reached CEG; sync not observed through Gate; the child list is stored as a node property (stringified map); no typed edge for {'code': 'det:handled_kinds[0].code:a157458fc847', 'slot_id': 'det:handled_kinds[0].slot_id:6e83fab14cf5', 'direction': 'det:handled_kinds[0].direction:d1d4de05ef83'}; Gate's sync events carry no entity field (observability/logging.py:37-47); per-entity binding is EIE's graph-leg record plus the CEG row, not Gate's events",
+ "observed": {
+  "entity_id": "gl-synt-c28c66",
+  "converge": {
+   "ok": true,
+   "elapsed_s": 0.083,
+   "error": null,
+   "gate_signature_valid": true
+  },
+  "response": {
+   "packet_id": "40af9ddc-acef-4802-8f3e-798e1e3f325b",
+   "packet_type": "response",
+   "action": "converge",
+   "source_node": "enrichment-engine",
+   "destination_node": "gate",
+   "reply_to": "enrichment-engine",
+   "tenant": "synthneutral",
+   "root_id": "e04d2cc9-8f12-4813-8209-1d39cd6a86ee",
+   "parent_id": "177ccffc-c86b-485c-8899-f1af0a02b10f",
+   "generation": 2,
+   "causation_id": "177ccffc-c86b-485c-8899-f1af0a02b10f",
+   "idempotency_key": "gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb",
+   "signing_key_id": "gate-gl",
+   "signature_algorithm": "ed25519",
+   "hop_trace": [
+    {
+     "node": "enrichment-engine",
+     "direction": "response",
+     "status": "completed",
+     "target_node": null,
+     "signed": false
+    }
+   ],
+   "provenance": {
+    "origin_kind": "gate",
+    "requested_action": "converge",
+    "resolved_by_gate": true,
+    "route_kind": "external_ingress",
+    "original_source_node": "odoo"
+   }
+  },
+  "state": "completed",
+  "eie_persisted_rows": [
+   "1"
+  ],
+  "graph": {
+   "rows": []
+  },
+  "enriched_children": [
+   {
+    "code": "det:handled_kinds[0].code:a157458fc847",
+    "slot_id": "det:handled_kinds[0].slot_id:6e83fab14cf5",
+    "direction": "det:handled_kinds[0].direction:d1d4de05ef83",
+    "provenance": "enriched"
+   }
+  ],
+  "child_edges": [],
+  "gate_sync_events": [
+   {
+    "event": "gate.ingress",
+    "action": "sync",
+    "source_node": "enrichment-engine",
+    "origin_kind": "node",
+    "generation": 0,
+    "hop_count": 0,
+    "request_id": "2001f045a92c46cab9c74db19fb9f332",
+    "root_id": "cbccd990-2c89-4c08-86a9-9838c38fc052",
+    "packet_id": "cbccd990-2c89-4c08-86a9-9838c38fc052",
+    "error_type": null,
+    "error_message": null
+   },
+   {
+    "event": "gate.completed",
+    "action": "sync",
+    "source_node": "graph",
+    "origin_kind": "gate",
+    "generation": 2,
+    "hop_count": 1,
+    "request_id": "2001f045a92c46cab9c74db19fb9f332",
+    "root_id": "cbccd990-2c89-4c08-86a9-9838c38fc052",
+    "packet_id": "982f7916-25e9-458e-a231-bd5a4eeb2e97",
+    "error_type": null,
+    "error_message": null
+   }
+  ],
+  "eie_graph_leg_synced": false,
+  "eie_log": [
+   "{\"domain\": \"synthneutral\", \"version\": \"0.1.0\", \"source_sha256\": null, \"approval_ref\": null, \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.148632Z\"}",
+   "{\"domain\": \"synthneutral\", \"entity_type\": \"stations\", \"id_property\": \"station_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.148700Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"event\": \"side_effect_graph_sync_deferred\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.158361Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"persisted\": true, \"score_invalidated\": false, \"event_emitted\": true, \"graph_retry\": false, \"graph_deferred\": true, \"event\": \"side_effects_graph_pending\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.158494Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"event\": \"side_effects_graph_leg_scheduled\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.158603Z\"}",
+   "{\"domain\": \"synthneutral\", \"version\": \"0.1.0\", \"source_sha256\": null, \"approval_ref\": null, \"event\": \"graph_sync_effective_revision\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.177176Z\"}",
+   "{\"domain\": \"synthneutral\", \"entity_type\": \"stations\", \"id_property\": \"station_id\", \"source\": \"domain_spec\", \"event\": \"graph_sync_contract_resolved\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.177247Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"entity_type\": \"stations\", \"live\": false, \"answer\": \"route:NodeOperationFailedError\", \"event\": \"graph_sync_contract_probe\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.202597Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"entity_id\": \"gl-synt-c28c66\", \"entity_type\": \"stations\", \"withheld\": [\"band\", \"band_confidence\", \"band_provenance\", \"handled_kinds\"], \"reason\": \"contract_unproven\", \"event\": \"graph_sync_shared_fields_withheld\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.202763Z\"}",
+   "{\"tenant_id\": \"synthneutral\", \"entity_id\": \"gl-synt-c28c66\", \"entity_type\": \"stations\", \"reason\": \"contract_unproven\", \"cause\": \"shared_fields_withheld\", \"withheld\": [\"band\", \"band_confidence\", \"band_provenance\", \"handled_kinds\"], \"fix\": \"the durable intent keeps every field and is replayed once CEG's two-writer flags and writer map are set for this tenant and an answer proves it\", \"event\": \"graph_sync_deferred\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:37.202798Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"reason\": \"contract_unproven\", \"event\": \"side_effect_graph_sync_held\", \"level\": \"info\", \"timestamp\": \"2026-12-03T07:05:37.202877Z\"}",
+   "{\"key\": \"idem:synthneutral:gl:converge:synthneutral:gl-synt-c28c66:4bc0fedb:enrich\", \"entity_id\": \"gl-synt-c28c66\", \"deferred\": false, \"errors\": [\"graph_sync:deferred:contract_unproven\"], \"event\": \"side_effects_graph_leg_unacknowledged\", \"level\": \"warning\", \"timestamp\": \"2026-12-03T07:05:37.206140Z\"}"
+  ]
+ },
+ "timestamp": "2026-12-03T07:05:49.439124+00:00"
+}

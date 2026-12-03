@@ -7,8 +7,10 @@ PASS. Any other verdict fails the test with its reason: BLOCKED, FAIL, NOT_RUN
 and NOT_APPLICABLE are never skips, and DIAGNOSTIC_OK is never a pass.
 
 Finding witnesses (ids starting F-) are records, not acceptance cases: their
-test checks that the witness was actually evaluated (WITNESSED or
-NOT_WITNESSED), so a probe that did not run still fails.
+test checks that the witness was actually evaluated (WITNESSED,
+NOT_WITNESSED, or MITIGATED when the environment refuses the attack with
+recorded evidence, e.g. F-A1-05 under static registration), so a probe that
+did not run still fails.
 """
 
 from __future__ import annotations
@@ -64,4 +66,4 @@ def test_case(summary: dict, case_id: str) -> None:
 def test_witness_evaluated(summary: dict, witness_id: str) -> None:
     got = [r for r in summary["results"] if r["id"] == witness_id]
     assert got, f"{witness_id}: not produced by this run"
-    assert all(r["verdict"] in ("WITNESSED", "NOT_WITNESSED") for r in got), got
+    assert all(r["verdict"] in ("WITNESSED", "NOT_WITNESSED", "MITIGATED") for r in got), got

@@ -142,12 +142,74 @@ Tampered/missing target bytes or receipt and stale expected pointer fail closed.
 
 These holds reconcile ownership rather than deleting discovery, scanner/seed, durable audit, existing actions or a separately scoped KB workflow.
 
+The `schema-proposal` acknowledgement-only disposition is pinned by `tests/unit/test_schema_evolution_holds.py`: its reply carries only `status: received`, the packet tenant, the field count and the packet id, never an approval or publication status, and it reaches neither the audit ledger nor the publication workflow. The same file drives `SchemaPromotionWorker` against a temporary KB root and proves the published root stays byte-identical and that nothing in `app/` or `scripts/` constructs the worker.
+
+## 5. Proposal visibility, handoff and reader reload
+
+The whole lifecycle uses existing surfaces only. Each step below names the one that owns it.
+
+| Step | Surface | Effect on the effective spec |
+|---|---|---|
+| Discovery | `GET /v1/converge/proposals/{domain}` (held, owner-bound runs) | none |
+| Explicit decision | `POST /v1/converge/{run_id}/approve` with a named `reviewed_by` | none; `awaiting_operator_publication`, rows in `schema_proposals` |
+| Visibility and handoff | `domain_spec_operator proposals` | none; read-only |
+| Materialization | `domain_spec_operator materialize-approved` | none; a candidate file only |
+| Exact-byte review | the named reviewer over the candidate's SHA-256 | none |
+| Publication | `domain_spec_operator publish` | the `current.json` CAS moves |
+| Reader reload | `domain_spec_operator show-effective` | none; read-only |
+| Rollback | `domain_spec_operator rollback` | the `current.json` CAS restores |
+
+Both HTTP routes keep EIE-SEC-03: they answer only when `L9_ENVIRONMENT` is `local`, `dev` or `test`, and 403 elsewhere. An approval binds tenant = domain, the run's recorded owner node and its discovery digest. If the decision names a node that is not the recorded owner, the route returns 422. A run whose owner is absent from the effective spec, whose digest is not the effective revision, or whose artifact belongs to another tenant gets 409. None of these refusals writes a ledger row or touches the store.
+
+The ledger commands (`proposals`, `materialize-approved`) bind the existing audit ledger from `DATABASE_URL` for the duration of one command and release it afterwards. The URL is never echoed. Before this binding the CLI had no API startup to call `pg_store.init_engine`, so every ledger command was refused with `RuntimeError: operation failed`. stdout carries exactly one JSON result line; library diagnostics go to stderr.
+
+```bash
+DATABASE_URL="$L9_AUDIT_DATABASE_URL" .venv/bin/python -m scripts.domain_spec_operator proposals \
+  --tenant "$L9_TENANT_ID" --domain "$L9_TENANT_ID" \
+  --root /absolute/operator/isolated-eie-store
+```
+
+The result's status is `audit_only_not_effective`. It lists pending and approved rows with owner, discovery digest, reviewer and `owner_bound`. Rejected decisions stay in the ledger, but no existing query lists them. `approved_batches` groups the approved rows by `batch_run_id`. With `--root`, each batch's `discovery_spec_path` names the retained, receipt-verified published revision whose exact bytes the batch was discovered against. Pass that path to `materialize-approved --discovery-spec` and the batch id to `--batch-run-id`. `effective_sha256` is the current pointer, which is the `--expected-previous-sha256` to publish against. `effective_spec_path` is that revision's retained `spec.yaml`, and it is the required `--base-spec` for the handoff. The publish CAS checks only that the pointer has not moved. It cannot see which base a candidate was built from, so a candidate materialized from any other base would silently drop changes the current revision holds. If an operator deliberately uses a different base, the named reviewer must confirm that the candidate keeps every change in the `effective_sha256` revision before publishing. A `null` path means the discovery bytes are not retained in this store, and materialization will refuse them. A batch with `owner_bound: false` is legacy-unbound and is refused as well.
+
+`publish` verifies every `--approval-batch` against the ledger before it writes anything, because the batch id is recorded in the immutable receipt. Each cited batch must meet all of these:
+
+- it has approved, owner-bound rows for tenant = domain, so a rejected, pending-only or never-recorded batch is refused;
+- every row has a named reviewer and a timezone-aware review time;
+- the batch names exactly one discovery digest, and that digest is a retained, receipt-verified revision of this store, so a batch discovered against bytes the store never published is refused as stale;
+- every approved field is present, with its approved type and on its recorded owner node, in the exact bytes being published.
+
+Any failure refuses before the store or `current.json` changes. A publication that cites no batch (a base or hand-authored revision) is bound by exact-byte review alone. The check needs `DATABASE_URL` only when a batch is cited. An identical retry of an already-effective revision skips the ledger read: the same exact bytes, already current, with the same reviewer, reference, digest and batches. The publisher only returns the existing receipt for that case, so a lost acknowledgement stays recoverable during a ledger outage. "Retained" means installed with a valid receipt, not that the revision was ever effective. A revision whose pointer replacement failed is retained, so the check does not prove activation. The converge approval route separately binds the effective discovery digest.
+
+`proposals` and `show-effective` only read. They open the store with no-follow descriptors and never take, or create, `.publication.lock`. The same applies to the pre-publication ledger check. `proposals` reads its pending and approved rows in two separate queries, so a decision committed between them can show one proposal in both states. Its output is a handoff aid, not a point-in-time audit record. Materialization and publication re-read the approved ledger themselves.
+
+After `publish`, reload exactly as native consumers do:
+
+```bash
+.venv/bin/python -m scripts.domain_spec_operator show-effective \
+  --root /absolute/operator/isolated-eie-store --tenant "$L9_TENANT_ID"
+```
+
+It reports `version`, `source_sha256` and `approval_ref` from `DomainYamlReader(root, require_published=True)`. A missing or corrupt publication is refused and never falls back. Database rows play no part in it: an approved batch that nobody published does not change the reader's result.
+
+**Reader-consumption evidence.** `tests/integration/test_schema_evolution_flow_pg.py` replays this table end to end on a real disposable PostgreSQL and a disposable temp root. It runs the real converge routers over an `EffectiveDomainRegistry`, the real `schema_proposals` ledger, and the CLI. It proves that:
+
+- the published bytes and receipt equal the reviewed candidate;
+- the reader and the registry view serve those exact bytes;
+- seeded unpublished approvals change nothing;
+- CLI rollback restores the prior revision and its original receipt;
+- two publishers with the same predecessor produce exactly one winner;
+- every wrong owner, domain, node or digest approval leaves the store byte-identical;
+- rejected or stale approvals and stale pointers refuse to materialize or publish;
+- a standalone CLI process binds the ledger itself.
+
 ## Validation and residual limits
 
 Use narrow diagnostics without bypassing the repository's mandatory full release gates:
 
 ```bash
 .venv/bin/pytest tests/unit/test_native_domain_workflow.py \
+  tests/unit/test_domain_spec_operator_visibility.py \
+  tests/unit/test_schema_evolution_holds.py \
   tests/integration/test_native_domain_publication.py \
   tests/test_schema_proposer.py \
   tests/contracts/tier2/test_schema_proposer_behavioral.py --no-cov -q
@@ -156,4 +218,6 @@ Use narrow diagnostics without bypassing the repository's mandatory full release
   tests/unit/test_native_domain_workflow.py tests/integration/test_native_domain_publication.py
 ```
 
-Tests exercise isolated local stores and mocked PostgreSQL audit seams: exact review digest, first/update CAS, concurrent writers, idempotent retry, partial failure, retained history, original-receipt rollback, tamper, symlinks, seed refusal, redaction/ambiguity, explicit targets, preserved hints/rules/resolution and rejected/undecided fields. They are not proof of real PostgreSQL availability, operator authorization, real production read-only mounts, cryptographic authenticity or a live release. No commit is authorized by narrow diagnostics; repository mandatory gates remain the parent/operator's responsibility before any future authorized commit.
+The real-PostgreSQL replay needs a disposable database it may drop and recreate: `EIE_TEST_DATABASE_URL=postgresql+asyncpg://... .venv/bin/pytest tests/integration/test_schema_evolution_flow_pg.py --no-cov -q`. CI runs it in the `pg-integration` job with every other `tests/integration/*_pg.py`.
+
+The other tests exercise isolated local stores and mocked PostgreSQL audit seams: exact review digest, first/update CAS, concurrent writers, idempotent retry, partial failure, retained history, original-receipt rollback, tamper, symlinks, seed refusal, redaction/ambiguity, explicit targets, preserved hints/rules/resolution and rejected/undecided fields. They are not proof of operator authorization, real production read-only mounts, cryptographic authenticity or a live release. No commit is authorized by narrow diagnostics; repository mandatory gates remain the parent/operator's responsibility before any future authorized commit.

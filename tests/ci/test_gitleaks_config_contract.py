@@ -22,11 +22,15 @@ so the file itself stays clean under the rules it tests.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -163,16 +167,121 @@ def _ignore_entries() -> list[str]:
     return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 
+# Rules a finding can carry. The required range scan on pull requests into the
+# default branch is Core's `gitleaks` job (Quantum-L9/l9-ci-core
+# .github/workflows/org-ci.yml, run by organization ruleset 21895545 on Core's
+# default branch). It loads gitleaks' default rules at the version and checksum
+# it pins, plus the Core rules it writes inline; it does not copy this
+# repository's `[[rules]]`, which the repository's own gitleaks.yml uses on
+# other events. A fingerprint may therefore name a rule of any of the three.
+# The Core ids are read from that workflow, never restated here; an unreadable
+# or unparsable source fails the test (no skip).
+CORE_RAW = "https://raw.githubusercontent.com/Quantum-L9/l9-ci-core"
+# Pinned to a Core commit; bump it deliberately when Core's gitleaks rules change.
+CORE_REF = os.environ.get("L9_CI_CORE_GITLEAKS_REF", "cf4c06c3152a72de04b6324f6b8630288609fe91")
+CORE_ORG_CI = ".github/workflows/org-ci.yml"
+_CORE_RULES_BLOCK = re.compile(
+    r"""cat > "\$\{core_rules\}" <<'TOML'\n(?P<body>.*?)\n[ \t]*TOML\n""", re.DOTALL
+)
+_FINGERPRINT = re.compile(r"([0-9a-f]{40}):(.+):([a-z0-9-]+):(\d+)")
+
+
+def _fetch(url: str) -> bytes:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 - fixed https URL
+            body = bytes(response.read())
+    except OSError as exc:
+        pytest.fail(f"cannot read {url}: {exc}; the accepted rule ids are unknown", pytrace=False)
+    return body
+
+
+@functools.cache
+def _ci_rule_ids() -> frozenset[str]:
+    """Rule ids of Core's required gitleaks scan: gitleaks defaults + Core rules."""
+    org_ci = _fetch(f"{CORE_RAW}/{CORE_REF}/{CORE_ORG_CI}").decode("utf-8")
+    block = _CORE_RULES_BLOCK.search(org_ci)
+    version = re.search(r'GITLEAKS_VERSION="([0-9][0-9.]*)"', org_ci)
+    digest = re.search(r'GITLEAKS_DEFAULTS_SHA256="([0-9a-f]{64})"', org_ci)
+    if block is None or version is None or digest is None:
+        pytest.fail(f"{CORE_ORG_CI}@{CORE_REF}: gitleaks rules source not found", pytrace=False)
+    core = tomllib.loads(textwrap.dedent(block.group("body")))
+    defaults_url = (
+        f"https://raw.githubusercontent.com/gitleaks/gitleaks/v{version.group(1)}"
+        "/config/gitleaks.toml"
+    )
+    raw_defaults = _fetch(defaults_url)
+    if hashlib.sha256(raw_defaults).hexdigest() != digest.group(1):
+        pytest.fail(f"{defaults_url}: checksum differs from Core's pin", pytrace=False)
+    defaults = tomllib.loads(raw_defaults.decode("utf-8"))
+    core_ids = {rule["id"] for rule in core.get("rules", [])}
+    default_ids = {rule["id"] for rule in defaults.get("rules", [])}
+    if not core_ids or not default_ids:
+        pytest.fail("Core's gitleaks scan names no rules", pytrace=False)
+    return frozenset(core_ids | default_ids)
+
+
+def _local_rule_ids() -> frozenset[str]:
+    return frozenset(rule["id"] for rule in _config().get("rules", []))
+
+
+def _accepted_rule_ids(entries: list[str] | None = None) -> frozenset[str]:
+    """This repository's rules, plus Core's scan rules when an entry needs them.
+
+    Core is read only when some entry names a rule this repository does not
+    define, so fingerprints for local rules never depend on that network read;
+    when Core is needed and cannot be read, the test still fails closed.
+    """
+    local = _local_rule_ids()
+    if entries is not None:
+        named = {m.group(3) for e in entries if (m := _FINGERPRINT.fullmatch(e))}
+        if named <= local:
+            return local
+    return local | _ci_rule_ids()
+
+
+def _fingerprint_defects(entries: list[str], rule_ids: frozenset[str]) -> list[str]:
+    defects = []
+    for entry in entries:
+        match = _FINGERPRINT.fullmatch(entry)
+        if match is None:
+            defects.append(f"not a commit:path:rule:line fingerprint: {entry!r}")
+        elif match.group(3) not in rule_ids:
+            defects.append(f"unknown rule in {entry!r}")
+    if len(entries) != len(set(entries)):
+        defects.append("duplicate fingerprint")
+    return defects
+
+
 def test_every_ignore_entry_is_one_exact_fingerprint() -> None:
     """`.gitleaksignore` holds commit:path:rule:line fingerprints only, for known rules."""
-    rule_ids = {rule["id"] for rule in _config().get("rules", [])}
     entries = _ignore_entries()
     assert entries, "the fingerprint list is empty; delete the file instead"
-    for entry in entries:
-        match = re.fullmatch(r"([0-9a-f]{40}):(.+):([a-z0-9-]+):(\d+)", entry)
-        assert match, f"not a commit:path:rule:line fingerprint: {entry!r}"
-        assert match.group(3) in rule_ids, f"unknown rule in {entry!r}"
-    assert len(entries) == len(set(entries)), "duplicate fingerprint"
+    assert _fingerprint_defects(entries, _accepted_rule_ids(entries)) == []
+
+
+def test_local_rule_fingerprints_need_no_core_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreachable() -> frozenset[str]:
+        raise AssertionError("Core was read for fingerprints of local rules only")
+
+    monkeypatch.setattr(sys.modules[__name__], "_ci_rule_ids", unreachable)
+    local_rule = sorted(_local_rule_ids())[0]
+    entry = f"{'a' * 40}:tests/unit/test_x.py:{local_rule}:1"
+    assert _fingerprint_defects([entry], _accepted_rule_ids([entry])) == []
+
+
+def test_a_fingerprint_for_a_core_scan_rule_is_accepted() -> None:
+    """A finding of Core's required scan is reviewable here by its own rule id."""
+    core_ids = _ci_rule_ids()
+    assert "l9-postgres-url-password" in core_ids
+    entry = f"{'a' * 40}:tests/unit/test_x.py:l9-postgres-url-password:1"
+    assert _fingerprint_defects([entry], _accepted_rule_ids()) == []
+
+
+def test_a_fingerprint_for_an_unknown_rule_is_still_rejected() -> None:
+    entry = f"{'a' * 40}:tests/unit/test_x.py:no-such-gitleaks-rule:1"
+    assert _fingerprint_defects([entry], _accepted_rule_ids()) == [f"unknown rule in {entry!r}"]
 
 
 # ── Install steps ─────────────────────────────────────────────────────
