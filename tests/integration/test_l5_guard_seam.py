@@ -49,6 +49,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -84,11 +85,11 @@ STATES: dict[str, tuple[str, bool]] = {
 }
 
 PROBE_DRIVER = r"""
-import asyncio, json, os
+import asyncio, json, os, sys
 args = json.loads(os.environ["SEAM_ARGS"])
 
 def out(obj):
-    print(json.dumps(obj, default=str))
+    sys.stdout.write(json.dumps(obj, default=str) + "\n")
 
 async def main():
     from app.core.config import get_settings
@@ -169,6 +170,27 @@ def _wait_registry(ctx: Any, harness: ModuleType, gate_url: str) -> None:
     pytest.fail(f"Gate at {gate_url} never saw both nodes healthy: {snapshot}")
 
 
+#: Runs in CEG's own interpreter (it has the neo4j driver; EIE does not). CEG's
+#: boot (D8, CEG ``296082d``) runs init_schema for every pack it serves and fails
+#: closed when that pack's Neo4j database is missing: Neo4j never creates one
+#: implicitly, and domain queries route to a database named after the domain id.
+CREATE_DATABASES_DRIVER = r"""
+import json, os, sys
+from neo4j import GraphDatabase
+args = json.loads(os.environ["SEAM_ARGS"])
+driver = GraphDatabase.driver(
+    os.environ["NEO4J_URI"], auth=(os.environ["NEO4J_USERNAME"], os.environ["NEO4J_PASSWORD"])
+)
+try:
+    with driver.session(database="system") as session:
+        for name in args["databases"]:
+            session.run(f"CREATE DATABASE `{name}` IF NOT EXISTS WAIT").consume()
+finally:
+    driver.close()
+sys.stdout.write(json.dumps({"ok": True, "databases": args["databases"]}) + "\n")
+"""
+
+
 class Stack:
     """Gate, CEG and EIE for this pass, plus (two-writer only) a Gate whose CEG is unmapped."""
 
@@ -186,11 +208,32 @@ class Stack:
         self.procs.append(proc)
         return proc
 
+    def _create_ceg_databases(self) -> None:
+        """Create a Neo4j database for every pack CEG will boot, before CEG starts.
+
+        The set is read from the pack root the harness actually serves CEG
+        (``ctx.ceg_domains_root()``: one ``<tenant>/spec.yaml`` per pack), not
+        hardcoded, so a pack the harness adds is covered too. Every CEG of this
+        pass reads that root and the same Neo4j, so this covers them all.
+        """
+        root = self.ctx.ceg_domains_root()
+        databases = sorted(p.name for p in root.iterdir() if (p / "spec.yaml").is_file())
+        assert databases, f"CEG pack root {root} serves no pack"
+        for name in databases:
+            assert re.fullmatch(r"[A-Za-z][A-Za-z0-9.-]*", name), f"unsafe database name {name!r}"
+        created = self.h.run_in_peer(
+            self.ctx.ceg,
+            CREATE_DATABASES_DRIVER,
+            {**self.ctx.ceg_env(self.spec), "SEAM_ARGS": json.dumps({"databases": databases})},
+        )
+        assert created == {"ok": True, "databases": databases}, created
+
     def start(self) -> None:
         ctx = self.ctx
         ctx.write_registry()
         gate = self._start("gate", ctx.gate_command(ctx.gate_port), ctx.gate_root, ctx.gate_env())
         gate.wait_http(f"{ctx.gate_url}/v1/health")
+        self._create_ceg_databases()
         ceg = self._start(
             "ceg", ctx.ceg_command(ctx.ceg.port), ctx.ceg.root, ctx.ceg_env(self.spec)
         )
