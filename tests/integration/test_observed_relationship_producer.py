@@ -76,6 +76,21 @@ GATE_ROOT = _path_env("L9_SEAM_GATE_ROOT", _SIBLINGS / "Constellation.Gate" / "c
 CEG_ROOT = _path_env("L9_SEAM_CEG_ROOT", _SIBLINGS / "Cognitive.Engine.Graphs")
 NEO4J_PASSWORD = os.environ.get("L9_SEAM_NEO4J_PASSWORD", "")
 
+
+def provenance_companion(name: str) -> dict[str, Any]:
+    """The ``<name>_provenance`` declaration that puts ``name`` under two-writer governance."""
+    return {"name": f"{name}_provenance", "type": "enum", "values": ["enriched", "observed"]}
+
+
+# SEED_ROWS: each seeded node row carries one declared value beyond its identity,
+# because graph sync refuses a row of the identity alone (EMPTY-CONVERGE,
+# graph_sync_intents.md *Empty field set*). This module runs in the default seam
+# configuration, where CEG's two-writer contract is unproven; there EIE defers
+# any row carrying a shared field (L5-GUARD-2), and on a legacy endpoint (no
+# provenance declared) every value field is shared. So each seeded label's
+# endpoint declares provenance for one other field (full mode: only that field
+# is shared), and the seed value is a declared field that is not governed.
+#
 # CEG's synthetic verification domains, copied under disposable tenant ids with
 # one relationship sync endpoint added for an edge their ontology already
 # declares. Record ids are HubSpot-shaped (numeric) and fabricated.
@@ -100,11 +115,15 @@ VOCABULARIES: dict[str, dict[str, Any]] = {
         "ref_namespaces": ("it.cave", "it.affineur"),
         "node_endpoints": ("/v1/sync/aging-caves", "/v1/sync/affineurs"),
         "relevance": 0.5,
-        # cheese-aging declares nothing on Affineur beyond its id, so the module
-        # spec declares one SYNTHETIC property for the seed row to carry.
-        "extra_properties": {"Affineur": [{"name": "display_name", "type": "string"}]},
-        # One declared non-identity value per seeded label: a sync row of the
-        # identity alone is refused (graph_sync_intents.md *Empty field set*).
+        # SYNTHETIC declarations the module spec adds (see SEED_ROWS below).
+        "extra_properties": {
+            "AgingCave": [provenance_companion("turnover_days")],
+            "Affineur": [
+                {"name": "display_name", "type": "string"},
+                {"name": "specialty", "type": "string"},
+                provenance_companion("specialty"),
+            ],
+        },
         "seed_fields": {
             "AgingCave": {"humidity_pct": 85.0},
             "Affineur": {"display_name": "SYNTHETIC affineur"},
@@ -129,10 +148,16 @@ VOCABULARIES: dict[str, dict[str, Any]] = {
         "ref_namespaces": ("it.depot", "it.grade"),
         "node_endpoints": ("/v1/sync/orbital-depots", "/v1/sync/propellant-grades"),
         "relevance": 1.0,
-        "extra_properties": {},
+        "extra_properties": {
+            "OrbitalDepot": [provenance_companion("reliability")],
+            "PropellantGrade": [
+                {"name": "display_name", "type": "string"},
+                provenance_companion("purity"),
+            ],
+        },
         "seed_fields": {
             "OrbitalDepot": {"docking_ports": 4},
-            "PropellantGrade": {"purity": 0.99},
+            "PropellantGrade": {"display_name": "SYNTHETIC grade"},
         },
     },
 }
