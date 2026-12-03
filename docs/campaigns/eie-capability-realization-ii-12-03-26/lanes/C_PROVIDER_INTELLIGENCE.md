@@ -12,13 +12,16 @@ Evidence labels: **O** observed (read in code at the baseline), **I** inferred f
 
 ## 1. Outcome
 
-- **One provider seam serves every live enrichment path.** Single-entity `enrich`, `converge`, HTTP `/api/v1/converge` and the sweep all end in `enrich_entity` → `query_perplexity`, or `query_deterministic` in local/dev/test (O). The pack's caution not to assume one seam was justified, and the answer is that one seam exists.
+- **One provider seam serves every live enrichment path.** The tenant-serving paths are the SDK `enrich`, `enrichbatch`, `converge` and `discover` actions and the sweep. They all end in `enrich_entity` → `query_perplexity`, or `query_deterministic` in local/dev/test (O). The pack's caution not to assume one seam was justified, and the answer is that one seam exists. HTTP routes reach the same seam but are classed separately (§3.0):
+  - The domain-bound `/v1/converge`, `/v1/converge/batch` and `GET /v1/converge/{run_id}` are **direct access only** (local/dev/test, EIE-SEC-03) and are not counted as live.
+  - `query_perplexity` has direct callers outside `enrich_entity`: `simulation_bridge` (`app/services/simulation_bridge.py:466,490`) and the dormant waterfall. `simulate` is not a runtime action (`app/main.py:366-369`).
 - **No provider fallback exists, and none can be activated inside this campaign.** The only other implemented sources are five paid vendors (Clearbit, ZoomInfo, Apollo, Hunter, and OpenAI/Anthropic as LLM sources). None has a configured key path or a dependency contract marked required, and enabling any one is a new provider integration, which the pack forbids without explicit approval. The deterministic provider is synthetic and environment-gated, so it is not a fallback either (L9-DEGRADE-001).
 - **The waterfall does not work at all.** Of the 12 blockers in `TODO.md:172-185`, 11 are still current and #8 is current and worse than recorded. None is fixed and none is stale. I found 19 more (§4).
 - **Disposition:**
   - Activating the waterfall is **BLOCKED** on an operator provider decision.
   - The engine-level duplicates get an **X05 retirement proposal**.
-  - Three narrow candidates are recovered into the active owner and **specified for D2**, not admitted (§7).
+  - Two narrow candidates (C-K1 call counting, C-P provider provenance) are recovered into the active owner and **specified for D2**, not admitted.
+  - Two findings on HTTP paths are deferred at priority P3 (§7): C-K2, a zero cost on a direct-access status read; and C-D, a deadline gap.
 
 ## 2. Historical findings disposed
 
@@ -35,13 +38,34 @@ Evidence labels: **O** observed (read in code at the baseline), **I** inferred f
 
 Columns are the pack's eight stages. Cell labels are O/I/U.
 
+### 3.0 Which entry points are live
+
+Every row below ends at the provider seam. Classes:
+- **Tenant-serving**: Gate-signed SDK action in every environment.
+- **API-key**: `verify_api_key`, carries no tenant, served in every environment.
+- **Direct access**: `require_direct_domain_access()` / `ensure_direct_tenant_read_allowed()`, 403 outside local/dev/test, EIE-SEC-03 (`app/core/auth.py:49,95-106`).
+- **Not runtime**.
+
+The Gate ingress middleware guards only `POST /v1/execute` (`app/middleware/gate_ingress.py:26,103`). The converge router's `dependencies=[Depends(verify_api_key)]` (`api/v1/converge.py:83`) runs on every route of that router before the route's own code, and `include_router` without a prefix keeps the router's `/v1` prefix (`main.py:520`; FastAPI "Bigger Applications" docs).
+
+| Entry point | `file:line` | Class | Seam |
+|---|---|---|---|
+| SDK `enrich`, `enrichbatch`, `converge`, `discover`, sweep actions | `handlers.py:2028-2036`; `main.py:369-380` | tenant-serving | `enrich_entity` |
+| `POST /api/v1/enrich`, `/api/v1/enrich/batch` | `main.py:653-680` (`verify_api_key`, idempotency scope = API key) | API-key | `enrich_entity` |
+| `POST /v1/converge` **without** `domain` | `api/v1/converge.py:637,665` (the gate is inside `if body.domain:`) | API-key (O); loads no rules | `run_convergence_loop` → `enrich_entity` |
+| `POST /v1/converge` **with** `domain` | `:665-666` | direct access | same |
+| `POST /v1/converge/batch` | `:752,775` | direct access | same |
+| `GET /v1/converge/{run_id}`, approve, proposals, scan | `:878,883`; `:974,976`; `:1047,1049`; `:452` | direct access | no provider call |
+| `simulate` (`simulation_bridge`) | `simulation_bridge.py:466,490` → `query_perplexity` | not runtime: absent from `RUNTIME_ALLOWED_ACTIONS`, refused by the SDK (`main.py:366-380`) | `query_perplexity` directly, bypassing `enrich_entity` |
+| `WaterfallEngine` / `perplexity_adapter` | §3.3 | dormant | `query_perplexity` directly |
+
 ### 3.1 Active single-entity provider path (the active owner)
 
 | Stage | Trace |
 |---|---|
 | Intent | Fill requested fields for one entity by multi-variation LLM search with consensus (O, `enrichment_orchestrator.py:92`). |
 | Implementation | `enrich_entity` `enrichment_orchestrator.py:92`. Provider switch at `:285-302`. `query_perplexity` `perplexity_client.py:263-313`, `_sync_call` `:206-257`. `consensus_engine.synthesize` `consensus_engine.py:110`. |
-| Caller | `handle_enrich` `handlers.py:1207,1229`; HTTP `/api/v1/enrich` `main.py:666`; `handle_discover` `handlers.py:1899`; `enrich_batch` `enrichment_orchestrator.py:602-620`; `run_convergence_loop` default enricher `convergence_controller.py:545-547` (O). |
+| Caller | `handle_enrich` `handlers.py:1207,1229`; API-key HTTP `/api/v1/enrich` `main.py:666` (no tenant, §3.0); `handle_discover` `handlers.py:1899`; `enrich_batch` `enrichment_orchestrator.py:602-620`; `run_convergence_loop` default enricher `convergence_controller.py:545-547` (O). |
 | Config | `perplexity_api_key`, `perplexity_model` (default `sonar-reasoning`), `l9_enrichment_provider` ∈ {perplexity, deterministic}, `l9_environment`, `default_timeout_seconds` 120, `max_concurrent_variations` 3, `cb_failure_threshold` 5, `cb_cooldown_seconds` 60, `l9_sonar_model_clamp`, `l9_sonar_context_clamp` (`app/core/config.py:25-232`, O). |
 | Contract | `EnrichRequest`/`EnrichResponse` `app/models/schemas.py:180-183,309-353`; `docs/contracts/dependencies/perplexity-sonar.yaml` (required); response admission through `handlers.admitted_fields` `handlers.py:278`, "the only fields that may reach CEG" (O). |
 | Persistence | Idempotency replay in Redis, TTL 86400 (`idempotency.py:70`, `enrichment_orchestrator.py:73-89,128-136,423-433`). `_persist_and_sync` on `completed` only (`handlers.py:1234-1237`) → `enrichment_results`, `field_confidence_history` (O). |
@@ -54,7 +78,7 @@ Columns are the pack's eight stages. Cell labels are O/I/U.
 |---|---|
 | Intent | Multi-pass enrichment toward declared targets under a token budget (O). |
 | Implementation | `run_convergence_loop` `convergence_controller.py`. Budget check `:401-404`. `CostTracker` `convergence/cost_tracker.py:43-64`. Clamp `:362-364,514`. Enricher call `:543-560`. |
-| Caller | `handle_converge` `handlers.py:1258` → `_handle_canonical_converge` (deadline `min(packet, 25 s)`, `:1307,1339-1353`) → `_run_canonical_converge` `:1540-1556`. HTTP `api/v1/converge.py:709,835` has no deadline scope, so it gets the 120 s fallback (I). Sweep: `SweepRunner._enrich_one` `enrichment_sweep.py:628-675` → `sweep_handlers.py:305-308,404-413` → `handle_converge` (O). |
+| Caller | `handle_converge` `handlers.py:1258` → `_handle_canonical_converge` (deadline `min(packet, 25 s)`, `:1307,1339-1353`) → `_run_canonical_converge` `:1540-1556`. HTTP `/v1/converge` (`api/v1/converge.py:709,835`) has no deadline scope, so it gets the 120 s fallback (I). Its domain-bound form and the batch route are direct access only; its domainless form is API-key (§3.0). Sweep: `SweepRunner._enrich_one` `enrichment_sweep.py:628-675` → `sweep_handlers.py:305-308,404-413` → `handle_converge` (O). |
 | Config | `ConvergenceConfig` `convergence/convergence_config.py:13-42` (`max_passes` 3, `min_improvement_delta` 0.05, `corrective_retrieval_enabled` False). `max_budget_tokens` 50 000, `token_rate_usd_per_1k` 0.005, sweep flags and `l9_sweep_max_daily_budget_usd` 5.0 (`config.py:170-182`, `enrichment_sweep.py:122-124`). |
 | Contract | `docs/contracts/converge/response.v2.md`, `docs/contracts/enrichment-sweep.md`. |
 | Persistence | `convergence_runs`; sweep `sweep_budget_ledger`, `enrichment_sweeps`, `enrichment_sweep_results` (migration 004); `graph_return_targets` claim/settle (migration 006) (O). |
@@ -119,7 +143,7 @@ Columns are the pack's eight stages. Cell labels are O/I/U.
 | Config | `max_budget_tokens` min(settings, config) `:354-358`. |
 | Contract | `response.v2` `feature_vector.cost_summary`. |
 | Persistence | None of its own. The sweep ledger persists USD at the flat rate (O). |
-| Consumer | Planner `budget_remaining`. **Defect:** `api/v1/converge.py:898` reports `state.cost_summary`, which nothing in `app/` writes, so the HTTP converge status always reports zero cost (O: the only writer of `cost_summary` is the `feature_vector` at `convergence_controller.py:1252`; `loop_state.py:47` is the default). |
+| Consumer | Planner `budget_remaining`; the tenant-serving `response.v2` `feature_vector.cost_summary` (`convergence_controller.py:1251-1254`), which is correct. **Direct-access defect:** `GET /v1/converge/{run_id}` (`api/v1/converge.py:898`) reports `state.cost_summary`, which nothing in `app/` writes, so that status read always reports zero cost (O: the only writer of `cost_summary` is the `feature_vector` at `convergence_controller.py:1252`; `loop_state.py:47` is the default). The route calls `require_direct_domain_access()` at `:883`, so it is **not consumer-visible in tenant deployments**. |
 | Measurable outcome | Tokens and estimated USD. **Calls are not counted** (O), so C06's "calls" metric has no existing counter. |
 
 ### 3.7 Model/context clamp (S10a, #522)
@@ -219,7 +243,10 @@ It is not enforced by the clamp. The deterministic provider bypasses the clamp e
 
 - Converge through the packet handler: `min(packet timeout, 25 s)`.
 - Per-attempt budget: min(20 s cap, remaining − 2 s reserve); no attempt below 1 s (`request_deadline.py:28-38,69-82`).
-- Single-entity enrich and HTTP `/api/v1/converge` run with no deadline and fall back to 120 s (I for HTTP; O for enrich `request_deadline.py:158-167`).
+- No request deadline is installed, so these fall back to 120 s:
+  - single-entity SDK `enrich` (O, `request_deadline.py:158-167`);
+  - API-key `POST /api/v1/enrich` and domainless `POST /v1/converge` (I);
+  - direct-access domain-bound `/v1/converge` and `/v1/converge/batch` (I).
 
 ## 7. Disposition and proposed deltas
 
@@ -232,9 +259,9 @@ No disposition below is an activation. D3 admits or rejects each one.
 | C-Q | `QualityScorer` + `config/quality_thresholds.yaml` | **retire (X05)** | It cannot discriminate (accuracy 0.7, freshness 0.5 constant, A5, #8). The live consensus formula (§6.1) owns quality, and a second score would be a competing owner (L9-OWNER-001). |
 | C-F | Waterfall source selection/fallback + `waterfall_config.yaml`, `provider_config.yaml`, `enrichment_sources.yaml` | **retire (X05)** with C-W | Only `name` is read and the fallback is dead. The fallback a C02 row needs already exists as same-provider retry (§6.3). Cross-provider fallback is blocked as for C-A. |
 | C-K1 | **Count provider calls** in the active owner (`CostTracker` / `SonarResponse`), so calls are measurable | **complete, candidate for D3** | C06 and C05 require a calls metric. None exists today (§3.6). Measurement only; no behavior change. |
-| C-K2 | **HTTP converge reports zero cost** (`api/v1/converge.py:898` reads an unwritten `state.cost_summary`) | **complete, candidate for D3** (defect) | A consumer-visible wrong value (L9-UNKNOWN-001: an unknown cost is reported as 0). Fix in the active owner: write `state.cost_summary` from the tracker at `convergence_controller.py:1251-1254`, or report UNKNOWN. |
+| C-K2 | **Direct-access status reports zero cost** (`GET /v1/converge/{run_id}`, `api/v1/converge.py:898`, reads an unwritten `state.cost_summary`) | **defer**, recorded defect, D3 priority P3 | The value is wrong (L9-UNKNOWN-001: an unknown cost is reported as 0), but the route is direct access only (`:883`, EIE-SEC-03), so no tenant-serving consumer sees it. The tenant path's `feature_vector.cost_summary` is correct. Deferred, not completed: it brings no campaign metric (C06 measures the tracker directly), and a fix touches `LoopState` persistence (U, §10). When taken up: write `state.cost_summary` from the tracker, or report UNKNOWN. |
 | C-P | **Provider provenance**: provider, effective model, context and citations are dropped (`enrichment_orchestrator.py:586-587`) | **complete, candidate for D3**; contract-touching, so a **CTO-QUESTION** | C04 requires preserved source provenance (L9-PROV-001). It changes `EnrichResponse` / `response.v2` shape, so it needs contract-owner admission. |
-| C-D | HTTP `/api/v1/converge` and single-entity enrich run without a request deadline (120 s fallback) | **defer**, recorded finding | It sits beside Lane C's "fallback respects deadlines". It is not a provider-intelligence delta, and changing it touches the converge contract shared with Lane A. |
+| C-D | Deadline gap on the HTTP routes: domain-bound `/v1/converge` and `/v1/converge/batch` are **direct access** (local/dev/test); the domainless `POST /v1/converge` and `POST /api/v1/enrich` are API-key routes served in every environment. All run without a request deadline (120 s fallback), and so does single-entity SDK `enrich` | **defer**, recorded finding, D3 priority P3 | The direct-access part has no tenant impact. The API-key part carries no tenant and makes provider calls under the shared key's authority only. That is an EIE-SEC-03 posture question for the CTO, not a provider-intelligence delta. Changing deadlines touches the converge contract shared with Lane A. |
 
 Exact proposed delta for D3. Files and symbols, nothing implemented:
 
@@ -243,7 +270,7 @@ Exact proposed delta for D3. Files and symbols, nothing implemented:
 | C-W/C-Q/C-F retire | delete `app/services/enrichment/waterfall_engine.py`, `consensus.py`, `uncertainty.py`, `kb_resolver.py`, `quality_scorer.py`; `app/services/enrichment/__init__.py` exports; delete `config/waterfall_config.yaml`, `provider_config.yaml`, `enrichment_sources.yaml`, `quality_thresholds.yaml`; tests `tests/test_waterfall_enrichment.py`, `tests/test_waterfall_autoregister.py`, `tests/contracts/test_waterfall_order_contract.py`, waterfall cases in `tests/contracts/test_prompt_envelope_contract.py`, `tests/integration/test_consensus_enrichment.py`, `tests/unit/services/enrichment/test_{consensus,uncertainty,kb_resolver}.py`, `tests/contracts/test_contract_todos_gaps.py:265`; docs `docs/contracts/dependencies/_index.yaml:94-97` waterfall block, `app/services/enrichment/README.md`, `workflow_state.md`, `TODO.md:161-185`, `docs/AUDIT-2026-03-31.md` | none | none in `Settings` | `docs/contracts/dependencies/_index.yaml` | none |
 | C-A defer | `tests/compliance/test_module_reachability.py` `STAGED_ARTIFACTS` add `app.services.enrichment.sources.*` with reason + D3 reference; `sources/perplexity_adapter.py` retires with C-W (it has no other caller) | none | the six vendor `*_api_key` stay unread until approved | vendor dependency yamls `:14-15` wording (A17) | none |
 | C-K1 | `app/engines/convergence/cost_tracker.py` `CostTracker.record_pass` (+ `calls`), `to_summary`; `app/services/perplexity_client.py` `SonarResponse` (+ attempt count from `_sync_call`); `app/engines/enrichment_orchestrator.py` `_process_variation_results` | none | none | `response.v2` `feature_vector.cost_summary` gains `provider_calls` (additive) | C-scripts §8 |
-| C-K2 | `app/engines/convergence_controller.py` (where `feature_vector["cost_summary"]` is built, `:1251-1254`); `app/engines/convergence/loop_state.py` `cost_summary`; `app/api/v1/converge.py:898` | `convergence_runs` (whatever persists `state`; U whether `cost_summary` is persisted) | none | HTTP converge status shape (unchanged fields, corrected value) | C03, C06 |
+| C-K2 (deferred; delta recorded for when it is taken up) | `app/engines/convergence_controller.py` (where `feature_vector["cost_summary"]` is built, `:1251-1254`); `app/engines/convergence/loop_state.py` `cost_summary`; `app/api/v1/converge.py:898` | `convergence_runs` (whatever persists `state`; U whether `cost_summary` is persisted) | none | direct-access `GET /v1/converge/{run_id}` shape (unchanged fields, corrected value) | C06 measurement only |
 | C-P | `app/services/perplexity_client.py` `SonarResponse` (citations, model already in reply); `app/engines/enrichment_orchestrator.py` `_process_variation_results` `:570-599`, response build `:399-421`; `app/models/schemas.py` `EnrichResponse` | `enrichment_results.payload` (I) | none | `EnrichResponse`, `docs/contracts/converge/response.v2.md`, packet to CEG (`packet_router.py`); **peer read needed** | C04 |
 
 Rejected alternatives:
@@ -304,7 +331,7 @@ Each script is a per-request reply list consumed in order. `usage.total_tokens` 
 | C03 | (a) converge with `max_budget_tokens` 6 000 × `S-OK` 400 tokens/request; (b) sweep with $0.05 cap; (c) deadline 0.5 s remaining; (d) `L9_ENRICHMENT_PROVIDER=deterministic` with `L9_ENVIRONMENT=production`; (e) a request naming any `SOURCE_REGISTRY` vendor | No further calls | (a) After `can_continue()` is false, 0 further requests; `convergence_reason` = `budget_exhausted`. (b) 0 requests after the reservation is refused. (c) 0 requests; reason `request_deadline_exhausted_before_provider_call`. (d) Settings refuse to load. (e) 0 vendor requests. |
 | C04 | 6 oracle entities × `S-LOWQ`; 6 × `S-CONFLICT` | No confidence inflation; provenance preserved | Each field's admitted confidence ≤ min(max asserted, 1/#distinct) (§6.1). `S-CONFLICT` fields are withheld or admitted with confidence ≤ 1/3. `invalid_admitted`(cand) ≤ base. Provenance: base records none (O); a candidate admitting C-P must carry provider and model on 100% of admitted fields. |
 | C05 | 6 oracle entities × `S-OK`, the same idempotency key submitted twice; the same with `S-429x1`; a sweep replayed with the same run id | No duplicate billable work beyond the existing contract | The second submission makes 0 requests. `S-429x1` makes exactly 2 requests for its variation. Sweep ledger: one reservation and one settlement per run. |
-| C06 | All 12 company + 4 Facility entities × the script mix {S-OK 6, S-PARTIAL 2, S-LOWQ 2, S-CONFLICT 2, S-503 2, S-MALFORMED 2}, fixed seed | Improved admitted evidence or lower cost/calls without quality regression | Candidate is accepted only if (`Σ valid_admitted` ≥ base + 1, or `Σ provider_requests` ≤ 0.9 × base, or `Σ est_usd` ≤ 0.9 × base) **and** per case `invalid_admitted`(cand) ≤ base and `valid_admitted`(cand) ≥ base − 0. For C-K1 and C-K2, which are measurement/correctness deltas, the material improvement is correctness: `cost_summary` equals the tracker total, and `provider_calls` equals `provider_requests`, on 100% of cases. Behavior metrics must be byte-equal to baseline. |
+| C06 | All 12 company + 4 Facility entities × the script mix {S-OK 6, S-PARTIAL 2, S-LOWQ 2, S-CONFLICT 2, S-503 2, S-MALFORMED 2}, fixed seed | Improved admitted evidence or lower cost/calls without quality regression | Candidate is accepted only if (`Σ valid_admitted` ≥ base + 1, or `Σ provider_requests` ≤ 0.9 × base, or `Σ est_usd` ≤ 0.9 × base) **and** per case `invalid_admitted`(cand) ≤ base and `valid_admitted`(cand) ≥ base − 0. For C-K1 (and C-K2 if it is taken up), which are measurement/correctness deltas, the material improvement is correctness: `cost_summary` equals the tracker total, and `provider_calls` equals `provider_requests`, on 100% of cases. Behavior metrics must be byte-equal to baseline. |
 
 A candidate that meets no C06 threshold is closed under X05 as a no-op, not activated.
 

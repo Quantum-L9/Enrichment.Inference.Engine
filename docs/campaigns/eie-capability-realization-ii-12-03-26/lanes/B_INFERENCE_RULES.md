@@ -27,13 +27,13 @@ Evidence labels: **O** observed at the baseline, **I** inferred from observed co
   - `config/inference_rules.yaml`;
   - the `derivation_rules` in `config/domains/*.yaml`;
   - the `inference_rules` in `kb/plastics_recycling.yaml`, which is unread because `KBResolver` reads the key `inferencerules`.
-- **Two live-path defects inside Lane B:**
-  - The HTTP `/api/v1/converge` routes run a tenant's cartridge rules with no node binding and **no admission** (§6, B-ADM).
-  - The v2 derivation graph builds zero edges for every native cartridge and has no production rule registrant (§6, B-V2).
+- **Two defects inside Lane B:**
+  - **A direct-access path defect (B-ADM):** the HTTP `POST /v1/converge` and `/v1/converge/batch` routes run a tenant's cartridge rules with no node binding and **no admission**. They load rules only behind `require_direct_domain_access()` (`app/api/v1/converge.py:666,775`), which refuses outside local, dev and test (EIE-SEC-03, `app/core/auth.py:49,95-106`). No tenant-serving deployment reaches it (§6).
+  - **A live-path defect (B-V2):** the v2 derivation graph builds zero edges for every native cartridge and has no production rule registrant (§6).
 - **Disposition:**
   - Retire the registry and the three inert dialects (X05), after the caller/contract reconciliation in §7.
   - Route the PlasticOS and scoring rules to their owners as proposals only.
-  - Specify B-ADM for D3.
+  - Specify B-ADM for D3 at low priority (P3, §7).
 
 ## 2. Historical findings disposed
 
@@ -55,7 +55,7 @@ Evidence labels: **O** observed at the baseline, **I** inferred from observed co
 |---|---|
 | Entry: SDK/Gate `converge` | `orchestration_layer.py:51` → `handlers.handle_converge:1258` → `_run_canonical_converge:1474` → `_load_domain_converge_bundle:1775-1842` → `run_convergence_loop(..., inference_rules, domain_spec, node_label)` `:1540-1556` |
 | Entry: sweep | `sweep_handlers.py:306-308` → `handle_converge` |
-| Entry: HTTP | `api/v1/converge.py:637` (`/converge`, loop at `:709-717`) and `:752` (`/converge/batch`, loop at `:835-843`). Rules and hints only; **no `domain_spec`, no `node_label`** (§6) |
+| Entry: HTTP (direct access only) | Router prefix `/v1` (`api/v1/converge.py:83`, mounted without a prefix at `main.py:520`). `POST /v1/converge` `:637` (loop at `:709-717`) loads rules only when `body.domain` is set, after `require_direct_domain_access()` `:666`. `POST /v1/converge/batch` `:752` calls it unconditionally at `:775` (loop at `:835-843`). Both refuse outside local/dev/test (EIE-SEC-03). Rules and hints only; **no `domain_spec`, no `node_label`** (§6). A domainless `POST /v1/converge` loads no rules |
 | Rule source | `DomainYamlReader` at `settings.domains_dir` `./domains` (`core/config.py:164`, `main.py:118-121`); `inference_rules_path` (`handlers.py:1860-1893`) or `raw_spec["inference_rules"]` (`:1840`). Published revisions refuse `inference_rules_path` (`domain_yaml_reader.py:209,420`) |
 | Publish-time validation | `domain_spec_schema._rules:164-195`: node binding, undeclared fields, `rule_or_model_version`, confidence, priority, domain = tenant, `RuleDefinition.model_validate` |
 | Field declarations | `convergence_controller._field_declarations:991-1010` |
@@ -81,7 +81,7 @@ Evidence labels: **O** observed at the baseline, **I** inferred from observed co
 |---|---|
 | Intent | Derive declared fields from admitted evidence using the tenant's own versioned rules, with no provider call (O) |
 | Implementation | `inference_bridge_adapter.py`, `inference/rule_engine.py`, `inference/rule_loader.py`, `inference_bridge_v2.py` |
-| Caller | `run_convergence_loop` from SDK `converge`, sweep and HTTP converge (§3.1) |
+| Caller | `run_convergence_loop` from SDK `converge` and the sweep (tenant-serving), and HTTP `/v1/converge` with a domain (direct access, local/dev/test only) (§3.1) |
 | Config | cartridge `inference_rules` in `domains/<tenant>/spec.yaml` (published revisions, `current.json`) |
 | Contract | `domain_spec_schema._rules`; `docs/contracts/converge/response.v2.md` (`inference_context`, field evidence); contract tests §9 |
 | Persistence | none of its own; derived fields ride `convergence_runs` state and the result store (I) |
@@ -158,7 +158,7 @@ Stage 8 (measurable outcome) is "a derived field admitted for a consumer", and i
 
 | ID | Finding | Evidence | Label | Disposition |
 |---|---|---|---|---|
-| B-ADM | HTTP `/api/v1/converge` and `/converge/batch` load a tenant's cartridge rules (`converge.py:671-677` via `_discovery_snapshot` / `_load_domain_convergence_context`) but call `run_convergence_loop` without `domain_spec` or `node_label` (`:709-717`, `:835-843`). With no declarations, `_admission` returns None (`convergence_controller.py:1055-1058`): derived values are **not type-checked**, request facts are not admitted, and multi-node rules run unscoped | O for the arguments and `_admission`; I for the consequence | **complete**, candidate for D3. Pass the resolved `domain_spec` and `node_label` from the route to the loop, as `handlers._run_canonical_converge` already does. B03/B05 cover it |
+| B-ADM | **Direct-access path defect.** HTTP `POST /v1/converge` and `/v1/converge/batch` load a tenant's cartridge rules (`converge.py:671-677` via `_discovery_snapshot` / `_load_domain_convergence_context`) but call `run_convergence_loop` without `domain_spec` or `node_label` (`:709-717`, `:835-843`). With no declarations, `_admission` returns None (`convergence_controller.py:1055-1058`): derived values are **not type-checked**, request facts are not admitted, and multi-node rules run unscoped. The rule-loading branch sits behind `require_direct_domain_access()` (`:666`, `:775`), so it runs only in local/dev/test (EIE-SEC-03, `app/core/auth.py:49`). Tenant-serving deployments refuse it with 403, so there is no tenant impact | O for the arguments, `_admission` and the gate; I for the consequence | **complete, D3 priority P3 (low)**. Rationale: a two-argument fix (pass the resolved `domain_spec` and `node_label`, as `handlers._run_canonical_converge` already does) that removes a divergence between the developer HTTP path and the SDK path, where cartridge authors test rules. It is not deferred because the fix is smaller than its tracking cost. It is not raised because no tenant reaches it. B03(c)/B05 cover it |
 | B-V2 | `inference_bridge_v2._collect_edges_from_node` returns no edges unless `properties` is a dict (`inference_bridge_v2.py:84-86`). Native cartridges use lists, so the derivation graph is empty for every published cartridge (pinned by `tests/unit/test_eie_native_e3_derivation_graph.py:207`). No production code calls v2 `register_rule`, so any named rule would be NO_RULE | O | **defer**: record and keep the pinning test. Completing it would make `derived_from` a second rule dialect beside cartridge `inference_rules`, which the pack forbids (no new rule language) |
 | B-V2b | `inference_bridge_v2.InferenceResult.get_live_field_map_patches` (`:299-311`) imports `from field_classifier import …`, a non-package path; it has no caller | O; would fail if called (I) | **retire** the method with B-V2 or fix the import; no behavior today |
 | B-KB | `KBResolver` indexes `inferencerules`; the only KB file uses `inference_rules` (§2) | O | **retire** the KB rule block (X05) or route it to the PlasticOS owner. Do not fix the key: that would activate fraction-threshold rules that contradict the live percent rules |
@@ -173,7 +173,7 @@ Stage 8 (measurable outcome) is "a derived field admitted for a consumer", and i
 | B-R7 | ICP score | **out of scope** (scoring relocation excluded); retire with the registry | CEG |
 | B-R1/R2/R8 | generic firmographic/contact rules | **defer**: admissible only if a cartridge declares the output. No live cartridge does, and declaring CRM fields is excluded (CRM adapters). R2 and R8 also need correction (confidence, substring matching) before any re-proposal | cartridge owner of a future CRM cartridge |
 | B-INERT | `config/inference_rules.yaml`, `config/domains/*.yaml` `derivation_rules`, `kb/plastics_recycling.yaml` `inference_rules` | **retire (X05)**; no reader; three rule dialects | EIE (KB content: PlasticOS owner) |
-| B-ADM | HTTP converge without admission | **complete**, candidate for D3 | EIE; overlaps Lane D (admission) and Lane A/C (`convergence_controller`), see [`BC_OVERLAP.md`](BC_OVERLAP.md) |
+| B-ADM | HTTP `/v1/converge` (direct access, local/dev/test) without admission | **complete, D3 priority P3**; no tenant impact | EIE; overlaps Lane D (admission semantics) only, see [`BC_OVERLAP.md`](BC_OVERLAP.md) |
 | B-V2 | empty native derivation graph | **defer** | EIE |
 
 ### 7.1 Reconciliation before retiring B-R (must hold before deletion)
@@ -205,7 +205,7 @@ Rejected alternatives:
 | Item | Frozen value |
 |---|---|
 | Baseline SHA | `1a639d173e5815e9d55bbf76c4cb07e2225eb298` |
-| Harness | `run_convergence_loop` with a **counting scripted enricher** (the `enricher` parameter, `convergence_controller.py:545-547`) that returns a fixed per-pass field set and counts invocations. Inference runs on the real `InferenceBridge`. A second harness drives HTTP `/api/v1/converge` through `TestClient` with the same enricher patched in, for B-ADM. |
+| Harness | `run_convergence_loop` with a **counting scripted enricher** (the `enricher` parameter, `convergence_controller.py:545-547`) that returns a fixed per-pass field set and counts invocations. Inference runs on the real `InferenceBridge`. A second harness drives HTTP `POST /v1/converge` with `domain` set through `TestClient`, with `L9_ENVIRONMENT=test` (the direct-access posture) and the same enricher patched in, for B-ADM. |
 | Provider calls | The scripted enricher is the only provider seam. "Extra calls" = enricher invocations(candidate) − enricher invocations(baseline). Frozen threshold: **0**. |
 | Cartridges | `domains/plasticos/spec.yaml` at `current.json` sha `55e337…` (Facility); `tests/fixtures/cartridges/freight-carriers/spec.yaml` (Carrier + Lane); a frozen two-rule cyclic fixture `B04-cycle` (rule X: `a` → `b`, rule Y: `b` → `a`) and a duplicate-id fixture `B04-dup` (two rules, same `rule_id`), defined in the test module at D4 |
 | Oracle | For each entity: the expected derived fields with value, `rule_id`, `rule_version`, `cascade_level` and confidence = min(rule confidence, input confidences), or "not derived". The oracle is computed by hand from the cartridge text, not by running the engine. |
@@ -262,11 +262,11 @@ Active owner:
 - `tests/unit/test_scan72_domain_paths.py`
 - `tests/e2e/gate_loop/rail.py`, `test_rail_harness.py` (CEG region rule, P22/P27/P30)
 
-Gap: no test covers HTTP converge admission (B-ADM).
+Gap: no test covers admission on the direct-access HTTP converge route (B-ADM).
 
 ## 10. Residuals and unknowns
 
 - **U:** CEG's `infer_geography_from_postal_code` implementation. It is not in this repository, and whether it shares the band defect is unknown.
 - **U:** whether any external operator script imports the registry outside this repository. Inside the repository: none.
-- **I:** the B-ADM consequence (off-type derived values kept on HTTP converge) is inferred from the missing arguments and `_admission`. B03(c) at D4 measures it.
+- **I:** the B-ADM consequence (off-type derived values kept on direct-access HTTP converge) is inferred from the missing arguments and `_admission`. B03(c) at D4 measures it. It applies only in local/dev/test (EIE-SEC-03).
 - Proposed CTO-QUESTION for D3: may B-R4/R5 be sent to the PlasticOS cartridge owner as rule proposals, or are they withdrawn with the registry?
