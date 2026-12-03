@@ -88,6 +88,14 @@ services:
       # synthneutral and plasticos packs authorize infer_geography_from_postal_code (P22).
       GRAPH_INFERENCE_TRIGGER_ENABLED: ${GL_CEG_TRIGGER:-true}
       FEEDBACK_ENABLED: ${GL_CEG_OUTCOME_FEEDBACK:-false}
+      # N2: CEG's frozen two-writer contract, exactly the set the seam's two-writer
+      # configuration starts CEG with (Constellation.Gate tests/e2e/seam/harness.py
+      # TWO_WRITER_CEG_FLAGS). Without it EIE's L5-GUARD probe is refused and every
+      # graph row is held contract_unproven. Live only for a target declaring
+      # line_provenance (TEST_ONLY plasticos Facility); see lanes/N2_RAIL_SYNC_CONTRACT.md.
+      SYNC_PROVENANCE_PRECEDENCE_ENABLED: "true"
+      SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED: "true"
+      SYNC_WRITER_NODE_PROVENANCE: '{"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"}'
     volumes:
       - ${GL_CEG_PACKS:?}:/gl/ceg_packs:ro
 
