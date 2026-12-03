@@ -80,7 +80,7 @@ No change was made to `app/api/v1/converge.py`, `app/core/auth.py`, `app/service
 
 ### Local runs
 
-Measured revision: `dfc3fbd`, which is the G03 publish fix. Later commits change only tests, docs and the CLI's read-only paths, and each commit message records its own re-run. The PR's CI checks at its head are authoritative for the current head. Current-head validation counts as pending until those checks report.
+Measured revision: `dfc3fbd`, which is the G03 publish fix. Later commits change tests and docs, the CLI's read-only paths, and one `publish` behaviour in `ac76c1a`: an identical retry of an already-effective revision skips the ledger read and returns the existing receipt. Each commit message records its own re-run. The PR's CI checks at its head are authoritative for the current head. Current-head validation counts as pending until those checks report.
 
 - `make check` at `dfc3fbd`: ruff, ruff format, the T20 print ban and strict mypy all PASS.
 - `make test-fast` at `dfc3fbd`: 4728 tests, 4725 passed, 3 skipped.
