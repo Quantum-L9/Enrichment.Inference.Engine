@@ -17,7 +17,7 @@ import os
 import sys
 import threading
 from collections.abc import AsyncIterator, Iterator
-from contextlib import ExitStack, asynccontextmanager, contextmanager, redirect_stdout
+from contextlib import asynccontextmanager, contextmanager, redirect_stdout
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -117,6 +117,17 @@ def _directory_fd(parent_fd: int | None, name: str) -> Iterator[int]:
 
 
 @contextmanager
+def _directory_chain(parent_fd: int | None, names: tuple[str, ...]) -> Iterator[int]:
+    """Open ``names`` one inside the next; yield the innermost; close all on exit."""
+    with _directory_fd(parent_fd, names[0]) as fd:
+        if len(names) == 1:
+            yield fd
+        else:
+            with _directory_chain(fd, names[1:]) as innermost:
+                yield innermost
+
+
+@contextmanager
 def _read_store(root: str, tenant_id: str) -> Iterator[tuple[int, int]]:
     """Open an existing store read-only: no-follow descriptors, no lock, no creation.
 
@@ -130,15 +141,13 @@ def _read_store(root: str, tenant_id: str) -> Iterator[tuple[int, int]]:
     if ".." in root_path.parts:
         raise DomainPublicationError("Publication root cannot contain path traversal")
     root_path = root_path.absolute()
-    # Each directory descriptor is owned by its own context manager, which
-    # closes it in a finally; ExitStack unwinds them in reverse on every exit
-    # path: normal, exception, or the consumer closing the generator.
-    with ExitStack() as stack:
-        current_fd = stack.enter_context(_directory_fd(None, root_path.anchor))
-        for component in (*root_path.parts[1:], tenant):
-            current_fd = stack.enter_context(_directory_fd(current_fd, component))
-        tenant_fd = current_fd
-        revisions_fd = stack.enter_context(_directory_fd(tenant_fd, "revisions"))
+    # Plain nested ``with`` blocks own every descriptor: each is closed by its
+    # own finally on every exit path (normal, exception, generator close).
+    components = (root_path.anchor, *root_path.parts[1:], tenant)
+    with (
+        _directory_chain(None, components) as tenant_fd,
+        _directory_fd(tenant_fd, "revisions") as revisions_fd,
+    ):
         yield tenant_fd, revisions_fd
 
 
