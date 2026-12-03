@@ -38,25 +38,38 @@ The brief names `84bd422d45d0` as the pin, so they arrive here. Against that che
 
 ## Validation (against a CEG checkout at the target)
 
-- `pytest tests/contracts` with `CEG_REPO`, `CEG_PYTHON`, `L9_CEG_NATIVE_*` and `L9_SEAM_CEG_ROOT` set: 1803 passed, 2 failed. Both failures are in the open item below. `test_ceg_revision_is_the_single_pin` and the cross-engine tests pass.
-- The new pin's full sha appears only in the four files the single-pin test allows.
+| Check | Result |
+|---|---|
+| `make check` | exit 0: ruff, ruff format, mypy and the mypy ratchet all clean |
+| `make test-fast` (`CEG_REPO`, `CEG_PYTHON`, `L9_CEG_NATIVE_*` set) | exit 0: 4877 tests, 4876 passed, 1 skipped |
+| `pytest tests/contracts`, also with `L9_SEAM_CEG_ROOT` set | 1806 passed, none skipped |
 
-## Open: the M-F11 witnesses use this cartridge (CTO-QUESTION)
+`test_ceg_revision_is_the_single_pin` and the cross-engine tests pass. The new pin's full sha appears only in the four files the single-pin test allows.
 
-M-F11 (`docs/campaigns/last-mile-11-30-26/DECISIONS.md:26`) says the generic engine keeps F11 (observed values and lines sync, labelled) for domains that do not opt out. Seven tests witness that rule using this rail cartridge as the domain that declares no `line_provenance`:
+NOT RUN here: P05, P22 and P30 on the gate_loop rail, and the deep tier. That is the CTO's verification at the new pin before merge.
+
+## M-F11 witnesses: the domain that does not opt out is now explicit (CTO ANSWER N11, option A)
+
+M-F11 (`docs/campaigns/last-mile-11-30-26/DECISIONS.md:26`) is unchanged: the generic engine keeps F11 (observed values and lines sync, labelled) for a domain that does not opt out. Until N11, seven witnesses borrowed the rail cartridge as that domain, because it declared no `line_provenance`:
 
 - `tests/unit/test_sync_field_set.py`:
   - `test_an_observed_only_childsync_collection_syncs_labelled_observed`
   - `test_enriched_wins_over_observed_and_is_labelled_enriched`
   - `test_a_malformed_observation_is_dropped_and_never_refuses_the_row`
   - `test_a_malformed_item_is_rejected_and_a_valid_observation_still_syncs`
-- `tests/unit/test_plasticos_full_mode_two_writer.py::test_synthneutral_tenant_is_unchanged`, whose docstring reads "A cartridge that declares no `line_provenance` gets no writer label and keeps its observed lines".
+- `tests/unit/test_plasticos_full_mode_two_writer.py::test_synthneutral_tenant_is_unchanged`
 - `tests/contracts/test_converge_sync_provenance_contract.py`:
   - `test_full_mode_syncs_enriched_and_observed_each_labelled`
   - `test_legacy_mode_is_admitted_fields_with_no_observed_value`
 
-Once the cartridge declares the marker, EIE correctly stops sending observed items and labels the row `enriched`, so those assertions no longer describe this cartridge. This is not a product defect: the product behaves as the two-writer contract says. The witnesses need a cartridge that does not opt out. They are not edited, skipped or weakened here, pending the CTO's answer.
+With the marker declared, EIE correctly labels the row `enriched` and sends no observed item. That is the two-writer contract, not a defect. So the witnesses now name their domain explicitly:
 
-Recommended: keep every assertion as it is and point those seven witnesses at a non-writer-scoped Station spec, namely this cartridge minus its `line_provenance` property, built in the tests. Then add witnesses that the rail cartridge, now writer-scoped, stamps `enriched` and sends no observed item. This touches three test files outside N11's write paths.
+- **The witness domain.** It is the rail cartridge with only `line_provenance` removed, built from the cartridge file at test time and never hand-copied, so it cannot drift. Each derivation asserts that it removed exactly that one property.
+- **Each file's change.** `_contract()` in `test_sync_field_set.py`, `_synth_without_line_provenance()` in `test_plasticos_full_mode_two_writer.py`, and `_synth(..., rail=False)` in `test_converge_sync_provenance_contract.py`. The only removed lines are fixture-loading lines.
+- **The assertions.** All seven witnesses' assertions are byte-identical, and pass.
 
-NOT RUN yet: `make test-fast` and `make check` at the head. Both wait on the answer above.
+New positive witnesses on the rail cartridge as served. Each shows that the cartridge is writer-scoped, stamps `line_provenance: enriched` on Station rows, and sends no observed item:
+- `test_sync_field_set.py::test_the_rail_cartridge_is_writer_scoped_and_stamps_enriched`
+- `test_sync_field_set.py::test_the_rail_cartridge_sends_no_observed_item`
+- `test_plasticos_full_mode_two_writer.py::test_synthneutral_rail_cartridge_is_writer_scoped`
+- `test_converge_sync_provenance_contract.py::test_the_rail_cartridge_stamps_enriched_and_sends_no_observed_line`, which runs through `handle_converge` and the row projection.
