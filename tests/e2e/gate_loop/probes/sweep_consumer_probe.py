@@ -29,6 +29,9 @@ from typing import Any
 TENANT = "synthneutral"
 OTHER_TENANT = "plasticos"
 NODE = "Station"
+# The version of the TEST_ONLY cartridge the rail's EIE serves
+# (tests/e2e/gate_loop/cartridges/synthneutral/spec.yaml); the sweep pins it.
+CARTRIDGE_VERSION = "0.1.0"
 CONSUMER_KEY = "odoo-gl"
 RESPONSE_CONTRACT = "eie.converge.response/v2"
 # A skip with any of these reasons means CEG's readiness never reached the sweep for that
@@ -60,17 +63,45 @@ def default_candidates() -> list[dict[str, Any]]:
 # ───────────────────────────── verdict (pure) ─────────────────────────────
 
 
+def _failure_packet(call: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The payload of a `failure` packet Gate returned as a response, else None.
+
+    A worker refusal reaches the consumer either as a raised client error or as a
+    returned failure packet (`packet_type: failure`, payload `status: failed`, `error`,
+    `message`). Both are refusals, never answers.
+    """
+    payload = call.get("payload")
+    response = call.get("response")
+    failed = isinstance(response, Mapping) and response.get("packet_type") == "failure"
+    if isinstance(payload, Mapping) and (failed or payload.get("status") == "failed"):
+        return payload
+    return {} if failed else None
+
+
 def _payload(call: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
-    if not isinstance(call, Mapping) or not call.get("ok"):
+    """The answer of a call that succeeded; None for a refusal in either form."""
+    if not isinstance(call, Mapping) or not call.get("ok") or _failure_packet(call) is not None:
         return None
     payload = call.get("payload")
     return payload if isinstance(payload, Mapping) else None
 
 
 def _error(call: Mapping[str, Any] | None) -> str:
+    """The refusal text of a call: a raised error, or a returned failure packet's code and message."""
     if not isinstance(call, Mapping):
         return "no call recorded"
+    if call.get("ok"):
+        failure = _failure_packet(call)
+        if failure is None:
+            return ""
+        return f"{failure.get('error', '')}: {failure.get('message', '')}"
     return str(call.get("error") or "")
+
+
+def _is_digest_or_null(value: object) -> bool:
+    return value is None or (
+        isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    )
 
 
 def judge(evidence: Mapping[str, Any]) -> dict[str, Any]:
@@ -134,6 +165,15 @@ def judge(evidence: Mapping[str, Any]) -> dict[str, Any]:
         reasons.append(f"accepted candidates were skipped: {list(skipped)!r}")
     for row in results:
         reasons.extend(_result_defects(row))
+    # Stored replies prove routing and storage; S03 is the working enrichment path, so at
+    # least one canonical reply must be `completed` (failed/degraded are kept, not enriched).
+    completed = [
+        r
+        for r in results
+        if isinstance(r.get("response"), Mapping) and r["response"].get("state") == "completed"
+    ]
+    if results and not completed:
+        reasons.append("no stored converge reply is `completed`: nothing was enriched")
     if stats.get("enriched", 0) + sum(
         v for k, v in stats.items() if str(k).startswith("converge_state_")
     ) != len(results):
@@ -143,9 +183,16 @@ def judge(evidence: Mapping[str, Any]) -> dict[str, Any]:
     if replay is None or dict(replay) != dict(answer):
         reasons.append("replaying the same idempotency_key did not return the original answer")
 
+    # The other tenant must be refused with the contract code (section 7). An answer
+    # is a read; any other failure is a refusal the probe cannot attribute.
     foreign = evidence.get("other_tenant")
-    if foreign is not None and "sweep_not_found" not in _error(foreign):
-        reasons.append("another tenant could read the sweep")
+    if foreign is not None:
+        if _payload(foreign) is not None:
+            reasons.append("another tenant could read the sweep")
+        elif "sweep_not_found" not in _error(foreign):
+            reasons.append(
+                f"the other tenant's read was refused without sweep_not_found: {_error(foreign)!r}"
+            )
 
     return {
         "verdict": FAIL if reasons else PASS,
@@ -171,9 +218,24 @@ def _result_defects(row: Mapping[str, Any]) -> list[str]:
         return [*defects, f"{entity_id}: no resolution (the cartridge was not resolved)"]
     if resolution.get("cartridge_id") != TENANT:
         defects.append(f"{entity_id}: cartridge {resolution.get('cartridge_id')!r}")
-    for key in ("cartridge_version", "cartridge_sha256"):
-        if not resolution.get(key):
-            defects.append(f"{entity_id}: resolution.{key} missing")
+    if resolution.get("cartridge_version") != CARTRIDGE_VERSION:
+        defects.append(
+            f"{entity_id}: cartridge_version {resolution.get('cartridge_version')!r}, "
+            f"the rail serves {CARTRIDGE_VERSION!r}"
+        )
+    # Response v2 section 10.1: the key is always present. Its value is the digest of
+    # the published spec bytes, or null for an unpublished revision
+    # (app/engines/converge_request_v2.py resolution_echo). The rail's EIE runs
+    # L9_ENVIRONMENT=test, where DomainYamlReader serves the checked-in cartridge
+    # unpublished (app/main.py require_published), so null is the contract's answer
+    # there; a value, when present, must be a sha256 digest.
+    if "cartridge_sha256" not in resolution:
+        defects.append(f"{entity_id}: resolution.cartridge_sha256 absent")
+    elif not _is_digest_or_null(resolution["cartridge_sha256"]):
+        defects.append(
+            f"{entity_id}: resolution.cartridge_sha256 {resolution['cartridge_sha256']!r} "
+            "is neither null nor a sha256 digest"
+        )
     if resolution.get("node") != NODE:
         defects.append(f"{entity_id}: node {resolution.get('node')!r}")
     return defects

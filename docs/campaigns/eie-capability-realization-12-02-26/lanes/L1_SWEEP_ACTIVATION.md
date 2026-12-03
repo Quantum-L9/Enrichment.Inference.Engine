@@ -89,3 +89,21 @@ after `142dec4`". The deployed Gate revision is UNKNOWN.
 Repository gates at the builder head: `make check` pass (ruff, format, strict mypy, ratchet);
 `make test-fast` pass (`PR-fast: tests=4753 passed=4750 skipped=3`). The pg-integration job and
 the deep-tier rail run are CI's.
+
+### L1b — S03 rail run and repair
+
+The CTO ran the real rail at `main` `7c689a4` (Gate `9e4d943`, CEG `296082d`, ed25519,
+`--cases sweep_consumer`). S03 ran end to end for the first time: the sweep was accepted through
+Gate, CEG `health-assess` answered, converge ran, and 2 results were stored and paged back by
+`odoo-gl` (`stats {enriched: 2, targets_dropped_undeclared: 8}`). It was judged FAIL for three
+reasons. Classification, from code:
+
+| Reason | Class | Evidence | Repair |
+|---|---|---|---|
+| `gl-sweep-st-{1,2}: resolution.cartridge_sha256 missing` | probe defect | Response v2 §10.1 keeps the key always present; its value is the published spec digest, or null for an unpublished revision (`app/engines/converge_request_v2.py` `resolution_echo`). The rail's EIE runs `L9_ENVIRONMENT=test`, where `DomainYamlReader` serves the checked-in cartridge unpublished (`app/main.py` `require_published`), so `source_sha256` is None and the reply carries `null`. The sweep passes the sha whenever the reader has one (`enrichment_sweep.converge_body`) and always pins `version`: no provenance is dropped | The probe requires the key present with a null or 64-hex value, and now also requires `cartridge_version` to equal the rail cartridge's `0.1.0` (held against `cartridges/synthneutral/spec.yaml` by a unit test): stricter on the pin, correct on the digest |
+| `another tenant could read the sweep` | **product defect** (contract §7), not an isolation breach | The handler reads the tenant from the packet (`constellation_node_sdk.runtime.execution._invoke_handler`: `packet.tenant.org_id`) and the store filters every lookup by tenant (S09 PostgreSQL tests). But `SweepRefusedError` declared no SDK `problem`, so with internal errors hidden the SDK sent every refusal as `error: SweepRefusedError`: the contract's "message begins with the code" never reached a consumer, and the probe could not tell a `sweep_not_found` refusal from a read | `SweepRefusedError.problem = {code, message}`: the failure packet carries `error = <code>` and a message beginning with it; the detail of `sweep_store_unavailable` and `cartridge_unavailable` (database or loader text) is withheld. `tests/unit/test_sweep_refusal_codes.py` runs the real SDK `create_error_transport_packet` over the real handlers: red before (6/6), green after. The probe also treats a failure packet Gate returns (rather than raises) as a refusal, reports an answer as a read, and an uncoded refusal as unattributed |
+
+Also tightened (CodeRabbit, optional on #505): S03 needs at least one `completed` stored reply;
+all-failed or all-degraded replies prove routing and storage, not enrichment.
+
+The rail re-run on this branch's head is the CTO's (D10).
