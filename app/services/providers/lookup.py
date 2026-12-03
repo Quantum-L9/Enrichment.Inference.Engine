@@ -107,7 +107,7 @@ async def query_lookup(
         api_endpoint=base_url(name, settings),
         api_key=str(getattr(settings, spec.key_setting, "") or ""),
         timeout=max(1, int(timeout)),
-        cost_per_call=float(getattr(settings, spec.price_setting or "", 0.0) or 0.0),
+        cost_per_call=getattr(settings, spec.price_setting or "", 0.0) or 0.0,
     )
     source = SOURCE_REGISTRY[name](config)
     start = time.monotonic()
@@ -143,7 +143,7 @@ async def query_lookup(
         )
     confidence = getattr(settings, "l9_lookup_asserted_confidence", None)
     if confidence is not None:
-        fields["confidence"] = float(confidence)
+        fields["confidence"] = confidence
     return SonarResponse(
         data=fields,
         tokens_used=0,

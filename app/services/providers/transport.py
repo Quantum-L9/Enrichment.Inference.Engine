@@ -214,8 +214,12 @@ def _sync_chat(
         try:
             # httpx documents `transport=` for a mock transport; it is passed only
             # when the test seam set one, so production uses the default transport.
-            seam = {"transport": HTTP_TRANSPORT} if HTTP_TRANSPORT is not None else {}
-            with httpx.Client(timeout=attempt_timeout, **seam) as client:
+            client_cm = (
+                httpx.Client(timeout=attempt_timeout)
+                if HTTP_TRANSPORT is None
+                else httpx.Client(timeout=attempt_timeout, transport=HTTP_TRANSPORT)
+            )
+            with client_cm as client:
                 resp = client.post(url, headers=headers, json=body)
         except httpx.HTTPError as exc:
             last = exc

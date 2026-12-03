@@ -211,5 +211,5 @@ def lookup_cost_per_call_total(settings: Any) -> float:
     total = 0.0
     for name in getattr(settings, "l9_enrichment_lookup_providers", None) or []:
         if name in LOOKUP_PROVIDERS and unconfigured_reason(name, settings) is None:
-            total += float(getattr(settings, PROVIDERS[name].price_setting or "", 0.0) or 0.0)
+            total += getattr(settings, PROVIDERS[name].price_setting or "", 0.0) or 0.0
     return total

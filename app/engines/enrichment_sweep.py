@@ -133,7 +133,7 @@ def reservation_estimate(settings: Any) -> Decimal:
     provider, and each pass may also pay every configured lookup once, so a
     reservation never underprices what the selected providers can charge.
     """
-    rate = max(float(settings.token_rate_usd_per_1k), max_token_rate_per_1k(settings))
+    rate = max(settings.token_rate_usd_per_1k, max_token_rate_per_1k(settings))
     lookups = lookup_cost_per_call_total(settings) * ConvergenceConfig().max_passes
     return money(settings.max_budget_tokens * rate / 1000 + lookups)
 
@@ -145,7 +145,7 @@ def _tracked_cost(response: Mapping[str, Any]) -> float | None:
     value = summary.get("total_cost_usd") if isinstance(summary, Mapping) else None
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         return None
-    return float(value) if value >= 0 else None
+    return value if value >= 0 else None
 
 
 def actual_cost(response: Mapping[str, Any], settings: Any, estimate: Decimal) -> Decimal:

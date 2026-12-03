@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import structlog
@@ -521,7 +521,9 @@ def _callable_chain(settings: Settings) -> list[str]:
     return callable_chain
 
 
-async def _with_fallback(chain: list[str], call_one: Any) -> SonarResponse:
+async def _with_fallback(
+    chain: list[str], call_one: Callable[[str], Awaitable[SonarResponse]]
+) -> SonarResponse:
     """Call the chain in order until one provider answers.
 
     A provider that answered (even with a reply that is not JSON) ends the
