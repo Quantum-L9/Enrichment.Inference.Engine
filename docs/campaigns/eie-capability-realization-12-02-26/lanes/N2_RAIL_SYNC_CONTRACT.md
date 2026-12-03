@@ -213,7 +213,13 @@ After the CEG PR merges, make one EIE PR containing declaration 2 and:
 3. Run the rail on the new revision. The rail takes CEG from two separate places,
    and both must match the pin. `rail.sh` checks neither, so check them by hand:
    - **Packs:** read from `$GL_CEG_REPO/tests/fixtures/test_only_packs` (`rail.sh:51`).
-     Check with `git -C "$GL_CEG_REPO" rev-parse HEAD`.
+     A HEAD check alone is not enough, because an uncommitted edit would pass it. The
+     checkout must satisfy both of these:
+     - `git -C "$GL_CEG_REPO" rev-parse HEAD` equals the pin.
+     - `git -C "$GL_CEG_REPO" status --porcelain -- tests/fixtures/test_only_packs` is empty.
+
+     Also check that the pack sha256 values the run records in `release_set.json`
+     (README `:67`) equal the pinned `TEST_ONLY.json` `ceg_spec_sha256` values.
    - **Image:** `l9e2e/ceg:local`, built by Gate's `build_images.sh` from the CEG
      checkout under `L9_E2E_WORKSPACE`. That can be a different checkout from
      `GL_CEG_REPO` (`tests/e2e/gate_loop/README.md:8`, `:56-57`). Check the CEG image
