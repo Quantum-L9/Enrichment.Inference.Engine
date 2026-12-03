@@ -1071,3 +1071,24 @@ def test_the_driver_policy_probe_facility_row_carries_the_eie_writer_marker() ->
         p.get("line_provenance") == "enriched" and type(p.get("sync_version")) is int
         for p in probes
     ), probes
+
+
+@pytest.mark.parametrize("tenant", sorted(rail.EIE_SPECS))
+def test_every_converge_schema_names_the_candidates_required_properties(tenant: str) -> None:
+    """N12: CEG's boot init_schema (CEG #603, D8) makes each spec-`required` property a Neo4j
+    existence constraint, so a candidate node EIE creates must carry them all. The converge schema
+    names each required non-identity property, which the deterministic provider echoes from the
+    request entity, so EIE's sync row carries it (P05, P22, P30 failed without `title`)."""
+    import yaml
+
+    spec = yaml.safe_load(rail.EIE_SPECS[tenant].read_text(encoding="utf-8"))
+    label = rail.CANDIDATE_NODE[tenant]
+    node = next(n for n in spec["ontology"]["nodes"] if n["label"] == label)
+    (endpoint,) = [e for e in spec["sync"]["endpoints"] if e["targetnode"] == label]
+    required = {p["name"] for p in node["properties"] if p.get("required")} - {
+        endpoint["idproperty"]
+    }
+    assert set(rail.REQUIRED_SCHEMA[tenant]) == required
+    payload = rail.converge_payload("gl-test-1", tenant)["payload"]
+    assert required <= set(payload["schema"])
+    assert all(payload["entity"].get(name) for name in required)
