@@ -2177,6 +2177,11 @@ def c_feedback(p: str) -> list[Result]:
         targets_after_c2 = graph_return_targets(eid)
         syncs2, ceg_log2 = _wait_resync_evaluated(since2, P22_WITNESS_S, base_ids | change_ids, eid)
         resync_done = sync_completions(syncs2, base_ids | change_ids)
+        # The wait returns what it last saw when its budget runs out; bind the evaluation to this
+        # Station's own resync, as c_graph_trigger does.
+        resync_leg = graph_leg_outcomes(
+            logs("l9e2e-eie", since2, ("side_effects_graph_leg_resolved",), limit=None), eid
+        )
         if resync_done:
             time.sleep(P22_DELIVERY_GRACE_S)
         station = cypher(
@@ -2238,7 +2243,7 @@ def c_feedback(p: str) -> list[Result]:
         consuming_converge_completed=c2_ok,
         changed_fact=c2_ok and consumed,
         resynced=resynced,
-        resync_evaluated=bool(resync_done) and bool(ceg_log2),
+        resync_evaluated=bool(resync_done) and bool(ceg_log2) and True in resync_leg,
         resync_results=len(graph_ingress(results2)),
         noop_converge_completed=pc_ok,
         noop_synced=noop_leg and bool(noop_syncs),
@@ -2272,6 +2277,7 @@ def c_feedback(p: str) -> list[Result]:
             "graph_return_targets": targets_after_c2,
             "station": station,
             "gate_sync_events": syncs2,
+            "graph_leg_synced": resync_leg,
             "gate_graph_inference_results": results2,
             "obligation": ob2,
             "ceg_log": ceg_log2[-20:],

@@ -1158,7 +1158,21 @@ def _feedback_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
     mp.setattr(rail, "gate_events", gate_events)
     mp.setattr(rail, "return_target_citations", lambda eid: [retained])
     mp.setattr(rail, "graph_return_targets", lambda eid: [consumed])
-    mp.setattr(rail, "logs", lambda *a, **k: ["graph inference after sync"])
+
+    def logs(*a: object, **k: object) -> list[str]:
+        legs = [
+            json.dumps(
+                {
+                    "event": "side_effects_graph_leg_resolved",
+                    "entity_id": s["payload"]["entity_id"],
+                    "synced": over.get("leg_synced", True),
+                }
+            )
+            for s in sent
+        ]
+        return ["graph inference after sync", *legs]
+
+    mp.setattr(rail, "logs", logs)
     mp.setattr(
         rail,
         "_wait_resync_evaluated",
@@ -1221,6 +1235,7 @@ def test_feedback_drives_only_converges_and_sends_no_inference(mp: pytest.Monkey
             "plasticos sync sent no graph-inference-result",
         ),
         ({"noop_targets": 1}, "plasticos holds no graph-return target"),
+        ({"leg_synced": False}, "CEG evaluated the resync through Gate"),
     ],
 )
 def test_feedback_p30_fails_on_each_missing_part(
