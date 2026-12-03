@@ -835,3 +835,114 @@ def test_p27_counts_only_a_target_the_first_converge_consumed() -> None:
     assert rail.c1_consumed_rows([retained]) == []
     assert rail.c1_consumed_rows([{**consumed, "outcome": "superseded"}]) == []
     assert rail.c1_consumed_rows([{**consumed, "consumed_by": "sweep:1"}]) == []
+
+
+# ── N10: c_registration under static registration (Gate staging, registration_static) ──
+
+_STATIC = {
+    "http_status": 403,
+    "body": '{"detail":{"code":"registration_static","message":"registration is static"}}',
+}
+_GRAPH_ACTIONS = sorted(rail.GRAPH_REG["supported_actions"])
+_GRAPH_URL = rail.GRAPH_REG["internal_url"]
+
+
+def _registration_stack(mp, *, register, actions=_GRAPH_ACTIONS, url=_GRAPH_URL):  # type: ignore[no-untyped-def]
+    """Stub every probe c_registration calls; `register` answers each admin_register body."""
+    calls: list[dict] = []
+
+    def fake_register(body: dict, overwrite: bool = True) -> dict:
+        calls.append(body)
+        return register(body)
+
+    mp.setattr(rail, "admin_register", fake_register)
+    mp.setattr(rail, "registry", lambda: {"graph": actions})
+    mp.setattr(rail, "registry_url", lambda node: url)
+    mp.setattr(rail, "stamp", lambda: "t0")
+    mp.setattr(rail, "drive", lambda *a, **k: {"ok": True, "http_status": 200})
+    mp.setattr(rail, "gate_events_for", lambda *a, **k: [])
+    mp.setattr(rail, "running_signing", lambda: dict.fromkeys(("g", "e", "c"), "ed25519"))
+    mp.setattr(
+        rail, "OBSERVED_PROFILE", dict.fromkeys(("l9e2e-gate", "l9e2e-eie", "l9e2e-ceg"), "ed25519")
+    )
+    return calls
+
+
+def test_static_registration_is_mitigated_not_run_and_keeps_the_stack(mp) -> None:  # type: ignore[no-untyped-def]
+    calls = _registration_stack(mp, register=lambda body: dict(_STATIC))
+    results = _by_id(rail.c_registration("ed25519"))
+    assert len(calls) == 3  # collision, hijack, restore: all refused as static
+    assert results["F-A1-05"].verdict == "MITIGATED"
+    assert "registration_static" in results["F-A1-05"].reason
+    assert "9e4d943" in results["F-A1-05"].reason
+    assert results["P11-owner-collision"].verdict == "NOT_RUN"
+    assert results["P11-owner-collision"].reason == (
+        "not exercisable: registration is static in this environment"
+    )
+
+
+def test_a_refused_restore_with_a_changed_registry_still_stops_the_run(mp) -> None:  # type: ignore[no-untyped-def]
+    _registration_stack(
+        mp, register=lambda body: dict(_STATIC), url="http://enrichment-engine:8000"
+    )
+    with pytest.raises(rail.StackUnusableError, match="wrong internal_url"):
+        rail.c_registration("ed25519")
+    _registration_stack(mp, register=lambda body: dict(_STATIC), actions=["match"])
+    with pytest.raises(rail.StackUnusableError, match=r"not restored \(HTTP 403\)"):
+        rail.c_registration("ed25519")
+
+
+def test_restore_failure_accepts_a_non_2xx_restore_only_on_an_intact_registry() -> None:
+    assert rail.restore_failure(dict(_STATIC), _GRAPH_ACTIONS, _GRAPH_URL) is None
+    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, _GRAPH_URL) is None
+    assert rail.restore_failure(dict(_STATIC), ["match"], _GRAPH_URL)
+    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, "http://x:1")
+    assert rail.restore_failure({"http_status": 500}, None, None)
+
+
+def test_registration_verdicts_keep_the_witness_for_a_gate_that_accepts_registration() -> None:
+    hijacked_events = [
+        {
+            "event": "gate.failure",
+            "error_type": "WorkerHTTPError",
+            "error_message": "worker 'graph' execute returned HTTP 403",
+        }
+    ]
+    base = {
+        "collision": {"http_status": 400, "body": "action 'match' is owned by graph"},
+        "hijack": {"http_status": 200, "body": "{}"},
+        "hijack_left_registry_intact": False,
+        "during": {"http_status": 502},
+        "events": hijacked_events,
+        "after": {"ok": True},
+    }
+    got = rail.registration_verdicts(**base)
+    assert got["F-A1-05"] == ("WITNESSED", rail.F_A1_05_OWNER)
+    assert got["P11-owner-collision"] == ("COLLIDED", "")
+    # Accepted but not dispatched to the replacement: not witnessed, and never MITIGATED.
+    got = rail.registration_verdicts(**{**base, "events": []})
+    assert got["F-A1-05"][0] == "NOT_WITNESSED"
+    # The collision register accepted: P11 is a real FAIL candidate, never NOT_RUN.
+    got = rail.registration_verdicts(**{**base, "collision": {"http_status": 200, "body": "{}"}})
+    assert got["P11-owner-collision"] == ("NOT_COLLIDED", "")
+
+
+def test_registration_static_counts_only_with_an_unchanged_registry() -> None:
+    base = {
+        "collision": dict(_STATIC),
+        "hijack": dict(_STATIC),
+        "hijack_left_registry_intact": True,
+        "during": {"http_status": 200},
+        "events": [],
+        "after": {"ok": True},
+    }
+    assert rail.registration_verdicts(**base)["F-A1-05"][0] == "MITIGATED"
+    changed = rail.registration_verdicts(**{**base, "hijack_left_registry_intact": False})
+    assert changed["F-A1-05"][0] == "NOT_WITNESSED"
+    other_403 = rail.registration_verdicts(
+        **{**base, "hijack": {"http_status": 403, "body": "invalid admin token"}}
+    )
+    assert other_403["F-A1-05"][0] == "NOT_WITNESSED"
+    assert not rail.registration_refused_as_static(
+        {"http_status": 401, "body": "registration_static"}
+    )
