@@ -275,7 +275,15 @@ new `test_*.py`.
 
 **Ordered build list**
 
-1. `tests/integration/test_native_domain_replay_pg.py` (new): disposable PostgreSQL and a temp publication root. Discovery run in `HUMAN_HOLD` → proposal → decision through the existing API under `TESTING` → `materialize` → `publish` → `DomainYamlReader(require_published=True)` reads the published bytes (G01, G04, G06). Record each friction point it hits.
+1. `tests/integration/test_native_domain_replay_pg.py` (new): disposable PostgreSQL and a temp publication root. The steps:
+   1. A discovery run in `HUMAN_HOLD` produces a proposal.
+   2. A decision is made through the existing API under `TESTING`.
+   3. `materialize` writes the candidate bytes.
+   4. **Exact-byte review**: the reviewer records the SHA-256 of exactly those materialized bytes.
+   5. `publish` passes that digest as `reviewed_input_sha256`, with `reviewed_by` and `approval_ref`. Publication refuses any byte change (`app/services/domain_spec_workflow.py:395-397`), and the receipt binds the reviewed digest (`app/engines/domain_yaml_reader.py:144`).
+   6. `DomainYamlReader(require_published=True)` reads bytes identical to the reviewed bytes: equal SHA-256 and equal content.
+
+   Negative case: alter one byte after review; publication refuses and the pointer is unchanged (G01, G04, G06). Record each friction point the replay hits.
 2. Same file: G02 wrong owner/domain/node/digest refused with the pointer unchanged; G03 a rejected or stale decision cannot publish; G05 two publishers, one CAS winner; G07 rollback through `domain_spec_operator rollback`.
 3. `tests/unit/test_native_domain_workflow.py` (extend): G08, the promotion worker against a temp KB root leaves the native root untouched and nothing starts it.
 4. Close the `schema-proposal` gap:
