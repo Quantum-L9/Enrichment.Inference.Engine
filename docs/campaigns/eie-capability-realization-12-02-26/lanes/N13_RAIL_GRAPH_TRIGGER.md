@@ -106,3 +106,5 @@ Run `20261203T194406Z-ed25519`, cases `feedback,graph_trigger,inference_dup`, ke
 | P30 | PASS | All fourteen requirements hold. The baseline obligation was `no_findings`. The `postal_code` resync moved `evidence_revision`, and one result came from graph through Gate and completed there. The consuming converge answered `region=West`, and the Station read back `postal_code 94105, region West`. CEG evaluated that resync and sent nothing. The plasticos Facility sync sent no result and left no target. |
 | P22 | PASS | Unchanged by this lane, and still passing alongside it. |
 | P23 | PASS | Still on the ceg-gl rig, pending the CTO-QUESTION above. |
+
+After the Codex review fix, P30's resync evaluation also requires this Station's own synced graph leg. A rerun of `feedback` on the same rail, run `20261203T201545Z-ed25519` (key leak check clean), gave P27 PASS and P30 PASS, with the resync's graph leg observed synced.
