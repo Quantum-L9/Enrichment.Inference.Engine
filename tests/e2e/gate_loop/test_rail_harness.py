@@ -1309,10 +1309,21 @@ def _dup_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
     counts = iter(over.get("counts", (1, 1)))  # type: ignore[arg-type]
     decision = over.get("decision", "{'unchanged': 1}")
 
+    routes = iter(over.get("routes", (True, True)))  # type: ignore[arg-type]
+    probes: list[bool] = []
+
     def drive(scenario: str, args: dict | None = None) -> dict:
         assert args is not None
+        if args["action"] == "health-assess":
+            routed = next(routes, routes_last)
+            probes.append(routed)
+            if routed:
+                return {"ok": True, "response": {"source_node": "graph"}}
+            return {"ok": False, "error": "NoHealthyNodeError: graph unhealthy"}
         sent.append(args)
         return {"ok": True, "payload": {"state": "completed", "fields": {}}}
+
+    routes_last = over.get("routes_last", True)
 
     def gate_events(since: str, action: str) -> list[dict]:
         if action == "sync":
@@ -1360,6 +1371,8 @@ def _dup_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
     mp.setattr(rail.time, "sleep", lambda s: None)
     mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
     mp.setattr(rail, "_dup_restarts", restarts, raising=False)
+    mp.setattr(rail, "_dup_probes", probes, raising=False)
+    mp.setattr(rail.time, "monotonic", iter(range(0, 10**6, 10)).__next__)
     return sent
 
 
@@ -1428,3 +1441,25 @@ def test_p23_no_new_work_reads_ceg_decisions() -> None:
         [line.replace("{}", "{'unchanged': 1}"), line.replace("{}", "{'emit': 1}")]
     )
     assert not rail.p23_no_new_work([])
+
+
+def test_p23_replays_only_after_gate_routes_to_graph_again(mp: pytest.MonkeyPatch) -> None:
+    # Baseline routed; right after the restart Gate still holds graph unhealthy twice.
+    _dup_rail(mp, routes=(True, False, False, True))
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "PASS", p23.reason
+    assert rail._dup_probes == [True, False, False, True]  # type: ignore[attr-defined]
+    assert p23.observed["ceg_restart"]["graph_routable"] is True
+
+
+def test_p23_is_not_run_when_the_route_probe_never_reached_graph(mp: pytest.MonkeyPatch) -> None:
+    _dup_rail(mp, routes=(False,))
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "NOT_RUN"
+    assert ["docker", "restart", "l9e2e-ceg"] not in rail._dup_restarts  # type: ignore[attr-defined]
+
+
+def test_p23_graph_never_routable_after_restart_stops_the_run(mp: pytest.MonkeyPatch) -> None:
+    _dup_rail(mp, routes=(True,), routes_last=False)
+    with pytest.raises(rail.StackUnusableError, match="graph routable False"):
+        rail.c_inference_dup("ed25519")
