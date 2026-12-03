@@ -107,3 +107,9 @@ Also tightened (CodeRabbit, optional on #505): S03 needs at least one `completed
 all-failed or all-degraded replies prove routing and storage, not enrichment.
 
 The rail re-run on this branch's head is the CTO's (D10).
+
+**Finding (L1b, floating Core ref).** The required gitleaks range scan is Core's `org-ci.yml` `jobs.gitleaks`, attached by organization ruleset 21895545 (`.github/workflows/gitleaks.yml:40-41`); its Core rules are written inline at `org-ci.yml` (`cat > "${core_rules}"`, line 356 at `main`) with gitleaks pinned at line 341 (`GITLEAKS_VERSION="8.24.3"`).
+This repository cannot see the ref the ruleset runs, so `tests/ci/test_gitleaks_config_contract.py:180` reads that rule set from the floating branch `main` (`CORE_REF = os.environ.get("L9_CI_CORE_GITLEAKS_REF", "main")`).
+A floating ref lets a Core edit change which `.gitleaksignore` fingerprints EIE accepts without any EIE commit, and it can diverge from what the ruleset actually executes.
+Recommendation (Core's contract, not pinned here): Core runs the ruleset at a pinned commit sha and publishes it; EIE then sets the default to that sha (today's `main` is `cf4c06c3152a72de04b6324f6b8630288609fe91`).
+S03 on the real rail: PASS at integrated `main` `627805f` (Gate `9e4d943`, CEG `296082d`, ed25519; 2 results paged, launcher rc 0, leak check clean), receipt under `receipts/combined_627805f/` (CTO, lane R1).
