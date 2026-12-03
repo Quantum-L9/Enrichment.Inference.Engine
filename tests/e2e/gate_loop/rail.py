@@ -1403,52 +1403,197 @@ def c_match(p: str) -> list[Result]:
     ]
 
 
-def c_inference_dup(p: str) -> list[Result]:
-    """P23 at the EIE intake: the same graph-inference-result delivered twice (ceg-gl rig)."""
-    eid = f"gl-p23-{uuid.uuid4().hex[:6]}"
-    out = {
-        "entity_id": eid,
-        "field": "tier",
-        "value": "tier_1",
-        "confidence": 0.9,
-        "rule": "gl-rig",
-        "provenance": {},
-        "rationale": "rig",
+P23_NO_NEW_WORK = ("'unchanged'", "'same_findings'")
+
+
+def p23_no_new_work(ceg_log: list[str]) -> bool:
+    """CEG's evaluation of the replay decided no new work: unchanged or same_findings, never emit.
+
+    CEG logs each evaluation's decision counts ("graph inference after sync tenant=...: {...}");
+    a replay that is new work would count 'emit'.
+    """
+    evaluated = [ln for ln in ceg_log if "graph inference after sync" in ln]
+    return (
+        bool(evaluated)
+        and any(any(d in ln for d in P23_NO_NEW_WORK) for ln in evaluated)
+        and not any("'emit'" in ln for ln in evaluated)
+    )
+
+
+def p23_requirements(
+    *,
+    changed_converge_completed: bool,
+    origin_results: int,
+    origin_completed: int,
+    obligation_accepted: bool,
+    targets_after_intake: int,
+    ceg_restarted: bool,
+    replay_evaluated: bool,
+    no_new_work: bool,
+    replay_results: int,
+    targets_after_replay: int,
+    obligation_unchanged: bool,
+) -> dict[str, bool]:
+    """Every P23 requirement by name; P23 passes only when all hold."""
+    return {
+        "changed-fact converge completed": changed_converge_completed,
+        "exactly one graph-inference-result from graph through Gate": origin_results == 1,
+        "that result completed at Gate": origin_completed == 1,
+        "CEG obligation accepted (EIE intake ack)": obligation_accepted,
+        "EIE intake queued exactly one target": targets_after_intake == 1,
+        "CEG restarted (StartedAt moved) and Gate ready": ceg_restarted,
+        "identical replay reached CEG through Gate and was evaluated": replay_evaluated,
+        "CEG decided no new work (unchanged or same_findings)": no_new_work,
+        "the replay sent no graph-inference-result": replay_results == 0,
+        "EIE intake gained no target": targets_after_replay == targets_after_intake,
+        "obligation revisions, key and status unchanged": obligation_unchanged,
     }
-    a, b = (
-        drive(
-            "execute",
-            {
-                "action": "graph-inference-result",
-                "tenant": "plasticos",
-                "key_id": "ceg-gl",
-                "idempotency_key": f"{eid}-{s}",
-                "payload": {"inference_outputs": [out]},
-            },
+
+
+def _restart_ceg() -> dict:
+    """Restart the CEG container and prove it: StartedAt moved and Gate is ready again.
+
+    A CEG that does not come back leaves the stack unusable for every later case.
+    """
+    before = _started_at("l9e2e-ceg")
+    restart = sh(["docker", "restart", "l9e2e-ceg"], timeout=180)
+    after = _started_at("l9e2e-ceg")
+    ready = wait_ready()
+    if restart.returncode != 0 or not ready.get("ready"):
+        raise StackUnusableError(
+            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready})"
         )
-        for s in ("a", "b")
+    return {
+        "started_before": before,
+        "started_after": after,
+        "restarted": bool(before) and bool(after) and before != after,
+        "ready": ready,
+    }
+
+
+def c_inference_dup(p: str) -> list[Result]:
+    """P23: an unchanged replay produces nothing new, and the dedup survives a CEG restart.
+
+    No driver-signed inference: EIE's own sync through Gate carries a Station's postal_code, CEG's
+    graph-read trigger (A3) sends one graph-inference-result and EIE's intake ack makes CEG's
+    obligation accepted. CEG is restarted, then an identical converge resyncs the same facts. CEG's
+    durable obligation (Neo4j) must decide no new work, send nothing, and EIE must hold the same one
+    target. EIE's own intake dedup of a replayed delivery is not witnessed here: CEG never resends
+    an accepted finding set (unchanged / same_findings / already_in_graph), and its admin retry
+    resends only pending, blocked or unconfirmed obligations, so only a driver holding CEG's key could
+    deliver a replay; EIE's unit tests own that half.
+    """
+    a = (
+        "an unchanged replay after a CEG restart produces nothing new: no graph-inference-result, "
+        "no EIE target, CEG's obligation unchanged"
     )
-    qa, qb = (
-        (a.get("payload") or {}).get("targets_queued"),
-        (b.get("payload") or {}).get("targets_queued"),
+    eid = f"sn-dup-{uuid.uuid4().hex[:6]}"
+    sch = {**REQUIRED_SCHEMA["synthneutral"], "band": "string", "postal_code": "string"}
+    extra = {"postal_code": P22_POSTAL_CODE}
+    try:
+        operator_step = ceg_init_schema("synthneutral")
+        since1 = stamp()
+        c1 = drive("execute", converge_payload(eid, "synthneutral", extra=extra, schema=sch))
+        ob1 = _wait_obligation_settled(eid, P22_SETTLE_S)
+        leg1 = wait_leg_resolved(since1, eid, P22_WITNESS_S)
+        results1 = gate_events(since1, "graph-inference-result")
+        n1 = graph_return_target_count("synthneutral", eid)
+        c1_ids = frozenset(
+            e["request_id"] for e in gate_events(since1, "sync") if e.get("request_id")
+        )
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
+    restart = _restart_ceg()
+    try:
+        time.sleep(1.1)
+        since2 = stamp()
+        c2 = drive("execute", converge_payload(eid, "synthneutral", extra=extra, schema=sch))
+        syncs2, ceg_log2 = _wait_resync_evaluated(since2, P22_WITNESS_S, c1_ids, eid)
+        replay_done = sync_completions(syncs2, c1_ids)
+        replay_leg = graph_leg_outcomes(
+            logs("l9e2e-eie", since2, ("side_effects_graph_leg_resolved",), limit=None), eid
+        )
+        if replay_done:
+            time.sleep(P22_DELIVERY_GRACE_S)
+        results2 = gate_events(since2, "graph-inference-result")
+        ob2 = obligation(eid)
+        n2 = graph_return_target_count("synthneutral", eid)
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
+
+    def _completed(r: dict) -> bool:
+        return r.get("ok") is True and (r.get("payload") or {}).get("state") == "completed"
+
+    ingress1 = graph_ingress(results1)
+    kept = ("evidence_revision", "rule_revision", "accepted_key", "status")
+    req = p23_requirements(
+        changed_converge_completed=_completed(c1),
+        origin_results=len(ingress1),
+        origin_completed=len(graph_result_completions(results1, ingress1)),
+        obligation_accepted=ob1.get("status") == "accepted",
+        targets_after_intake=n1,
+        ceg_restarted=bool(restart["restarted"]),
+        replay_evaluated=_completed(c2)
+        and bool(replay_done)
+        and bool(ceg_log2)
+        and True in replay_leg,
+        no_new_work=p23_no_new_work(ceg_log2),
+        replay_results=len(graph_ingress(results2)),
+        targets_after_replay=n2,
+        obligation_unchanged=bool(ob2)
+        and all(ob1.get(k) for k in kept[:3])
+        and all(ob2.get(k) == ob1.get(k) for k in kept),
     )
-    if qa is None or qb is None:
-        return [
-            not_run("P23", "A8", p, "echo dedup", "a delivery did not complete", first=a, second=b)
-        ]
-    ok = qa == 1 and qb == 0
+    ok = all(req.values())
+    obs = {
+        "entity_id": eid,
+        "operator_step": {"ceg_admin_init_schema": operator_step},
+        "changed_fact": {
+            "converge": {k: c1.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (c1.get("payload") or {}).get("state"),
+            "graph_leg_synced": leg1,
+            "gate_graph_inference_results": results1,
+            "obligation": ob1,
+            "eie_targets": n1,
+        },
+        "ceg_restart": restart,
+        "replay": {
+            "converge": {k: c2.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (c2.get("payload") or {}).get("state"),
+            "gate_sync_events": syncs2,
+            "graph_leg_synced": replay_leg,
+            "gate_graph_inference_results": results2,
+            "obligation": ob2,
+            "eie_targets": n2,
+            "ceg_log": ceg_log2[-20:],
+        },
+        "unwitnessed": (
+            "EIE intake dedup of a replayed delivery: CEG never resends an accepted finding set and "
+            "its admin retry covers only pending/blocked/unconfirmed obligations, so a replayed "
+            "delivery needs a driver holding CEG's key; EIE's unit tests own that half"
+        ),
+        "requirements": req,
+    }
     return [
         Result(
             "P23",
             "A8",
             p,
-            "an unchanged echo of an inference result enqueues nothing new",
-            verdict(ok, p, signed_claim=False),
-            observed={"first": a.get("payload"), "second": b.get("payload")},
-            reason=""
+            a,
+            verdict(ok, p, signed_claim=True),
+            observed=obs,
+            reason=(
+                "CEG's trigger sent one finding through Gate and EIE accepted it; after a CEG restart an "
+                "identical replay through Gate was evaluated as no new work, sent nothing, added no EIE "
+                "target and left the obligation unchanged. EIE's intake dedup of a replayed delivery is "
+                "not witnessed (no node sync can produce one)"
+            )
             if ok
-            else "EIE intake has no dedup (F-A1-07, EIE-W): a second identical delivery is "
-            "queued again",
+            else "not observed: " + "; ".join(k for k, v in req.items() if not v),
         )
     ]
 
