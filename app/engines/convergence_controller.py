@@ -54,6 +54,7 @@ from .convergence.confidence_tracker import (
     normalize_confidence,
 )
 from .convergence.convergence_config import ConvergenceConfig  # NEW
+from .convergence.corrective_retrieval import planner_unlock_inputs
 from .convergence.cost_tracker import CostTracker
 from .convergence.field_evidence import (
     CONSENSUS_SOURCE,
@@ -194,6 +195,13 @@ class ConvergenceState:
     uncertainty_score: float = UNCERTAINTY_SCALE
     # Operational U_action: what the planner receives.
     action_uncertainty: float = UNCERTAINTY_SCALE
+    # L2 consolidation: the eligible missing inputs of blocked derivations from
+    # the previous pass's inference, with their unlock score. Empty on pass 1.
+    # An input to the planner only: it launches no pass and no provider call.
+    planner_unlock_inputs: dict[str, float] = field(default_factory=dict)
+    # Fields a provider returned that the admission boundary refused; cleared
+    # for a field once a later pass supplies an admitted value.
+    refused_fields: set[str] = field(default_factory=set)
 
 
 async def run_convergence_loop(
@@ -423,6 +431,7 @@ async def run_convergence_loop(
             deciding_fields=confidence_tracker.deciding_fields(),
             # Tie-break only: what earlier passes' replies said and withheld.
             withheld_fields=latest_withheld(pr.withheld_fields for pr in state.pass_results),
+            unlock_inputs=state.planner_unlock_inputs,
         )
 
         # ── Inference-unlock target prioritization ─────────
@@ -586,6 +595,8 @@ async def run_convergence_loop(
         pass_result.enriched_fields = _typed_entries(
             pass_result.enriched_fields, declarations, origin="provider", pass_num=pass_num
         )
+        state.refused_fields |= set(provider_fields) - set(pass_result.enriched_fields)
+        state.refused_fields -= set(pass_result.enriched_fields)
         for field_name, value in pass_result.enriched_fields.items():
             field_conf = normalize_confidence(
                 per_field_conf.get(field_name, pass_response.confidence)
@@ -652,6 +663,26 @@ async def run_convergence_loop(
 
         if hasattr(inference_result, "unlock_map"):
             state.unlock_map = inference_result.unlock_map
+
+        # The planner's next-pass input: what the blocked derivations still lack.
+        # A caller-supplied schema is the whole output contract: a prerequisite
+        # it does not name is never asked of the provider, so it must not steer
+        # the search configuration or its cost either.
+        state.planner_unlock_inputs = _planner_unlock_inputs(
+            inference_result,
+            declared=(
+                (frozenset(declarations) & frozenset(planning.schema_ or declarations))
+                if declarations
+                else None
+            ),
+            excluded=excluded,
+            withheld=frozenset(
+                latest_withheld(pr.withheld_fields for pr in state.pass_results)
+                | latest_withheld([pass_result.withheld_fields])
+            ),
+            refused=frozenset(state.refused_fields),
+            derived=_derivation_targets(declarations),
+        )
 
         # --- UNCERTAINTY (WU-02 / F-002, D-9 v2) ---
         # Both scores are recomputed over the same required-field population
@@ -1528,6 +1559,20 @@ def _capture_cut(
             and value is not None
         }
     )
+
+
+def _derivation_targets(declarations: FieldDeclarations | None) -> frozenset[str]:
+    """Declared fields a rule produces (``derived_from`` or computed): never provider asks."""
+    return frozenset(
+        name
+        for name, props in (declarations or {}).items()
+        if any(p.get("derived_from") or p.get("managed_by") == "computed" for p in props)
+    )
+
+
+def _planner_unlock_inputs(inference_result: Any, **eligibility: Any) -> dict[str, float]:
+    """The planner's corrective input; one seam over `corrective_retrieval`."""
+    return planner_unlock_inputs(inference_result, **eligibility)
 
 
 def _build_pass_request(

@@ -188,6 +188,84 @@ def extract_corrective_targets(
     return targets[:_MAX_CORRECTIVE_FIELDS]
 
 
+# ── Live-shape planner signal (L2 consolidation) ─────────────────────────────
+#
+# The convergence controller's own inference result carries
+# ``blocked: dict[str, FieldInferenceResult]`` and ``unlock_map``. This is the
+# one signal the planner did not already receive: which *inputs* of a blocked
+# derivation are still missing, weighted by how much finding them unlocks. It
+# enters ``MetaPromptPlanner.plan_pass`` as an input; it never launches a pass,
+# a provider call or a sweep, and it only names fields already eligible.
+
+
+def _blocked_derivations(inference_result: object) -> list[tuple[str, str, tuple[str, ...]]]:
+    """(target, status, missing inputs) for each blocked derivation, sorted by target.
+
+    Reads the live adapter shape: ``blocked_fields`` (target -> status) with the
+    ``missing`` list of its ``rule_trace`` entry. A v2 result's ``blocked``
+    mapping of ``FieldInferenceResult`` is read the same way. Entries that carry
+    no missing-input list contribute an empty tuple, never a guess.
+    """
+    found: dict[str, tuple[str, tuple[str, ...]]] = {}
+    for target, entry in (getattr(inference_result, "blocked", None) or {}).items():
+        status = str(getattr(getattr(entry, "status", None), "value", getattr(entry, "status", "")))
+        found[str(target)] = (status, tuple(str(n) for n in getattr(entry, "missing_inputs", ())))
+    traced = {
+        str(item.get("field")): tuple(str(n) for n in item.get("missing") or ())
+        for item in (getattr(inference_result, "rule_trace", None) or [])
+        if isinstance(item, dict) and item.get("field") is not None
+    }
+    for target, status in (getattr(inference_result, "blocked_fields", None) or {}).items():
+        found[str(target)] = (str(status), traced.get(str(target), ()))
+    return sorted((t, s, m) for t, (s, m) in found.items())
+
+
+def planner_unlock_inputs(
+    inference_result: object,
+    *,
+    declared: frozenset[str] | None,
+    excluded: frozenset[str] = frozenset(),
+    withheld: frozenset[str] = frozenset(),
+    refused: frozenset[str] = frozenset(),
+    derived: frozenset[str] = frozenset(),
+) -> dict[str, float]:
+    """Eligible missing inputs of blocked derivations, mapped to their unlock score.
+
+    A field is returned only when every condition holds:
+      - a blocked derivation (``inputs_missing`` / ``below_threshold``) names it
+        as a missing input (the live adapter result's ``blocked_fields`` and the
+        ``missing`` list of its ``rule_trace`` entry);
+      - the spec declares it (``declared``; no declarations means no signal, so
+        an off-schema input is never a target);
+      - it is not excluded (graph-only), not withheld by an earlier reply, and
+        not itself refused at the admission boundary;
+      - it is a searchable leaf input: a derivation target (declared computed /
+        ``derived_from``, or itself blocked) is produced by its rule, never
+        asked of a provider, so in ``raw -> mid -> final`` only ``raw`` is
+        offered;
+      - the derivation is not a descendant of a refused input: a blocked target
+        that names any refused field contributes none of its inputs.
+
+    The score is the bridge's ``unlock_map`` value for the field (0.0 when the
+    map has none). Deterministic: the result depends only on the arguments.
+    """
+    if not declared:
+        return {}
+    unlock = getattr(inference_result, "unlock_map", None) or {}
+    blocked_rows = _blocked_derivations(inference_result)
+    barred = excluded | withheld | refused | derived | {t for t, _s, _m in blocked_rows}
+    eligible: dict[str, float] = {}
+    for _target, status, missing in blocked_rows:
+        if status not in _TRIGGER_STATUSES:
+            continue
+        if any(name in refused for name in missing):
+            continue  # a refused input's descendants are absent
+        for name in missing:
+            if name in declared and name not in barred:
+                eligible[name] = max(eligible.get(name, 0.0), safe_float(unlock.get(name, 0.0)))
+    return eligible
+
+
 # ── ConvergenceState injection / consumption ──────────────────────────────────
 
 
