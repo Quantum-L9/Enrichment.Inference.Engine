@@ -1726,16 +1726,18 @@ def graph_registration_intact(actions: object, url: object) -> bool:
     return actions == sorted(GRAPH_REG["supported_actions"]) and url == GRAPH_REG["internal_url"]
 
 
-def restore_failure(restore: dict, actions: object, url: object) -> str | None:
+def restore_failure(restore: dict, actions: object, read_url: Callable[[], object]) -> str | None:
     """Why the graph registration is not back to GRAPH_REG after the case, or None when it is.
 
     A restore answered with anything but 200/201 is accepted only when the registry still
     equals GRAPH_REG (the registration was never changed, e.g. registration is static).
+    The URL is read only after the action set matched, so a wrong action set stops the run
+    without depending on a second registry read.
     """
     status = restore.get("http_status")
     if actions != sorted(GRAPH_REG["supported_actions"]):
         return f"graph registration not restored (HTTP {status}); stop using this stack"
-    if url != GRAPH_REG["internal_url"]:
+    if read_url() != GRAPH_REG["internal_url"]:
         return "graph registration restored with the wrong internal_url; stop using this stack"
     return None
 
@@ -1825,7 +1827,7 @@ def c_registration(p: str) -> list[Result]:
     finally:
         restore = admin_register({"graph": GRAPH_REG})
         restored = registry()
-        failure = restore_failure(restore, restored.get("graph"), registry_url("graph"))
+        failure = restore_failure(restore, restored.get("graph"), lambda: registry_url("graph"))
         if failure:
             raise StackUnusableError(failure)
     after = drive("execute", MATCH_PROBE)

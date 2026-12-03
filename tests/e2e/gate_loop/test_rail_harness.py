@@ -891,11 +891,24 @@ def test_a_refused_restore_with_a_changed_registry_still_stops_the_run(mp) -> No
 
 
 def test_restore_failure_accepts_a_non_2xx_restore_only_on_an_intact_registry() -> None:
-    assert rail.restore_failure(dict(_STATIC), _GRAPH_ACTIONS, _GRAPH_URL) is None
-    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, _GRAPH_URL) is None
-    assert rail.restore_failure(dict(_STATIC), ["match"], _GRAPH_URL)
-    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, _GRAPH_URL + "-repointed")
-    assert rail.restore_failure({"http_status": 500}, None, None)
+    def url(value: object):  # type: ignore[no-untyped-def]
+        return lambda: value
+
+    assert rail.restore_failure(dict(_STATIC), _GRAPH_ACTIONS, url(_GRAPH_URL)) is None
+    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, url(_GRAPH_URL)) is None
+    assert rail.restore_failure(dict(_STATIC), ["match"], url(_GRAPH_URL))
+    assert rail.restore_failure(
+        {"http_status": 200}, _GRAPH_ACTIONS, url(_GRAPH_URL + "-repointed")
+    )
+    assert rail.restore_failure({"http_status": 500}, None, url(None))
+
+
+def test_a_wrong_action_set_stops_the_run_without_reading_the_url() -> None:
+    def unreadable() -> object:
+        raise AttributeError("graph entry is not an object")
+
+    failure = rail.restore_failure(dict(_STATIC), ["match"], unreadable)
+    assert failure is not None and "not restored (HTTP 403)" in failure
 
 
 def test_registration_verdicts_keep_the_witness_for_a_gate_that_accepts_registration() -> None:
