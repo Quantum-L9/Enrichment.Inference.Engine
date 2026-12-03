@@ -287,13 +287,12 @@ def test_todo_05_waterfall_order_documented() -> None:
 
     if not waterfall_ordered:
         pytest.fail(
-            "TODO-05 REGRESSED (resolved 2026-11-11, strict): Waterfall chain "
+            "TODO-05 REGRESSED (resolved 2026-11-11, strict): provider selection "
             "ordering not explicitly documented.\n"
-            "Action: Read app/services/enrichment/waterfall_engine.py and "
-            "config/waterfall_config.yaml and document the exact provider order with "
-            "sequence numbers in dependencies/_index.yaml `waterfall`.\n"
-            "Shipped order (company): clearbit(1) → zoominfo(2) → apollo(3) → "
-            "perplexity_sonar(4)"
+            "Action: document the provider order with sequence numbers in "
+            "dependencies/_index.yaml `provider_selection` (P1 retired the waterfall; "
+            "selection lives in app/engines/enrichment_orchestrator.py).\n"
+            "Order: L9_ENRICHMENT_PROVIDER(1) → L9_ENRICHMENT_FALLBACK_PROVIDERS(2)"
         )
 
 

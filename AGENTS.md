@@ -436,14 +436,16 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > runtime caller: `app/services/inference_rule_registry.py`,
 > `app/score/score_icp_plastics.py`, `app/engines/inference/grade_engine.py`
 > and `kb/plastics_recycling.yaml` (an unread rule block; `kb/` now holds only
-> a README). `NAryInferenceEngine` starts with no rules, the simulation demo
-> derives only with cartridge rules, `KBResolver` no longer indexes KB rules
+> a README). `NAryInferenceEngine` starts with no rules, `KBResolver` no longer indexes KB rules
 > (`kb_rules` in `/api/v1/health` is now always 0) and `prompt_builder` names no
 > industry and no model of its own. Any line above that names those modules, or
 > the plastics ICP under `app/score/`, no longer applies.
 > `tests/contracts/test_no_domain_vocabulary.py` refuses domain vocabulary in
-> engine string literals under `app/`, except for its justified, shrink-only
-> allowlist. Domain-owner follow-ups are cryptoxdog/IB-Odoo_19 #729-#732.
+> engine code under `app/` (constant strings, including concatenated and
+> f-string forms) and in data files under `app/`, `kb/` and `config/`, except
+> for its justified, shrink-only allowlist: `polymer_capability.py` and
+> `kb_resolver.py` until lane N15, and the `simulation_bridge.py` demo until its
+> retirement PR. Domain-owner follow-ups are cryptoxdog/IB-Odoo_19 #729-#732.
 
 > **2026-12-03 correction (additive; append-only):** the "Lint / test gotchas"
 > note that `tests/services/test_outcome_delegator.py` fails at collection on

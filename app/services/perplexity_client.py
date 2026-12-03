@@ -45,6 +45,7 @@ from perplexity import Perplexity, PerplexityError
 
 from ..core.config import get_settings
 from ..core.sonar_clamp import clamp_from, clamp_payload
+from .providers.spend import count_request
 from .request_deadline import (
     MIN_PROVIDER_ATTEMPT_SECONDS,
     current_deadline,
@@ -66,6 +67,14 @@ class SonarResponse:
     search_results: list[dict] = field(default_factory=list)
     model: str = ""
     latency_ms: int = 0
+    # P1 (app/services/providers): which provider answered and, where the vendor
+    # reports it, the input/output split and list-price cost. Perplexity replies
+    # keep the defaults; their cost stays with the converge tracker and the sweep
+    # ledger's flat rate.
+    provider: str = "perplexity"
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
 
 
 # ── Singleton client ───────────────────────────────────────
@@ -229,6 +238,8 @@ def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarRe
                 "provider attempt skipped: remaining request budget below reserve"
             ) from last_err
 
+        # C-K1: one count per request sent, retries included.
+        count_request("perplexity")
         try:
             completion = client.with_options(
                 timeout=attempt_timeout,

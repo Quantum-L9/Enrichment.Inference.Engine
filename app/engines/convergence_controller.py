@@ -46,6 +46,7 @@ from ..services.graph_return_channel import (
     GraphReturnClaim,
 )
 from ..services.idempotency import IdempotencyStore
+from ..services.providers.spend import spend_scope
 from ..services.request_deadline import current_deadline
 from .convergence.acquisition_order import latest_withheld
 from .convergence.confidence_tracker import (
@@ -551,13 +552,14 @@ async def run_convergence_loop(
                 # Only a v2 answer needs it; a v1 call is exactly what it was.
                 enrich_kwargs["report_withheld"] = True
 
-        pass_response: EnrichResponse = await enricher(
-            pass_request,
-            settings,
-            kb_resolver,
-            idem_store,
-            **enrich_kwargs,
-        )
+        with spend_scope() as pass_spend:
+            pass_response: EnrichResponse = await enricher(
+                pass_request,
+                settings,
+                kb_resolver,
+                idem_store,
+                **enrich_kwargs,
+            )
         if search_plan is not None:
             search_plan.variation_count = pass_response.variation_count
 
@@ -629,7 +631,13 @@ async def run_convergence_loop(
             )
 
         state.total_tokens += pass_result.tokens_used
-        cost_tracker.record_pass(pass_num, pass_result.tokens_used)
+        cost_tracker.record_pass(
+            pass_num,
+            pass_result.tokens_used,
+            # P1: what the pass spent at non-Perplexity providers, at list price.
+            priced_tokens=min(pass_spend.priced_tokens, pass_result.tokens_used),
+            priced_cost_usd=pass_spend.cost_usd,
+        )
 
         # --- INFERENCE PASS ---
         # Rules run over facts only — the record's values, provider evidence and

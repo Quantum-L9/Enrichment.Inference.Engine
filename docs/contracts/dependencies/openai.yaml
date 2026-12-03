@@ -1,20 +1,25 @@
 # ═══════════════════════════════════════════════════════════════
 # Contract: OpenAI API Dependency
-# Source:   app/services/openai_client.py
-# Version:  1.0.0
-# Updated:  2026-04-05
+# Source:   app/services/providers/transport.py (P1)
+# Version:  2.0.0
+# Updated:  2026-12-03
 # ═══════════════════════════════════════════════════════════════
 
 service_name: OpenAI
 type: external
 protocol: http
 auth_method: Bearer token (OPENAI_API_KEY)
-base_url: https://api.openai.com
-base_url_env: null  # standard openai SDK
+base_url: https://api.openai.com/v1
+base_url_env: null
+endpoint: POST /chat/completions (response_format json_object, max_completion_tokens)
 
-role: Secondary LLM provider (waterfall fallback or parallel variation mode).
-# Resolved 2026-08-23: enrichment. app/services/enrichment/sources/openai_adapter.py
-# registers OpenAISource in SOURCE_REGISTRY under "openai", so the WaterfallEngine
-# dispatches to it as an enrichment source via OpenAIClient.complete_json(). It is not
-# wired into consensus_engine.py.
-
+role: >-
+  LLM enrichment provider in the active owner (provider name "openai"),
+  selectable as primary (L9_ENRICHMENT_PROVIDER) or fallback
+  (L9_ENRICHMENT_FALLBACK_PROVIDERS). Each reply is one variation voting in
+  app/services/consensus_engine.py.
+model_setting: L9_OPENAI_MODEL (default gpt-6-luna)
+model_clamp: L9_PROVIDER_MODEL_CLAMPS["openai"]
+prices: app/services/providers/catalog.py (list price, read 2026-12-03)
+# P1 retired app/services/openai_client.py and the OpenAISource waterfall adapter;
+# the transport above is the only OpenAI egress.

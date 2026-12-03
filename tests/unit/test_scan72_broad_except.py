@@ -18,7 +18,6 @@ import os
 from typing import Any
 from unittest.mock import patch
 
-import httpx
 import pytest
 from structlog.testing import capture_logs
 
@@ -65,51 +64,8 @@ def test_loop_state_without_redis_uses_the_fallback_silently() -> None:
     assert "loop_state_store_fallback" not in _events(logs)
 
 
-class _RaisingClient:
-    def __init__(self, *_: Any, **__: Any) -> None:
-        pass
-
-    async def __aenter__(self) -> _RaisingClient:
-        return self
-
-    async def __aexit__(self, *_: Any) -> None:
-        return None
-
-    async def post(self, *_: Any, **__: Any) -> Any:
-        raise httpx.ConnectError("provider unreachable")
-
-    async def get(self, *_: Any, **__: Any) -> Any:
-        raise httpx.ConnectError("provider unreachable")
-
-
-@pytest.mark.parametrize(
-    ("module", "cls", "event"),
-    [
-        ("app.services.anthropic_client", "AnthropicClient", "anthropic_availability_check_failed"),
-        ("app.services.openai_client", "OpenAIClient", "openai_availability_check_failed"),
-    ],
-)
-async def test_availability_probe_failure_is_logged_and_reports_unavailable(
-    module: str, cls: str, event: str
-) -> None:
-    import importlib
-
-    mod = importlib.import_module(module)
-    client = mod.__dict__[cls].__new__(mod.__dict__[cls])
-    client._availability_cache = None
-    client._model = "test-model"
-    with (
-        patch.object(mod.httpx, "AsyncClient", _RaisingClient),
-        patch.object(mod.__dict__[cls], "_client_kwargs", lambda self: {}),
-        capture_logs() as logs,
-    ):
-        assert await client.is_available() is False
-    entry = next(e for e in logs if e["event"] == event)
-    assert entry["log_level"] == "warning"
-    assert entry["error_type"] == "ConnectError"
-
-
-# --- non-defects: behaviour pinned -------------------------------------------
+# P1 retired app/services/openai_client.py and anthropic_client.py (and their
+# availability probe); their egress is app/services/providers/transport.py.
 
 
 def test_descriptor_tracker_closes_and_reraises_when_tracking_fails() -> None:

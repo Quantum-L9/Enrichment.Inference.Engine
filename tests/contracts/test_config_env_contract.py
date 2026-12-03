@@ -176,6 +176,14 @@ def test_crm_connector_settings_are_not_provider_specific(env_contract: dict) ->
 NEW_L9_CONTROLS = {
     "l9_enrichment_provider": "L9_ENRICHMENT_PROVIDER",
     "l9_gate_reregistration_interval_seconds": "L9_GATE_REREGISTRATION_INTERVAL_SECONDS",
+    # P1 (D14) provider selection controls.
+    "l9_enrichment_fallback_providers": "L9_ENRICHMENT_FALLBACK_PROVIDERS",
+    "l9_enrichment_lookup_providers": "L9_ENRICHMENT_LOOKUP_PROVIDERS",
+    "l9_provider_model_clamps": "L9_PROVIDER_MODEL_CLAMPS",
+    "l9_openai_model": "L9_OPENAI_MODEL",
+    "l9_anthropic_model": "L9_ANTHROPIC_MODEL",
+    "l9_deepseek_thinking": "L9_DEEPSEEK_THINKING",
+    "l9_lookup_asserted_confidence": "L9_LOOKUP_ASSERTED_CONFIDENCE",
 }
 RETIRED_UNPREFIXED_NAMES = ("ENRICHMENT_PROVIDER", "GATE_REREGISTRATION_INTERVAL_SECONDS")
 CONFIG_SURFACES = (

@@ -1,20 +1,24 @@
 # ═══════════════════════════════════════════════════════════════
 # Contract: Anthropic Claude API Dependency
-# Source:   app/services/anthropic_client.py
-# Version:  1.0.0
-# Updated:  2026-04-05
+# Source:   app/services/providers/transport.py (P1)
+# Version:  2.0.0
+# Updated:  2026-12-03
 # ═══════════════════════════════════════════════════════════════
 
 service_name: AnthropicClaude
 type: external
 protocol: http
-auth_method: Bearer token (ANTHROPIC_API_KEY)
+auth_method: x-api-key header (ANTHROPIC_API_KEY), anthropic-version 2023-06-01
 base_url: https://api.anthropic.com
-base_url_env: null  # standard anthropic SDK
+base_url_env: null
+endpoint: POST /v1/messages
 
-role: Secondary LLM provider (waterfall fallback or parallel variation mode).
-# Resolved 2026-08-23: enrichment. app/services/enrichment/sources/anthropic_adapter.py
-# registers AnthropicSource in SOURCE_REGISTRY under "anthropic", so the WaterfallEngine
-# dispatches to it as an enrichment source via AnthropicClient.complete_json(). It is not
-# wired into consensus_engine.py.
-
+role: >-
+  LLM enrichment provider in the active owner (provider name "anthropic"),
+  selectable as primary or fallback. Each reply is one variation voting in
+  app/services/consensus_engine.py.
+model_setting: L9_ANTHROPIC_MODEL (default claude-haiku-5-5)
+model_clamp: L9_PROVIDER_MODEL_CLAMPS["anthropic"]
+prices: app/services/providers/catalog.py (list price, read 2026-12-03)
+# P1 retired app/services/anthropic_client.py and the AnthropicSource waterfall
+# adapter; the transport above is the only Anthropic egress.

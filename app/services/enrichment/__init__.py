@@ -1,38 +1,12 @@
 """
 Enrichment package.
 
-Provides multi-source waterfall enrichment, quality scoring,
-consensus synthesis, uncertainty management, and KB context injection
-for the L9 RevOps Enrichment Engine.
+Holds the vendor lookup adapters (``sources``: Clearbit, ZoomInfo, Apollo, Hunter)
+that ``app/services/providers/lookup.py`` calls from the active enrichment owner,
+``app/engines/enrichment_orchestrator.enrich_entity``.
+
+The multi-source WaterfallEngine, its second consensus, uncertainty, quality scorer
+and KB resolver were retired in P1 (lanes/P1_MULTI_PROVIDER.md): selection and
+fallback live in the active owner, and the live consensus is
+``app/services/consensus_engine``.
 """
-
-from .consensus import ConsensusResult, merge_with_priority, synthesize
-from .kb_resolver import KBContext, KBResolver
-from .quality_scorer import QualityScorer
-from .uncertainty import (
-    UncertaintyConfig,
-    UncertaintyResult,
-    aggregate_uncertainties,
-    apply_uncertainty,
-    should_proceed,
-)
-from .waterfall_engine import WaterfallEngine
-
-__all__ = [
-    # Core engines
-    "QualityScorer",
-    "WaterfallEngine",
-    # Consensus
-    "ConsensusResult",
-    "merge_with_priority",
-    "synthesize",
-    # Uncertainty
-    "UncertaintyConfig",
-    "UncertaintyResult",
-    "aggregate_uncertainties",
-    "apply_uncertainty",
-    "should_proceed",
-    # KB Resolver
-    "KBContext",
-    "KBResolver",
-]

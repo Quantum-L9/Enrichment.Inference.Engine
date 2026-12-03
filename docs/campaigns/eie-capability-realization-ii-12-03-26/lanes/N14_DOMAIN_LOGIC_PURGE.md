@@ -32,9 +32,9 @@ The AST scan is the guard's method (§4). `config/` has no hit. `kb/` has one fi
 | `app/engines/inference/nary_inference_engine.py` (6) | default n-ary rules `shared_grade_buyer_path`, `tier_grade_compatibility` (facility / material_grade / buyer relations) | (a) | **removed** the defaults: the engine starts empty and stays staged and unwired (X04 holds). Docstring example (`HDPE-2`) is (b) |
 | `kb/plastics_recycling.yaml` (14) | 7 plastics rules, never read (`KBResolver` reads `inferencerules`) | (a) | **removed**, now IB-Odoo_19#732. `kb/README.md` keeps the directory for `Dockerfile`/`Dockerfile.prod` `COPY kb/` (protected files untouched) |
 | `config/inference_rules.yaml` (CRM rules; 0 plastics hits) | 10 CRM derivation rules as Python `logic` strings; no reader anywhere (O) | (a) | **removed** (B-INERT; a fourth rule dialect) |
-| `app/services/kb_resolver.py` (20) | `inferencerules` index and rule injection (dead, B-INERT); KB index keyed by `polymertype` with `material_grades`, `recycling_rules`, `contaminationprofiles`; entity hint `"polymer"` | (a) live loader | **rules removed** (`total_rules` is a constant 0 for the health contract). **Index vocabulary kept, allowlisted**, pending CTO-QUESTION N14-Q2: renaming it changes `/api/v1/health` `kb_polymers`/`kb_grades` |
-| `app/engines/polymer_capability.py` (28) | `shape_graph_fields` branches on `domain == "plasticos"` and reshapes `processed_polymers` profiles into CEG PROCESSES lines | (a) **live** | **kept, allowlisted**: called on the converge graph-sync path (`handlers.py:1614`), pinned by 8 test files. A published cartridge depends on it, so per the brief it is not deleted. CTO-QUESTION N14-Q1 |
-| `app/services/simulation_bridge.py` (47) | `_INFERENCE_RULES` + 5 `_infer_*` functions; seeded polymer data `:205`; field hints `:275-295`; HDPE default query profile; plastics company list | (a) demo | **rules removed**: inference now runs the cartridge's `inference_rules` through the generic `rule_engine` (`cartridge_rules`, `run_inference`). **Seed data kept, allowlisted**: not a runtime action (PREVIEW-01). CTO-QUESTION N14-Q3 (retire or genericize) |
+| `app/services/kb_resolver.py` (20) | `inferencerules` index and rule injection (dead, B-INERT); KB index keyed by `polymertype` with `material_grades`, `recycling_rules`, `contaminationprofiles`; entity hint `"polymer"` | (a) live loader | **rules removed** (`total_rules` is a constant 0 for the health contract). **Index vocabulary kept, allowlisted temporarily until N15** (CTO ANSWER N14-Q2): N15 adds generic health fields additively and deprecates `kb_polymers`/`kb_grades` under a versioned contract note |
+| `app/engines/polymer_capability.py` (28) | `shape_graph_fields` branches on `domain == "plasticos"` and reshapes `processed_polymers` profiles into CEG PROCESSES lines | (a) **live** | **kept, allowlisted temporarily until N15** (CTO ANSWER N14-Q1): live on the converge graph-sync path (`handlers.py:1614`), pinned by 8 test files. N15 adds a declarative line-shaping grammar to the domain spec, moves the shaping into the plasticos cartridge by reviewed native publication, and deletes this module |
+| `app/services/simulation_bridge.py` (47) | `_INFERENCE_RULES` + 5 `_infer_*` functions; seeded polymer data `:205`; field hints `:275-295`; HDPE default query profile; plastics company list | (a) demo | **unchanged in #531, allowlisted until its retirement PR** (CTO ruling 2026-12-03 22:35Z): the file is at its `origin/main` bytes. It is not a runtime action (PREVIEW-01). The retirement PR (from main right after #531 merges) deletes it, `handle_simulate`, `scripts/run_simulation_demo.py`, the `.coveragerc` omit, the `audit-pr-review.yml` entry, the allowlist entry and its tests |
 | `app/services/prompt_builder.py` (1) | system-prompt example `"Industry": "Plastics Recycling"`, sent to the provider on **every** request (O); hard-coded `model="sonar-reasoning"` default | (b), leaking | **neutralized**: example field is `"<field_name>"`; `model=None` means `settings.perplexity_model` (same default value, so the request is byte-equal at default config, I) |
 | `app/engines/field_classifier.py` (7) | commented example cartridge (`# domain: "plastics_recycling"`) | (b) | left (comments) |
 | `app/engines/inference_bridge_v2.py` (10) | commented example spec | (b) | left (comments) |
@@ -57,7 +57,6 @@ The AST scan is the guard's method (§4). `config/` has no hit. `kb/` has one fi
 | `score_icp_plastics` | `UNREACHABLE_BASELINE` entry; `app/score/__init__.py` docstring | both removed |
 | `grade_engine` | `app/engines/inference/__init__.py` exports; `tests/test_grade_engine.py`; `.pre-commit-config.yaml` test list | exports and list entry removed; test deleted |
 | `NAryInferenceEngine._register_default_rules` | constructor only | engine starts empty |
-| `simulation_bridge._INFERENCE_RULES` / `_INFERENCE_FUNCTIONS` / `_infer_*` | `run_inference`, `_stats_coverage`, `tests/test_simulation_bridge.py::TestInference` (pinned the removed `"prime"` grade) | `cartridge_rules(domain_spec)` + `run_inference(fields, rules)`; tests rewritten to pin "derives only with cartridge rules" |
 | `KBIndex.inference_rules`, `resolve(confidence_threshold=)` | `resolve` rule selection; no external caller passed the threshold (O) | removed; `total_rules` returns 0 (health contract); new test pins that KB rules are never injected |
 | `kb/plastics_recycling.yaml`, `config/inference_rules.yaml` | no reader (O); `tools/validate_kb_rules.py` passes an empty `kb/` (its docstring: "No kb/ directory passes") | removed |
 
@@ -72,26 +71,50 @@ Documents updated: `AGENTS.md` (append-only 2026-12-03 correction), `TODO.md:112
 
 ## 4. Guard
 
-`tests/contracts/test_no_domain_vocabulary.py` lives in `tests/contracts`, so it runs in `make test-fast` on every PR.
-- It parses every module under `app/` and refuses any string constant carrying domain vocabulary. Comments and docstrings are not counted, so (b) examples stay legal.
-- `A+`/`B+` grade labels are matched exactly. Plain grade letters are not, because they cannot be told from ordinary strings by inspection (recorded limitation).
-- The allowlist names `polymer_capability.py`, `kb_resolver.py` and `simulation_bridge.py`, each with its reason and N14-Q reference.
-- The allowlist is shrink-only: an entry whose module holds no literal fails the test.
-- A parametrized self-test pins what the scanner reads and ignores.
+`tests/contracts/test_no_domain_vocabulary.py` runs in `make test-fast` on every PR.
 
-## 5. Open questions (CTO-QUESTION, recorded in the lane transcript)
+**Python under `app/`.** It checks every string the code can build from constants:
+- literals;
+- `+` concatenation of constants;
+- implicit concatenation;
+- f-string constant parts (`f"HD{x}PE"` reads as `"HDPE"`);
+- `"".join` of a constant list or tuple.
 
-| ID | Question | Proposal |
+Comments and docstrings are not counted, so (b) examples stay legal.
+
+**Data files (`*.yaml`, `*.yml`, `*.json`) under `app/`, `kb/` and `config/`.**
+- `KBResolver` loads `kb/` at startup and the engine reads `config/`.
+- Every parsed key and string value is checked.
+- A file that does not parse is checked as raw text (fail closed).
+- `config/domains/*` CRM files hold no guard vocabulary today.
+
+This closes the audit's bypass finding: constant `+`, implicit concatenation, f-string constant parts, and engine data files. A self-test shows that restoring either retired rule file fails the guard.
+
+**Grade labels.** `A+`/`B+` are matched exactly. Plain letters cannot be told from ordinary strings by inspection (recorded limitation).
+
+**Allowlist.** Shrink-only; a stale entry fails the test.
+- `polymer_capability.py`: temporary until N15.
+- `kb_resolver.py`: temporary until N15.
+- `simulation_bridge.py`: temporary until its retirement PR.
+
+## 5. Questions answered (CTO ANSWER, 2026-12-03)
+
+| ID | Answer | Applied |
 |---|---|---|
-| N14-Q1 | `polymer_capability` is live PlasticOS shaping on the graph-sync path. Moving it into the cartridge needs a declarative field-shaping capability the domain spec lacks (a contract change) | keep + allowlist now; domain-owner issue for the shaping declaration |
-| N14-Q2 | `kb_resolver` index vocabulary vs the `/api/v1/health` `kb_*` contract fields | keep + allowlist now; genericize under a contract change |
-| N14-Q3 | `simulation_bridge` seed data (demo, not runtime) | retire the demo under X05 (module, `handle_simulate`, `scripts/run_simulation_demo.py`, tests, `audit-pr-review.yml` entry) or genericize from the cartridge |
+| N14-Q1 | keep `polymer_capability` allowlisted, temporary until lane N15 (line-shaping grammar in the domain spec; shaping moves into the plasticos cartridge; module deleted) | allowlist entry |
+| N14-Q2 | keep `kb_resolver` allowlisted, temporary until N15 (generic health fields added; domain-named ones deprecated under a versioned contract note) | allowlist entry |
+| N14-Q3 | retire `simulation_bridge` under X05, as a **separate PR from main right after #531 merges** (CTO rulings 2026-12-03, route revision and 22:35Z). The retirement touches files outside #531's scope (`handlers.py`, `main.py`, `orchestration_layer.py`, `scripts/run_simulation_demo.py`, `.coveragerc`, `audit-pr-review.yml`, two contract tests) | `simulation_bridge.py` and `tests/test_simulation_bridge.py` restored to `origin/main` bytes in #531; allowlisted; retirement held on local branch `agent/eie/n14-q3-simulation-retire` |
+| N14-Q4 | do not waive or weaken the coverage gate, and do not touch `.coveragerc`; keep the fix inside #531's scope | see below |
+
+**N14-Q4 evidence.**
+- At `e0e85fa` and `182e358` the SonarCloud job downloaded `coverage-pr-fast`. Its log reads "Artifact download completed successfully" and "Parsing report '…/coverage.xml'". The "coverage.xml from the Test Suite job is missing" line is the guard script's own source being echoed, not an executed error. **The artifact was present.**
+- The gate read 11.1% (3 of 27 new executable lines). The 24 uncovered lines were #531's new lines in `app/services/simulation_bridge.py`, which `.coveragerc` omits from measurement.
+- Fix (CTO ruling 22:35Z): #531 no longer changes `simulation_bridge.py`. Its remaining new executable lines in `app/` are `kb_resolver.py` (2/2) and `prompt_builder.py` (1/1), all covered by `tests/unit/test_n14_generic_engine.py` in the PR-fast selection.
 
 ## 6. Validation
 
 | Check | Result |
 |---|---|
 | `make check` (ruff, T20, format, mypy strict, ratchet) | PASS |
-| `make test-fast` | PASS: tests=4884, passed=4881, skipped=3 |
-| Affected files outside the PR-fast selection: `tests/compliance`, `tests/test_pr20_import_fix.py`, `tests/test_inference_bridge_adapter.py`, `tests/test_rule_engine.py`, `tests/test_rule_loader.py`, `tests/test_api.py`, `tests/test_kb_resolver.py`, `tests/test_simulation_bridge.py`, `tests/test_enrichment_orchestrator.py`, `tests/test_convergence_controller.py`, `tests/test_pplx_research.py`, `tests/test_enrichment_sources.py`, `tests/services` | PASS: 544 passed |
+| `make test-fast` | PASS: tests=4914, passed=4911, skipped=3 |
 | Full suite (`make test`) | NOT RUN (chat gate); CI runs it |
