@@ -547,6 +547,10 @@ jobs:
           "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --no-deps -r "$gate/constellation-gate/requirements.lock"
           "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --no-deps -e "$gate/constellation-gate"
           "$gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
+          # Gate's seam harness takes its interpreter only from GATE_ROOT/.venv
+          # (harness.py:671, _venv_python), and GATE_ROOT is constellation-gate.
+          ln -sfn "$gate/.venv" "$gate/constellation-gate/.venv"
+          "$gate/constellation-gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
       - name: Run the changed integration tests
         env:
           L9_PR_SELECTION: changed-files
