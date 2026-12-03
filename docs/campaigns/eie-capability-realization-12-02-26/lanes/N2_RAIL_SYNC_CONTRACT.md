@@ -145,3 +145,63 @@ make CEG writer-scope a target its spec does not mark.
 
 With both changes in place and this lane's env, the synthneutral probe gets the v1
 refusal, and P05 should pass the same way P07, P18 and P14 did.
+
+## Cross-repository owner task: synthneutral P05 (operator morning report)
+
+CTO decision: P05 is deferred. The CEG half is a change to Cognitive.Engine.Graphs,
+which is read-only for this campaign. The rail and the nightly both pin CEG at
+`296082d` (`tests/contracts/ceg_revision.py:14`), so an EIE-only cartridge change
+cannot make P05 pass on its own. This is an owner task for each repository. At
+`#509` the rail already has the env it needs.
+
+### The two declarations
+
+The same line goes in both repositories:
+`- {name: line_provenance, type: enum, values: [observed, enriched]}`.
+
+| # | Repository | File | Where | Reference |
+|---|---|---|---|---|
+| 1 | Cognitive.Engine.Graphs (owner: CEG) | `tests/fixtures/test_only_packs/synthneutral/spec.yaml` | `Station` `properties`, after `sync_version` at `:35` (block `:33-50`, identical at `296082d` and CEG main `1e2df88`) | mirrors plasticos `Facility`, `tests/fixtures/test_only_packs/plasticos/spec.yaml:62` |
+| 2 | Enrichment.Inference.Engine | `tests/e2e/gate_loop/cartridges/synthneutral/spec.yaml` | `Station` `properties`, beside `sync_version` at `:24` (block `:14-26`) | mirrors `domains/plasticos/spec.yaml:41` |
+
+The CEG change also needs a TEST_ONLY manifest update in the same CEG PR. In
+`tests/fixtures/test_only_packs/TEST_ONLY.json`, refresh `synthneutral.ceg_spec_sha256`
+(`:40`) to the new bytes and add an `r7` entry to `revision_note` (`:50`), following
+the `r6` wording for `Facility`.
+
+The `synthneutral.eie_cartridge.sha256` (`:44`, `65f68382…`) is already stale against
+EIE main. It is an r3 value, and the cartridge hashes to `0cf69a7d…` at `48bba01`.
+Set it to the hash of the cartridge after change 2. Nothing in EIE reads that field,
+so it records provenance and does not gate any run.
+
+### Expected effect on P05
+
+- **With declaration 1 only:** `Station` becomes writer-scoped
+  (`engine/sync/row_contract.py:1085-1096`). The id-less probe row is refused
+  alone, and CEG returns `l9.ceg.sync-ack/v1` (`engine/handlers.py:1803-1807`).
+  The tenant is proven (`app/engines/packet_router.py:872-912`). But each EIE row
+  lacks the marker, so CEG refuses it `line_provenance_absent`. P05 still FAILs,
+  now with refused rows instead of held ones.
+- **With declarations 1 and 2:** EIE sees `line_provenance` on the endpoint and
+  stamps `enriched` on every row that carries a value
+  (`app/engines/sync_field_set.py:355-362`). CEG admits the row as the
+  `enrichment-engine` → `enriched` writer under this lane's rail env. The row
+  reaches CEG through Gate, and P05 is expected to PASS the way P07, P18 and P14
+  did at `6c66ae1`. This is NOT RUN: it needs the CEG change published first.
+- **With declaration 2 only (CEG still at `296082d`):** nothing changes. The probe
+  still fails `_check_sync_rows`, and every row is held `contract_unproven`.
+
+### The CEG pin bump the nightly needs
+
+After the CEG PR merges, make one EIE PR containing declaration 2 and:
+
+1. `tests/contracts/ceg_revision.py:14`: set `CEG_REVISION` to the merged CEG
+   commit. CI and the nightly read only this constant
+   (`.github/workflows/ci.yml:236-239`, `:458`, `:505-508`;
+   `pr-pipeline.yml:144-147`, `:273-276`; `l9-contract-control.yml:168-171`).
+2. Per the docstring (`ceg_revision.py:1-11`), refresh the specimen bytes at
+   `CEG_SPECIMEN` (`tests/fixtures/design_packs/plasticos/spec.yaml`) from that
+   revision.
+3. Run the rail with `GL_CEG_REPO` checked out at the new revision. The rail reads
+   packs from `$GL_CEG_REPO/tests/fixtures/test_only_packs`
+   (`tests/e2e/gate_loop/scripts/rail.sh:51`), so the checkout must match the pin.
