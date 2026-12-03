@@ -63,6 +63,22 @@ PROFILES = [
 ]
 
 
+def _synth_without_line_provenance() -> dict[str, Any]:
+    """The rail cartridge with only ``line_provenance`` removed (N11, M-F11).
+
+    The domain that does not opt out, derived at test time so it cannot drift from
+    the cartridge, which declares the two-writer row marker since N11.
+    """
+    spec = yaml.safe_load((SYNTH / "spec.yaml").read_bytes())
+    station = next(n for n in spec["ontology"]["nodes"] if n["label"] == "Station")
+    kept = [p for p in station["properties"] if p["name"] != "line_provenance"]
+    assert len(kept) == len(station["properties"]) - 1, (
+        "the rail cartridge declares line_provenance"
+    )
+    station["properties"] = kept
+    return spec
+
+
 def _reader(tmp_path: Path, specs: dict[str, dict[str, Any]]) -> DomainYamlReader:
     root = tmp_path / "domains"
     for tenant, spec in specs.items():
@@ -195,7 +211,7 @@ async def test_graph_sync_packet_originates_at_the_enrichment_engine(tmp_path: P
 @pytest.mark.asyncio
 async def test_synthneutral_tenant_is_unchanged(tmp_path: Path) -> None:
     """A cartridge that declares no ``line_provenance`` gets no writer label and keeps its observed lines."""
-    spec = yaml.safe_load((SYNTH / "spec.yaml").read_bytes())
+    spec = _synth_without_line_provenance()
     kinds = [{"code": "K1", "slot_id": "st-1-s1", "direction": "in"}]
     entity = {"id": "st-1", "station_id": "st-1", "handled_kinds": kinds}
     fields = await _field_set("synthneutral", spec, "Station", {"fields": {"band": "B"}}, entity)
@@ -205,6 +221,17 @@ async def test_synthneutral_tenant_is_unchanged(tmp_path: Path) -> None:
         "handled_kinds": [{**kinds[0], "provenance": "observed"}],
     }
     assert "line_provenance" not in fields
+
+
+@pytest.mark.asyncio
+async def test_synthneutral_rail_cartridge_is_writer_scoped() -> None:
+    """N11: the rail cartridge declares line_provenance (CEG #652): its Station row is
+    labelled ``enriched`` and the request entity's observed lines are not sent."""
+    spec = yaml.safe_load((SYNTH / "spec.yaml").read_bytes())
+    kinds = [{"code": "K1", "slot_id": "st-1-s1", "direction": "in"}]
+    entity = {"id": "st-1", "station_id": "st-1", "handled_kinds": kinds}
+    fields = await _field_set("synthneutral", spec, "Station", {"fields": {"band": "B"}}, entity)
+    assert fields == {"band": "B", "band_provenance": ENRICHED, "line_provenance": ENRICHED}
 
 
 @pytest.mark.asyncio
