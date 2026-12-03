@@ -89,7 +89,12 @@ async def _audit_ledger() -> AsyncIterator[None]:
 
 def _jsonable(value: Any) -> Any:
     if isinstance(value, Decimal):
-        return float(value)
+        # Ledger rates are Numeric(5, 4). Keep them numeric in the JSON view;
+        # anything float() cannot carry is reported as its exact decimal text.
+        try:
+            return float(value)
+        except (ValueError, TypeError, OverflowError):
+            return str(value)
     if isinstance(value, datetime):
         return value.isoformat()
     return value
