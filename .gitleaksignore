@@ -34,3 +34,6 @@ a38e9aa93b41b6cab0c971217281e720e0b3a8f7:canary/eie_cutover/gitleaks_word_bad.py
 # tests/unit/test_sweep_refusal_codes.py fixture (password "hunter2", host db) proving that
 # internal refusal detail never reaches the caller (L1b, #510). Core rule. Exact commit only.
 c81cabb64aefc566eded0800ec9ddfeed2acac44:tests/unit/test_sweep_refusal_codes.py:l9-postgres-url-password:81
+#
+# S10 sweep replay label "s10-live-<UTC timestamp>", renamed at bf745d38; not a credential (#525). Exact commit only.
+c2d9ed46be5d7ec15953a8a79f35f1f706644993:docs/campaigns/eie-capability-realization-12-02-26/receipts/s10/s10_live_receipt.json:generic-api-key:56
