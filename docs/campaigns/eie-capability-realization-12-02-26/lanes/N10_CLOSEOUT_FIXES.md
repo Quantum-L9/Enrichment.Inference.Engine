@@ -75,6 +75,27 @@ rows (the wrong-typed `min_density` stays, so P17 measures the type refusal), P1
 too. No check changed. P05, P22 and P30 are synthneutral Station rows and wait on the CEG
 pack's `line_provenance` declaration (CEG campaign).
 
+CTO rail rerun at `8da35ff` (cases `sync_rejects`, `registration`): P17 PASS, F-A1-05
+`MITIGATED`, P11 `NOT_RUN`, but P19 still failed: both deliveries `SyncRowRejectedError`,
+edge count 0. Cause, from CEG `8e90ef0`: with provenance precedence on, the Facility's
+declared int `sync_version` is the stale-write guard and every row must carry it
+(`row_contract.py` `_walk_row` / `version_defects`); the probe rows had none. P17's PASS
+was partly that same missing-version defect. `eie_writer_row` now also sets an int
+`sync_version` (`PROBE_SYNC_VERSION = 1` unless the row names one), and so does the
+driver's policy probe row. Both P19 deliveries carry the same version, and an equal version
+is not stale (`generator.py`: `row.node.sync_version < n.sync_version`), so the second
+delivery is written idempotently.
+
+Checked against CEG `8e90ef0`'s own `SyncRowContract` on the TEST_ONLY plasticos
+`/v1/sync/facilities` endpoint, with the rail's three CEG flags, writer node
+`enrichment-engine`:
+
+| Rows | `defects` | writer refusals |
+|---|---|---|
+| P19 as at `8da35ff` | `row 0 sync_version: expected int (required by the stale-write guard), got missing` | none |
+| P19 now | none; projects one `processed_polymers` line `{code: PP, line_id, direction, form, provenance: enriched}` | none |
+| P17 now | `row 1 min_density: expected float, got string` only | none |
+
 ## Evidence
 
 Branch `agent/eie/n10-closeout-fixes` from `origin/main` `73fcb39`.
@@ -86,7 +107,7 @@ Branch `agent/eie/n10-closeout-fixes` from `origin/main` `73fcb39`.
 | 3 | `tests/e2e/gate_loop/test_rail_harness.py`: `c_registration` with every probe stubbed under static registration gives `MITIGATED` and `NOT_RUN`, and three refused registers raise nothing; a refused restore over a changed `internal_url` or action set still raises `StackUnusableError`; `restore_failure` table; the 200 + 502 + worker-403 path stays `WITNESSED`, and a 200 collision is still a PASS/FAIL candidate; a 403 without `registration_static`, or a changed registry, is never `MITIGATED` | 51 passed |
 | 3, real rail | `rail.py run --cases registration` against Gate `9e4d943` staging | CTO run `20261203T161525Z` at `8879a29`: F-A1-05 `MITIGATED`, P11 `NOT_RUN`, catalog ran end to end |
 | 4 | `test_rail_harness.py`: `eie_writer_row` stamps the row and every line item without mutating the source; the rows `c_sync_rejects` sends (two P17, P19 twice) and the `c_match` seed rows all carry the marker; the driver's `tp-policy-probe` row carries it (read from source) | 56 passed |
-| 4, real rail | P17 and P19 on the rail | **NOT RUN** here; the CTO reruns them before merge |
+| 4, real rail | P17 and P19 on the rail | CTO rerun at `8da35ff`: P17 PASS, P19 FAIL (`sync_version` missing, fixed above); the rerun at the new head is the CTO's (no rail in this container) |
 
 `make check` passes. The static Gate's `graph` registration must equal `GRAPH_REG` for the
 restore to be accepted; the real rail run confirms or refutes that.

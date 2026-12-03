@@ -984,6 +984,8 @@ def _assert_eie_writer_rows(rows: list[dict]) -> None:
     assert rows
     for row in rows:
         assert row["line_provenance"] == "enriched", row
+        version = row["sync_version"]
+        assert isinstance(version, int) and not isinstance(version, bool), row
         for item in row.get("processed_polymers") or []:
             assert item["provenance"] == "enriched", row
 
@@ -1002,8 +1004,11 @@ def test_eie_writer_row_stamps_the_row_and_every_line_item() -> None:
     assert "provenance" not in row["processed_polymers"][0]
     assert rail.eie_writer_row({"facility_id": "f2"}) == {
         "facility_id": "f2",
+        "sync_version": rail.PROBE_SYNC_VERSION,
         "line_provenance": "enriched",
     }
+    # A row that names its own version keeps it.
+    assert rail.eie_writer_row({"facility_id": "f3", "sync_version": 7})["sync_version"] == 7
 
 
 def test_p17_and_p19_probe_rows_carry_the_eie_writer_marker(mp) -> None:  # type: ignore[no-untyped-def]
@@ -1030,6 +1035,9 @@ def test_p17_and_p19_probe_rows_carry_the_eie_writer_marker(mp) -> None:  # type
     _assert_eie_writer_rows(rows)
     # P17 still measures the type refusal: the bad row keeps its wrong-typed value.
     assert any(r.get("min_density") == "0.9" for r in rows)
+    # P19 delivers the same row, same version, twice: equal versions are not stale.
+    p19 = [r for r in rows if "gl-p19" in r["facility_id"]]
+    assert p19[0] == p19[1]
 
 
 def test_match_seed_rows_carry_the_eie_writer_marker(mp) -> None:  # type: ignore[no-untyped-def]
@@ -1059,4 +1067,7 @@ def test_the_driver_policy_probe_facility_row_carries_the_eie_writer_marker() ->
         if isinstance(node, ast.Dict)
         and any(isinstance(k, ast.Constant) and k.value == "facility_id" for k in node.keys)
     ]
-    assert probes and all(p.get("line_provenance") == "enriched" for p in probes), probes
+    assert probes and all(
+        p.get("line_provenance") == "enriched" and type(p.get("sync_version")) is int
+        for p in probes
+    ), probes

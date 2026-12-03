@@ -1172,13 +1172,27 @@ def _p14_reason(
 # both as `enriched` on every row it sends (app/engines/sync_field_set.py `label`). A
 # hand-built probe row sent with the eie-gl key must carry them too, or CEG refuses it
 # `line_provenance_absent` before the behaviour the case measures is reached.
+# With provenance precedence on, the Facility's declared int `sync_version` is the
+# stale-write guard and is required on every row (CEG row_contract.py `version_defects`,
+# `_walk_row`): a row without it is rejected whole (`SyncRowRejectedError`). A row whose
+# version equals the stored one is not stale (generator.py: `row.node.sync_version <
+# n.sync_version`), so a redelivery of the same version is written again idempotently.
 EIE_WRITER_PROVENANCE = "enriched"
 FACILITY_LINE_FIELD = "processed_polymers"
+PROBE_SYNC_VERSION = 1
 
 
 def eie_writer_row(row: dict) -> dict:
-    """A hand-built plasticos Facility sync row stamped as EIE's writer stamps it."""
-    out = {**row, "line_provenance": EIE_WRITER_PROVENANCE}
+    """A hand-built plasticos Facility sync row stamped as EIE's writer stamps it.
+
+    The writer marker on the row and on every line item, and an int `sync_version`
+    (`PROBE_SYNC_VERSION` unless the row names its own).
+    """
+    out = {
+        "sync_version": PROBE_SYNC_VERSION,
+        **row,
+        "line_provenance": EIE_WRITER_PROVENANCE,
+    }
     lines = row.get(FACILITY_LINE_FIELD)
     if isinstance(lines, list):
         out[FACILITY_LINE_FIELD] = [
