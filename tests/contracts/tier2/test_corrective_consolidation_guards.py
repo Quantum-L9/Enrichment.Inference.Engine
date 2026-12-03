@@ -200,4 +200,3 @@ def test_a_derivation_target_is_never_offered_as_a_provider_input() -> None:
         unlock_map={"mid": 1.0},
     )
     assert planner_unlock_inputs(only_final, declared=declared, derived=frozenset({"mid"})) == {}
-
