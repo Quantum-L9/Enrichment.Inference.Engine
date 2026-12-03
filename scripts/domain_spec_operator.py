@@ -17,7 +17,7 @@ import os
 import sys
 import threading
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager, redirect_stdout
+from contextlib import ExitStack, asynccontextmanager, contextmanager, redirect_stdout
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -117,20 +117,19 @@ def _read_store(root: str, tenant_id: str) -> Iterator[tuple[int, int]]:
     if ".." in root_path.parts:
         raise DomainPublicationError("Publication root cannot contain path traversal")
     root_path = root_path.absolute()
-    descriptors: list[int] = []
-    try:
-        opened = os.open(root_path.anchor, workflow._DIRECTORY_FLAGS)
-        current_fd = workflow._track_descriptor(descriptors, opened)
+    # ExitStack registers each descriptor's close the moment it is opened and
+    # unwinds them in reverse on every exit path: normal, exception, or the
+    # consumer closing the generator.
+    with ExitStack() as stack:
+        current_fd = os.open(root_path.anchor, workflow._DIRECTORY_FLAGS)
+        stack.callback(os.close, current_fd)
         for component in (*root_path.parts[1:], tenant):
-            opened = workflow._open_directory(current_fd, component, create=False)
-            current_fd = workflow._track_descriptor(descriptors, opened)
+            current_fd = workflow._open_directory(current_fd, component, create=False)
+            stack.callback(os.close, current_fd)
         tenant_fd = current_fd
-        opened = workflow._open_directory(tenant_fd, "revisions", create=False)
-        revisions_fd = workflow._track_descriptor(descriptors, opened)
+        revisions_fd = workflow._open_directory(tenant_fd, "revisions", create=False)
+        stack.callback(os.close, revisions_fd)
         yield tenant_fd, revisions_fd
-    finally:
-        for descriptor in reversed(descriptors):
-            os.close(descriptor)
 
 
 def _retained_revision_path(root: str, tenant: str, digest: str) -> str | None:
