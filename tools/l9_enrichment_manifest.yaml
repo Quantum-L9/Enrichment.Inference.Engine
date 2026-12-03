@@ -27,12 +27,12 @@ contracts:
     - EXECUTION_FLOWS.md
     description: Gate-only ingress boundary in front of the SDK /v1/execute route (C-21, GATE-KEY-01)
   - path: app/services/chassis_handlers.py
-    contract_version: "1.0.0"
+    contract_version: "1.1.0"
     required_refs:
     - AGENTS.md
     - ARCHITECTURE.md
     - REPO_MAP.md
-    description: Supplemental SDK inbound handler registration
+    description: Supplemental SDK inbound handler registration; community-export carries the outer packet's producer key into its graph-inference-result envelope (Realization II A-5)
   - path: app/engines/orchestration_layer.py
     contract_version: "1.1.0"
     required_refs:

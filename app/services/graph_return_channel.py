@@ -619,9 +619,15 @@ def build_graph_inference_result_envelope(
     *,
     tenant_id: str,
     inference_outputs: list[dict[str, Any]],
+    idempotency_key: str | None = None,
 ) -> TransportPacket:
     """
     Factory to build a valid graph inference TransportPacket.
+
+    `idempotency_key` becomes the envelope's producer key (`producer_key`). A
+    caller re-wrapping an outer packet passes that packet's key, so a replay
+    of the outer packet deduplicates exactly at intake. Without it the key is
+    `packet:<new packet id>`, unique per call.
     """
     return create_transport_packet(
         action="graph-inference-result",
@@ -632,6 +638,7 @@ def build_graph_inference_result_envelope(
         reply_to="graph-service",
         classification="internal",
         compliance_tags=("GRAPH_INFERENCE",),
+        idempotency_key=idempotency_key,
     )
 
 
