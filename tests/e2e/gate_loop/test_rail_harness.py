@@ -882,9 +882,7 @@ def test_static_registration_is_mitigated_not_run_and_keeps_the_stack(mp) -> Non
 
 
 def test_a_refused_restore_with_a_changed_registry_still_stops_the_run(mp) -> None:  # type: ignore[no-untyped-def]
-    _registration_stack(
-        mp, register=lambda body: dict(_STATIC), url="http://enrichment-engine:8000"
-    )
+    _registration_stack(mp, register=lambda body: dict(_STATIC), url=_GRAPH_URL + "-repointed")
     with pytest.raises(rail.StackUnusableError, match="wrong internal_url"):
         rail.c_registration("ed25519")
     _registration_stack(mp, register=lambda body: dict(_STATIC), actions=["match"])
@@ -896,7 +894,7 @@ def test_restore_failure_accepts_a_non_2xx_restore_only_on_an_intact_registry() 
     assert rail.restore_failure(dict(_STATIC), _GRAPH_ACTIONS, _GRAPH_URL) is None
     assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, _GRAPH_URL) is None
     assert rail.restore_failure(dict(_STATIC), ["match"], _GRAPH_URL)
-    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, "http://x:1")
+    assert rail.restore_failure({"http_status": 200}, _GRAPH_ACTIONS, _GRAPH_URL + "-repointed")
     assert rail.restore_failure({"http_status": 500}, None, None)
 
 
