@@ -1,6 +1,6 @@
 # S10a Perplexity spend clamp
 
-Operator decision D11 (2026-12-03): approve the Phase 0 $1 spend cap, use the cheapest Perplexity model and depth setting, and never use the reasoning model during testing. This lane enforces that in code, so the S10 live proof cannot spend more than the cheapest request by trust alone.
+Operator decision D11 (2026-12-03): approve the Phase 0 $1 spend cap, use the cheapest Perplexity model and depth setting, and never use the reasoning model during testing. This lane enforces the model and depth half in code: no request can use a model or context size the operator did not pin. It lowers the cost of each request, and it does not cap the total; the dollar cap is the sweep ceiling (see Dollar cap).
 
 ## Objective
 
@@ -12,6 +12,15 @@ Two optional settings pin every outbound Perplexity request to one model and one
 | `l9_sonar_context_clamp` | `L9_SONAR_CONTEXT_CLAMP` | `low`, `medium`, `high` |
 
 A value outside its set refuses at settings load. For the S10 proof set `L9_SONAR_MODEL_CLAMP=sonar` and `L9_SONAR_CONTEXT_CLAMP=low`.
+
+## Dollar cap
+
+The clamp bounds what each request costs, not how many are made. The aggregate cap is the sweep's budget: the effective daily budget per tenant is `min(request's daily_budget_usd, L9_SWEEP_MAX_DAILY_BUDGET_USD)`, and the ceiling's default is $5. For the S10 proof the $1 cap therefore needs both:
+
+- `L9_SWEEP_MAX_DAILY_BUDGET_USD=1`, so a request asking for more still cannot exceed $1 (the caller can lower the cap, never raise it);
+- `L9_SONAR_MODEL_CLAMP=sonar` and `L9_SONAR_CONTEXT_CLAMP=low`.
+
+The sweep reserves each converge at `max_budget_tokens` × `token_rate_usd_per_1k` (50,000 × 0.005 / 1000 = $0.25 by default). Under a $1 ceiling that admits four converges, whatever the clamp makes them actually cost. Setting `TOKEN_RATE_USD_PER_1K=0.0003`, the clamped rate, would reserve about $0.015 each. That is an operator choice and is not changed here.
 
 ## Where the clamp applies
 
@@ -50,4 +59,4 @@ Two mutations were checked: removing the transport clamp fails nine tests, and r
 
 ## Not changed
 
-The sweep reserves budget at the flat `token_rate_usd_per_1k` setting (0.005 per 1K tokens by default), independent of model and context. Under the clamp the true rate is 0.0003 per 1K (`sonar` 0.0005 × `low` 0.6), so the sweep's reservation is about 16 times the real spend. It never under-reserves, so it is safe for a spend cap, and it is left as configured. To have the sweep reserve at the clamped rate, set `TOKEN_RATE_USD_PER_1K=0.0003`.
+The sweep reserves budget at the flat `token_rate_usd_per_1k` setting (0.005 per 1K tokens by default), independent of model and context. Under the clamp the true rate is 0.0003 per 1K (`sonar` 0.0005 × `low` 0.6), so the sweep's reservation is about 16 times the real spend. It never under-reserves, so it is safe for a spend cap, and it is left as configured. To have the sweep reserve at the clamped rate, set `TOKEN_RATE_USD_PER_1K=0.0003` (see Dollar cap).
