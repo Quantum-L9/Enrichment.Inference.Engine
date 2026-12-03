@@ -104,6 +104,19 @@ def _jsonable(value: Any) -> Any:
 
 
 @contextmanager
+def _directory_fd(parent_fd: int | None, name: str) -> Iterator[int]:
+    """Open one existing directory no-follow (relative to ``parent_fd``), always closed."""
+    if parent_fd is None:
+        fd = os.open(name, workflow._DIRECTORY_FLAGS)
+    else:
+        fd = os.open(name, workflow._DIRECTORY_FLAGS, dir_fd=parent_fd)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def _read_store(root: str, tenant_id: str) -> Iterator[tuple[int, int]]:
     """Open an existing store read-only: no-follow descriptors, no lock, no creation.
 
@@ -117,18 +130,15 @@ def _read_store(root: str, tenant_id: str) -> Iterator[tuple[int, int]]:
     if ".." in root_path.parts:
         raise DomainPublicationError("Publication root cannot contain path traversal")
     root_path = root_path.absolute()
-    # ExitStack registers each descriptor's close the moment it is opened and
-    # unwinds them in reverse on every exit path: normal, exception, or the
-    # consumer closing the generator.
+    # Each directory descriptor is owned by its own context manager, which
+    # closes it in a finally; ExitStack unwinds them in reverse on every exit
+    # path: normal, exception, or the consumer closing the generator.
     with ExitStack() as stack:
-        current_fd = os.open(root_path.anchor, workflow._DIRECTORY_FLAGS)
-        stack.callback(os.close, current_fd)
+        current_fd = stack.enter_context(_directory_fd(None, root_path.anchor))
         for component in (*root_path.parts[1:], tenant):
-            current_fd = workflow._open_directory(current_fd, component, create=False)
-            stack.callback(os.close, current_fd)
+            current_fd = stack.enter_context(_directory_fd(current_fd, component))
         tenant_fd = current_fd
-        revisions_fd = workflow._open_directory(tenant_fd, "revisions", create=False)
-        stack.callback(os.close, revisions_fd)
+        revisions_fd = stack.enter_context(_directory_fd(tenant_fd, "revisions"))
         yield tenant_fd, revisions_fd
 
 
