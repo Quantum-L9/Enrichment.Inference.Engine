@@ -109,7 +109,8 @@ this section that has not been started.
 
 Several components previously tracked as BLOCKED in `gap-fixes/` now exist under
 `app/` and are covered by tests — `contract_enforcement.py` (100%),
-`graph_return_channel.py` (92.6%), `inference_rule_registry.py` (61.9%),
+`graph_return_channel.py` (92.6%), `inference_rule_registry.py` (61.9%; retired
+by N14, 2026-12-03: no runtime caller, domain logic),
 `schema_proposer.py` (89.9%). Re-audit this table against `app/` before treating
 any row as outstanding; the `gap-fixes/` staging directory is no longer the
 source of truth for them.
@@ -347,8 +348,9 @@ derivation_chains, inference_confidence, cascade_depth}`, and
 over `FieldInferenceResult`. **Zero field overlap with either.** The docstring's
 claim of compatibility was never true against the consumers it names.
 
-**There is no n-ary data.** The entire KB is `kb/plastics_recycling.yaml`, whose
-only top-level key is `inference_rules`. `NAryFact` requires `relation` +
+**There is no n-ary data.** The entire KB was `kb/plastics_recycling.yaml`, whose
+only top-level key was `inference_rules` (removed by N14, 2026-12-03; `kb/` now
+holds no YAML, and the engine's own default n-ary rules were removed too). `NAryFact` requires `relation` +
 `participants: {role -> entity_id}` + `qualifiers`. Nothing in the KB has that
 shape, and `load_kb_facts()` takes pre-built objects — there is no loader.
 

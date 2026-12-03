@@ -84,3 +84,10 @@ class TestKBResolver:
     def test_version_tracking(self, resolver: KBResolver):
         spec = resolver.index.raw["HDPE"]
         assert spec["metadata"]["version"] == "1.2.0"
+
+    def test_kb_inference_rules_are_never_indexed_or_injected(self, resolver: KBResolver):
+        """N14: rules live in domain cartridges, not the KB; a KB rule block is inert."""
+        fragments = resolver.resolve(kb_context="HDPE", entity={"polymer": "HDPE"})
+        assert resolver.index.total_rules == 0
+        assert not any(fid.startswith("rule:") for fid in fragments["fragment_ids"])
+        assert "Premium HDPE when contamination is low" not in fragments["context_text"]

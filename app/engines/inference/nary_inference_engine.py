@@ -181,45 +181,6 @@ class NAryInferenceEngine:
         self._kb_facts: list[NAryFact] = []
         self._entity_index: dict[str, list[NAryFact]] = {}
         self._dedup_keys: set[str] = set()
-        self._register_default_rules()
-
-    def _register_default_rules(self) -> None:
-        self._rules = [
-            NAryRule(
-                name="shared_grade_buyer_path",
-                antecedents=[
-                    {
-                        "relation": "RECYCLES_GRADE_FOR_BUYER",
-                        "required_roles": ["facility", "material_grade", "buyer"],
-                    }
-                ],
-                consequent={
-                    "relation": "COMPATIBLE_SUPPLIER_FOR_BUYER",
-                    "role_mapping": {"supplier": "facility", "buyer": "buyer"},
-                },
-                min_confidence=0.6,
-                certainty_factor=0.9,
-                hop_decay=0.9,
-                description="Facility that recycles a grade for buyer = compatible supplier",
-            ),
-            NAryRule(
-                name="tier_grade_compatibility",
-                antecedents=[
-                    {
-                        "relation": "PROCESSES_AT_TIER",
-                        "required_roles": ["facility", "tier", "material_grade"],
-                    }
-                ],
-                consequent={
-                    "relation": "TIER_GRADE_MATCH",
-                    "role_mapping": {"entity_a": "facility", "grade": "material_grade"},
-                },
-                min_confidence=0.5,
-                certainty_factor=0.85,
-                hop_decay=0.95,
-                description="Facility processing tier aligns with material grade spec",
-            ),
-        ]
 
     def register_rule(self, rule: NAryRule) -> None:
         self._rules.append(rule)
