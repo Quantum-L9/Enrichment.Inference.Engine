@@ -233,3 +233,22 @@ def test_a_derivation_target_is_never_offered_as_a_provider_input() -> None:
         unlock_map={"mid": 1.0},
     )
     assert planner_unlock_inputs(only_final, declared=declared, derived=frozenset({"mid"})) == {}
+
+
+def test_a_prerequisite_outside_the_callers_schema_never_reaches_the_planner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caller's schema is the output contract: it also bounds the planner signal."""
+    seen: list[dict[str, float]] = []
+    original = MetaPromptPlanner.plan_pass
+
+    def _spy(self: MetaPromptPlanner, *args: Any, **kwargs: Any) -> Any:
+        seen.append(dict(kwargs.get("unlock_inputs") or {}))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(MetaPromptPlanner, "plan_pass", _spy)
+    base = next(c for c in CASES if c.name == "unresolved_required")
+    with monkeypatch.context() as scoped:
+        arm = _run(base, signal=True, monkeypatch=scoped)
+    assert arm.provider_calls >= 2 and len(seen) >= 2
+    assert all("grade" not in inputs for inputs in seen), seen

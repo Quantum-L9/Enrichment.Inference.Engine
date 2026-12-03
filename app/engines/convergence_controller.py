@@ -665,9 +665,16 @@ async def run_convergence_loop(
             state.unlock_map = inference_result.unlock_map
 
         # The planner's next-pass input: what the blocked derivations still lack.
+        # A caller-supplied schema is the whole output contract: a prerequisite
+        # it does not name is never asked of the provider, so it must not steer
+        # the search configuration or its cost either.
         state.planner_unlock_inputs = _planner_unlock_inputs(
             inference_result,
-            declared=frozenset(declarations) if declarations else None,
+            declared=(
+                (frozenset(declarations) & frozenset(planning.schema_ or declarations))
+                if declarations
+                else None
+            ),
             excluded=excluded,
             withheld=frozenset(
                 latest_withheld(pr.withheld_fields for pr in state.pass_results)
