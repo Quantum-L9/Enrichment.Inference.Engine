@@ -83,11 +83,14 @@ class ZoomInfoSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.post(url, json=search_body, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
         except Exception as exc:
-            logger.warning("ZoomInfo company error: %s", exc)
+            logger.warning(
+                "ZoomInfo company error: %s", type(exc).__name__
+            )  # never str(exc): its URL can carry the key or partner data
             return EnrichmentResult(
                 data={},
                 quality_score=0.0,
@@ -159,11 +162,14 @@ class ZoomInfoSource(BaseSource):
 
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout) as client:
+                self._count_request()
                 resp = await client.post(url, json=search_body, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
         except Exception as exc:
-            logger.warning("ZoomInfo contact error: %s", exc)
+            logger.warning(
+                "ZoomInfo contact error: %s", type(exc).__name__
+            )  # never str(exc): its URL can carry the key or partner data
             return EnrichmentResult(
                 data={},
                 quality_score=0.0,

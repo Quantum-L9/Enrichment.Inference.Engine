@@ -22,7 +22,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .sonar_clamp import SONAR_CONTEXT_SIZES, SONAR_MODEL_IDS, validate_clamp_value
 
-ENRICHMENT_PROVIDERS: frozenset[str] = frozenset({"perplexity", "deterministic"})
+ENRICHMENT_PROVIDERS: frozenset[str] = frozenset(
+    {"perplexity", "openai", "anthropic", "deepseek_pro", "deepseek_flash", "deterministic"}
+)
 # EIE-212-F002: the deterministic source invents numeric and boolean values that
 # carry no marker, so the only place it can run is one that serves no real
 # tenant. The set matches the SDK's unsigned `dev_mode` environments in
@@ -82,6 +84,40 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     anthropic_api_key: str = ""
+    # P1 (D14): DeepSeek serves two providers, deepseek_pro and deepseek_flash.
+    deepseek_api_key: str = ""
+    # Models the llm providers send (app/services/providers/catalog.py). Each must
+    # have a recorded list price; settings refuse one that has none.
+    l9_openai_model: str = "gpt-6-luna"
+    l9_anthropic_model: str = "claude-haiku-5-5"
+    # DeepSeek's thinking mode (on by default at the vendor) bills reasoning
+    # tokens. EIE sends it disabled unless the operator turns it on.
+    l9_deepseek_thinking: bool = False
+    # Generic operator model clamp, per provider: L9_PROVIDER_MODEL_CLAMPS as JSON,
+    # e.g. {"openai": "gpt-6-luna", "deepseek_pro": "deepseek-flash"}. Pins what
+    # that provider sends, whatever the setting above says. Perplexity keeps its
+    # own clamp, L9_SONAR_MODEL_CLAMP / L9_SONAR_CONTEXT_CLAMP.
+    l9_provider_model_clamps: dict[str, str] = Field(default_factory=dict)
+    # Ordered llm providers tried when the primary (L9_ENRICHMENT_PROVIDER) fails a
+    # call outright: transport error, retryable status after retries, open circuit.
+    # Empty (the default) keeps single-provider behavior exactly. A listed provider
+    # with no key is skipped with a recorded reason.
+    l9_enrichment_fallback_providers: list[str] = Field(default_factory=list)
+    # Vendor lookups (clearbit, zoominfo, apollo, hunter) asked once per enrich,
+    # each contributing one reply. Empty by default.
+    l9_enrichment_lookup_providers: list[str] = Field(default_factory=list)
+    # A lookup is callable only with its base URL and per-call price set by the
+    # operator (no endpoint or price is guessed; lanes/P1_MULTI_PROVIDER.md).
+    l9_clearbit_base_url: str = ""
+    l9_zoominfo_base_url: str = ""
+    l9_apollo_base_url: str = ""
+    l9_hunter_base_url: str = ""
+    l9_clearbit_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_zoominfo_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_apollo_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_hunter_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    # The confidence a lookup reply votes with. None: it carries none (counts 0).
+    l9_lookup_asserted_confidence: float | None = Field(default=None, ge=0, le=1)
 
     # ── Constellation (Gate-only egress; seam audit 2026-09-02) ──────────
     # Gate is the only peer EIE addresses. There is no direct CEG / GRAPH /
@@ -229,6 +265,64 @@ class Settings(BaseSettings):
         validate_clamp_value(
             "L9_SONAR_CONTEXT_CLAMP", self.l9_sonar_context_clamp, SONAR_CONTEXT_SIZES
         )
+        return self
+
+    @model_validator(mode="after")
+    def validate_provider_selection(self) -> Settings:
+        """Refuse a fallback or lookup that names no provider entry."""
+        from ..services.providers.catalog import LLM_PROVIDERS, LOOKUP_PROVIDERS
+
+        fallbacks = self.l9_enrichment_fallback_providers
+        for name in fallbacks:
+            if name not in LLM_PROVIDERS:
+                msg = (
+                    f"L9_ENRICHMENT_FALLBACK_PROVIDERS names {name!r}, not one of "
+                    f"{sorted(LLM_PROVIDERS)} (the deterministic source is never a fallback)"
+                )
+                raise ValueError(msg)
+        if len(set(fallbacks)) != len(fallbacks) or self.l9_enrichment_provider in fallbacks:
+            msg = "L9_ENRICHMENT_FALLBACK_PROVIDERS repeats a provider or names the primary"
+            raise ValueError(msg)
+        for name in self.l9_enrichment_lookup_providers:
+            if name not in LOOKUP_PROVIDERS:
+                msg = (
+                    f"L9_ENRICHMENT_LOOKUP_PROVIDERS names {name!r}, "
+                    f"not one of {sorted(LOOKUP_PROVIDERS)}"
+                )
+                raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_provider_models(self) -> Settings:
+        """Refuse a model or model clamp that has no recorded price."""
+        from ..services.providers.catalog import LLM_PROVIDERS, PROVIDERS
+
+        for setting, provider in (
+            ("l9_openai_model", "openai"),
+            ("l9_anthropic_model", "anthropic"),
+        ):
+            value = getattr(self, setting)
+            if value not in PROVIDERS[provider].models:
+                msg = (
+                    f"{setting.upper()}={value!r} has no recorded price; "
+                    f"one of {sorted(PROVIDERS[provider].models)}"
+                )
+                raise ValueError(msg)
+        for provider, model in self.l9_provider_model_clamps.items():
+            if provider not in LLM_PROVIDERS:
+                msg = f"L9_PROVIDER_MODEL_CLAMPS names unknown provider {provider!r}"
+                raise ValueError(msg)
+            if provider == "perplexity":
+                # Perplexity's requests pass its own clamp only (D11); an entry
+                # here would be accepted and never applied.
+                msg = "L9_PROVIDER_MODEL_CLAMPS cannot clamp perplexity; use L9_SONAR_MODEL_CLAMP"
+                raise ValueError(msg)
+            if model not in PROVIDERS[provider].models:
+                msg = (
+                    f"L9_PROVIDER_MODEL_CLAMPS[{provider!r}]={model!r} is not one of "
+                    f"{sorted(PROVIDERS[provider].models)}"
+                )
+                raise ValueError(msg)
         return self
 
     @model_validator(mode="after")

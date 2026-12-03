@@ -190,6 +190,13 @@ shapes, and two of them have zero readers. Reconciling them onto one schema is
 the first real task; the tests in `tests/test_waterfall_autoregister.py:18-39`
 are the closest thing to a spec for the shape the loader expects.
 
+**Disposed by P1 (2026-12-03, D14; `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/P1_MULTI_PROVIDER.md`).**
+The waterfall was retired, not activated. Selection and fallback were added to
+the active owner (`app/engines/enrichment_orchestrator.py`, catalog in
+`app/services/providers/`). The three config files, `WaterfallEngine`, the
+second consensus, uncertainty, quality scorer and KB resolver were deleted. Each
+blocker above has its disposition recorded in the lane spec, section 4.
+
 Blockers 1-4 and 7 must be fixed before activation is even testable. Activation
 itself changes enrichment behaviour for every request, including the live
 Perplexity one, so it needs its own PR and review.

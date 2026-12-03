@@ -48,9 +48,6 @@ from app.engines.search_optimizer import (
 )
 from app.models.schemas import EnrichRequest, EnrichResponse
 from app.services import perplexity_client, simulation_bridge
-from app.services.enrichment.sources.base import SourceConfig
-from app.services.enrichment.sources.perplexity_adapter import PerplexitySonarSource
-from app.services.enrichment.waterfall_engine import WaterfallEngine
 from app.services.prompt_builder import build_prompt
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -425,31 +422,6 @@ def test_e_the_orchestrator_egress_is_covered() -> None:
     """Covered by the (b) tests above: `enrich_entity` on the sonar_config and fallback paths."""
 
 
-def test_e_the_perplexity_source_adapter_egress_is_pinned(
-    transport: _FakeSonarClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use(monkeypatch, _settings("sonar", "low"))
-    source = PerplexitySonarSource(
-        config=SourceConfig(name="perplexity_sonar", enabled=True, api_key="test-key"),
-        breaker=None,
-    )
-    asyncio.run(source.enrich("company", {"entity_name": "Acme"}))
-    assert transport.calls
-    for call in transport.calls:
-        _assert_pinned(call)
-
-
-def test_e_the_waterfall_consensus_egress_is_pinned(
-    transport: _FakeSonarClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _use(monkeypatch, _settings("sonar", "low"))
-    engine = WaterfallEngine(perplexity_api_key="test-key")
-    asyncio.run(engine.enrich_with_consensus("company", {"entity_name": "Acme"}, max_variations=3))
-    assert len(transport.calls) == 3
-    for call in transport.calls:
-        _assert_pinned(call)
-
-
 def test_e_the_simulation_bridge_egress_is_pinned(
     transport: _FakeSonarClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -519,8 +491,6 @@ def test_e_every_caller_of_the_transport_is_a_known_one() -> None:
                 callers.add(path.relative_to(ROOT).as_posix())
     assert callers == {
         "app/engines/enrichment_orchestrator.py",
-        "app/services/enrichment/sources/perplexity_adapter.py",
-        "app/services/enrichment/waterfall_engine.py",
         "app/services/simulation_bridge.py",
     }
 
