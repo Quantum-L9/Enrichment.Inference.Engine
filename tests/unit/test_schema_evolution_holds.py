@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -147,9 +148,10 @@ def test_promotion_worker_is_not_started_by_the_application() -> None:
     for base in ("app", "scripts"):
         for path in sorted((REPO / base).rglob("*.py")):
             relative = str(path.relative_to(REPO))
-            if relative.endswith(("workers/schema_promotion_worker.py", "__init__.py")):
+            # Package initializers are scanned too; only the class itself is exempt.
+            if relative == "app/services/workers/schema_promotion_worker.py":
                 continue
-            if "SchemaPromotionWorker(" in path.read_text(encoding="utf-8"):
+            if re.search(r"\bSchemaPromotionWorker\s*\(", path.read_text(encoding="utf-8")):
                 offenders.append(relative)
     assert offenders == []
 
@@ -176,17 +178,32 @@ async def test_schema_proposal_reply_is_acknowledgement_only(
 ) -> None:
     """G09: the reply never carries approval or publication status."""
 
-    async def forbidden(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("schema-proposal must not reach the ledger or publication")
+    calls: list[str] = []
+
+    def guard(name: str, *, is_async: bool) -> Any:
+        # Match each writer's own calling convention: a sync stub raises on the
+        # call itself, so an unawaited call cannot slip through as a coroutine.
+        def sync_guard(*_args: Any, **_kwargs: Any) -> Any:
+            calls.append(name)
+            raise AssertionError(f"schema-proposal must not reach {name}")
+
+        async def async_guard(*_args: Any, **_kwargs: Any) -> Any:
+            calls.append(name)
+            raise AssertionError(f"schema-proposal must not reach {name}")
+
+        return async_guard if is_async else sync_guard
 
     for name in (
         "save_schema_proposal",
         "persist_schema_proposal_batch",
         "approve_schema_proposal",
     ):
-        monkeypatch.setattr(pg_store, name, forbidden)
-    for name in ("publish_effective_spec", "approve_and_publish", "rollback_effective_spec"):
-        monkeypatch.setattr(domain_spec_workflow, name, forbidden)
+        monkeypatch.setattr(pg_store, name, guard(name, is_async=True))
+    monkeypatch.setattr(
+        domain_spec_workflow, "approve_and_publish", guard("approve", is_async=True)
+    )
+    for name in ("publish_effective_spec", "rollback_effective_spec"):
+        monkeypatch.setattr(domain_spec_workflow, name, guard(name, is_async=False))
 
     reply = await chassis_handlers.handle_schema_proposal(TENANT, payload)
 
@@ -197,3 +214,4 @@ async def test_schema_proposal_reply_is_acknowledgement_only(
     assert not set(reply) & _FORBIDDEN_REPLY_KEYS
     assert "approv" not in json.dumps(reply).lower()
     assert "publish" not in json.dumps(reply).lower()
+    assert calls == []

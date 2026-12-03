@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import sys
 import threading
@@ -90,12 +91,13 @@ async def _audit_ledger() -> AsyncIterator[None]:
 
 def _jsonable(value: Any) -> Any:
     if isinstance(value, Decimal):
-        # Ledger rates are Numeric(5, 4). Keep them numeric in the JSON view;
-        # anything float() cannot carry is reported as its exact decimal text.
+        # Ledger rates are Numeric(5, 4). Keep finite rates numeric in the JSON
+        # view; a non-finite or unconvertible value is null, never bare NaN.
         try:
-            return float(value)
+            number = float(value)
         except (ValueError, TypeError, OverflowError):
-            return str(value)
+            return None
+        return number if math.isfinite(number) else None
     if isinstance(value, datetime):
         return value.isoformat()
     return value
@@ -184,9 +186,12 @@ async def _proposals(args: argparse.Namespace) -> dict[str, Any]:
         batch["node_labels"] = sorted(n for n in batch.pop("node_labels") if n is not None)
         batch["discovery_spec_sha256"] = digests[0] if len(digests) == 1 else None
         batch["conflicting_discovery_digests"] = digests if len(digests) > 1 else []
-        if args.root is not None and batch["discovery_spec_sha256"] is not None:
-            batch["discovery_spec_path"] = _retained_revision_path(
-                args.root, tenant, batch["discovery_spec_sha256"]
+        if args.root is not None:
+            # null until one recorded digest resolves to a retained revision.
+            batch["discovery_spec_path"] = (
+                _retained_revision_path(args.root, tenant, batch["discovery_spec_sha256"])
+                if batch["discovery_spec_sha256"] is not None
+                else None
             )
         approved_batches.append(batch)
     result: dict[str, Any] = {
@@ -198,7 +203,13 @@ async def _proposals(args: argparse.Namespace) -> dict[str, Any]:
         "approved_batches": approved_batches,
     }
     if args.root is not None:
-        result["effective_sha256"] = _current_pointer(args.root, tenant)
+        effective = _current_pointer(args.root, tenant)
+        result["effective_sha256"] = effective
+        # The base a new candidate must be materialized from, so the reviewed
+        # candidate carries every change the CAS predecessor already holds.
+        result["effective_spec_path"] = (
+            _retained_revision_path(args.root, tenant, effective) if effective else None
+        )
     return result
 
 
@@ -388,12 +399,14 @@ _STDOUT_ROUTING = threading.Lock()
 
 def main(argv: list[str] | None = None) -> int:
     """Execute one explicitly requested offline operation, returning exit status."""
-    args = build_parser().parse_args(argv)
     # stdout carries exactly one JSON result line; library diagnostics (for
     # example pg_store's engine log lines) go to stderr. redirect_stdout swaps
     # the process-wide sys.stdout, so in-process callers take turns: each one
     # captures the real stdout and restores it before the next can redirect.
     with _STDOUT_ROUTING:
+        # Parsed under the lock but outside the redirect, so --help and usage
+        # output reach the real stdout/stderr even while another caller runs.
+        args = build_parser().parse_args(argv)
         result_stream = sys.stdout
         try:
             with redirect_stdout(sys.stderr):

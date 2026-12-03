@@ -66,11 +66,11 @@ No change was made to `app/api/v1/converge.py`, `app/core/auth.py`, `app/service
 |---|---|---|
 | G01 | `tests/integration/test_schema_evolution_flow_pg.py:189` | real `GET /v1/converge/proposals/alpha` yields the owner-bound proposal; reader `source_sha256`/`raw_spec`, `current.json` and the ledger are unchanged |
 | G02 | `tests/integration/test_schema_evolution_flow_pg.py:392` | real `POST /v1/converge/{run}/approve` (EIE-SEC-03 posture `test`, unpatched): wrong node 422; wrong owner, wrong digest and wrong domain (alpha artifact under beta) 409; store tree byte-identical, zero ledger rows, run still `HUMAN_HOLD` |
-| G03 | `tests/integration/test_schema_evolution_flow_pg.py:413`, and `:189` for the stale review digest | an all-rejected batch: `materialize-approved` refuses with "no approved audit records"; changed discovery bytes refuse; a stale `--expected-previous-sha256` gets a CAS refusal; a non-exact review digest is refused; the tree is byte-identical |
+| G03 | `tests/integration/test_schema_evolution_flow_pg.py:413`, and `:189` for the stale review digest | Rejected or stale ledger evidence blocks materialization: an all-rejected batch refuses with "no approved audit records", and changed discovery bytes refuse. No candidate exists for `publish` to take. Publication refuses separately, on its own evidence: a review digest that is not the exact candidate bytes, and a stale `--expected-previous-sha256` (CAS). The store tree is byte-identical after every refusal. |
 | G04 | `tests/integration/test_schema_evolution_flow_pg.py:189` | `revisions/<sha>/` holds exactly `spec.yaml` and `receipt.json`; spec bytes equal the reviewed candidate; `sha256 == reviewed_input_sha256`; reviewer, reference, predecessor and batch are present |
-| G05 | `tests/integration/test_schema_evolution_flow_pg.py:494` | two concurrent operator subprocesses running `publish` from one predecessor exit `[0, 2]`; the pointer names the winner; no loser revision is installed |
+| G05 | `tests/integration/test_schema_evolution_flow_pg.py:494` | two concurrent operator subprocesses running `publish` from one predecessor exit `[0, 2]`; the pointer names the winner; the loser's refusal names the Compare-and-swap; no loser revision is installed |
 | G06 | `tests/integration/test_schema_evolution_flow_pg.py:189` | `show-effective`, `DomainYamlReader(require_published=True)` and the `EffectiveDomainRegistry` view serve the exact published bytes; a seeded approved-but-unpublished PostgreSQL batch changes nothing |
-| G07 | `tests/integration/test_schema_evolution_flow_pg.py:189` | CLI `rollback` restores the base revision with its original receipt; the reader serves the base bytes |
+| G07 | `tests/integration/test_schema_evolution_flow_pg.py:189` | CLI `rollback` returns the base revision's original receipt, field for field; the reader serves the base bytes |
 | G08 | `tests/unit/test_schema_evolution_holds.py:92`, `:144` | the worker, driven directly against a temp KB root, promotes into that root only; the published root is byte- and mtime-identical; nothing in `app/` or `scripts/` constructs the worker |
 | G09 | `tests/unit/test_schema_evolution_holds.py:174` | reply keys are exactly `status`, `tenant_id`, `field_count` and `packet_id`; injected approval and publication keys are not reflected; ledger and workflow writers are never reached |
 | Real-PG replay | `tests/integration/test_schema_evolution_flow_pg.py`, including `:537` | the whole flow runs on disposable PostgreSQL and a disposable temp root; a standalone CLI subprocess binds the ledger itself |
@@ -78,9 +78,12 @@ No change was made to `app/api/v1/converge.py`, `app/core/auth.py`, `app/service
 
 `schema-proposal` handler disposition: **acknowledgement-only**, as the runbook HOLD at `docs/runbooks/native-domain-publication.md:140` states. G09 proves that it never claims approval or publication. Making it persist proposals would require editing the excluded `chassis_handlers.py`, and this lane does not need that: owner-bound discovery and approval already reach the ledger through `/v1/converge`. So no CTO-QUESTION was raised.
 
-### Local runs (head of this branch)
+### Local runs
+
+These were measured on the tree committed by the commit that last changed this section (`git log -1 -- docs/campaigns/eie-capability-realization-12-02-26/lanes/L3_SCHEMA_EVOLUTION.md`). The PR's CI checks at its head are authoritative for the current head. Current-head validation counts as pending until those checks report.
 
 - `make check`: ruff, ruff format, the T20 print ban and strict mypy all PASS.
-- `make test-fast`: 4725 tests, 4722 passed, 3 skipped, exit 0.
-- `pytest tests/integration/*_pg.py -p no:xdist` (CI pg-integration invocation, `EIE_REQUIRE_INTEGRATION=1`) against a disposable local PostgreSQL 16: 90 passed.
-- CI at the PR head: see the PR checks. Integration tests across lanes belong to the CTO and were not run here.
+- `make test-fast`: see the review-fix commit message for counts.
+- `pytest tests/integration/*_pg.py -p no:xdist` (the CI pg-integration invocation, with `EIE_REQUIRE_INTEGRATION=1`) against a disposable local PostgreSQL 16: see the review-fix commit message for counts.
+- Semgrep with the repository's `.semgrep/` rules and `--error`: rc 0.
+- Integration tests across lanes belong to the CTO and were not run here.

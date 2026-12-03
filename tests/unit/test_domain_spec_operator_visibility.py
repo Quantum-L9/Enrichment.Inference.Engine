@@ -112,6 +112,7 @@ def test_proposals_lists_audit_rows_and_resolves_materialize_handoff(
     assert out["status"] == "audit_only_not_effective"
     assert (out["pending_count"], out["approved_count"]) == (1, 2)
     assert out["effective_sha256"] == digest
+    assert Path(out["effective_spec_path"]).read_bytes() == base
     by_field = {row["field_name"]: row for row in out["proposals"]}
     assert by_field["fresh_field"]["approval_status"] == "pending"
     assert by_field["dock_count"]["fill_rate"] == 0.9
@@ -192,3 +193,39 @@ def test_concurrent_in_process_calls_keep_stdout_routing(tmp_path: Path, capsys)
     assert len(lines) == 16
     assert all(json.loads(line)["status"] == "effective_published_revision" for line in lines)
     assert "effective_published_revision" not in captured.err
+
+
+def test_proposals_path_is_null_for_digestless_batch_and_rates_stay_strict_json(
+    tmp_path: Path, ledger: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "store"
+    _publish(root)
+    ledger.approved.return_value = [
+        _row(
+            "legacy",
+            "approved",
+            None,
+            node_label=None,
+            ownership_contract_version=None,
+            fill_rate=Decimal("NaN"),
+        )
+    ]
+    code = operator.main(["proposals", "--tenant", TENANT, "--domain", TENANT, "--root", str(root)])
+    raw = capsys.readouterr().out
+    assert code == 0
+    out = json.loads(raw, parse_constant=lambda name: pytest.fail(f"non-JSON {name}"))
+    (batch,) = out["approved_batches"]
+    assert batch["discovery_spec_sha256"] is None
+    assert batch["discovery_spec_path"] is None
+    assert out["proposals"][0]["fill_rate"] is None
+    assert out["proposals"][0]["avg_confidence"] == 0.85
+
+
+def test_help_reaches_stdout_while_another_call_holds_the_redirect(capsys) -> None:
+    """--help is parsed outside any redirect window, so it is never sent to stderr."""
+    with pytest.raises(SystemExit) as exit_info:
+        operator.main(["--help"])
+    assert exit_info.value.code == 0
+    captured = capsys.readouterr()
+    assert "proposals" in captured.out and "show-effective" in captured.out
+    assert captured.err == ""

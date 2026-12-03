@@ -62,14 +62,15 @@ async def db() -> AsyncIterator[None]:
     engine = pg_store._engine
     assert engine is not None
     try:
-        async with engine.begin() as conn:
-            await conn.run_sync(pg_store.Base.metadata.drop_all)
-            await conn.run_sync(pg_store.Base.metadata.create_all)
-    except OSError as exc:
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(pg_store.Base.metadata.drop_all)
+                await conn.run_sync(pg_store.Base.metadata.create_all)
+        except OSError as exc:
+            skip_or_fail_unavailable(f"PostgreSQL unreachable: {exc}")
+        yield
+    finally:
         await pg_store.close_engine()
-        skip_or_fail_unavailable(f"PostgreSQL unreachable: {exc}")
-    yield
-    await pg_store.close_engine()
 
 
 class _Runs(LoopStateStore):
@@ -193,6 +194,9 @@ async def test_governed_schema_evolution_replays_end_to_end(db, api) -> None:
     base_sha = _digest(base)
     reader = DomainYamlReader(root, require_published=True)
     before = reader.load(TENANT)
+    base_receipt = json.loads(
+        (root / TENANT / "revisions" / base_sha / "receipt.json").read_bytes()
+    )
     pointer = _pointer(root)
 
     # G01 -- discovery: a held, owner-bound run yields a proposal; nothing moves.
@@ -233,6 +237,7 @@ async def test_governed_schema_evolution_replays_end_to_end(db, api) -> None:
     view = await _cli("proposals", "--tenant", TENANT, "--domain", TENANT, "--root", str(root))
     assert view["status"] == "audit_only_not_effective"
     assert view["effective_sha256"] == base_sha
+    assert Path(view["effective_spec_path"]).read_bytes() == base
     assert view["approved_count"] == 1
     (batch,) = view["approved_batches"]
     assert batch["batch_run_id"] == "run-approve"
@@ -370,7 +375,7 @@ async def test_governed_schema_evolution_replays_end_to_end(db, api) -> None:
         new_sha,
     )
     assert rolled["status"] == "restored_original_approved_revision"
-    assert rolled["receipt"]["sha256"] == base_sha
+    assert rolled["receipt"] == base_receipt  # original review evidence, unrewritten
     restored = DomainYamlReader(root, require_published=True).load(TENANT)
     assert restored.source_sha256 == base_sha
     assert restored.raw_spec == yaml.safe_load(base)
@@ -509,7 +514,7 @@ async def test_two_publishers_one_predecessor_exactly_one_wins(db, api) -> None:
         "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])),
     }
 
-    def publish(path: Path, digest: str) -> int:
+    def publish(path: Path, digest: str) -> subprocess.CompletedProcess[str]:
         # Two separate operator processes, as two real publishers would be.
         return subprocess.run(
             [
@@ -535,12 +540,17 @@ async def test_two_publishers_one_predecessor_exactly_one_wins(db, api) -> None:
             cwd=REPO,
             env=env,
             capture_output=True,
+            text=True,
             timeout=120,
             check=False,
-        ).returncode
+        )
 
-    codes = await asyncio.gather(*(asyncio.to_thread(publish, p, d) for p, d in paths))
-    assert sorted(codes) == [0, 2]
+    results = await asyncio.gather(*(asyncio.to_thread(publish, p, d) for p, d in paths))
+    codes = [result.returncode for result in results]
+    assert sorted(codes) == [0, 2], [result.stderr for result in results]
+    refusal = json.loads(results[codes.index(2)].stderr.strip().splitlines()[-1])
+    assert refusal["status"] == "refused"
+    assert "Compare-and-swap" in refusal["error"]  # the loser reached the CAS
     winner = paths[codes.index(0)][1]
     loser = paths[codes.index(2)][1]
     assert json.loads(_pointer(root))["sha256"] == winner
