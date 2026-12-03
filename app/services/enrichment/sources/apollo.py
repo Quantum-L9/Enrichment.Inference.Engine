@@ -81,7 +81,9 @@ class ApolloSource(BaseSource):
                 resp.raise_for_status()
                 data = resp.json().get("organization", {})
         except Exception as exc:
-            logger.warning("Apollo company error: %s", exc)
+            logger.warning(
+                "Apollo company error: %s", type(exc).__name__
+            )  # never str(exc): its URL can carry the key or partner data
             return EnrichmentResult(
                 data={},
                 quality_score=0.0,
@@ -149,7 +151,9 @@ class ApolloSource(BaseSource):
                 resp.raise_for_status()
                 data = resp.json().get("person", {})
         except Exception as exc:
-            logger.warning("Apollo contact error: %s", exc)
+            logger.warning(
+                "Apollo contact error: %s", type(exc).__name__
+            )  # never str(exc): its URL can carry the key or partner data
             return EnrichmentResult(
                 data={},
                 quality_score=0.0,

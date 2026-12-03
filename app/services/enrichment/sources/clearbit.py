@@ -78,7 +78,9 @@ class ClearbitSource(BaseSource):
                 resp.raise_for_status()
                 data = resp.json()
         except Exception as exc:
-            logger.warning("Clearbit company error: %s", exc)
+            logger.warning(
+                "Clearbit company error: %s", type(exc).__name__
+            )  # never str(exc): its URL can carry the key or partner data
             return EnrichmentResult(
                 data={},
                 quality_score=0.0,
@@ -119,7 +121,9 @@ class ClearbitSource(BaseSource):
                 resp.raise_for_status()
                 data = resp.json()
         except Exception as exc:
-            logger.warning("Clearbit contact error: %s", exc)
+            logger.warning(
+                "Clearbit contact error: %s", type(exc).__name__
+            )  # never str(exc): its URL can carry the key or partner data
             return EnrichmentResult(
                 data={},
                 quality_score=0.0,

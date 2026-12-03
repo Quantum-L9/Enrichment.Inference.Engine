@@ -212,6 +212,9 @@ async def enrich_entity(
         model = sonar_config.model.value if sonar_config else settings.perplexity_model
         # D11: log and build the prompt for the model the clamp will actually send.
         model = effective_model(model, clamp_from(settings))
+        # The model a Perplexity call sends, whether Perplexity is the primary or
+        # a fallback behind another provider.
+        sonar_model = model
         primary = selected_llm_providers(settings)[0]
         if settings.l9_enrichment_provider != DETERMINISTIC_PROVIDER and primary != PERPLEXITY:
             # P1: the prompt is the same; the model sent is the provider's own,
@@ -313,8 +316,15 @@ async def enrich_entity(
             async def _one_provider(name: str) -> SonarResponse:
                 provider_calls[name] = provider_calls.get(name, 0) + 1
                 if name == PERPLEXITY:
+                    # A payload built for another primary names that provider's
+                    # model; a Perplexity fallback must send a Sonar model.
+                    sonar_payload = (
+                        payload
+                        if payload.get("model") == sonar_model
+                        else {**payload, "model": sonar_model}
+                    )
                     return await query_perplexity(
-                        payload=payload,
+                        payload=sonar_payload,
                         api_key=settings.perplexity_api_key,
                         breaker=breaker,
                         timeout=effective_timeout,
@@ -337,8 +347,11 @@ async def enrich_entity(
 
         # P1: each configured lookup answers once and votes like a variation.
         if settings.l9_enrichment_provider != DETERMINISTIC_PROVIDER:
+            # The variations may have spent most of the request budget: lookups
+            # take what is left now, and none starts without room for an attempt.
+            lookup_timeout = provider_attempt_timeout(float(settings.default_timeout_seconds))
             results = results + await _collect_lookups(
-                request, target_schema, settings, effective_timeout, provider_calls
+                request, target_schema, settings, lookup_timeout, provider_calls
             )
 
         valid, raw_payloads, errors, total_tokens = _process_variation_results(
@@ -554,10 +567,14 @@ async def _collect_lookups(
     request: EnrichRequest,
     target_schema: Any,
     settings: Settings,
-    timeout: float,
+    timeout: float | None,
     provider_calls: dict[str, int],
 ) -> list[Any]:
-    """One reply from each configured lookup; unconfigured ones are skipped."""
+    """One reply from each configured lookup; unconfigured ones are skipped.
+
+    `timeout` None means the shared request deadline leaves no room for an
+    attempt: every lookup is skipped, none is started.
+    """
     names = []
     for name in settings.l9_enrichment_lookup_providers:
         reason = unconfigured_reason(name, settings)
@@ -566,6 +583,10 @@ async def _collect_lookups(
         else:
             logger.info("provider_skipped", provider=name, role="lookup", reason=reason)
     if not names:
+        return []
+    if timeout is None:
+        for name in names:
+            logger.info("provider_skipped", provider=name, role="lookup", reason="deadline")
         return []
     for name in names:
         provider_calls[name] = provider_calls.get(name, 0) + 1

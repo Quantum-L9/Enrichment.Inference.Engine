@@ -632,6 +632,85 @@ def respx_mock(handler: Callable[[httpx.Request], httpx.Response]):
     return router
 
 
+# ── PR #532 review findings ──────────────────────────────────────────────────
+
+
+class TestReviewFindings:
+    async def test_a_perplexity_fallback_sends_a_sonar_model(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Codex P2: the shared payload names the primary's model; Perplexity needs Sonar."""
+        sent: list[dict[str, Any]] = []
+
+        async def pplx(**kwargs: Any) -> SonarResponse:
+            sent.append(kwargs["payload"])
+            return _sonar()
+
+        monkeypatch.setattr(orch, "query_perplexity", pplx)
+        _script(monkeypatch, Script(status(503)))
+        settings = _settings(
+            l9_enrichment_provider="openai",
+            l9_enrichment_fallback_providers=["perplexity"],
+            perplexity_model="sonar",
+        )
+        resp = await orch.enrich_entity(_request(max_variations=1), settings, _KB())
+        assert resp.state == "completed"
+        (payload,) = sent
+        assert payload["model"] == "sonar"
+
+    async def test_no_lookup_starts_when_the_variations_used_the_deadline(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Codex P1: the lookup timeout is recomputed after the variations."""
+        monkeypatch.setattr(orch, "query_perplexity", _Perplexity(_sonar()))
+        budgets = iter([20.0, None])
+        monkeypatch.setattr(orch, "provider_attempt_timeout", lambda fallback: next(budgets))
+        settings = TestLookups._apollo_settings()
+        with (
+            respx_mock(lambda r: (_ for _ in ()).throw(AssertionError("lookup started"))),
+            capture_logs() as logs,
+            spend_scope() as spend,
+        ):
+            resp = await orch.enrich_entity(_request(max_variations=1), settings, _KB())
+        assert resp.state == "completed"
+        assert "apollo" not in spend.calls
+        assert any(
+            e["event"] == "provider_skipped"
+            and e["provider"] == "apollo"
+            and e["reason"] == "deadline"
+            for e in logs
+        )
+
+    @pytest.mark.parametrize("vendor", ["hunter", "clearbit", "apollo", "zoominfo"])
+    async def test_a_vendor_error_never_logs_the_key_or_identifiers(
+        self, vendor: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Codex P1: Hunter puts api_key in the query string; the URL must not reach logs."""
+        from app.services.enrichment.sources import SOURCE_REGISTRY
+        from app.services.enrichment.sources.base import SourceConfig
+
+        source = SOURCE_REGISTRY[vendor](
+            SourceConfig(
+                name=vendor,
+                enabled=True,
+                api_endpoint="https://vendor.example",
+                api_key="sk-vendor-secret",
+            )
+        )
+        domain = "contact" if vendor == "hunter" else "company"
+        payload = {"contact_email": "jane@acme.example", "company_domain": "acme.example"}
+        with respx_mock(status(401)), caplog.at_level("DEBUG"):
+            result = await source.enrich(domain, payload)
+        assert result.error
+        # The key is never logged by anyone, httpx's own request line included
+        # (Hunter sends it in X-API-KEY, never in the URL).
+        assert "sk-vendor-secret" not in caplog.text
+        # The adapter's own records carry no partner identifier.
+        own = [r.getMessage() for r in caplog.records if r.name.startswith("app.")]
+        assert own
+        assert not any("jane@acme.example" in m or "acme.example" in m for m in own)
+
+
 # ── Cost tracker and sweep ledger ────────────────────────────────────────────
 
 
