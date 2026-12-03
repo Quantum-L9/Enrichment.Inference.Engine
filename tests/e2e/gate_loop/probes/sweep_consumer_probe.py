@@ -119,8 +119,11 @@ def judge(evidence: Mapping[str, Any]) -> dict[str, Any]:
     if unread:
         reasons.append(f"CEG health-assess did not answer for every candidate: {unread}")
 
-    results = [r for page in pages if page for r in page.get("results") or []]
-    seen = [r.get("entity_id") for r in results]
+    rows = [r for page in pages if page for r in page.get("results") or []]
+    results = [r for r in rows if isinstance(r, Mapping) and isinstance(r.get("entity_id"), str)]
+    if len(results) != len(rows):
+        reasons.append(f"{len(rows) - len(results)} result row(s) carry no entity_id string")
+    seen = [r["entity_id"] for r in results]
     if not results:
         reasons.append(f"no converge result was stored (stats {dict(stats)!r})")
     # S03 needs every accepted candidate converged and stored: a dropped or skipped
@@ -213,9 +216,17 @@ async def run(args: Mapping[str, Any]) -> dict[str, Any]:
     ):
         await asyncio.sleep(2)
         first = await results()
+    # Paging is bounded by the same deadline, and a cursor that does not advance
+    # (a sweep still running with nothing new) ends it: the verdict then reports
+    # the sweep as not completed.
     pages = [first]
+    cursor: str | None = None
     while (page := _payload(pages[-1])) is not None and page.get("next_cursor") is not None:
-        pages.append(await results(str(page["next_cursor"])))
+        following = str(page["next_cursor"])
+        if following == cursor or time.monotonic() >= deadline:
+            break
+        cursor = following
+        pages.append(await results(cursor))
     evidence["pages"] = pages
     evidence["replay"] = await execute("enrichment-sweep", request, TENANT, CONSUMER_KEY)
     evidence["other_tenant"] = await execute(

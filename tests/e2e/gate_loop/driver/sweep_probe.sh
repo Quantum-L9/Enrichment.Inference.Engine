@@ -17,4 +17,9 @@ docker run --rm --network l9e2e_control \
   -e GL_DRIVER_DIR=/gl/driver \
   -e GL_SIGNING="${GL_SIGNING:-ed25519}" -e GL_HMAC_ALL_JSON \
   -e GL_ALL_PUBLIC_KEYS_JSON -e GL_PRIV_ODOO -e GL_PRIV_OP -e GL_PRIV_ROGUE -e GL_PRIV_EIE -e GL_PRIV_CEG \
-  --entrypoint python l9e2e/gate:local /gl/probes/sweep_consumer_probe.py "${1:-{\}}"
+  --entrypoint python l9e2e/gate:local /gl/probes/sweep_consumer_probe.py "${1:-{\}}" \
+  | tee /dev/stderr \
+  | python3 -c 'import json, sys
+lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
+verdict = json.loads(lines[-1]).get("verdict") if lines else None
+sys.exit(0 if verdict == "PASS" else 1)'

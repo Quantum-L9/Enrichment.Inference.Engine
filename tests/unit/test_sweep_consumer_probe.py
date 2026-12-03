@@ -153,3 +153,26 @@ def test_no_stored_result_is_a_fail_even_when_the_sweep_completed() -> None:
         call["payload"]["stats"] = {"enriched": 0, "no_readiness_gaps": 2}
     evidence["pages"] = evidence["pages"][-1:]
     assert probe.judge(evidence)["verdict"] == probe.FAIL
+
+
+@pytest.mark.parametrize("row", [{"response": {}}, {"entity_id": 7, "response": {}}, "not-a-row"])
+def test_a_malformed_result_row_is_a_fail_never_a_crash(row: Any) -> None:
+    evidence = _evidence()
+    evidence["pages"][1]["payload"]["results"].append(row)
+    verdict = probe.judge(evidence)
+    assert verdict["verdict"] == probe.FAIL
+    assert any("entity_id" in reason for reason in verdict["reasons"])
+
+
+def test_a_cursor_that_never_ends_is_not_completed() -> None:
+    evidence = _evidence()
+    evidence["pages"][1]["payload"].update(state="running", next_cursor="1")
+    verdict = probe.judge(evidence)
+    assert verdict["verdict"] == probe.FAIL
+
+
+def test_the_launcher_exits_non_zero_unless_the_verdict_is_pass() -> None:
+    launcher = PROBE.parents[1] / "driver" / "sweep_probe.sh"
+    text = launcher.read_text()
+    assert "set -Eeuo pipefail" in text
+    assert 'sys.exit(0 if verdict == "PASS" else 1)' in text
