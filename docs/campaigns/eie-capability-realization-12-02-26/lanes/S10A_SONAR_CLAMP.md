@@ -1,6 +1,6 @@
 # S10a Perplexity spend clamp
 
-Operator decision D11 (2026-12-03): approve the Phase 0 $1 spend cap, use the cheapest Perplexity model and depth setting, and never use the reasoning model during testing. This lane enforces the model and depth half in code: no request can use a model or context size the operator did not pin. It lowers the cost of each request, and it does not cap the total; the dollar cap is the sweep ceiling (see Dollar cap).
+Operator decision D11 (2026-12-03): approve the Phase 0 $1 spend cap, use the cheapest Perplexity model and depth setting, and never use the reasoning model during testing. This lane enforces the model and depth half in code: no request can use a model or context size the operator did not pin. It lowers the cost of each request. It does not cap billed spend, and neither does the sweep ceiling: that is an accounting budget (see Spend budget, not a billing cap).
 
 ## Objective
 
@@ -13,14 +13,14 @@ Two optional settings pin every outbound Perplexity request to one model and one
 
 A value outside its set refuses at settings load. For the S10 proof set `L9_SONAR_MODEL_CLAMP=sonar` and `L9_SONAR_CONTEXT_CLAMP=low`.
 
-## Dollar cap
+## Spend budget, not a billing cap
 
-The clamp bounds what each request costs, not how many are made. The aggregate cap is the sweep's budget: the effective daily budget per tenant is `min(request's daily_budget_usd, L9_SWEEP_MAX_DAILY_BUDGET_USD)`, and the ceiling's default is $5. For the S10 proof the $1 cap therefore needs both:
+Nothing in this lane or in the sweep guarantees that billed spend stays within $1. Two things bound the proof, and both are accounting, not billing:
 
-- `L9_SWEEP_MAX_DAILY_BUDGET_USD=1`, so a request asking for more still cannot exceed $1 (the caller can lower the cap, never raise it);
-- `L9_SONAR_MODEL_CLAMP=sonar` and `L9_SONAR_CONTEXT_CLAMP=low`.
+- **The clamp** lowers what each request costs. It does not limit how many requests are made.
+- **The sweep budget** is `min(request's daily_budget_usd, L9_SWEEP_MAX_DAILY_BUDGET_USD)` per tenant per day, and the ceiling's default is $5. For the S10 proof set `L9_SWEEP_MAX_DAILY_BUDGET_USD=1`, so a request asking for more is still held to a $1 budget (the caller can lower it, never raise it).
 
-The sweep reserves each converge at `max_budget_tokens` × `token_rate_usd_per_1k` (50,000 × 0.005 / 1000 = $0.25 by default). Under a $1 ceiling that admits four converges, whatever the clamp makes them actually cost. Leave `TOKEN_RATE_USD_PER_1K` at its default for the proof. The reservation counts model tokens only: Perplexity's published pricing adds per-request search fees on top of tokens, so it is not a billing upper bound, and lowering the rate would let real spend run past the ceiling. The model and context clamp lowers what each request costs; it is not a dollar guarantee, and this lane does not change the sweep's accounting.
+The sweep reserves each converge at `max_budget_tokens` × `token_rate_usd_per_1k` (50,000 × 0.005 / 1000 = $0.25 by default) and settles from `tokens_used` at the same rate. Under a $1 budget that admits four converges. Leave `TOKEN_RATE_USD_PER_1K` at its default for the proof. The reservation counts model tokens only: Perplexity's published pricing adds per-request search fees on top of tokens, so the budget is not a billing upper bound, and lowering the rate would admit more requests against the same budget. The proof's real spend is therefore bounded by how few converges it runs, which the S10 plan must keep small, and is to be read from the provider's invoice, not from the sweep's ledger.
 
 ## Where the clamp applies
 
