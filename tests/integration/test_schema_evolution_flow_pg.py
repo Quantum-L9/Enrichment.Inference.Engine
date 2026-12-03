@@ -496,6 +496,107 @@ async def test_rejected_or_stale_approval_never_materializes_or_publishes(db, ap
     assert _tree(root) == before
 
 
+async def test_publish_refuses_a_receipt_citing_unapproved_ledger_evidence(db, api) -> None:
+    """G03, publish side: a cited batch must be approved ledger evidence for these bytes.
+
+    Rejected, never-recorded, stale (discovered against bytes this store never
+    published) and not-carried (approved field absent from the reviewed bytes)
+    batches each refuse before anything is written; the store is byte-identical.
+    """
+    root: Path = api["root"]
+    base: bytes = api["base"]
+    base_sha = _digest(base)
+    await api["runs"].save(_held_run("run-ok", digest=base_sha))
+    ok = await _call(api, "POST", "/v1/converge/run-ok/approve", _approve({"dock_count": True}))
+    assert ok.status_code == 200, ok.text
+    await api["runs"].save(_held_run("run-no", digest=base_sha))
+    no = await _call(
+        api,
+        "POST",
+        "/v1/converge/run-no/approve",
+        _approve({"dock_count": False, "refused_field": False}),
+    )
+    assert no.status_code == 200, no.text
+    await pg_store.persist_schema_proposal_batch(
+        tenant_id=TENANT,
+        domain=TENANT,
+        batch_run_id="run-stale",
+        reviewed_by=REVIEWER,
+        decisions=[
+            {
+                "node_label": "Facility",
+                "discovery_spec_sha256": "e" * 64,  # never published by this store
+                "ownership_contract_version": 1,
+                "field_name": "dock_count",
+                "field_type": "integer",
+                "source": "enrichment",
+                "fill_rate": 1.0,
+                "avg_confidence": 0.95,
+                "approved": True,
+            }
+        ],
+    )
+    review = api["tmp"] / "review"
+    review.mkdir()
+    (review / "base.yaml").write_bytes(base)
+    made = await _cli(
+        "materialize-approved",
+        "--base-spec",
+        str(review / "base.yaml"),
+        "--tenant",
+        TENANT,
+        "--domain",
+        TENANT,
+        "--discovery-spec",
+        str(root / TENANT / "revisions" / base_sha / "spec.yaml"),
+        "--batch-run-id",
+        "run-ok",
+        "--output",
+        str(review / "candidate.yaml"),
+    )
+    before = _tree(root)
+
+    def publish(spec: Path, digest: str, batch: str) -> Any:
+        return _cli(
+            "publish",
+            "--root",
+            str(root),
+            "--tenant",
+            TENANT,
+            "--spec",
+            str(spec),
+            "--reviewed-input-sha256",
+            digest,
+            "--reviewed-by",
+            REVIEWER,
+            "--approval-ref",
+            "test-fixture-only/cited",
+            "--approval-batch",
+            batch,
+            "--expected-previous-sha256",
+            base_sha,
+        )
+
+    candidate = review / "candidate.yaml"
+    for batch, reason in (
+        ("run-no", "no approved ledger records"),  # rejected
+        ("never-recorded", "no approved ledger records"),
+        ("run-stale", "never published"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            await publish(candidate, made["sha256"], batch)
+        assert _tree(root) == before
+    # Approved batch, but the reviewed bytes do not carry its decision.
+    unchanged = review / "unchanged.yaml"
+    unchanged.write_bytes(_spec(TENANT, "1.0.1"))
+    with pytest.raises(ValueError, match="not present with its approved type"):
+        await publish(unchanged, _digest(unchanged.read_bytes()), "run-ok")
+    assert _tree(root) == before
+
+    receipt = (await publish(candidate, made["sha256"], "run-ok"))["receipt"]
+    assert receipt["approval_batches"] == ["run-ok"]
+
+
 async def test_two_publishers_one_predecessor_exactly_one_wins(db, api) -> None:
     """G05: two operator processes observed one current.json; the CAS admits exactly one."""
     root: Path = api["root"]

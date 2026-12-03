@@ -171,6 +171,15 @@ DATABASE_URL="$L9_AUDIT_DATABASE_URL" .venv/bin/python -m scripts.domain_spec_op
 
 The result's status is `audit_only_not_effective`. It lists pending and approved rows with owner, discovery digest, reviewer and `owner_bound`. Rejected decisions stay in the ledger, but no existing query lists them. `approved_batches` groups the approved rows by `batch_run_id`. With `--root`, each batch's `discovery_spec_path` names the retained, receipt-verified published revision whose exact bytes the batch was discovered against. Pass that path to `materialize-approved --discovery-spec` and the batch id to `--batch-run-id`. `effective_sha256` is the current pointer, which is the `--expected-previous-sha256` to publish against. `effective_spec_path` is that revision's retained `spec.yaml`, and it is the required `--base-spec` for the handoff. The publish CAS checks only that the pointer has not moved. It cannot see which base a candidate was built from, so a candidate materialized from any other base would silently drop changes the current revision holds. If an operator deliberately uses a different base, the named reviewer must confirm that the candidate keeps every change in the `effective_sha256` revision before publishing. A `null` path means the discovery bytes are not retained in this store, and materialization will refuse them. A batch with `owner_bound: false` is legacy-unbound and is refused as well.
 
+`publish` verifies every `--approval-batch` against the ledger before it writes anything, because the batch id is recorded in the immutable receipt. Each cited batch must meet all of these:
+
+- it has approved, owner-bound rows for tenant = domain, so a rejected, pending-only or never-recorded batch is refused;
+- every row has a named reviewer and a timezone-aware review time;
+- the batch names exactly one discovery digest, and that digest is a retained, receipt-verified revision of this store, so a batch discovered against bytes the store never published is refused as stale;
+- every approved field is present, with its approved type and on its recorded owner node, in the exact bytes being published.
+
+Any failure refuses before the store or `current.json` changes. A publication that cites no batch (a base or hand-authored revision) is bound by exact-byte review alone. The check needs `DATABASE_URL` only when a batch is cited.
+
 After `publish`, reload exactly as native consumers do:
 
 ```bash

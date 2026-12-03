@@ -213,6 +213,87 @@ async def _proposals(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+async def _verify_approval_batches(
+    root: str, tenant_id: str, spec_bytes: bytes, batch_ids: list[str]
+) -> None:
+    """Refuse a receipt citing any batch the ledger does not approve for these bytes.
+
+    ``publish`` records ``--approval-batch`` in the immutable receipt, so each
+    cited batch must be durable approval evidence for this exact candidate:
+
+    * it exists in ``schema_proposals`` with approved rows for tenant = domain;
+      rejected, pending-only and never-recorded batches have none and refuse;
+    * every approved row is owner-bound (contract version 1, recorded node and
+      discovery digest), reviewed by a named reviewer at a timezone-aware time,
+      and the batch names exactly one discovery digest;
+    * that digest is a retained, receipt-verified revision of this tenant's
+      store, so the approval was decided against bytes this store published;
+    * each approved field is present in the reviewed bytes on its recorded
+      owner node with its recorded type, so the receipt cannot cite a batch
+      whose decision these bytes do not carry.
+
+    Any failure raises before ``publish_effective_spec`` runs, so the store and
+    ``current.json`` stay untouched. Publication without a cited batch (a base
+    or hand-authored revision) stays bound by exact-byte review alone.
+    """
+    batches = workflow._batches(batch_ids)
+    if not batches:
+        return
+    tenant = workflow._tenant(tenant_id)
+    candidate, _ = workflow._native_bytes(spec_bytes, tenant)
+    async with _audit_ledger():
+        records = await pg_store.get_approved_schema_proposals(tenant_id=tenant, domain=tenant)
+    owners: dict[str, dict[str, str]] = {}
+    for node in candidate["ontology"]["nodes"]:
+        owners[node["label"]] = {prop["name"]: prop["type"] for prop in node["properties"]}
+    for batch in batches:
+        rows = [
+            record
+            for record in records
+            if record.batch_run_id == batch and record.approval_status == "approved"
+        ]
+        if not rows:
+            raise DomainPublicationError(
+                f"Approval batch {batch!r} has no approved ledger records for this tenant"
+            )
+        digests: set[str] = set()
+        owned: list[tuple[str, Any]] = []
+        for record in rows:
+            if record.tenant_id != tenant or record.domain != tenant:
+                raise DomainPublicationError(f"Approval batch {batch!r} has cross-tenant rows")
+            try:
+                node, digest = pg_store.validate_schema_proposal_binding(record)
+            except ValueError as exc:
+                raise DomainPublicationError(
+                    f"Approval batch {batch!r} is not owner-bound: {exc}"
+                ) from exc
+            workflow._identity(record.reviewed_by, "audit reviewed_by")
+            reviewed_at = record.reviewed_at
+            if not isinstance(reviewed_at, datetime) or reviewed_at.tzinfo is None:
+                raise DomainPublicationError(
+                    f"Approval batch {batch!r} lacks a timezone-aware review timestamp"
+                )
+            digests.add(digest)
+            owned.append((node, record))
+        # Provenance first: the decision must have been made against bytes
+        # this store published, before its content is compared.
+        if len(digests) != 1:
+            raise DomainPublicationError(
+                f"Approval batch {batch!r} has conflicting discovery digests"
+            )
+        if _retained_revision_path(root, tenant, digests.pop()) is None:
+            raise DomainPublicationError(
+                f"Approval batch {batch!r} was discovered against bytes this store "
+                "never published (stale or foreign discovery artifact)"
+            )
+        for node, record in owned:
+            if owners.get(node, {}).get(record.field_name) != record.field_type:
+                raise DomainPublicationError(
+                    f"Approval batch {batch!r} field {(node, record.field_name)!r} is not "
+                    "present with its approved type in the reviewed bytes"
+                )
+
+
 def _show_effective(args: argparse.Namespace) -> dict[str, Any]:
     """Reload the effective revision exactly as native consumers read it."""
     tenant = workflow._tenant(args.tenant)
@@ -370,10 +451,14 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             "applied_field_keys": keys,
         }
     if args.command == "publish":
+        spec_bytes = _read(args.spec)
+        # Every cited batch must be approved ledger evidence for exactly these
+        # bytes BEFORE publication writes anything (G03, CTO remediation #507).
+        await _verify_approval_batches(args.root, args.tenant, spec_bytes, args.approval_batch)
         receipt = workflow.publish_effective_spec(
             args.root,
             args.tenant,
-            _read(args.spec),
+            spec_bytes,
             reviewed_input_sha256=args.reviewed_input_sha256,
             reviewed_by=args.reviewed_by,
             approval_ref=args.approval_ref,
