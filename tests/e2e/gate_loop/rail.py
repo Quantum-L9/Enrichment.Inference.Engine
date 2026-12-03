@@ -1450,24 +1450,67 @@ def p23_requirements(
     }
 
 
-def _restart_ceg() -> dict:
-    """Restart the CEG container and prove it: StartedAt moved and Gate is ready again.
+GRAPH_ROUTE_PROBE = {
+    "action": "health-assess",
+    "tenant": "synthneutral",
+    "key_id": "op-gl",
+    "payload": {"subaction": "health_report"},
+}
+GRAPH_ROUTABLE_S = 180.0
 
-    A CEG that does not come back leaves the stack unusable for every later case.
+
+def graph_routed(r: dict) -> bool:
+    """A routed call came back from graph: Gate sent it to a node it holds healthy."""
+    return r.get("ok") is True and (r.get("response") or {}).get("source_node") == "graph"
+
+
+def _wait_graph_routable(budget_s: float) -> tuple[bool, list[dict]]:
+    """Poll an operator health-assess through Gate until it is answered by graph again.
+
+    Gate's /v1/ready reports the seam routable from registrations, not node health: right after a
+    CEG restart it can answer ready while Gate still holds graph unhealthy and refuses every sync to
+    it (NoHealthyNodeError). Only a call Gate actually routed to graph proves the route is back.
     """
+    deadline = time.monotonic() + budget_s
+    tries: list[dict] = []
+    while True:
+        r = drive("execute", GRAPH_ROUTE_PROBE)
+        tries.append({k: r.get(k) for k in ("ok", "elapsed_s", "error")})
+        if graph_routed(r):
+            return True, tries[-5:]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, tries[-5:]
+        time.sleep(min(5.0, remaining))
+
+
+def _restart_ceg() -> dict:
+    """Restart the CEG container and prove it: StartedAt moved and Gate routes to graph again.
+
+    The route probe must reach graph before the restart, so its success afterwards means the route
+    came back (ProbeError otherwise: the case is NOT_RUN, nothing is restarted). A CEG that does
+    not come back leaves the stack unusable for every later case.
+    """
+    baseline = drive("execute", GRAPH_ROUTE_PROBE)
+    if not graph_routed(baseline):
+        raise ProbeError(f"graph route probe did not reach graph before the restart: {baseline}")
     before = _started_at("l9e2e-ceg")
     restart = sh(["docker", "restart", "l9e2e-ceg"], timeout=180)
     after = _started_at("l9e2e-ceg")
     ready = wait_ready()
-    if restart.returncode != 0 or not ready.get("ready"):
+    routable, tries = _wait_graph_routable(GRAPH_ROUTABLE_S) if ready.get("ready") else (False, [])
+    if restart.returncode != 0 or not ready.get("ready") or not routable:
         raise StackUnusableError(
-            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready})"
+            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready}, "
+            f"graph routable {routable}: {tries})"
         )
     return {
         "started_before": before,
         "started_after": after,
         "restarted": bool(before) and bool(after) and before != after,
         "ready": ready,
+        "graph_routable": routable,
+        "route_probes": tries,
     }
 
 
@@ -1505,7 +1548,12 @@ def c_inference_dup(p: str) -> list[Result]:
         raise
     except ProbeError as exc:
         return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
-    restart = _restart_ceg()
+    try:
+        restart = _restart_ceg()
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
     try:
         time.sleep(1.1)
         since2 = stamp()
