@@ -142,40 +142,51 @@ def build_request(
     raise ValueError(msg)
 
 
-def _parse(name: str, model: str, reply: dict[str, Any], start: float) -> SonarResponse:
-    """A SonarResponse from a vendor reply body."""
-    latency = int((time.monotonic() - start) * 1000)
-    if name == ANTHROPIC:
-        blocks = reply.get("content") or []
-        content = "".join(
-            str(b.get("text", ""))
-            for b in blocks
-            if isinstance(b, dict) and b.get("type") == "text"
-        )
-        usage = reply.get("usage") or {}
-        prompt = usage.get("input_tokens")
-        completion = usage.get("output_tokens")
-    else:
-        try:
-            content = reply["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError):
-            content = None
-        usage = reply.get("usage") or {}
-        prompt = usage.get("prompt_tokens")
-        completion = usage.get("completion_tokens")
-    prompt = prompt if isinstance(prompt, int) and not isinstance(prompt, bool) else None
-    completion = (
-        completion if isinstance(completion, int) and not isinstance(completion, bool) else None
+def _count(value: Any) -> int | None:
+    """A token count, or None when the vendor sent none (a bool is not a count)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _anthropic_reply(reply: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
+    blocks = reply.get("content") or []
+    content = "".join(
+        str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "text"
     )
-    total = usage.get("total_tokens") if isinstance(usage, dict) else None
-    if not isinstance(total, int) or isinstance(total, bool):
-        total = (prompt or 0) + (completion or 0)
+    usage = reply.get("usage") or {}
+    return content, usage, usage.get("input_tokens"), usage.get("output_tokens")
+
+
+def _chat_reply(reply: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
+    try:
+        content = reply["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        content = None
+    usage = reply.get("usage") or {}
+    return content, usage, usage.get("prompt_tokens"), usage.get("completion_tokens")
+
+
+def _reply_data(content: Any) -> dict[str, Any]:
+    """The reply's JSON object, or ``{"_raw": text}`` when it is not one."""
+    raw = {"_raw": content if isinstance(content, str) else ""}
     try:
         data = json.loads(_json_text(content))
     except (json.JSONDecodeError, TypeError):
-        data = {"_raw": content if isinstance(content, str) else ""}
-    if not isinstance(data, dict):
-        data = {"_raw": content if isinstance(content, str) else ""}
+        return raw
+    return data if isinstance(data, dict) else raw
+
+
+def _parse(name: str, model: str, reply: dict[str, Any], start: float) -> SonarResponse:
+    """A SonarResponse from a vendor reply body."""
+    latency = int((time.monotonic() - start) * 1000)
+    content, usage, prompt, completion = (
+        _anthropic_reply(reply) if name == ANTHROPIC else _chat_reply(reply)
+    )
+    prompt = _count(prompt)
+    completion = _count(completion)
+    total = _count(usage.get("total_tokens") if isinstance(usage, dict) else None)
+    if total is None:
+        total = (prompt or 0) + (completion or 0)
+    data = _reply_data(content)
     answered_model = str(reply.get("model") or model)
     priced_model = model if model in PROVIDERS[name].prices else answered_model
     return SonarResponse(
@@ -196,6 +207,33 @@ def _parse(name: str, model: str, reply: dict[str, Any], start: float) -> SonarR
     )
 
 
+def _post(
+    url: str, headers: dict[str, str], body: dict[str, Any], attempt_timeout: float
+) -> httpx.Response:
+    # httpx documents `transport=` for a mock transport; it is passed only when the
+    # test seam set one, so production uses the default transport.
+    client_cm = (
+        httpx.Client(timeout=attempt_timeout)
+        if HTTP_TRANSPORT is None
+        else httpx.Client(timeout=attempt_timeout, transport=HTTP_TRANSPORT)
+    )
+    with client_cm as client:
+        return client.post(url, headers=headers, json=body)
+
+
+def _reply_body(name: str, resp: httpx.Response) -> dict[str, Any]:
+    """The JSON object of a non-retryable answer, or ProviderError."""
+    if resp.status_code >= 400:
+        raise ProviderError(name, f"HTTP {resp.status_code}", resp.status_code)
+    try:
+        reply = resp.json()
+    except ValueError as exc:
+        raise ProviderError(name, "reply body is not JSON", resp.status_code) from exc
+    if not isinstance(reply, dict):
+        raise ProviderError(name, "reply body is not an object", resp.status_code)
+    return reply
+
+
 def _sync_chat(
     name: str, url: str, headers: dict[str, str], body: dict[str, Any], timeout: float
 ) -> SonarResponse:
@@ -211,40 +249,22 @@ def _sync_chat(
                 "provider attempt skipped: remaining request budget below reserve"
             ) from last
         logger.info("provider_attempt", provider=name, model=body.get("model"), attempt=attempt)
+        can_retry = attempt < _MAX_RETRIES - 1
         try:
-            # httpx documents `transport=` for a mock transport; it is passed only
-            # when the test seam set one, so production uses the default transport.
-            client_cm = (
-                httpx.Client(timeout=attempt_timeout)
-                if HTTP_TRANSPORT is None
-                else httpx.Client(timeout=attempt_timeout, transport=HTTP_TRANSPORT)
-            )
-            with client_cm as client:
-                resp = client.post(url, headers=headers, json=body)
+            resp = _post(url, headers, body, attempt_timeout)
         except httpx.HTTPError as exc:
             last = exc
-            if attempt < _MAX_RETRIES - 1 and _sleep_within_deadline(backoff):
+            if can_retry and _sleep_within_deadline(backoff):
                 backoff *= 2
                 continue
             raise ProviderError(name, f"transport error: {type(exc).__name__}") from exc
-        if resp.status_code in _RETRY_STATUS:
-            last = ProviderError(name, f"HTTP {resp.status_code}", resp.status_code)
-            if attempt < _MAX_RETRIES - 1 and _sleep_within_deadline(backoff):
-                logger.warning(
-                    "retrying", provider=name, status=resp.status_code, attempt=attempt + 1
-                )
-                backoff *= 2
-                continue
+        if resp.status_code not in _RETRY_STATUS:
+            return _parse(name, str(body.get("model", "")), _reply_body(name, resp), start)
+        last = ProviderError(name, f"HTTP {resp.status_code}", resp.status_code)
+        if not (can_retry and _sleep_within_deadline(backoff)):
             raise last
-        if resp.status_code >= 400:
-            raise ProviderError(name, f"HTTP {resp.status_code}", resp.status_code)
-        try:
-            reply = resp.json()
-        except ValueError as exc:
-            raise ProviderError(name, "reply body is not JSON", resp.status_code) from exc
-        if not isinstance(reply, dict):
-            raise ProviderError(name, "reply body is not an object", resp.status_code)
-        return _parse(name, str(body.get("model", "")), reply, start)
+        logger.warning("retrying", provider=name, status=resp.status_code, attempt=attempt + 1)
+        backoff *= 2
     raise ProviderError(name, "no attempt made") from last
 
 

@@ -269,8 +269,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_provider_selection(self) -> Settings:
-        """Refuse a fallback, lookup, model or clamp no provider entry can honor."""
-        from ..services.providers.catalog import LLM_PROVIDERS, LOOKUP_PROVIDERS, PROVIDERS
+        """Refuse a fallback or lookup that names no provider entry."""
+        from ..services.providers.catalog import LLM_PROVIDERS, LOOKUP_PROVIDERS
 
         fallbacks = self.l9_enrichment_fallback_providers
         for name in fallbacks:
@@ -290,6 +290,13 @@ class Settings(BaseSettings):
                     f"not one of {sorted(LOOKUP_PROVIDERS)}"
                 )
                 raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_provider_models(self) -> Settings:
+        """Refuse a model or model clamp that has no recorded price."""
+        from ..services.providers.catalog import LLM_PROVIDERS, PROVIDERS
+
         for setting, provider in (
             ("l9_openai_model", "openai"),
             ("l9_anthropic_model", "anthropic"),
