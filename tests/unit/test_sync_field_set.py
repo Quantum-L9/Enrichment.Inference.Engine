@@ -28,8 +28,27 @@ SYNTH = (
 KINDS = [{"code": "K1", "slot_id": "s-1"}]
 
 
-def _contract() -> Any:
+def _without_line_provenance(spec: dict[str, Any]) -> dict[str, Any]:
+    """The rail cartridge with only ``line_provenance`` removed (N11, M-F11).
+
+    M-F11 keeps F11 (labelled observed values and lines) for a domain that does
+    not opt out. The rail cartridge declares the two-writer row marker since N11,
+    so the F11 witnesses here run on this explicit domain-that-does-not-opt-out,
+    derived at test time so it cannot drift from the cartridge.
+    """
+    station = next(n for n in spec["ontology"]["nodes"] if n["label"] == "Station")
+    kept = [p for p in station["properties"] if p["name"] != fs.LINE_PROVENANCE]
+    assert len(kept) == len(station["properties"]) - 1, (
+        "the rail cartridge declares line_provenance"
+    )
+    station["properties"] = kept
+    return spec
+
+
+def _contract(*, rail: bool = False) -> Any:
     spec = yaml.safe_load(SYNTH.read_bytes())
+    if not rail:
+        spec = _without_line_provenance(spec)
     contract = resolve_graph_sync_contract(spec, node_label="Station")
     assert contract is not None and contract.row_schema is not None
     return contract
@@ -194,3 +213,29 @@ def test_a_malformed_item_is_rejected_and_a_valid_observation_still_syncs() -> N
     assert _select(admitted={}, observed={"handled_kinds": bad_items}).values == {}
     good = _select(admitted={}, observed={"handled_kinds": KINDS})
     assert good.values == {"handled_kinds": KINDS} and good.rejected == ()
+
+
+def _rail_select(**kwargs: Any) -> fs.Selection:
+    contract = _contract(rail=True)
+    kwargs.setdefault("graph_origin", ())
+    return fs.select(row_schema=contract.row_schema, id_property=contract.id_property, **kwargs)
+
+
+def test_the_rail_cartridge_is_writer_scoped_and_stamps_enriched() -> None:
+    """N11: the rail cartridge declares line_provenance, as CEG's pack does (CEG #652)."""
+    contract = _contract(rail=True)
+    assert fs.declares_line_provenance(contract.row_schema)
+    selection = _rail_select(admitted={"band": "B2"}, observed={"band": "B9"})
+    fields = fs.label(selection.values, selection.provenance, contract.row_schema)
+    assert fields == {"band": "B2", "band_provenance": "enriched", "line_provenance": "enriched"}
+    row = project_graph_sync_row(entity_id="st-1", fields=fields, contract=contract)
+    assert row.defects == () and row.row is not None
+    assert row.row["line_provenance"] == "enriched"
+
+
+def test_the_rail_cartridge_sends_no_observed_item() -> None:
+    """N11: an item field of a line_provenance row never falls back to the observation."""
+    contract = _contract(rail=True)
+    selection = _rail_select(admitted={}, observed={"handled_kinds": KINDS})
+    assert selection.values == {} and selection.rejected == ()
+    assert fs.label(selection.values, selection.provenance, contract.row_schema) == {}

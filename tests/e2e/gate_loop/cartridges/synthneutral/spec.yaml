@@ -22,6 +22,9 @@ ontology:
     # Monotonic per-subject version CEG compares to refuse a stale write
     # (graph_sync_intents.md rule 6); transport metadata, not a value field.
     - {name: sync_version, type: int}
+    # Row writer marker (two-writer contract v1, D9/D14), as the CEG TEST_ONLY pack
+    # declares it (CEG #652); EIE stamps `enriched` (app/engines/sync_field_set.py).
+    - {name: line_provenance, type: enum, values: [observed, enriched]}
     - {name: postal_code, type: string}
     - {name: region, type: string}
     - name: handled_kinds
