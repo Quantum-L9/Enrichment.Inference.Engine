@@ -52,6 +52,8 @@ from typing import Any
 
 import structlog
 
+from app.engines.inference.rule_engine import infer
+from app.engines.inference.rule_loader import RuleRegistry, parse_rules
 from app.utils.safe_convert import safe_float
 
 logger = structlog.get_logger("simulation_bridge")
@@ -294,101 +296,9 @@ _PLASTICS_SONAR_SCHEMA: dict[str, str] = {
 }
 
 
-# ══════════════════════════════════════════════════════════
-# INFERENCE RULES — deterministic derivation (domain-specific)
-# ══════════════════════════════════════════════════════════
-
-_INFERENCE_RULES: dict[str, dict[str, Any]] = {
-    "material_grade": {
-        "inputs": ["polymers_handled", "contamination_tolerance_pct", "certifications"],
-        "logic": "_infer_material_grade",
-    },
-    "facility_tier": {
-        "inputs": ["certifications", "equipment_types", "annual_capacity_tons"],
-        "logic": "_infer_facility_tier",
-    },
-    "buyer_class": {
-        "inputs": ["industries_served", "material_forms_output", "certifications"],
-        "logic": "_infer_buyer_class",
-    },
-    "quality_tier": {
-        "inputs": ["certifications", "contamination_tolerance_pct"],
-        "logic": "_infer_quality_tier",
-    },
-    "application_class": {
-        "inputs": ["polymers_handled", "material_forms_output", "industries_served"],
-        "logic": "_infer_application_class",
-    },
-}
-
-
-def _infer_material_grade(fields: dict[str, Any]) -> str:
-    polymers = fields.get("polymers_handled", [])
-    contam = fields.get("contamination_tolerance_pct", 10.0)
-    certs = fields.get("certifications", [])
-    if contam <= 2.0 and any(c in certs for c in [ISO_9001, "SQF", "ISCC PLUS"]):
-        return "prime"
-    if contam <= 5.0 and len(polymers) <= 3:
-        return "near-prime"
-    if contam <= 10.0:
-        return "industrial"
-    return "commodity"
-
-
-def _infer_facility_tier(fields: dict[str, Any]) -> str:
-    certs = fields.get("certifications", [])
-    equip = fields.get("equipment_types", [])
-    capacity = fields.get("annual_capacity_tons", 0)
-    score = len(certs) * 2 + len(equip) + (1 if capacity > 50000 else 0)
-    if score >= 10:
-        return "tier_1"
-    if score >= 6:
-        return "tier_2"
-    if score >= 3:
-        return "tier_3"
-    return "tier_4"
-
-
-def _infer_buyer_class(fields: dict[str, Any]) -> str:
-    industries = fields.get("industries_served", [])
-    certs = fields.get("certifications", [])
-    if any(i in industries for i in ["medical", "automotive"]) and ISO_9001 in certs:
-        return "premium_oem"
-    if any(i in industries for i in ["packaging", "consumer goods"]):
-        return "brand_owner"
-    return "commodity_buyer"
-
-
-def _infer_quality_tier(fields: dict[str, Any]) -> str:
-    certs = fields.get("certifications", [])
-    contam = fields.get("contamination_tolerance_pct", 10.0)
-    if len(certs) >= 3 and contam <= 3.0:
-        return "premium"
-    if len(certs) >= 1 and contam <= 7.0:
-        return "standard"
-    return "basic"
-
-
-def _infer_application_class(fields: dict[str, Any]) -> str:
-    polymers = fields.get("polymers_handled", [])
-    outputs = fields.get("material_forms_output", [])
-    if "pellets" in outputs and any(p in polymers for p in ["HDPE", "PP"]):
-        return "injection_molding"
-    if "film" in outputs or "sheet" in outputs:
-        return "extrusion"
-    if "compounds" in outputs:
-        return "compounding"
-    return "general"
-
-
-_INFERENCE_FUNCTIONS: dict[str, Any] = {
-    "_infer_material_grade": _infer_material_grade,
-    "_infer_facility_tier": _infer_facility_tier,
-    "_infer_buyer_class": _infer_buyer_class,
-    "_infer_quality_tier": _infer_quality_tier,
-    "_infer_application_class": _infer_application_class,
-}
-
+# Inference: the simulation derives fields only with the domain cartridge's own
+# declared ``inference_rules``, run by the generic rule engine (N14). The engine
+# carries no rule of its own; a cartridge without rules derives nothing.
 
 # ══════════════════════════════════════════════════════════
 # SCHEMA BUILDER — domain-agnostic field hint map
@@ -1011,29 +921,40 @@ def run_scoring(
     return results, composite
 
 
+def cartridge_rules(domain_spec: dict[str, Any]) -> RuleRegistry | None:
+    """The domain cartridge's declared ``inference_rules`` as a registry, or None.
+
+    Parsed leniently, as the demo has always tolerated partial specs: an invalid
+    rule is logged and skipped. A spec with no rules, or none that parse,
+    derives nothing.
+    """
+    rules = domain_spec.get("inference_rules")
+    if not rules:
+        return None
+    try:
+        return parse_rules(rules, source="simulation domain_spec")
+    except ValueError as exc:
+        logger.warning("simulation_inference_rules_unusable", error=str(exc))
+        return None
+
+
 def run_inference(
     entity_fields: dict[str, Any],
-    inference_rules: dict[str, dict[str, Any]] | None = None,
+    rules: RuleRegistry | None = None,
 ) -> dict[str, Any]:
-    """Run inference rules to derive computed fields. Zero API cost."""
-    rules = inference_rules or _INFERENCE_RULES
-    normalized = {_normalize_field(k): v for k, v in entity_fields.items()}
-    inferred: dict[str, Any] = {}
+    """Derive fields with the cartridge's declared rules. Zero API cost.
 
-    for output_field, rule in rules.items():
-        inputs = rule.get("inputs", [])
-        has_all_inputs = all(_normalize_field(inp) in normalized for inp in inputs)
-        if not has_all_inputs:
-            continue
-        func_name = rule.get("logic", "")
-        func = _INFERENCE_FUNCTIONS.get(func_name)
-        if func:
-            try:
-                inferred[output_field] = func(normalized)
-            except Exception as exc:
-                logger.warning("inference_failed", field=output_field, error=str(exc))
+    No rules means no derivation: the engine holds no domain rule of its own.
+    """
+    if rules is None:
+        return {}
+    return dict(infer(entity_fields, rules).derived_fields)
 
-    return inferred
+
+def _rule_output_fields(rules: RuleRegistry | None) -> set[str]:
+    if rules is None:
+        return set()
+    return {out.field for rule in rules.all_rules() for out in rule.outputs}
 
 
 def _count_shared_attrs(e1: SimulatedEntity, e2: SimulatedEntity, attr_keys: list[str]) -> int:
@@ -1166,6 +1087,8 @@ def simulate(
     )
     query = query_profile or _default_query_profile()
     domain_props = _extract_all_domain_properties(domain_spec)
+    rules = cartridge_rules(domain_spec)
+    inferrable = len(_rule_output_fields(rules))
 
     # ── Entity generator selection ──
     def _gen_sonar(field_names: list[str]) -> list[dict[str, Any]]:
@@ -1186,18 +1109,22 @@ def simulate(
     # ── SEED simulation (customer's current fields only) ──
     raw_seed = _gen(crm_field_names)
     seed_entities = _simulate_entities(
-        raw_seed, domain_props, gate_specs, scoring_specs, query, mode="seed"
+        raw_seed, domain_props, gate_specs, scoring_specs, query, mode="seed", rules=rules
     )
-    seed_stats = _compute_statistics(seed_entities, SimulationMode.SEED_ONLY, domain_props)
+    seed_stats = _compute_statistics(
+        seed_entities, SimulationMode.SEED_ONLY, domain_props, inferrable=inferrable
+    )
 
     # ── ENRICHED simulation (all domain fields populated) ──
     all_field_names = list(set(crm_field_names) | set(domain_props))
     raw_enriched = _gen(all_field_names)
     enriched_entities = _simulate_entities(
-        raw_enriched, domain_props, gate_specs, scoring_specs, query, mode="enriched"
+        raw_enriched, domain_props, gate_specs, scoring_specs, query, mode="enriched", rules=rules
     )
     detect_communities(enriched_entities)
-    enriched_stats = _compute_statistics(enriched_entities, SimulationMode.FULL_GRAPH, domain_props)
+    enriched_stats = _compute_statistics(
+        enriched_entities, SimulationMode.FULL_GRAPH, domain_props, inferrable=inferrable
+    )
 
     return seed_stats, enriched_stats, seed_entities, enriched_entities
 
@@ -1241,6 +1168,7 @@ def _simulate_entities(
     scoring_specs: list[dict],
     query: dict[str, Any],
     mode: str,
+    rules: RuleRegistry | None = None,
 ) -> list[SimulatedEntity]:
     entities: list[SimulatedEntity] = []
 
@@ -1252,7 +1180,7 @@ def _simulate_entities(
         for fn in raw:
             field_sources[fn] = "crm" if mode == "seed" else "enriched"
 
-        inferred = run_inference(raw)
+        inferred = run_inference(raw, rules)
         for k, v in inferred.items():
             raw[k] = v
             field_sources[k] = "inferred"
@@ -1339,7 +1267,7 @@ def _stats_community_summary(
 
 
 def _stats_coverage(
-    entities: list[SimulatedEntity], domain_props: list[str], n: int
+    entities: list[SimulatedEntity], domain_props: list[str], n: int, inferrable: int = 0
 ) -> tuple[float, int, float, dict[str, int]]:
     source_counts: dict[str, int] = {"crm": 0, "enriched": 0, "inferred": 0}
     total_populated = 0
@@ -1350,7 +1278,7 @@ def _stats_coverage(
             total_populated += 1
     coverage = total_populated / total_possible if total_possible > 0 else 0.0
     inferred = source_counts.get("inferred", 0)
-    inferrable_total = len(_INFERENCE_RULES) * n
+    inferrable_total = inferrable * n
     rate = inferred / inferrable_total if inferrable_total > 0 else 0.0
     return coverage, inferred, rate, source_counts
 
@@ -1359,6 +1287,7 @@ def _compute_statistics(
     entities: list[SimulatedEntity],
     mode: SimulationMode,
     _domain_props: list[str],
+    inferrable: int = 0,
 ) -> SimulationStatistics:
     n = len(entities)
     if n == 0:
@@ -1392,7 +1321,7 @@ def _compute_statistics(
     dim_degraded = sum(1 for sr in (entities[0].scoring_results or []) if sr.raw_value is None)
     num_communities, avg_comm, largest, modularity = _stats_community_summary(entities)
     coverage, inferred_count, inference_rate, source_counts = _stats_coverage(
-        entities, _domain_props, n
+        entities, _domain_props, n, inferrable
     )
     total_cost = sum(e.enrichment_cost_usd for e in entities)
 
@@ -1485,7 +1414,7 @@ def analyze_leverage(
                 current_state=f"{seed_stats.fields_inferred} fields inferred ({seed_stats.inference_hit_rate}% hit rate)",
                 enriched_state=f"{enriched_stats.fields_inferred} fields inferred ({enriched_stats.inference_hit_rate}% hit rate)",
                 delta=f"+{enriched_stats.fields_inferred - seed_stats.fields_inferred} inferred fields",
-                business_impact="material_grade, facility_tier, buyer_class computed free — no API cost",
+                business_impact="cartridge-declared fields derived by rule — no API cost",
                 revenue_implication=f"Inference bypass saves ${enriched_stats.fields_inferred * 0.002:.2f}/batch. At 500 leads/mo = ${enriched_stats.fields_inferred * 0.002 * 25:.0f}/mo saved",
                 confidence=0.95,
             )

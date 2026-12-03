@@ -2,7 +2,7 @@
 Knowledge base resolver — YAML KB loader + selective fragment injection.
 
 Loads all YAML KBs once at startup. Per request, selects only the
-relevant fragments (max N grades + N rules) based on:
+relevant fragments (max N grades) based on:
   1. Explicit kb_context from the caller
   2. Entity field hints (polymer, material, Industry, etc.)
 
@@ -11,6 +11,9 @@ Audit fixes applied:
          no KB matches — never raises, never blocks enrichment.
   - H12: Filters by polymer/domain, not global dump.
   - M9: Skips entries with empty descriptions.
+  - N14: KB files carry reference fragments, never inference rules. Rules are
+         declared by each domain cartridge (domains/<id>/spec.yaml
+         ``inference_rules``) and run by the generic rule engine.
 """
 
 from __future__ import annotations
@@ -23,8 +26,6 @@ from typing import Any
 
 import yaml
 
-from app.utils.safe_convert import safe_float
-
 logger = logging.getLogger("kb_resolver")
 
 
@@ -33,7 +34,6 @@ class KBIndex:
     """Indexed knowledge base ready for fragment selection."""
 
     material_grades: dict[str, list[dict]] = field(default_factory=dict)
-    inference_rules: list[dict] = field(default_factory=list)
     recycling_rules: dict[str, list[dict]] = field(default_factory=dict)
     contamination_profiles: dict[str, list[dict]] = field(default_factory=dict)
     quality_tiers: dict[str, dict] = field(default_factory=dict)
@@ -50,7 +50,8 @@ class KBIndex:
 
     @property
     def total_rules(self) -> int:
-        return len(self.inference_rules)
+        """Always 0: the KB holds no rules (N14). Kept for the health contract's kb_rules."""
+        return 0
 
     @property
     def is_loaded(self) -> bool:
@@ -100,11 +101,6 @@ class KBResolver:
                 grade["_source_file"] = yf.name
                 self.index.material_grades.setdefault(key, []).append(grade)
 
-            for rule in kb.get("inferencerules", []):
-                rule["_polymer"] = key
-                rule["_source_file"] = yf.name
-                self.index.inference_rules.append(rule)
-
             for rule in kb.get("recyclingrules", []):
                 rule["_source_file"] = yf.name
                 self.index.recycling_rules.setdefault(key, []).append(rule)
@@ -118,11 +114,10 @@ class KBResolver:
                 self.index.quality_tiers[key] = tiers
 
         logger.info(
-            "KB loaded: %d files, %d polymers, %d grades, %d rules",
+            "KB loaded: %d files, %d polymers, %d grades",
             len(self.index.files_loaded),
             len(self.index.polymers),
             self.index.total_grades,
-            self.index.total_rules,
         )
 
     # ── Resolution ───────────────────────────────────
@@ -132,7 +127,6 @@ class KBResolver:
         kb_context: str | None = None,
         entity: dict[str, Any] | None = None,
         max_fragments: int = 3,
-        confidence_threshold: float = 0.85,
     ) -> dict[str, Any]:
         """
         Select relevant KB fragments for prompt injection.
@@ -186,7 +180,7 @@ class KBResolver:
         fragment_ids: list[str] = []
         kb_files: list[str] = []
 
-        for key in target_keys[:2]:  # Max 2 polymer domains
+        for key in target_keys[:2]:  # At most two KB files
             # Grades — skip empty descriptions (M9 fix)
             grades = self.index.material_grades.get(key, [])
             added = 0
@@ -205,27 +199,6 @@ class KBResolver:
                 sf = grade.get("_source_file", "")
                 if sf and sf not in kb_files:
                     kb_files.append(sf)
-
-            # Rules — high confidence only, skip empty conclusions (M9 fix)
-            rules = [
-                r
-                for r in self.index.inference_rules
-                if r.get("_polymer") == key
-                and safe_float(r.get("confidence", 0)) >= confidence_threshold
-            ]
-            rules.sort(key=lambda r: safe_float(r.get("confidence", 0)), reverse=True)
-
-            added = 0
-            for rule in rules:
-                if added >= max_fragments:
-                    break
-                rid = rule.get("ruleid", rule.get("inferenceid", "unknown"))
-                conclusion = rule.get("conclusion", {})
-                if not conclusion:
-                    continue
-                content_blocks.append(f"Rule[{rid}]: {conclusion}")
-                fragment_ids.append(f"rule:{rid}")
-                added += 1
 
         if not content_blocks:
             return empty
