@@ -154,6 +154,8 @@ def unconfigured_reason(name: str, settings: Any) -> str | None:
     if not str(getattr(settings, spec.key_setting, "") or ""):
         return "unconfigured: no API key"
     if spec.kind == "lookup":
+        if not str(getattr(settings, f"l9_{name}_base_url", "") or ""):
+            return "unconfigured: no base URL"
         price = getattr(settings, spec.price_setting or "", None)
         if price is None:
             return "unconfigured: no operator price per call"

@@ -212,7 +212,10 @@ def _sync_chat(
             ) from last
         logger.info("provider_attempt", provider=name, model=body.get("model"), attempt=attempt)
         try:
-            with httpx.Client(timeout=attempt_timeout, transport=HTTP_TRANSPORT) as client:
+            # httpx documents `transport=` for a mock transport; it is passed only
+            # when the test seam set one, so production uses the default transport.
+            seam = {"transport": HTTP_TRANSPORT} if HTTP_TRANSPORT is not None else {}
+            with httpx.Client(timeout=attempt_timeout, **seam) as client:
                 resp = client.post(url, headers=headers, json=body)
         except httpx.HTTPError as exc:
             last = exc

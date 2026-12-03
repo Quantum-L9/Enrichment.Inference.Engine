@@ -129,11 +129,23 @@ async def query_lookup(
         for k, v in result.data.items()
         if v not in (None, "", [], {}) and (not target_schema or k in target_schema)
     }
+    # A lookup that found nothing the request asked for does not vote: an empty
+    # reply in consensus would count against every value the other replies agree on.
+    if not fields:
+        logger.info("lookup_no_requested_fields", provider=name)
+        return SonarResponse(
+            data={"_raw": ""},
+            tokens_used=0,
+            model=name,
+            latency_ms=int((time.monotonic() - start) * 1000),
+            provider=name,
+            cost_usd=cost,
+        )
     confidence = getattr(settings, "l9_lookup_asserted_confidence", None)
     if confidence is not None:
         fields["confidence"] = float(confidence)
     return SonarResponse(
-        data=fields if fields else {"_raw": ""},
+        data=fields,
         tokens_used=0,
         model=name,
         latency_ms=int((time.monotonic() - start) * 1000),
