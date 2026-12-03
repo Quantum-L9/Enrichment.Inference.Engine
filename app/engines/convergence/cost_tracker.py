@@ -23,6 +23,8 @@ class CostTracker:
 
     __slots__ = (
         "_max_tokens",
+        "_priced_cost_usd",
+        "_priced_tokens",
         "_rate_per_1k",
         "_tokens_used",
         "_tokens_per_pass",
@@ -39,11 +41,30 @@ class CostTracker:
         self._rate_per_1k = rate_per_1k
         self._tokens_used = 0
         self._tokens_per_pass: list[int] = []
+        # P1: tokens a non-Perplexity provider spent, priced at that provider's
+        # list price instead of the Sonar rate above.
+        self._priced_tokens = 0
+        self._priced_cost_usd = 0.0
 
-    def record_pass(self, pass_number: int, tokens_used: int) -> None:
+    def record_pass(
+        self,
+        pass_number: int,
+        tokens_used: int,
+        *,
+        priced_tokens: int = 0,
+        priced_cost_usd: float = 0.0,
+    ) -> None:
+        """Record one pass. `priced_tokens` of `tokens_used` cost `priced_cost_usd`.
+
+        Without them every token is priced at the Sonar rate, as before P1.
+        """
         if tokens_used < 0:
             raise ValueError("tokens_used cannot be negative")
+        if priced_tokens < 0 or priced_cost_usd < 0 or priced_tokens > tokens_used:
+            raise ValueError("priced tokens/cost must be non-negative and within tokens_used")
         self._tokens_used += tokens_used
+        self._priced_tokens += priced_tokens
+        self._priced_cost_usd += priced_cost_usd
         while len(self._tokens_per_pass) < pass_number:
             self._tokens_per_pass.append(0)
         self._tokens_per_pass[pass_number - 1] = tokens_used
@@ -61,7 +82,8 @@ class CostTracker:
 
     @property
     def total_cost_usd(self) -> float:
-        return round(self._tokens_used * self._rate_per_1k / 1000.0, 6)
+        sonar_tokens = self._tokens_used - self._priced_tokens
+        return round(sonar_tokens * self._rate_per_1k / 1000.0 + self._priced_cost_usd, 6)
 
     def budget_remaining(self) -> int:
         return max(0, self._max_tokens - self._tokens_used)

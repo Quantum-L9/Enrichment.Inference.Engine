@@ -66,6 +66,14 @@ class SonarResponse:
     search_results: list[dict] = field(default_factory=list)
     model: str = ""
     latency_ms: int = 0
+    # P1 (app/services/providers): which provider answered and, where the vendor
+    # reports it, the input/output split and list-price cost. Perplexity replies
+    # keep the defaults; their cost stays with the converge tracker and the sweep
+    # ledger's flat rate.
+    provider: str = "perplexity"
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
 
 
 # ── Singleton client ───────────────────────────────────────

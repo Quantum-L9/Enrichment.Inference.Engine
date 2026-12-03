@@ -45,6 +45,7 @@ from typing import Any
 
 import structlog
 
+from ..services.providers.catalog import lookup_cost_per_call_total, max_token_rate_per_1k
 from ..services.sweep_store import (
     CONVERGE_STATES,
     RUNNING,
@@ -54,6 +55,7 @@ from ..services.sweep_store import (
     outcome_counter,
 )
 from .converge_request_v2 import REQUEST_CONTRACT_V2
+from .convergence.convergence_config import ConvergenceConfig
 from .domain_yaml_reader import DomainEnrichmentConfig, default_node_label
 from .spec_types import node_properties
 
@@ -125,16 +127,39 @@ def effective_budget(requested: Decimal, ceiling: float) -> Decimal:
 
 
 def reservation_estimate(settings: Any) -> Decimal:
-    """The most one converge can spend: its token ceiling at the configured rate."""
-    return money(settings.max_budget_tokens * settings.token_rate_usd_per_1k / 1000)
+    """The most one converge can spend: its token ceiling at the configured rate.
+
+    P1: the rate is never below the list output rate of any selected non-Perplexity
+    provider, and each pass may also pay every configured lookup once, so a
+    reservation never underprices what the selected providers can charge.
+    """
+    rate = max(float(settings.token_rate_usd_per_1k), max_token_rate_per_1k(settings))
+    lookups = lookup_cost_per_call_total(settings) * ConvergenceConfig().max_passes
+    return money(settings.max_budget_tokens * rate / 1000 + lookups)
+
+
+def _tracked_cost(response: Mapping[str, Any]) -> float | None:
+    """The converge cost tracker's USD total, when the response carries one."""
+    vector = response.get("feature_vector")
+    summary = vector.get("cost_summary") if isinstance(vector, Mapping) else None
+    value = summary.get("total_cost_usd") if isinstance(summary, Mapping) else None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    return float(value) if value >= 0 else None
 
 
 def actual_cost(response: Mapping[str, Any], settings: Any, estimate: Decimal) -> Decimal:
-    """What a converge spent, from its `tokens_used`; unknown spend costs the estimate."""
+    """What a converge spent, from its `tokens_used`; unknown spend costs the estimate.
+
+    P1: the larger of the flat-rate cost and the cost tracker's total, which prices
+    tokens a non-Perplexity provider spent (and each lookup call) at list price.
+    """
     tokens = response.get("tokens_used")
     if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
         return estimate
-    return money(tokens * settings.token_rate_usd_per_1k / 1000)
+    flat = tokens * settings.token_rate_usd_per_1k / 1000
+    tracked = _tracked_cost(response)
+    return money(flat if tracked is None else max(flat, tracked))
 
 
 def utc_day(now: datetime) -> date:

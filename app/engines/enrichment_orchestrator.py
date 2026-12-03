@@ -46,6 +46,15 @@ from ..services.idempotency import (
 )
 from ..services.perplexity_client import SonarResponse, query_perplexity
 from ..services.prompt_builder import build_prompt, build_schema_hash
+from ..services.providers.catalog import (
+    PERPLEXITY,
+    provider_model,
+    selected_llm_providers,
+    unconfigured_reason,
+)
+from ..services.providers.lookup import query_lookup
+from ..services.providers.spend import record_spend
+from ..services.providers.transport import query_llm
 from ..services.request_deadline import current_deadline, provider_attempt_timeout
 from ..services.uncertainty_engine import compute_uncertainty
 from ..services.validation_engine import ValidationError, validate_response
@@ -203,6 +212,11 @@ async def enrich_entity(
         model = sonar_config.model.value if sonar_config else settings.perplexity_model
         # D11: log and build the prompt for the model the clamp will actually send.
         model = effective_model(model, clamp_from(settings))
+        primary = selected_llm_providers(settings)[0]
+        if settings.l9_enrichment_provider != DETERMINISTIC_PROVIDER and primary != PERPLEXITY:
+            # P1: the prompt is the same; the model sent is the provider's own,
+            # under the operator's generic clamp (app/services/providers).
+            model = provider_model(primary, settings)
 
         logger.info(
             "pipeline_started",
@@ -275,6 +289,9 @@ async def enrich_entity(
         )
 
         sem = asyncio.Semaphore(settings.max_concurrent_variations)
+        # P1: calls made per provider (C-K1). Counts each provider call the
+        # orchestrator makes, whether it answered or not.
+        provider_calls: dict[str, int] = {}
 
         # EIE-009: the source is a configuration choice, never a fallback. The
         # deterministic source computes the answer from the entity and the target
@@ -291,15 +308,22 @@ async def enrich_entity(
                 )
 
         else:
+            chain = _callable_chain(settings)
 
-            async def _call() -> SonarResponse:
-                async with sem:
+            async def _one_provider(name: str) -> SonarResponse:
+                provider_calls[name] = provider_calls.get(name, 0) + 1
+                if name == PERPLEXITY:
                     return await query_perplexity(
                         payload=payload,
                         api_key=settings.perplexity_api_key,
                         breaker=breaker,
                         timeout=effective_timeout,
                     )
+                return await query_llm(name, payload, settings, timeout=effective_timeout)
+
+            async def _call() -> SonarResponse:
+                async with sem:
+                    return await _with_fallback(chain, _one_provider)
 
         results = await _collect_variations(
             call=_call,
@@ -311,26 +335,38 @@ async def enrich_entity(
         )
         calls_made = len(results)
 
+        # P1: each configured lookup answers once and votes like a variation.
+        if settings.l9_enrichment_provider != DETERMINISTIC_PROVIDER:
+            results = results + await _collect_lookups(
+                request, target_schema, settings, effective_timeout, provider_calls
+            )
+
         valid, raw_payloads, errors, total_tokens = _process_variation_results(
             results, target_schema
         )
+        priced_tokens, provider_cost = _priced_spend(results)
 
         elapsed = int((time.monotonic() - start) * 1000)
 
         if not valid:
-            return EnrichResponse(
-                state="failed",
-                failure_reason=f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})",
-                enrichment_payload={"raw": raw_payloads},
-                variation_count=calls_made,
-                consensus_threshold=request.consensus_threshold,
-                uncertainty_score=0.0,  # Single-pass mode has no uncertainty tracking
-                pass_count=1,
-                kb_content_hash=kb_data["content_hash"],
-                kb_fragment_ids=kb_data["fragment_ids"],
-                kb_files_consulted=kb_data["kb_files"],
-                tokens_used=total_tokens,
-                processing_time_ms=elapsed,
+            return _costed(
+                EnrichResponse(
+                    state="failed",
+                    failure_reason=f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})",
+                    enrichment_payload={"raw": raw_payloads},
+                    variation_count=calls_made,
+                    consensus_threshold=request.consensus_threshold,
+                    uncertainty_score=0.0,  # Single-pass mode has no uncertainty tracking
+                    pass_count=1,
+                    kb_content_hash=kb_data["content_hash"],
+                    kb_fragment_ids=kb_data["fragment_ids"],
+                    kb_files_consulted=kb_data["kb_files"],
+                    tokens_used=total_tokens,
+                    processing_time_ms=elapsed,
+                ),
+                priced_tokens,
+                provider_cost,
+                provider_calls,
             )
 
         # Timeouts are not dissenting votes. Agreement is measured across
@@ -374,21 +410,26 @@ async def enrich_entity(
         )
 
         if not synthesis["fields"]:
-            return EnrichResponse(
-                state="failed",
-                failure_reason="no_fields_above_consensus_threshold",
-                feature_vector=None if withheld is None else {"withheld_fields": withheld},
-                confidence=synthesis["confidence"],
-                variation_count=calls_made,
-                consensus_threshold=request.consensus_threshold,
-                uncertainty_score=0.0,  # Single-pass mode has no uncertainty tracking
-                pass_count=1,
-                kb_content_hash=kb_data["content_hash"],
-                kb_fragment_ids=kb_data["fragment_ids"],
-                kb_files_consulted=kb_data["kb_files"],
-                enrichment_payload={"raw": raw_payloads},
-                tokens_used=total_tokens,
-                processing_time_ms=elapsed,
+            return _costed(
+                EnrichResponse(
+                    state="failed",
+                    failure_reason="no_fields_above_consensus_threshold",
+                    feature_vector=None if withheld is None else {"withheld_fields": withheld},
+                    confidence=synthesis["confidence"],
+                    variation_count=calls_made,
+                    consensus_threshold=request.consensus_threshold,
+                    uncertainty_score=0.0,  # Single-pass mode has no uncertainty tracking
+                    pass_count=1,
+                    kb_content_hash=kb_data["content_hash"],
+                    kb_fragment_ids=kb_data["fragment_ids"],
+                    kb_files_consulted=kb_data["kb_files"],
+                    enrichment_payload={"raw": raw_payloads},
+                    tokens_used=total_tokens,
+                    processing_time_ms=elapsed,
+                ),
+                priced_tokens,
+                provider_cost,
+                provider_calls,
             )
 
         schema_hash = build_schema_hash(target_schema)
@@ -419,6 +460,7 @@ async def enrich_entity(
             },
             state="completed",
         )
+        _costed(resp, priced_tokens, provider_cost, provider_calls)
 
         if replay is not None:
             store, scope, key, fingerprint = replay
@@ -430,10 +472,16 @@ async def enrich_entity(
             except IdempotencyConflictError as exc:
                 return _conflict_response(exc, start)
             if bound is not None:
-                resp = EnrichResponse(**bound)
+                # The key was bound first by an in-flight duplicate; this call's
+                # spend is still this call's.
+                resp = _costed(
+                    EnrichResponse(**bound), priced_tokens, provider_cost, provider_calls
+                )
 
         logger.info(
             "pipeline_completed",
+            provider_calls=provider_calls,
+            provider_cost_usd=round(provider_cost, 6),
             fields_enriched=len(synthesis["fields"]),
             confidence=resp.confidence,
             tokens=total_tokens,
@@ -450,6 +498,109 @@ async def enrich_entity(
             failure_reason=str(exc),
             processing_time_ms=elapsed,
         )
+
+
+# ── P1: provider selection, fallback, lookups, cost ──────────────────────────
+
+
+def _callable_chain(settings: Settings) -> list[str]:
+    """The primary, then each fallback that is configured, in operator order.
+
+    The primary is always called, keyed or not: a missing key on the provider
+    the operator chose fails as it always has (EIE-009). A fallback with no key
+    is skipped, and the reason is recorded.
+    """
+    chain = selected_llm_providers(settings)
+    callable_chain = chain[:1]
+    for name in chain[1:]:
+        reason = unconfigured_reason(name, settings)
+        if reason is None:
+            callable_chain.append(name)
+        else:
+            logger.info("provider_skipped", provider=name, role="fallback", reason=reason)
+    return callable_chain
+
+
+async def _with_fallback(chain: list[str], call_one: Any) -> SonarResponse:
+    """Call the chain in order until one provider answers.
+
+    A provider that answered (even with a reply that is not JSON) ends the
+    chain: a bad answer is a failed variation, not an outage. Only a call that
+    produced no answer (transport error, retryable status after EIE's retries,
+    open circuit, deadline) moves to the next provider. Each next call still
+    runs under the shared request deadline, which its transport enforces.
+    """
+    last: BaseException | None = None
+    for index, name in enumerate(chain):
+        try:
+            return await call_one(name)
+        except Exception as exc:
+            last = exc
+            if index + 1 < len(chain):
+                logger.warning(
+                    "provider_fallback",
+                    failed=name,
+                    next=chain[index + 1],
+                    error_type=type(exc).__name__,
+                )
+                continue
+            raise
+    raise RuntimeError("no provider in the chain") from last
+
+
+async def _collect_lookups(
+    request: EnrichRequest,
+    target_schema: Any,
+    settings: Settings,
+    timeout: float,
+    provider_calls: dict[str, int],
+) -> list[Any]:
+    """One reply from each configured lookup; unconfigured ones are skipped."""
+    names = []
+    for name in settings.l9_enrichment_lookup_providers:
+        reason = unconfigured_reason(name, settings)
+        if reason is None:
+            names.append(name)
+        else:
+            logger.info("provider_skipped", provider=name, role="lookup", reason=reason)
+    if not names:
+        return []
+    for name in names:
+        provider_calls[name] = provider_calls.get(name, 0) + 1
+    replies = await asyncio.gather(
+        *[
+            query_lookup(
+                name,
+                entity=request.entity,
+                object_type=request.object_type,
+                target_schema=target_schema,
+                settings=settings,
+                timeout=timeout,
+            )
+            for name in names
+        ],
+        return_exceptions=True,
+    )
+    return [r for r in replies if r is not None]
+
+
+def _priced_spend(results: list[Any]) -> tuple[int, float]:
+    """(tokens, USD) spent at non-Perplexity providers, at list price."""
+    tokens = 0
+    cost = 0.0
+    for result in results:
+        if isinstance(result, SonarResponse) and result.provider != PERPLEXITY:
+            tokens += result.tokens_used
+            cost += result.cost_usd or 0.0
+    return tokens, cost
+
+
+def _costed(
+    response: EnrichResponse, priced_tokens: int, cost: float, calls: dict[str, int]
+) -> EnrichResponse:
+    """Record this call's provider spend in the caller's scope; return the response."""
+    record_spend(priced_tokens, cost, calls)
+    return response
 
 
 _RESPONSE_METADATA = frozenset({"confidence", "reasoning", "sources", "citations", "explanation"})
