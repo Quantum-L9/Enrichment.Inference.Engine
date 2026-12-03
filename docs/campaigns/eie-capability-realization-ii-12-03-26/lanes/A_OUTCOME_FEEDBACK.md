@@ -10,6 +10,7 @@ Lane R2-AD · baseline EIE `main` `1a639d173e5815e9d55bbf76c4cb07e2225eb298` (tr
 | **A-2** sweep selection informed by retained graph-return targets | **defer**: no evidence of value. A06 decides, with thresholds frozen below. Promote only on a strictly positive valid-field gain at no extra provider calls. | Specified, not admitted (§5.2) |
 | **A-3** the HTTP `/api/v1/converge` paths do not lease graph-return targets | **no-op**, by design. Graph-return ingress and tenancy are Gate-only (intake rule 1). | none |
 | **A-4** the active intake → claim → settle path | **keep** (no-op). It is the existing owner. A01-A05 pin it as regression witnesses for any campaign change touching convergence state. | none |
+| **A-5** second producer: SDK action `community-export` (`chassis_handlers.handle_community_export`) feeds the same intake | **complete**. Its envelope carries no `idempotency_key`, so each delivery gets a fresh producer key and exact-key dedup never matches a replay (§1.4a, audit finding AD-F1). Whether the producer delivers value is a separate unknown (§7). | Thread the outer packet's producer key into the envelope (§5.4) |
 
 No candidate in Lane A activates code. D7 ("activate dormant components") is satisfied here by a retirement with a compatibility census, as the pack allows: "If no incremental behavior, propose retirement after compatibility census" (CAMPAIGN.md, Lane A). (O)
 
@@ -80,7 +81,7 @@ Consequence for the delta: if only the delegator were deleted, `app.models.event
 | `GraphReturnChannel.claim_for_entity` | 442 | durable lease (`claim_graph_return_targets`, `FOR UPDATE SKIP LOCKED`, fencing token) or in-process `take_for_entity` | O |
 | `GraphReturnChannel.settle` | 489 | records outcomes and rejections by `intake_id` under the claim's owner token | O |
 | `drain`, `take_for_entity`, `_forget`, `stats` | 519-616 | in-process fallback and the operator view | O |
-| `build_graph_inference_result_envelope` | 618 | test and fixture factory (`source_node="graph-service"`) | O |
+| `build_graph_inference_result_envelope` | 618 | builds a `graph-inference-result` packet (`source_node="graph-service"`). It takes **no** `idempotency_key`, so the header's is `None`. Runtime caller: `chassis_handlers.handle_community_export` (§1.4a). Also used by tests. | O |
 | `handle_graph_inference_result` | 638 | SDK handler; answers `status`, `targets_queued`, `packet_id`, `tenant` | O |
 
 Registration and advertisement:
@@ -92,6 +93,30 @@ Store, in `app/services/pg_store.py`:
 - `GraphReturnTarget` (2218), `GraphReturnIntake` (2269), `GraphReturnIntakeResult` (2307), `GraphReturnRecord` (2317);
 - the per-tenant advisory lock (2368), `_unchanged_facts` (2371), `retain_graph_return_targets` (2475), `claim_graph_return_targets` (2556), `settle_graph_return_targets` (2652) and `graph_return_status_counts` (2703);
 - migration `migrations/versions/006_graph_return_targets.py`. (O)
+
+### 1.4a Active: second producer, `community-export` (`app/services/chassis_handlers.py`)
+
+| Symbol | Line | Role | Label |
+|---|---|---|---|
+| `handle_community_export(tenant, payload)` | 23-75 | Reads `payload["communities"]`. Each element with an `entity_id` and a non-`None` `community_id` becomes an output: `field: "community_id"`, `value: <community_id>`, `confidence: 0.95` (constant), `rule: "louvain_community_detection"`. It builds a **new** packet with `build_graph_inference_result_envelope` and calls `GraphReturnChannel.submit`. It answers `status`, `targets_queued` and the **inner** `packet_id`. | O |
+| tenant binding | 35-39 | The tenant is the SDK's `tenant` argument (`packet.tenant.org_id`, EIE-SEC-01). A payload `tenant_id` is ignored. Pinned by `tests/services/test_graph_return_channel.py::test_community_export_ignores_payload_tenant_id`. | O |
+| `register_all_handlers` | 116 | `register_handler("community-export", handle_community_export)` | O |
+| `RUNTIME_ALLOWED_ACTIONS` | `app/main.py:371` | `community-export` is runtime-allowed. It is **not** in `ADVERTISED_ACTIONS`. | O |
+| `contract_enforcement.py:30` | — | maps `community_export` → `community-export` (module is in `UNREACHABLE_BASELINE`) | O |
+
+Identity on a replay:
+- the handler never reads the outer Gate packet, so the outer header's `idempotency_key` and `packet_id` are discarded (the two-argument signature cannot see them) (O);
+- the inner envelope has `idempotency_key = None` (O, checked with the SDK at `1a639d17`), so `producer_key` is `packet:<fresh uuid>` on every delivery (O);
+- `intake_key` therefore differs on each replay, and exact-key dedup (rule 3) never matches (I, from `intake_key`).
+
+What a replay does today:
+- **durable store**: the replayed fact (same tenant, entity, field, rule and value, same 0.95 confidence) is caught by semantic dedup, rule 4: it is recorded `rejected(unchanged_fact)` while an accepted row holds the fact. Once that row has expired, a replay is retained again as new. (I, from rule 4 and `pg_store._unchanged_facts`; not executed in this lane)
+- **in-process fallback**: `_seen` is keyed by `intake_key`, so every replay is queued again: duplicate targets (I, from `_enqueue`);
+- the answer's `targets_queued` counts each replay as newly accepted in the fallback (I).
+
+Value of the targets: `community_id` is a CEG GDS-written property that EIE's specs do not declare (`docs/contracts/dependencies/constellation-gate.yaml:138-143`). With a declared tenant spec, every community target is therefore leased and then `rejected(field_not_in_schema)` at consumption (O for the contract text; I for the outcome). Whether Gate routes `community-export` to EIE at all is unknown (U: Gate routing table not read).
+
+Tests: `tests/services/test_chassis_handlers.py` (empty, missing-key and filtering cases) and `tests/services/test_graph_return_channel.py:170` (tenant). No test replays a community export. (O)
 
 ### 1.5 Active: the claim and planner path in `app/engines/convergence_controller.py`
 
@@ -129,14 +154,14 @@ Callers that do not pass identity:
 
 | Aspect | Existing intake (active) | Dormant delegator | Label |
 |---|---|---|---|
-| Producer | CEG `engine/gate_egress.emit_graph_inference_result`, through Gate, action `graph-inference-result` | none: no Gate action, packet or module produces `verdict` / `failed_gates` / `confidence_deltas` for EIE | O (EIE side; CEG source U, see PHASE0 F2) |
+| Producer | **Two.** (1) CEG `engine/gate_egress.emit_graph_inference_result`, through Gate, action `graph-inference-result`. (2) EIE's own `handle_community_export` (SDK action `community-export`), which wraps community labels in a `graph-inference-result` envelope and submits it to the same channel (§1.4a). | none: no Gate action, packet or module produces `verdict` / `failed_gates` / `confidence_deltas` for EIE | O (EIE side; CEG source U, see PHASE0 F2) |
 | Event identity | `producer_key` = header `idempotency_key`, else `packet:<id>`; `intake_key` = producer key plus fact; `fact_key` = fact regardless of sender | `sha256(entity_id:run_id)` | O |
 | Tenant | `packet.tenant.org_id` only; output-claimed tenants refused (`cross_tenant`) | none: no tenant field anywhere | O |
 | Entity | output `entity_id` (string or int, non-empty) | `entity_id` (stringified) | O |
 | Cartridge / node | none stored; the current spec applies at consumption (`field_not_in_schema`, `type_mismatch`; node-bound declarations when a node is bound) | none; `object_type` from metadata, default `"unknown"` | O |
 | Rejection reasons | `malformed` (not recorded), `cross_tenant`, `below_threshold`, `unchanged_fact`, `field_not_in_schema`, `type_mismatch`, `ttl_expired`, `attempts_exhausted` | `ValueError` on a missing key or unknown verdict (NACK) | O |
 | Lifecycle | `retained` → `consuming` → `consumed` / `rejected` / `expired`; durable; TTL 7 d; lease 300 s; `max_attempts` 5 | none: a transient object | O |
-| Deduplication | exact: `intake_key` (retransmit / retry / replay); semantic: `unchanged_fact` (an echo at ≤ the held confidence) | `entity_id:run_id` key on the request (only meaningful if a queue honoured it; none exists) | O |
+| Deduplication | exact: `intake_key` (retransmit / retry / replay); semantic: `unchanged_fact` (an echo at ≤ the held confidence). **Gap (A-5):** a `community-export` replay gets a fresh producer key, so only the semantic rule catches it, and only on the durable store. | `entity_id:run_id` key on the request (only meaningful if a queue honoured it; none exists) | O |
 | Claim / retry | lease per (tenant, entity), fencing token, `SKIP LOCKED`; each lease counts an attempt; settle only under the token; a failed settle leaves the row to lease expiry | none | O |
 | Effect | seeds a value as `graph_inference` into the next authorized converge of that entity; never starts a converge, sweep or provider call (rule 7, F4) | builds a request to run a **new** enrichment at elevated cost | O |
 | Planner effect | a seeded field is known, so the planner does not ask a provider for it unless it falls below threshold; blocked derivations feed `planner_unlock_inputs` | target fields would become the new request's schema | O |
@@ -200,6 +225,37 @@ It touches the sweep's shared ranking (`docs/contracts/enrichment-sweep.md` §ra
 
 No change.
 
+### 5.4 A-5 complete (replay identity for `community-export`)
+
+| Kind | Exact item |
+|---|---|
+| Edit | `app/services/graph_return_channel.py` `build_graph_inference_result_envelope`: add an optional keyword `idempotency_key: str \| None = None`, passed through to `create_transport_packet(idempotency_key=…)` (the SDK signature accepts it; O) |
+| Edit | `app/services/chassis_handlers.py` `handle_community_export`: take the outer packet as a third argument, `(tenant, payload, packet)`, as `handle_graph_inference_result` already does. Build the envelope with `idempotency_key=f"community-export:{producer_key(packet)}"`, so a Gate retransmit of one export maps to one producer key. |
+| Tests | `tests/services/test_chassis_handlers.py` and `tests/services/test_graph_return_channel.py` call the handler with two arguments; they gain the packet argument. A new replay case goes in A02 (§6). |
+| Stores, migrations, config keys, contracts | **none**. The intake columns and keys are unchanged; only the producer key the envelope carries changes. |
+| Governance | `chassis_handlers.py` is in the C-13 transport lockstep set (`AGENTS.md:178`), so the change needs the C-13 alignment review, not an ad hoc edit. |
+
+Negative witnesses:
+- a CEG `graph-inference-result` packet is answered and recorded exactly as before (A01, A02 unchanged);
+- the tenant rule still holds (`test_community_export_ignores_payload_tenant_id`).
+
+Rejected alternatives:
+- deriving a key from the payload contents would make two genuinely distinct exports with equal labels collide; the outer packet's key is the producer's own identity;
+- dropping the producer is a larger decision that rests on the unknowns in §7, so it is not the minimal delta.
+
+### 5.5 Eight-stage trace for A-5 (extends §4)
+
+| Stage | A-5 `community-export` |
+|---|---|
+| Intent | inject Louvain community labels as enrichment targets for later passes (handler docstring) (O) |
+| Implementation | `chassis_handlers.py:23-75`; `graph_return_channel.build_graph_inference_result_envelope` (`:618`) (O) |
+| Caller | SDK runtime, action `community-export` (`chassis_handlers.py:116`; `main.py:371`); the Gate route to it is U |
+| Config | none; constant confidence 0.95 and rule `louvain_community_detection` (O) |
+| Contract | none of its own; it rides `graph_return_intake.md`. `constellation-gate.yaml:138-143` says EIE specs do not declare `community_id` (O) |
+| Persistence | `graph_return_targets` via `_retain` (durable) or the in-process queue (O) |
+| Consumer | the next authorized converge of the entity; with a declared spec, `rejected(field_not_in_schema)` (I) |
+| Measurable outcome | per-state counts for `rule = louvain_community_detection`; duplicates on replay (fallback) (I); production volume U |
+
 ## 6. Paired-test specifications (D2; frozen before any candidate result)
 
 Common frame for every A test:
@@ -219,7 +275,7 @@ Common frame for every A test:
 | ID | Fixture | Steps | Oracle / threshold (frozen) |
 |---|---|---|---|
 | **A01** | `acme` packet with one eligible output `{entity_id:"e-1", field:"grade", value:"b", confidence:0.80, rule:"r-grade"}`. `e-1` lacks `grade`; the provider double cannot resolve `grade`. | submit through `handle_graph_inference_result`; run one SDK `converge` for `acme/e-1` | exactly 1 row `retained` → `consumed` with outcome `seeded`; `graph_seeded == ["grade"]`; `attempts == 1`; a second converge leases **0** rows; provider calls for `grade` = **0** |
-| **A02** | the A01 packet delivered 3 times (same header `idempotency_key`), then the same fact from a different producer key at confidence 0.80 | submit ×4; converge ×2 | rows: 1 `consumed` + 1 `rejected(unchanged_fact)`; every answer's `targets_queued` = 1 for the first 3 deliveries; provider calls attributable to graph-return = **0**; `repeated_targets == 0` |
+| **A02** | the A01 packet delivered 3 times (same header `idempotency_key`), then the same fact from a different producer key at confidence 0.80 | submit ×4; converge ×2 | rows: 1 `consumed` + 1 `rejected(unchanged_fact)`; every answer's `targets_queued` = 1 for the first 3 deliveries; provider calls attributable to graph-return = **0**; `repeated_targets == 0`. **Community-export replay (A-5):** one outer `community-export` packet (fixed header `idempotency_key`, `communities: [{entity_id:"e-1", community_id:7}]`) delivered 3 times, on both the durable and the in-process arm. Baseline expectation, recorded as measured: durable = 1 `retained` + 2 `rejected(unchanged_fact)`; in-process = 3 queued targets (the gap). Candidate threshold (frozen): exactly 1 row or queued target per arm, `targets_queued` = 1 on all 3 answers, and 0 duplicate seeds in the next converge. |
 | **A03** | A01's packet; **no** converge or sweep issued; sweep flag off | submit; wait past a simulated clock of 7 d + 1 s; run the store's expiry path | provider calls = **0**; converges started = **0**; final row state `expired(ttl_expired)` |
 | **A04** | four outputs: one claiming `tenant:"other"`; one for an undeclared field `colour`; one with `employees:"many"` (type defect); one for entity `e-2` | submit to `acme`; converge `acme/e-1` and `other/e-1` | `cross_tenant` recorded and never leased; `colour` → `rejected(field_not_in_schema)`; `employees` → `rejected(type_mismatch)` and not seeded; `e-2` untouched by `e-1`'s converge; `other` leases **0** rows |
 | **A05** | an A01 row R (`max_attempts = 2`); a converge with budget 0 | (1) while R is `retained`, run the budget-0 converge; (2) converge #1 leases R and is killed before settle; advance past 300 s; (3) converge #2 leases R; kill; advance; (4) attempt a third lease | (1) **0** provider calls; R stays `retained` with `attempts = 0` (`budget_exhausted` stops the pass before the claim); (2) R is claimable again with a new fencing token, and the old token cannot settle (0 rows changed); (3)-(4) after 2 leases R is `expired(attempts_exhausted)` and the third lease takes 0 rows |
@@ -231,4 +287,5 @@ The A01-A05 rows already have partial coverage in `tests/unit/test_graph_return_
 
 - The CEG producer source at the pinned revision (`84bd422`) was not read in this lane. The EIE pin test is the evidence. The brief's committed form (#526, `briefs/R2-AD.md`) names CEG and Gate as read-only peers. My CTO ASSIGN did not, so they were not attached. (U)
 - Production expiry counts are unknown (PHASE0 F8). They are the only evidence that could make A-2 worth pursuing beyond the fixture. (U)
+- A-5: who sends `community-export`, whether Gate routes it to EIE, and whether any tenant spec declares `community_id` are unknown. If no tenant declares it, every community target ends `rejected(field_not_in_schema)`, and the producer's value is in question beyond the replay fix. That question needs the Gate and CEG census and is a D3 item. (U)
 - A-1's retire edits `AGENTS.md` (append-only) and `TODO.md`, which are outside this lane's write paths. They are routed in [OVERLAP.md](../OVERLAP.md) §4.
