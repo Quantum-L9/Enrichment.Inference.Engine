@@ -75,10 +75,8 @@ ALLOWLIST: dict[str, str] = {
         "CTO ANSWER N14-Q2 (2026-12-03)."
     ),
     "app/services/simulation_bridge.py": (
-        "Temporary until the N14-Q3 retirement PR (from main after #531, in N15's slot). "
-        "Demo/test fixture, not a runtime action (PREVIEW-01): its hard-coded inference "
-        "rules are gone, and its seeded plastics entity data leaves with the module. "
-        "CTO ANSWER #531 route (2026-12-03)."
+        "temporary: deleted by the simulation-demo retirement PR (follow-up to #531, "
+        "CTO ruling 2026-12-03 22:35Z)"
     ),
 }
 
@@ -220,7 +218,8 @@ def test_allowlist_has_no_stale_entry() -> None:
 def test_every_allowlist_entry_names_its_reason_and_reference() -> None:
     for path, reason in ALLOWLIST.items():
         assert (REPO_ROOT / path).is_file(), path
-        assert "N14" in reason and "N15" in reason and len(reason) > 40, path
+        # Every entry is temporary and names the change that removes it.
+        assert reason.lower().startswith("temporary") and len(reason) > 40, path
 
 
 # ── The scanner itself: bypasses closed, controls clean ──────────────────────

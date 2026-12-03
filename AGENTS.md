@@ -436,8 +436,7 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > runtime caller: `app/services/inference_rule_registry.py`,
 > `app/score/score_icp_plastics.py`, `app/engines/inference/grade_engine.py`
 > and `kb/plastics_recycling.yaml` (an unread rule block; `kb/` now holds only
-> a README). `NAryInferenceEngine` starts with no rules, the simulation demo
-> derives only with cartridge rules, `KBResolver` no longer indexes KB rules
+> a README). `NAryInferenceEngine` starts with no rules, `KBResolver` no longer indexes KB rules
 > (`kb_rules` in `/api/v1/health` is now always 0) and `prompt_builder` names no
 > industry and no model of its own. Any line above that names those modules, or
 > the plastics ICP under `app/score/`, no longer applies.

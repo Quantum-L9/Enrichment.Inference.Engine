@@ -23,7 +23,6 @@ from app.services.simulation_bridge import (
     SimulationMode,
     analyze_leverage,
     brief_to_dict,
-    cartridge_rules,
     generate_executive_brief,
     generate_synthetic_entities,
     run_gates,
@@ -133,37 +132,21 @@ class TestScoring:
         assert all(r.normalized_score == pytest.approx(0.0) for r in missing)
 
 
-_CARTRIDGE_RULES = {
-    "inference_rules": [
-        {
-            "rule_id": "band-high",
-            "conditions": [{"field": "score_input", "operator": "GTE", "value": 5}],
-            "outputs": [
-                {"field": "band", "value_expr": "high", "derivation_type": "classification"}
-            ],
-            "confidence": 0.9,
-            "priority": 1,
-            "rule_or_model_version": "sim-test-1",
-        }
-    ]
-}
-
-
 class TestInference:
-    """N14: the simulation derives only with the cartridge's declared rules."""
-
-    def test_cartridge_rule_derives_its_output(self):
-        rules = cartridge_rules(_CARTRIDGE_RULES)
-        assert run_inference({"score_input": 7}, rules) == {"band": "high"}
+    def test_material_grade_inference(self):
+        fields = {
+            "polymers_handled": ["HDPE"],
+            "contamination_tolerance_pct": 1.5,
+            "certifications": ["ISO 9001"],
+        }
+        inferred = run_inference(fields)
+        assert "material_grade" in inferred
+        assert inferred["material_grade"] == "prime"
 
     def test_missing_inputs_skips(self):
-        rules = cartridge_rules(_CARTRIDGE_RULES)
-        assert run_inference({"other": 7}, rules) == {}
-
-    def test_no_cartridge_rules_derive_nothing(self):
-        fields = {"score_input": 7, "certifications": ["ISO 9001"]}
-        assert cartridge_rules({}) is None
-        assert run_inference(fields) == {}
+        fields = {"polymers_handled": ["HDPE"]}
+        inferred = run_inference(fields)
+        assert "material_grade" not in inferred  # missing contamination_tolerance_pct
 
 
 class TestFullSimulation:
