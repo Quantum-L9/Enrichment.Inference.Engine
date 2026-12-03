@@ -182,20 +182,24 @@ It contains no key material and no proxy credentials.
   retry resends the same clamped payload, so S10a holds for every attempt. The
   line is written before `_sync_call` checks the deadline. One call was skipped
   at attempt 0 (`provider_attempt_skipped_deadline`, 18:35:02Z) and sent nothing
-  over HTTP. The lower bound
-  comes from the run's log:
-  - 107 effective lines and 5 `perplexity_call_failed` lines.
-  - 102 calls returned a parsed completion. That needs a provider response, so
-    each sent at least one attempt.
-  - 4 calls failed with `APITimeoutError`. The SDK raises it on a request
-    already in flight, so each sent at least one attempt.
-  - 1 call failed with `TimeoutError` from the deadline skip at attempt 0. It
-    sent nothing.
-  - No `circuit_open`, and the breaker check runs before the effective line in
-    any case.
+  over HTTP.
+- **The number of HTTP attempts is UNKNOWN.** The log does not establish a
+  lower bound. What it shows:
+  - 107 effective lines and 5 `perplexity_call_failed` lines: 4
+    `APITimeoutError`, and 1 `TimeoutError` from the attempt-0 deadline skip.
+  - No `circuit_open`.
+  - 7 `variation_short_circuit` lines. A call cancelled this way writes no
+    `perplexity_call_failed` line. The log has no per-call completion record,
+    so the other 102 calls are not proven to have completed or even to have
+    sent a request.
+  - The locked SDK wraps every `httpx.TimeoutException` as `APITimeoutError`,
+    including `ConnectTimeout` and `PoolTimeout`, which can occur before a
+    request is sent. The 4 timeouts are not proven to have sent a request.
 
-  So HTTP attempts number at least 102 + 4 = 106. The exact count is UNKNOWN:
-  retries log no line, and the timed-out calls were likely retried.
+  The figure 106 (= 102 + 4) holds only if the 102 calls not recorded as
+  failed each sent a request and the 4 `APITimeoutError` were read timeouts.
+  Neither is proven. Retries also log no line, so the count could be higher
+  than 106 too.
 - `reasoning_effort` appears in no log line. `clamp_payload` removes it whenever
   a model clamp is set.
 - 5 calls failed on timeouts (4 `APITimeoutError`, 1 `TimeoutError`
@@ -230,10 +234,10 @@ How the sources relate:
   part of `tokens_used`, so EIE's ledger does not include it. The official
   pricing pages (docs.perplexity.ai, read 2026-12-03) list no `sonar` token
   price and no per-request fee. The fee is UNKNOWN, and the gap between the
-  ledger and the invoice cannot be quantified from here. If a $5 per 1000 requests fee
-  applied to every HTTP attempt, the at least 106 attempts would add at least
-  $0.53. That is conditional on the fee existing and on each attempt being
-  billable, and it is a lower bound, because retried attempts are not counted.
+  ledger and the invoice cannot be quantified from here. For scale only: if a $5 per 1000
+  requests fee applied, it would add $0.005 per billed request, about $0.53
+  for 106 requests. The number of billed requests is UNKNOWN (see S10a above),
+  so this is an illustration, not a bound.
 
 ### Per candidate (fields EIE produced)
 
