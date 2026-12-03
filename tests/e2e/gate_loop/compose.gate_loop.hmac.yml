@@ -19,7 +19,9 @@ services:
          "eie-gl":  {"node": "enrichment-engine", "kind": "worker", "tenants": ["plasticos", "synthneutral"],
                      "actions": ["sync", "health-assess", "score", "match"]},
          "ceg-gl":  {"node": "graph", "kind": "worker", "tenants": ["plasticos", "synthneutral"],
-                     "actions": ["graph-inference-result", "health-assess", "score"]}}
+                     "actions": ["graph-inference-result", "health-assess", "score"]},
+         "obsw-gl": {"node": "odoo-plasticos-sync", "kind": "consumer", "tenants": ["synthneutral"],
+                     "actions": ["sync"]}}
   enrichment-engine:
     environment:
       L9_SIGNING_ALGORITHM: hmac-sha256

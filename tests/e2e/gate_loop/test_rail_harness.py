@@ -1463,3 +1463,85 @@ def test_p23_graph_never_routable_after_restart_stops_the_run(mp: pytest.MonkeyP
     _dup_rail(mp, routes=(True,), routes_last=False)
     with pytest.raises(rail.StackUnusableError, match="graph routable False"):
         rail.c_inference_dup("ed25519")
+
+
+# ── N16: M2 first proof (CEG M2-L1 hand-off, pack synthneutral r9) ──
+
+
+@pytest.mark.parametrize(
+    ("role", "region", "expected"),
+    [
+        ("heavy", None, 0.7424),
+        ("light", None, 0.6630),
+        ("heavy", "West", 0.9924),
+        ("light", "West", 0.9130),
+        ("heavy", "East", 0.5924),
+        ("light", "East", 0.5130),
+    ],
+)
+def test_m2_oracle_matches_cegs_table(role: str, region: str | None, expected: float) -> None:
+    assert rail.m2_oracle(rail.M2_LOADS[role], region) == pytest.approx(expected, abs=5e-5)
+
+
+def _rank(order: tuple[str, ...], light_region: str | None) -> dict:
+    regions = {"heavy": None, "light": light_region}
+    return {
+        "ok": True,
+        "order": order,
+        "scores": {r: rail.m2_oracle(rail.M2_LOADS[r], regions[r]) for r in order},
+    }
+
+
+def test_m2_ranking_requires_the_order_and_the_oracle_scores() -> None:
+    assert rail.m2_ranking_holds(_rank(("heavy", "light"), None), "M2-FP-1")
+    assert rail.m2_ranking_holds(_rank(("light", "heavy"), "West"), "M2-FP-3")
+    assert rail.m2_ranking_holds(_rank(("heavy", "light"), "East"), "M2-FP-5a")
+    # Wrong order, a missing station, a score off the oracle, a failed match: never holds.
+    assert not rail.m2_ranking_holds(_rank(("light", "heavy"), "West"), "M2-FP-1")
+    assert not rail.m2_ranking_holds(_rank(("heavy",), None), "M2-FP-1")
+    off = _rank(("light", "heavy"), "West")
+    off["scores"]["light"] += 0.01
+    assert not rail.m2_ranking_holds(off, "M2-FP-3")
+    assert not rail.m2_ranking_holds({**_rank(("heavy", "light"), None), "ok": False}, "M2-FP-1")
+
+
+def test_m2_observed_row_carries_observed_companions_and_the_observed_line() -> None:
+    row = rail.m2_observed_row("st-x", 2, title="T", max_load=300.0, postal_code="94105")
+    assert row["line_provenance"] == "observed"
+    assert row["sync_version"] == 2
+    for name in ("title", "max_load", "postal_code"):
+        assert row[f"{name}_provenance"] == "observed"
+    assert row["handled_kinds"] == [
+        {"code": "K1", "slot_id": "st-x-s1", "direction": "in", "provenance": "observed"}
+    ]
+
+
+def test_m2_step_5b_and_gate_dedup_are_recorded_as_not_observable() -> None:
+    assert "M2-FP-5b" not in rail.CASE_IDS["m2_first_proof"]
+    for item in rail.M2_NOT_OBSERVABLE.values():
+        assert (item["status"], item["verdict"]) == ("UNKNOWN", "NOT OBSERVABLE ON RAIL")
+        assert item["reason"]
+    assert "IB-Odoo_19" in rail.M2_NOT_OBSERVABLE["M2-FP-5b"]["reason"]
+
+
+def test_observed_writer_fixture_is_rail_key_material_with_sync_only() -> None:
+    gen = (rail.HERE / "scripts" / "gen_keys.py").read_text()
+    assert '"obsw-gl"' in gen
+    assert 'KEYSET = "4"' in gen
+    assert "^GL_KEYSET='4'$" in (rail.HERE / "scripts" / "rail.sh").read_text()
+    for compose in ("compose.gate_loop.yml", "compose.gate_loop.hmac.yml"):
+        text = (rail.HERE / compose).read_text()
+        start = text.index("L9_KEY_ALLOWED_ACTIONS_JSON: >-")
+        lines = text[start:].splitlines()[1:]
+        block = []
+        for ln in lines:
+            if not ln.startswith("        "):
+                break
+            block.append(ln.strip())
+        policy = json.loads(" ".join(block))
+        assert policy["obsw-gl"] == {
+            "node": "odoo-plasticos-sync",
+            "kind": "consumer",
+            "tenants": ["synthneutral"],
+            "actions": ["sync"],
+        }

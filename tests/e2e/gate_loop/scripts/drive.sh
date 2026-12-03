@@ -12,5 +12,5 @@ docker run --rm --network l9e2e_control \
   -v "$(dirname "$HERE")/driver/gate_loop_driver.py:/driver.py:ro" \
   -e GATE_URL=http://gate:9000 -e HTTPS_PROXY= -e https_proxy= \
   -e GL_SIGNING="${GL_SIGNING:-ed25519}" -e GL_HMAC_ALL_JSON \
-  -e GL_ALL_PUBLIC_KEYS_JSON -e GL_PRIV_ODOO -e GL_PRIV_OP -e GL_PRIV_ROGUE -e GL_PRIV_EIE -e GL_PRIV_CEG \
+  -e GL_ALL_PUBLIC_KEYS_JSON -e GL_PRIV_ODOO -e GL_PRIV_OP -e GL_PRIV_ROGUE -e GL_PRIV_EIE -e GL_PRIV_CEG -e GL_PRIV_OBSW \
   --entrypoint python l9e2e/gate:local /driver.py "$1" "${2:-{\}}"
