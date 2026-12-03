@@ -98,6 +98,20 @@ def _error(call: Mapping[str, Any] | None) -> str:
     return str(call.get("error") or "")
 
 
+def _refused_as(call: Mapping[str, Any], code: str) -> bool:
+    """True when `call` was refused with exactly `code`.
+
+    A returned failure packet is judged by its structured `error` code alone (the
+    contract code, section 7), never by a token in its message. A raised client
+    error carries only text, which must begin with the code or name it as a word.
+    """
+    if call.get("ok"):
+        failure = _failure_packet(call)
+        return failure is not None and failure.get("error") == code
+    text = str(call.get("error") or "")
+    return any(part.strip("'\"(),.;") == code for part in text.replace(":", " ").split())
+
+
 def _is_digest_or_null(value: object) -> bool:
     return value is None or (
         isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
@@ -189,7 +203,7 @@ def judge(evidence: Mapping[str, Any]) -> dict[str, Any]:
     if foreign is not None:
         if _payload(foreign) is not None:
             reasons.append("another tenant could read the sweep")
-        elif "sweep_not_found" not in _error(foreign):
+        elif not _refused_as(foreign, "sweep_not_found"):
             reasons.append(
                 f"the other tenant's read was refused without sweep_not_found: {_error(foreign)!r}"
             )

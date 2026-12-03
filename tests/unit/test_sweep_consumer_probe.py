@@ -299,3 +299,18 @@ def test_stored_replies_that_are_all_failed_or_degraded_are_not_a_pass() -> None
     verdict = probe.judge(evidence)
     assert verdict["verdict"] == probe.FAIL
     assert any("completed" in reason for reason in verdict["reasons"])
+
+
+def test_a_returned_failure_is_judged_by_its_code_not_a_token_in_its_message() -> None:
+    evidence = _evidence()
+    evidence["other_tenant"] = _returned_failure(
+        "invalid_request", "invalid_request: sweep_not_found was expected"
+    )
+    reasons = probe.judge(evidence)["reasons"]
+    assert any("without sweep_not_found" in reason for reason in reasons)
+
+
+def test_a_raised_cross_tenant_refusal_naming_the_code_passes() -> None:
+    evidence = _evidence()
+    evidence["other_tenant"] = {"ok": False, "error": "GateResponseError: sweep_not_found: sw-1"}
+    assert probe.judge(evidence)["verdict"] == probe.PASS
