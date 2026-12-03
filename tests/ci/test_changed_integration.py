@@ -632,7 +632,10 @@ def test_an_unselected_module_that_cannot_import_never_stops_the_run(tmp_path: P
         ],
         cwd=root,
         env={
-            **os.environ,
+            # The child is its own pytest run: the parent's PYTEST_ADDOPTS (make
+            # test-fast exports --cov ... --cov-fail-under=73 there) would make it
+            # fail on coverage of a fixture tree, not on the behaviour under test.
+            **{k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"},
             "PYTHONPATH": str(root),
             "L9_CHANGED_INTEGRATION": "tests/integration/test_ok.py",
         },
