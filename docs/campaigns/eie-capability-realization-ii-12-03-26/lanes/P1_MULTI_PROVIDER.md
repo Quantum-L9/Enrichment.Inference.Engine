@@ -50,10 +50,11 @@ Requirements:
 **What the active owner now does** (`enrichment_orchestrator.py`):
 
 - **Primary.** `L9_ENRICHMENT_PROVIDER` is one of `perplexity`, `openai`,
-  `anthropic`, `deepseek_pro`, `deepseek_flash` or `deterministic`. A primary with
-  no key is skipped like a fallback (`provider_skipped`, `role=primary`) and never
-  sends a request with an empty credential; with no configured provider left, the
-  variation fails as before (EIE-009).
+  `anthropic`, `deepseek_pro`, `deepseek_flash` or `deterministic`. A P1 primary
+  (OpenAI, Anthropic, DeepSeek) with no key is skipped like a fallback
+  (`provider_skipped`, `role=primary`) and never sends a request with an empty
+  credential; with no configured provider left, the variation fails as before
+  (EIE-009). A Perplexity primary is called as before P1 (see residuals).
 - **Fallback.** `L9_ENRICHMENT_FALLBACK_PROVIDERS` is an ordered list of LLM
   providers, empty by default. Within one variation, the next provider is tried
   only when the previous call produced no answer: a transport error, a retryable
@@ -242,6 +243,10 @@ session (D12's approval covered the S10 run only).
 
 ## 9. Residuals and unknowns
 
+- **Keyless Perplexity primary.** Unchanged from `main`: it is still called with
+  an empty key. Skipping it like the P1 providers needs a key in the converge
+  API test fixture (`tests/integration/test_converge_api.py`), a file outside
+  this PR's scope (ADR-0052); raised to the CTO.
 - **UNKNOWN:** A12 ZoomInfo endpoint, and vendor path doubling (#9, A11) until a
   keyed call.
 - **UNKNOWN:** the OpenAI JSON-mode and `max_completion_tokens` acceptance, and

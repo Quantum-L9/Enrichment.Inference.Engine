@@ -522,15 +522,18 @@ async def enrich_entity(
 def _callable_chain(settings: Settings) -> list[str]:
     """The primary, then each fallback, in operator order, configured ones only.
 
-    A provider with no key is skipped and the reason recorded; it never sends a
-    request with an empty credential. With no provider left the chain is empty,
-    so the call fails (``_with_fallback``), as a missing key always has
+    A P1 provider with no key is skipped and the reason recorded; it never sends
+    a request with an empty credential. With no provider left the chain is
+    empty, so the call fails (``_with_fallback``), as a missing key always has
     (EIE-009); it is never answered by another source.
+
+    A Perplexity primary is still always called, as before P1: its keyless
+    behavior is unchanged here (lanes/P1_MULTI_PROVIDER.md, residuals).
     """
     callable_chain = []
     for index, name in enumerate(selected_llm_providers(settings)):
         reason = unconfigured_reason(name, settings)
-        if reason is None:
+        if reason is None or (index == 0 and name == PERPLEXITY):
             callable_chain.append(name)
         else:
             role = "primary" if index == 0 else "fallback"
