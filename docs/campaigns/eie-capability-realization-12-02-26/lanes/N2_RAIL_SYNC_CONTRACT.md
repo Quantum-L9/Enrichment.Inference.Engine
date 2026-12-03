@@ -210,7 +210,14 @@ After the CEG PR merges, make one EIE PR containing declaration 2 and:
    commit and source sha. Otherwise
    `test_snapshot_is_pinned_to_its_source_commit_and_digest`
    (`tests/contracts/test_cross_engine_domain_compatibility.py:66-77`) fails.
-3. Run the rail with `GL_CEG_REPO` checked out at the new revision, and check that
-   checkout's HEAD by hand (`git -C "$GL_CEG_REPO" rev-parse HEAD`). `rail.sh` does not
-   check it; it reads packs from `$GL_CEG_REPO/tests/fixtures/test_only_packs` (`:51`).
-   A rail result counts as evidence for the pin only when the two match.
+3. Run the rail on the new revision. The rail takes CEG from two separate places,
+   and both must match the pin. `rail.sh` checks neither, so check them by hand:
+   - **Packs:** read from `$GL_CEG_REPO/tests/fixtures/test_only_packs` (`rail.sh:51`).
+     Check with `git -C "$GL_CEG_REPO" rev-parse HEAD`.
+   - **Image:** `l9e2e/ceg:local`, built by Gate's `build_images.sh` from the CEG
+     checkout under `L9_E2E_WORKSPACE`. That can be a different checkout from
+     `GL_CEG_REPO` (`tests/e2e/gate_loop/README.md:8`, `:56-57`). Check the CEG image
+     revision (`org.opencontainers.image.revision`) that the run records in
+     `release_set.json` (README `:67`).
+
+   A rail result counts as evidence for the pin only when both match it.
