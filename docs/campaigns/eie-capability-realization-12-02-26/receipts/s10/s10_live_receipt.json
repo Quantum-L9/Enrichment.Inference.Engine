@@ -104,7 +104,8 @@
    "TimeoutError": 1
   },
   "reasoning_effort": "absent: clamp_payload drops it under a model clamp (app/core/sonar_clamp.py); no log line names it",
-  "per_request_tokens": "UNKNOWN: EIE records tokens per converge (tokens_used), not per request"
+  "per_request_tokens": "UNKNOWN: EIE records tokens per converge (tokens_used), not per request",
+  "http_attempts": "at least 107, exact count UNKNOWN: _sync_call retries on 429/500/502/503 and non-provider exceptions without a per-attempt log line; each retry resends the same clamped payload"
  },
  "spend": {
   "ledger_row": {

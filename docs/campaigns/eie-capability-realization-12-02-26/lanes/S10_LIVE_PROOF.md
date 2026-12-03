@@ -74,10 +74,50 @@ Acceptance:
    with `run.env` loaded. The key is bound in-process with governance
    `ops/secrets/capability_bind.py` `bind()`, and passed only in that
    subprocess's environment.
-6. The live driver is modelled on `probes/sweep_consumer_probe.py` and runs the
-   way `driver/sweep_probe.sh` runs it. It acts as `odoo-gl` for tenant
-   `plasticos`, node `Facility`, cartridge 0.6.3. Steps: submit, wait, page,
-   replay, then the cross-tenant read from `synthneutral`.
+6. The live driver runs the S03 probe's consumer flow (`run`) and its pure
+   verdict (`judge`), retargeted to plasticos. The probe pins its tenant, node,
+   cartridge version and cross-tenant reader as module constants, and its JSON
+   argument cannot change them. The driver therefore imports the probe and
+   reassigns those constants before calling `run`. It acts as `odoo-gl` for
+   tenant `plasticos`, node `Facility`, cartridge 0.6.3. Steps: submit, wait,
+   page, replay with the same key, then read the plasticos sweep as
+   `synthneutral`. The driver, `s10_driver.py` in the state directory, is:
+
+   ```python
+   import asyncio, json, os, sys
+   sys.path.insert(0, "/gl/driver"); sys.path.insert(0, "/gl/probes")
+   import sweep_consumer_probe as p
+
+   p.TENANT, p.OTHER_TENANT, p.NODE, p.CARTRIDGE_VERSION = (
+       "plasticos", "synthneutral", "Facility", "0.6.3")
+   FACILITIES = [  # facility_id, name: identity only
+       ("s10-f-01", "KW Plastics, Troy, Alabama"),
+       ("s10-f-02", "Envision Plastics, Reidsville, North Carolina"),
+       ("s10-f-03", "PureCycle Technologies Ironton Purification Facility, Ironton, Ohio"),
+       ("s10-f-04", "Clear Path Recycling, Fayetteville, North Carolina"),
+       ("s10-f-05", "rPlanet Earth, Vernon, California"),
+       ("s10-f-06", "Unifi Repreve Bottle Processing Center, Yadkinville, North Carolina"),
+       ("s10-f-07", "Phoenix Technologies International, Bowling Green, Ohio"),
+       ("s10-f-08", "Evergreen Plastics, Clyde, Ohio"),
+       ("s10-f-09", "Merlin Plastics, Delta, British Columbia"),
+       ("s10-f-10", "Plastipak Clean Tech, Jackson Center, Ohio"),
+   ]
+   args = {
+       "candidates": [{"entity_id": f, "node_label": "Facility",
+                       "entity": {"facility_id": f, "name": n}} for f, n in FACILITIES],
+       "daily_budget_usd": 1.0,
+       "idempotency_key": os.environ["S10_KEY"],
+       "timeout_s": 1500,
+   }
+   sys.stdout.write(json.dumps(asyncio.run(p.run(args)), default=str) + "\n")
+   ```
+
+   Launch it the way `driver/sweep_probe.sh` launches the probe: a
+   `docker run --rm --network l9e2e_control` of `l9e2e/gate:local` with
+   `run.env` loaded. Mount `driver/gate_loop_driver.py` at `/gl/driver/`,
+   `probes/sweep_consumer_probe.py` at `/gl/probes/`, and this file. Pass the
+   same `GL_*` key variables plus `S10_KEY` (a fresh label per run) through the
+   environment, and use `--entrypoint python ... /gl/s10_driver.py`.
 7. Reconcile using four sources:
    - the sweep's budget block and skips;
    - the `sweep_budget_ledger` row for (plasticos, UTC day);
@@ -135,6 +175,12 @@ It contains no key material and no proxy credentials.
   `search_context_size=low`, `clamped=true`.
 - The candidates' `variation_count` values sum to 107, so every converge
   variation is accounted for.
+- 107 counts effective calls (one per `query_perplexity` call), not HTTP
+  attempts. `_sync_call` retries a call on 429/500/502/503 and on non-provider
+  exceptions, including transport timeouts, and logs no line per attempt. Each
+  retry resends the same clamped payload, so S10a holds for every attempt. The
+  number of attempts is at least 107. The exact count is UNKNOWN, and the 5
+  timed-out calls below were likely retried.
 - `reasoning_effort` appears in no log line. `clamp_payload` removes it whenever
   a model clamp is set.
 - 5 calls failed on timeouts (3 `APITimeoutError`, 2 `TimeoutError`). Those
@@ -168,8 +214,9 @@ How the sources relate:
   part of `tokens_used`, so EIE's ledger does not include it. The official
   pricing pages (docs.perplexity.ai, read 2026-12-03) list no `sonar` token
   price and no per-request fee. The fee is UNKNOWN, and the gap between the
-  ledger and the invoice cannot be quantified from here. With 107 requests, a
-  fee of $5 per 1000 requests would add about $0.54.
+  ledger and the invoice cannot be quantified from here. With at least 107 HTTP
+  attempts, a fee of $5 per 1000 requests would add at least $0.54. That is a
+  lower bound, because retried attempts are not counted.
 
 ### Per candidate (fields EIE produced)
 
