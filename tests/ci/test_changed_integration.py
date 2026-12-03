@@ -576,10 +576,11 @@ def test_audit_a_crafted_reason_path_never_adds_a_summary_line(tree: Path) -> No
         "GITHUB_OUTPUT": str(output),
         "GITHUB_STEP_SUMMARY": str(summary),
     }
-    ci.main(env, tree)
-    text = summary.read_text(encoding="utf-8") if summary.exists() else ""
+    assert ci.main(env, tree) == 0
+    assert summary.is_file(), "the selection wrote no summary"
+    text = summary.read_text(encoding="utf-8")
     assert forged not in text.splitlines(), text
-    assert len(text.splitlines()) <= 1, text
+    assert len(text.splitlines()) == 1, text
 
 
 def test_every_path_in_the_summary_is_one_inert_line() -> None:
