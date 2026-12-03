@@ -186,3 +186,74 @@ async def test_an_unconfigured_primary_makes_no_request(
         "with an empty credential"
     )
     assert resp.state == "failed"
+
+
+# ── Re-audit at e2c5dd2: C-K1 for lookups ────────────────────────────────────
+#
+# 4. The lookup arm counts one request per configured lookup before the adapter
+#    runs. A lookup that sends nothing (an object type no adapter serves, or an
+#    entity with no identifier the adapter needs) is still counted, so the
+#    frozen C-K1 equality (provider_calls == provider_requests) fails for it.
+
+
+def _apollo_settings() -> Settings:
+    return _settings(
+        apollo_api_key="ap-test",
+        l9_apollo_base_url="https://apollo.example",
+        l9_apollo_cost_usd_per_call=0.02,
+        l9_enrichment_lookup_providers=["apollo"],
+    )
+
+
+class _AsyncRecorder:
+    """Stands in for httpx.AsyncClient in the Apollo adapter; counts requests."""
+
+    sent = 0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(self._reply), timeout=kwargs.get("timeout")
+        )
+
+    @classmethod
+    def _reply(cls, request: httpx.Request) -> httpx.Response:
+        cls.sent += 1
+        return httpx.Response(200, json={"organization": {}})
+
+    async def __aenter__(self) -> httpx.AsyncClient:
+        return self._client
+
+    async def __aexit__(self, *exc: Any) -> None:
+        await self._client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("object_type", "entity"),
+    [
+        ("Opportunity", {"name": "Acme", "website": "https://acme.example"}),  # no adapter domain
+        ("Account", {"name": "Acme"}),  # company lookup with no domain to send
+    ],
+    ids=["unsupported-object-type", "no-identifier"],
+)
+async def test_c_k1_a_lookup_that_sends_nothing_counts_nothing(
+    monkeypatch: pytest.MonkeyPatch, object_type: str, entity: dict[str, Any]
+) -> None:
+    from app.services.enrichment.sources import apollo
+
+    _AsyncRecorder.sent = 0
+    monkeypatch.setattr(apollo.httpx, "AsyncClient", _AsyncRecorder)
+    _route(monkeypatch, _Router({}))
+
+    async def sonar(**_: Any) -> Any:
+        return perplexity_client.SonarResponse(data=dict(ANSWER), tokens_used=10)
+
+    monkeypatch.setattr(orch, "query_perplexity", sonar)
+    request = EnrichRequest(
+        entity=entity, object_type=object_type, objective="enrich", schema=SCHEMA, max_variations=1
+    )
+    with spend_scope() as spend:
+        await orch.enrich_entity(request, _apollo_settings(), _KB())
+    assert spend.calls.get("apollo", 0) == _AsyncRecorder.sent, (
+        f"C-K1 (frozen): apollo recorded {spend.calls.get('apollo', 0)} request(s), "
+        f"sent {_AsyncRecorder.sent}"
+    )
