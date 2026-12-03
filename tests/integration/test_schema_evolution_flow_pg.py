@@ -118,11 +118,15 @@ def _pointer(root: Path, tenant: str = TENANT) -> bytes:
     return (root / tenant / "current.json").read_bytes()
 
 
-def _tree(root: Path) -> dict[str, bytes]:
+def _tree(root: Path) -> dict[str, bytes | None]:
+    """Every entry under ``root``: file bytes, and ``None`` for a directory.
+
+    Directories count, so a refused publication that leaves even an empty
+    revision or staging directory behind changes the snapshot.
+    """
     return {
-        str(path.relative_to(root)): path.read_bytes()
+        str(path.relative_to(root)): None if path.is_dir() else path.read_bytes()
         for path in sorted(root.rglob("*"))
-        if path.is_file()
     }
 
 
