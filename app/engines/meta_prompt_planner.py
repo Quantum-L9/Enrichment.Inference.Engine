@@ -136,6 +136,7 @@ class MetaPromptPlanner:
         field_thresholds: Mapping[str, float] | None = None,
         deciding_fields: Collection[str] | None = None,
         withheld_fields: Mapping[str, Mapping[str, Any]] | None = None,
+        unlock_inputs: Mapping[str, float] | None = None,
     ) -> PromptPlan:
         """
         Plan enrichment strategy for next convergence pass.
@@ -159,6 +160,12 @@ class MetaPromptPlanner:
                 did not admit. Used only to order gap fields the ranking below
                 leaves equal (`evidence_tiebreak`); it changes no mode, budget,
                 variation count or threshold. None leaves the order as it was.
+            unlock_inputs: The still-missing inputs of blocked derivations the
+                caller already vetted as eligible (declared, not withheld, not
+                excluded, not refused), each with its unlock score. They are
+                candidate gaps like the domain's hint fields; they change no
+                mode, budget or variation count and add no pass. None or empty
+                leaves the plan exactly as it was.
 
         Returns:
             PromptPlan with mode, priority fields, KB fragments, variation budget
@@ -170,6 +177,7 @@ class MetaPromptPlanner:
             field_confidences,
             required_fields=required,
             field_thresholds=thresholds,
+            extra_candidates=tuple(unlock_inputs or ()),
         )
         gap_names = {gap.field_name for gap in missing_fields}
         has_required_gaps = any(name in gap_names for name in required)
@@ -255,6 +263,7 @@ class MetaPromptPlanner:
         field_confidences: dict[str, float],
         required_fields: Sequence[str] = (),
         field_thresholds: Mapping[str, float] | None = None,
+        extra_candidates: Sequence[str] = (),
     ) -> list[FieldGap]:
         """
         Identify fields that are missing or below their own confidence threshold.
@@ -271,7 +280,7 @@ class MetaPromptPlanner:
         thresholds = field_thresholds or {}
         gaps: list[FieldGap] = []
         candidates = dict(entity_state)
-        for named in (*self.priority_fields, *required_fields):
+        for named in (*self.priority_fields, *required_fields, *extra_candidates):
             candidates.setdefault(named, None)
         for field_name, value in candidates.items():
             confidence = normalize_confidence(field_confidences.get(field_name))
