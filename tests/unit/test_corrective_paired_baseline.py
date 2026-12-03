@@ -160,7 +160,14 @@ def _settings() -> MagicMock:
     return settings
 
 
-def _run(case: Case, *, signal: bool, monkeypatch: pytest.MonkeyPatch) -> Arm:
+def _run(
+    case: Case,
+    *,
+    signal: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tenant_id: str | None = None,
+    entity_id: str | None = None,
+) -> Arm:
     if not signal:
         # main: the planner receives no corrective signal.
         monkeypatch.setattr(controller, "_planner_unlock_inputs", lambda *a, **k: {}, raising=False)
@@ -184,6 +191,8 @@ def _run(case: Case, *, signal: bool, monkeypatch: pytest.MonkeyPatch) -> Arm:
             convergence_config=ConvergenceConfig(
                 max_passes=case.max_passes, max_budget_tokens=case.max_budget_tokens
             ),
+            tenant_id=tenant_id,
+            entity_id=entity_id,
         )
     )
     declared = {n for n in _DECLARED if n in case.spec["ontology"]["nodes"]["Co"]["properties"]}

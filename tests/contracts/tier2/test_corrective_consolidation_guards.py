@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from app.engines import convergence_controller as controller
 from app.engines.convergence import corrective_retrieval
 from app.engines.convergence.corrective_retrieval import planner_unlock_inputs
 from app.engines.meta_prompt_planner import MetaPromptPlanner
@@ -117,22 +118,53 @@ def test_the_planner_input_adds_a_gap_and_nothing_else() -> None:
 
 def test_c04_the_signal_module_can_start_no_provider_converge_or_sweep() -> None:
     tree = ast.parse(Path(corrective_retrieval.__file__).read_text(encoding="utf-8"))
-    imported = {
-        (node.module or "") if isinstance(node, ast.ImportFrom) else alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        for alias in (node.names if isinstance(node, ast.Import) else [None])
-    }
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported.add(node.module or "")
+            imported |= {f"{node.module or ''}.{alias.name}" for alias in node.names}
     for forbidden in ("enrichment_orchestrator", "sweep", "handlers", "graph_return_channel"):
         assert not any(forbidden in name for name in imported), (forbidden, imported)
 
 
-def test_c04_the_planner_signal_runs_without_any_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _forbidden(*_a: Any, **_k: Any) -> None:
-        raise AssertionError("the corrective signal reached a provider")
+def test_c04_a_graph_return_target_alone_adds_no_provider_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A leased graph-return target changes what the loop knows, never how often it calls."""
+    from app.services.graph_return_channel import EnrichmentTarget
 
-    monkeypatch.setattr("app.engines.enrichment_orchestrator.enrich_entity", _forbidden)
-    assert planner_unlock_inputs(_blocked_tier(["grade"]), declared=DECLARED) == {"grade": 1.0}
+    case = next(c for c in CASES if c.name == "low_confidence")
+    target = EnrichmentTarget(
+        entity_id="d-1",
+        tenant_id="synthco",
+        field_name="grade",
+        seed_value="A",
+        source_confidence=0.9,
+        origin_packet_id="p-1",
+        origin_inference_rule="r1",
+    )
+
+    async def _no_targets(*_a: Any, **_k: Any) -> list[Any]:
+        return []
+
+    async def _one_target(*_a: Any, **_k: Any) -> list[Any]:
+        return [target]
+
+    async def _settle(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(controller, "_settle_graph_consumption", _settle)
+
+    def _calls(claim: Any) -> int:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(controller, "_claim_graph_targets", claim)
+            return _run(
+                case, signal=True, monkeypatch=scoped, tenant_id="synthco", entity_id="d-1"
+            ).provider_calls
+
+    assert _calls(_one_target) <= _calls(_no_targets) == 2
 
 
 def test_c02_loop_never_asks_for_withheld_or_off_schema_fields(
@@ -161,6 +193,7 @@ def test_c03_loop_never_retargets_a_refused_input(monkeypatch: pytest.MonkeyPatc
     with monkeypatch.context() as scoped:
         arm = _run(refused, signal=True, monkeypatch=scoped)
     asked_grade = [("grade" in asked) for asked in arm.asked]
+    assert len(arm.asked) == 3, arm.asked  # pass 3 must run for the check below to mean anything
     assert asked_grade[:2] == [False, True], arm.asked  # asked once, on pass 2
     assert not any(asked_grade[2:]), arm.asked
 
