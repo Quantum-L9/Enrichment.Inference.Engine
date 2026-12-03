@@ -100,6 +100,15 @@ VOCABULARIES: dict[str, dict[str, Any]] = {
         "ref_namespaces": ("it.cave", "it.affineur"),
         "node_endpoints": ("/v1/sync/aging-caves", "/v1/sync/affineurs"),
         "relevance": 0.5,
+        # cheese-aging declares nothing on Affineur beyond its id, so the module
+        # spec declares one SYNTHETIC property for the seed row to carry.
+        "extra_properties": {"Affineur": [{"name": "display_name", "type": "string"}]},
+        # One declared non-identity value per seeded label: a sync row of the
+        # identity alone is refused (graph_sync_intents.md *Empty field set*).
+        "seed_fields": {
+            "AgingCave": {"humidity_pct": 85.0},
+            "Affineur": {"display_name": "SYNTHETIC affineur"},
+        },
     },
     "it-observed-orbit": {
         "source": "orbital-logistics",
@@ -120,6 +129,11 @@ VOCABULARIES: dict[str, dict[str, Any]] = {
         "ref_namespaces": ("it.depot", "it.grade"),
         "node_endpoints": ("/v1/sync/orbital-depots", "/v1/sync/propellant-grades"),
         "relevance": 1.0,
+        "extra_properties": {},
+        "seed_fields": {
+            "OrbitalDepot": {"docking_ports": 4},
+            "PropellantGrade": {"purity": 0.99},
+        },
     },
 }
 CAVE, ORBIT = "it-observed-cave", "it-observed-orbit"
@@ -134,6 +148,13 @@ def subject_refs(tenant: str) -> list[str]:
 def object_ref(tenant: str) -> str:
     v = VOCABULARIES[tenant]
     return f"{v['ref_namespaces'][1]}:{v['target']}"
+
+
+def seed_node(tenant: str, node_id: str, role: str) -> dict[str, Any]:
+    """One seed row: the ``role`` ("subject" or "object") node's identity plus a declared value."""
+    _, label, id_property = VOCABULARIES[tenant][role]
+    fields = dict(VOCABULARIES[tenant]["seed_fields"][label])
+    return {"id": node_id, "label": label, "id_property": id_property, "fields": fields}
 
 
 EIE_DRIVER = r"""
@@ -152,7 +173,10 @@ async def main():
         results = []
         for node in args["nodes"]:
             ack = await router.notify_graph_sync(
-                args["tenant"], node["id"], {node["id_property"]: node["id"]}, node_label=node["label"]
+                args["tenant"],
+                node["id"],
+                {**node["fields"], node["id_property"]: node["id"]},
+                node_label=node["label"],
             )
             results.append(ack is not None)
         out({"ok": all(results), "results": results})
@@ -336,7 +360,7 @@ def domains_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 p
                 for p in node.get("properties", [])
                 if (node["label"], p["name"]) not in dropped_fields
-            ]
+            ] + list(vocabulary["extra_properties"].get(node["label"], []))
         for edge in spec["ontology"]["edges"]:
             if edge["type"] == vocabulary["edge"][1]:
                 edge["evidencerelevance"] = vocabulary["relevance"]
@@ -600,13 +624,9 @@ def seam(
         )
         live.ceg_call(op="cypher", database=tenant, cypher="MATCH (n) DETACH DELETE n")
     live.start()
-    for tenant, v in VOCABULARIES.items():
-        (_, subject_label, subject_id), (_, object_label, object_id) = v["subject"], v["object"]
-        nodes = [
-            {"id": ref, "label": subject_label, "id_property": subject_id}
-            for ref in subject_refs(tenant)
-        ]
-        nodes.append({"id": object_ref(tenant), "label": object_label, "id_property": object_id})
+    for tenant in VOCABULARIES:
+        nodes = [seed_node(tenant, ref, "subject") for ref in subject_refs(tenant)]
+        nodes.append(seed_node(tenant, object_ref(tenant), "object"))
         seeded = live.eie_call(op="seed", tenant=tenant, nodes=nodes)
         assert seeded["ok"], f"node sync failed for {tenant}: {seeded}"
     try:
@@ -795,10 +815,12 @@ def test_e2e_removing_the_edge_makes_the_entity_abstain(seam: Seam) -> None:
 def test_e2e_a_node_id_outside_the_declared_namespace_is_never_created(seam: Seam) -> None:
     v = VOCABULARIES[CAVE]
     _, label, id_property = v["subject"]
+    # The row carries a declared value, so the refusal measured is CEG's
+    # namespace refusal, not EIE's identity-only refusal.
     seeded = seam.eie_call(
         op="seed",
         tenant=CAVE,
-        nodes=[{"id": "71000077", "label": label, "id_property": id_property}],
+        nodes=[seed_node(CAVE, "71000077", "subject")],
     )
     assert seeded["results"] == [False], seeded  # CEG refused the raw provider id
     rows = seam.ceg_call(
