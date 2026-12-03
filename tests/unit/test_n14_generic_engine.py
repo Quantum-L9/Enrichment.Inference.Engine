@@ -7,8 +7,8 @@ domain logic:
   the health contract);
 * ``prompt_builder`` names no model of its own and no industry in its example.
 
-The simulation demo (``simulation_bridge``) is unchanged in this PR; its
-retirement PR deletes it after #531, with its tests. ``NAryInferenceEngine``
+The simulation demo (``simulation_bridge``) that held hard-coded plastics rules
+was retired after N14, with its tests. ``NAryInferenceEngine``
 (staged; it imports numpy, which is not a dependency) lost its default rules
 without replacement.
 """

@@ -244,7 +244,7 @@ did not:
 | Consumer | Before | Reachable from `app/` |
 |---|---|---|
 | `validation_engine.validate_response` | unwrapped | yes — `enrichment_orchestrator`, the live path |
-| `simulation_bridge._sonar_entity_for_name` | unwrapped | yes — via `engines/handlers.py` |
+| `simulation_bridge._sonar_entity_for_name` | unwrapped | retired after N14 (2026-12-03) with the demo |
 | `perplexity_adapter` | **not** unwrapped | no — `WaterfallEngine` only |
 | `waterfall_engine` consensus variations | **not** unwrapped | no — `WaterfallEngine` only |
 
@@ -261,9 +261,9 @@ waterfall from trying another source.
 
 `unwrap_envelope()` now lives in `prompt_builder.py`, beside the prompt that
 creates the envelope, so a new consumer does not have to rediscover the shape.
-`validate_response` and `simulation_bridge` keep their own inline unwraps —
-both work, both are on live paths, and rewriting them would be risk without
-behavioural gain.
+`validate_response` keeps its own inline unwrap — it works, it is on the live
+path, and rewriting it would be risk without behavioural gain
+(`simulation_bridge`, the other inline unwrap, was retired after N14).
 
 
 ### Transport / chassis router

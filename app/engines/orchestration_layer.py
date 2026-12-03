@@ -29,11 +29,11 @@ from app.engines.sweep_handlers import (
     init_sweep,
 )
 
-# PREVIEW-01: `simulate` is not registered. app.engines.handlers.handle_simulate
-# is a demo/test driver over app/services/simulation_bridge.py (synthetic
-# output); it is absent from app.main.RUNTIME_ALLOWED_ACTIONS, from
-# get_handler_map() and from this registry, so the SDK runtime holds no handler
-# for it and Gate holds no route (C-13 lockstep across main, handlers and here).
+# PREVIEW-01: `simulate` is not registered. Its demo driver (handle_simulate over
+# app/services/simulation_bridge.py) was retired after N14; it is absent from
+# app.main.RUNTIME_ALLOWED_ACTIONS, from get_handler_map() and from this
+# registry, so the SDK runtime holds no handler for it and Gate holds no route
+# (C-13 lockstep across main, handlers and here).
 
 logger = structlog.get_logger(__name__)
 

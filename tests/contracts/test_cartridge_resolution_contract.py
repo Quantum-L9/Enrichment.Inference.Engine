@@ -110,14 +110,3 @@ async def test_persistence_records_the_explicitly_resolved_cartridge(
         await handlers._persist_and_sync("tenant-a", payload, {"state": "completed"}, "Account")
 
     assert coordinator.return_value.commit_after_enrich.await_args.kwargs["domain"] == expected
-
-
-@requires_app_runtime
-@pytest.mark.asyncio
-async def test_simulate_assumes_no_cartridge() -> None:
-    from app.engines import handlers
-
-    with pytest.raises(ValueError, match="domain_id is required"):
-        await handlers.handle_simulate(
-            "tenant-a", {"crm_field_names": ["name"], "customer_name": "Acme"}
-        )

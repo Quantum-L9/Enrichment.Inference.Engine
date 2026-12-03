@@ -133,7 +133,6 @@ repos:
           - tests/test_schema_proposer.py
           - tests/test_schema_string_validators.py
           - tests/test_search_optimizer.py
-          - tests/test_simulation_bridge.py
           - tests/test_telemetry.py
           - tests/test_uncertainty_engine.py
           - tests/test_validation_engine.py
