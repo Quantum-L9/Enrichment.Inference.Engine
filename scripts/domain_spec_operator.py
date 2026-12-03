@@ -14,15 +14,18 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager, redirect_stdout
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from app.engines.domain_yaml_reader import DomainPublicationError
+from app.engines.domain_yaml_reader import DomainPublicationError, DomainYamlReader
 from app.services import domain_spec_workflow as workflow
+from app.services import pg_store
 
 
 @contextmanager
@@ -60,6 +63,150 @@ def _write(path: str, content: bytes) -> None:
 def _native(path: str, tenant: str) -> dict[str, Any]:
     raw, _ = workflow._native_bytes(_read(path), tenant)
     return raw
+
+
+@asynccontextmanager
+async def _audit_ledger() -> AsyncIterator[None]:
+    """Bind the existing audit ledger for one CLI command, then release it.
+
+    The ledger commands read ``schema_proposals`` through ``pg_store``, whose
+    session factory exists only after ``init_engine``. A standalone CLI process
+    never ran the API startup that calls it, so it binds the configured
+    ``DATABASE_URL`` here. An engine the caller already bound is reused and left
+    open. The URL is never echoed; the ledger stays audit-only.
+    """
+    if pg_store._session_factory is not None:
+        yield
+        return
+    from app.core.config import get_settings
+
+    pg_store.init_engine(get_settings().database_url, pool_size=1, max_overflow=0)
+    try:
+        yield
+    finally:
+        await pg_store.close_engine()
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+def _retained_revision_path(root: str, tenant: str, digest: str) -> str | None:
+    """Path of a retained, receipt-verified revision, or ``None`` when absent."""
+    try:
+        with workflow._store(root, tenant, create=False) as (_, revisions_fd):
+            workflow._revision(revisions_fd, tenant, digest)
+    except (FileNotFoundError, DomainPublicationError):
+        return None
+    return str(Path(root).absolute() / tenant / "revisions" / digest / "spec.yaml")
+
+
+def _current_pointer(root: str, tenant: str) -> str | None:
+    try:
+        with workflow._store(root, tenant, create=False) as (tenant_fd, revisions_fd):
+            return workflow._current(tenant_fd, revisions_fd, tenant)
+    except FileNotFoundError:
+        return None
+
+
+async def _proposals(args: argparse.Namespace) -> dict[str, Any]:
+    """Read-only operator view of audited proposals and their handoff inputs.
+
+    Lists pending and approved ``schema_proposals`` rows through the existing
+    ``pg_store`` queries. With ``--root`` it resolves each approved batch's
+    recorded discovery digest to the retained published revision whose exact
+    bytes ``materialize-approved --discovery-spec`` must be given, and reports
+    the current effective pointer. Nothing here approves, materializes or
+    publishes: the ledger is audit evidence, not effective YAML.
+    """
+    tenant = workflow._tenant(args.tenant)
+    if args.domain != tenant:
+        raise DomainPublicationError("Explicit domain must equal tenant_id")
+    async with _audit_ledger():
+        pending = await pg_store.get_pending_schema_proposals(tenant_id=tenant, domain=tenant)
+        approved = await pg_store.get_approved_schema_proposals(tenant_id=tenant, domain=tenant)
+    rows: list[dict[str, Any]] = []
+    batches: dict[str, dict[str, Any]] = {}
+    for record in [*pending, *approved]:
+        try:
+            pg_store.validate_schema_proposal_binding(record)
+            owner_bound = True
+        except ValueError:
+            owner_bound = False
+        row = {
+            name: _jsonable(getattr(record, name, None))
+            for name in (
+                "batch_run_id",
+                "node_label",
+                "field_name",
+                "field_type",
+                "source",
+                "fill_rate",
+                "avg_confidence",
+                "approval_status",
+                "reviewed_by",
+                "reviewed_at",
+                "discovery_spec_sha256",
+                "ownership_contract_version",
+            )
+        }
+        row["owner_bound"] = owner_bound
+        rows.append(row)
+        if record.approval_status != "approved":
+            continue
+        batch = batches.setdefault(
+            record.batch_run_id,
+            {
+                "batch_run_id": record.batch_run_id,
+                "discovery_spec_sha256": set(),
+                "node_labels": set(),
+                "fields": [],
+                "owner_bound": True,
+            },
+        )
+        batch["discovery_spec_sha256"].add(record.discovery_spec_sha256)
+        batch["node_labels"].add(record.node_label)
+        batch["fields"].append(record.field_name)
+        batch["owner_bound"] = batch["owner_bound"] and owner_bound
+    approved_batches: list[dict[str, Any]] = []
+    for batch in batches.values():
+        digests = sorted(d for d in batch.pop("discovery_spec_sha256") if d is not None)
+        batch["node_labels"] = sorted(n for n in batch.pop("node_labels") if n is not None)
+        batch["discovery_spec_sha256"] = digests[0] if len(digests) == 1 else None
+        batch["conflicting_discovery_digests"] = digests if len(digests) > 1 else []
+        if args.root is not None and batch["discovery_spec_sha256"] is not None:
+            batch["discovery_spec_path"] = _retained_revision_path(
+                args.root, tenant, batch["discovery_spec_sha256"]
+            )
+        approved_batches.append(batch)
+    result: dict[str, Any] = {
+        "status": "audit_only_not_effective",
+        "tenant_id": tenant,
+        "pending_count": len(pending),
+        "approved_count": len(approved),
+        "proposals": rows,
+        "approved_batches": approved_batches,
+    }
+    if args.root is not None:
+        result["effective_sha256"] = _current_pointer(args.root, tenant)
+    return result
+
+
+def _show_effective(args: argparse.Namespace) -> dict[str, Any]:
+    """Reload the effective revision exactly as native consumers read it."""
+    tenant = workflow._tenant(args.tenant)
+    config = DomainYamlReader(args.root, require_published=True).load(tenant)
+    return {
+        "status": "effective_published_revision",
+        "tenant_id": tenant,
+        "version": config.version,
+        "source_sha256": config.source_sha256,
+        "approval_ref": config.approval_ref,
+    }
 
 
 def _review_options(parser: argparse.ArgumentParser) -> None:
@@ -133,6 +280,23 @@ def build_parser() -> argparse.ArgumentParser:
     publish.add_argument("--approval-batch", action="append", default=[])
     _review_options(publish)
 
+    proposals = commands.add_parser(
+        "proposals",
+        help="Read-only audit view of pending/approved proposals and materialize handoff",
+    )
+    proposals.add_argument("--tenant", required=True)
+    proposals.add_argument("--domain", required=True, help="Explicit domain; must equal tenant")
+    proposals.add_argument(
+        "--root",
+        help="Operator publication store: resolve discovery digests to retained revisions",
+    )
+
+    show = commands.add_parser(
+        "show-effective", help="Reload the published effective revision as native readers do"
+    )
+    show.add_argument("--root", required=True)
+    show.add_argument("--tenant", required=True)
+
     rollback = commands.add_parser(
         "rollback", help="CAS restore existing approved bytes and original receipt"
     )
@@ -168,16 +332,18 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             _, digest = workflow._native_bytes(exact_bytes, args.tenant)
             discovery_specs[digest] = exact_bytes
         keys: list[tuple[str, str]] = []
-        candidate, batches = await workflow.materialize_audited_spec(
-            _native(args.base_spec, args.tenant),
-            tenant_id=args.tenant,
-            domain=args.domain,
-            node_label=args.node_label,
-            batch_run_ids=args.batch_run_id,
-            allow_overwrite=args.allow_overwrite,
-            discovery_specs=discovery_specs,
-            applied_field_keys=keys,
-        )
+        base = _native(args.base_spec, args.tenant)
+        async with _audit_ledger():
+            candidate, batches = await workflow.materialize_audited_spec(
+                base,
+                tenant_id=args.tenant,
+                domain=args.domain,
+                node_label=args.node_label,
+                batch_run_ids=args.batch_run_id,
+                allow_overwrite=args.allow_overwrite,
+                discovery_specs=discovery_specs,
+                applied_field_keys=keys,
+            )
         _write(args.output, candidate)
         return {
             "status": "candidate_only_requires_exact_byte_review",
@@ -198,6 +364,10 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
             expected_previous_sha256=args.expected_previous_sha256,
         )
         return {"status": "published_local_store_only", "receipt": receipt}
+    if args.command == "proposals":
+        return await _proposals(args)
+    if args.command == "show-effective":
+        return _show_effective(args)
     receipt = workflow.rollback_effective_spec(
         args.root,
         args.tenant,
@@ -210,8 +380,12 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     """Execute one explicitly requested offline operation, returning exit status."""
     args = build_parser().parse_args(argv)
+    result_stream = sys.stdout
     try:
-        result = asyncio.run(_run(args))
+        # stdout carries exactly one JSON result line. Library diagnostics
+        # (for example pg_store's engine log lines) go to stderr instead.
+        with redirect_stdout(sys.stderr):
+            result = asyncio.run(_run(args))
     except Exception as exc:
         # Avoid echoing CRM data, DB strings, credentials or response bodies.
         # Validation diagnostics are operator-safe; service failures are redacted.
@@ -221,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
             message = f"{type(exc).__name__}: operation failed; no automatic publication/retry"
         sys.stderr.write(json.dumps({"status": "refused", "error": message}) + "\n")
         return 2
-    sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
+    result_stream.write(json.dumps(result, sort_keys=True) + "\n")
     return 0
 
 
