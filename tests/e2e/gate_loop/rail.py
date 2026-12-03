@@ -1403,52 +1403,197 @@ def c_match(p: str) -> list[Result]:
     ]
 
 
-def c_inference_dup(p: str) -> list[Result]:
-    """P23 at the EIE intake: the same graph-inference-result delivered twice (ceg-gl rig)."""
-    eid = f"gl-p23-{uuid.uuid4().hex[:6]}"
-    out = {
-        "entity_id": eid,
-        "field": "tier",
-        "value": "tier_1",
-        "confidence": 0.9,
-        "rule": "gl-rig",
-        "provenance": {},
-        "rationale": "rig",
+P23_NO_NEW_WORK = ("'unchanged'", "'same_findings'")
+
+
+def p23_no_new_work(ceg_log: list[str]) -> bool:
+    """CEG's evaluation of the replay decided no new work: unchanged or same_findings, never emit.
+
+    CEG logs each evaluation's decision counts ("graph inference after sync tenant=...: {...}");
+    a replay that is new work would count 'emit'.
+    """
+    evaluated = [ln for ln in ceg_log if "graph inference after sync" in ln]
+    return (
+        bool(evaluated)
+        and any(any(d in ln for d in P23_NO_NEW_WORK) for ln in evaluated)
+        and not any("'emit'" in ln for ln in evaluated)
+    )
+
+
+def p23_requirements(
+    *,
+    changed_converge_completed: bool,
+    origin_results: int,
+    origin_completed: int,
+    obligation_accepted: bool,
+    targets_after_intake: int,
+    ceg_restarted: bool,
+    replay_evaluated: bool,
+    no_new_work: bool,
+    replay_results: int,
+    targets_after_replay: int,
+    obligation_unchanged: bool,
+) -> dict[str, bool]:
+    """Every P23 requirement by name; P23 passes only when all hold."""
+    return {
+        "changed-fact converge completed": changed_converge_completed,
+        "exactly one graph-inference-result from graph through Gate": origin_results == 1,
+        "that result completed at Gate": origin_completed == 1,
+        "CEG obligation accepted (EIE intake ack)": obligation_accepted,
+        "EIE intake queued exactly one target": targets_after_intake == 1,
+        "CEG restarted (StartedAt moved) and Gate ready": ceg_restarted,
+        "identical replay reached CEG through Gate and was evaluated": replay_evaluated,
+        "CEG decided no new work (unchanged or same_findings)": no_new_work,
+        "the replay sent no graph-inference-result": replay_results == 0,
+        "EIE intake gained no target": targets_after_replay == targets_after_intake,
+        "obligation revisions, key and status unchanged": obligation_unchanged,
     }
-    a, b = (
-        drive(
-            "execute",
-            {
-                "action": "graph-inference-result",
-                "tenant": "plasticos",
-                "key_id": "ceg-gl",
-                "idempotency_key": f"{eid}-{s}",
-                "payload": {"inference_outputs": [out]},
-            },
+
+
+def _restart_ceg() -> dict:
+    """Restart the CEG container and prove it: StartedAt moved and Gate is ready again.
+
+    A CEG that does not come back leaves the stack unusable for every later case.
+    """
+    before = _started_at("l9e2e-ceg")
+    restart = sh(["docker", "restart", "l9e2e-ceg"], timeout=180)
+    after = _started_at("l9e2e-ceg")
+    ready = wait_ready()
+    if restart.returncode != 0 or not ready.get("ready"):
+        raise StackUnusableError(
+            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready})"
         )
-        for s in ("a", "b")
+    return {
+        "started_before": before,
+        "started_after": after,
+        "restarted": bool(before) and bool(after) and before != after,
+        "ready": ready,
+    }
+
+
+def c_inference_dup(p: str) -> list[Result]:
+    """P23: an unchanged replay produces nothing new, and the dedup survives a CEG restart.
+
+    No driver-signed inference: EIE's own sync through Gate carries a Station's postal_code, CEG's
+    graph-read trigger (A3) sends one graph-inference-result and EIE's intake ack makes CEG's
+    obligation accepted. CEG is restarted, then an identical converge resyncs the same facts. CEG's
+    durable obligation (Neo4j) must decide no new work, send nothing, and EIE must hold the same one
+    target. EIE's own intake dedup of a replayed delivery is not witnessed here: CEG never resends
+    an accepted finding set (unchanged / same_findings / already_in_graph), and its admin retry
+    resends only pending, blocked or unconfirmed obligations, so only a driver holding CEG's key could
+    deliver a replay; EIE's unit tests own that half.
+    """
+    a = (
+        "an unchanged replay after a CEG restart produces nothing new: no graph-inference-result, "
+        "no EIE target, CEG's obligation unchanged"
     )
-    qa, qb = (
-        (a.get("payload") or {}).get("targets_queued"),
-        (b.get("payload") or {}).get("targets_queued"),
+    eid = f"sn-dup-{uuid.uuid4().hex[:6]}"
+    sch = {**REQUIRED_SCHEMA["synthneutral"], "band": "string", "postal_code": "string"}
+    extra = {"postal_code": P22_POSTAL_CODE}
+    try:
+        operator_step = ceg_init_schema("synthneutral")
+        since1 = stamp()
+        c1 = drive("execute", converge_payload(eid, "synthneutral", extra=extra, schema=sch))
+        ob1 = _wait_obligation_settled(eid, P22_SETTLE_S)
+        leg1 = wait_leg_resolved(since1, eid, P22_WITNESS_S)
+        results1 = gate_events(since1, "graph-inference-result")
+        n1 = graph_return_target_count("synthneutral", eid)
+        c1_ids = frozenset(
+            e["request_id"] for e in gate_events(since1, "sync") if e.get("request_id")
+        )
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
+    restart = _restart_ceg()
+    try:
+        time.sleep(1.1)
+        since2 = stamp()
+        c2 = drive("execute", converge_payload(eid, "synthneutral", extra=extra, schema=sch))
+        syncs2, ceg_log2 = _wait_resync_evaluated(since2, P22_WITNESS_S, c1_ids, eid)
+        replay_done = sync_completions(syncs2, c1_ids)
+        replay_leg = graph_leg_outcomes(
+            logs("l9e2e-eie", since2, ("side_effects_graph_leg_resolved",), limit=None), eid
+        )
+        if replay_done:
+            time.sleep(P22_DELIVERY_GRACE_S)
+        results2 = gate_events(since2, "graph-inference-result")
+        ob2 = obligation(eid)
+        n2 = graph_return_target_count("synthneutral", eid)
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
+
+    def _completed(r: dict) -> bool:
+        return r.get("ok") is True and (r.get("payload") or {}).get("state") == "completed"
+
+    ingress1 = graph_ingress(results1)
+    kept = ("evidence_revision", "rule_revision", "accepted_key", "status")
+    req = p23_requirements(
+        changed_converge_completed=_completed(c1),
+        origin_results=len(ingress1),
+        origin_completed=len(graph_result_completions(results1, ingress1)),
+        obligation_accepted=ob1.get("status") == "accepted",
+        targets_after_intake=n1,
+        ceg_restarted=bool(restart["restarted"]),
+        replay_evaluated=_completed(c2)
+        and bool(replay_done)
+        and bool(ceg_log2)
+        and True in replay_leg,
+        no_new_work=p23_no_new_work(ceg_log2),
+        replay_results=len(graph_ingress(results2)),
+        targets_after_replay=n2,
+        obligation_unchanged=bool(ob2)
+        and all(ob1.get(k) for k in kept[:3])
+        and all(ob2.get(k) == ob1.get(k) for k in kept),
     )
-    if qa is None or qb is None:
-        return [
-            not_run("P23", "A8", p, "echo dedup", "a delivery did not complete", first=a, second=b)
-        ]
-    ok = qa == 1 and qb == 0
+    ok = all(req.values())
+    obs = {
+        "entity_id": eid,
+        "operator_step": {"ceg_admin_init_schema": operator_step},
+        "changed_fact": {
+            "converge": {k: c1.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (c1.get("payload") or {}).get("state"),
+            "graph_leg_synced": leg1,
+            "gate_graph_inference_results": results1,
+            "obligation": ob1,
+            "eie_targets": n1,
+        },
+        "ceg_restart": restart,
+        "replay": {
+            "converge": {k: c2.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (c2.get("payload") or {}).get("state"),
+            "gate_sync_events": syncs2,
+            "graph_leg_synced": replay_leg,
+            "gate_graph_inference_results": results2,
+            "obligation": ob2,
+            "eie_targets": n2,
+            "ceg_log": ceg_log2[-20:],
+        },
+        "unwitnessed": (
+            "EIE intake dedup of a replayed delivery: CEG never resends an accepted finding set and "
+            "its admin retry covers only pending/blocked/unconfirmed obligations, so a replayed "
+            "delivery needs a driver holding CEG's key; EIE's unit tests own that half"
+        ),
+        "requirements": req,
+    }
     return [
         Result(
             "P23",
             "A8",
             p,
-            "an unchanged echo of an inference result enqueues nothing new",
-            verdict(ok, p, signed_claim=False),
-            observed={"first": a.get("payload"), "second": b.get("payload")},
-            reason=""
+            a,
+            verdict(ok, p, signed_claim=True),
+            observed=obs,
+            reason=(
+                "CEG's trigger sent one finding through Gate and EIE accepted it; after a CEG restart an "
+                "identical replay through Gate was evaluated as no new work, sent nothing, added no EIE "
+                "target and left the obligation unchanged. EIE's intake dedup of a replayed delivery is "
+                "not witnessed (no node sync can produce one)"
+            )
             if ok
-            else "EIE intake has no dedup (F-A1-07, EIE-W): a second identical delivery is "
-            "queued again",
+            else "not observed: " + "; ".join(k for k, v in req.items() if not v),
         )
     ]
 
@@ -2055,164 +2200,279 @@ def p27_requirements(
     }
 
 
-def c_feedback(p: str) -> list[Result]:
-    """F-A1-08 disposition: synthneutral changed-fact witness (P27, P30 part) and the plasticos justified no-op.
+def graph_ingress(events: list[dict]) -> list[dict]:
+    """Gate's ingress records of a graph-inference-result that CEG (source_node graph) originated."""
+    return [e for e in events if e["event"] == "gate.ingress" and e["source_node"] == "graph"]
 
-    The inference packet is sent with the ceg-gl key held by the driver (rig): CEG's inference is reachable
-    only through operator admin, not a Gate action (F-A1-02). The rig output is exactly what
-    infer_geography_from_postal_code returns for zip 94105. P30's resync is read from the graph right after
-    the converge that consumed the fact, before the next pass re-derives it.
+
+def _wait_obligation_moved(entity_id: str, base_revision: str | None, budget_s: float) -> dict:
+    """Poll until CEG decided on a new evidence revision for this Station (not the baseline's, not pending)."""
+    deadline = time.monotonic() + budget_s
+    ob: dict = {}
+    while time.monotonic() < deadline:
+        ob = obligation(entity_id)
+        if ob.get("evidence_revision") not in (None, base_revision) and ob.get("status") not in (
+            None,
+            "pending",
+        ):
+            return ob
+        time.sleep(min(3.0, max(0.0, deadline - time.monotonic())))
+    return ob
+
+
+def graph_return_target_count(tenant: str, entity_id: str) -> int:
+    """How many graph-return targets EIE holds for one entity, in any state."""
+    rows = psql(
+        "select count(*) from graph_return_targets "
+        f"where tenant_id='{tenant}' and entity_id='{entity_id}'"
+    )
+    return int(rows[0]) if rows and rows[0].strip().isdigit() else -1
+
+
+def p30_requirements(
+    *,
+    origin_results: int,
+    origin_completed: int,
+    obligation_accepted: bool,
+    revisions_cited: bool,
+    consuming_converge_completed: bool,
+    changed_fact: bool,
+    resynced: bool,
+    resync_evaluated: bool,
+    resync_results: int,
+    noop_converge_completed: bool,
+    noop_synced: bool,
+    noop_results: int,
+    noop_targets: int,
+    noop_field_absent: bool,
+) -> dict[str, bool]:
+    """Every P30 requirement by name; P30 passes only when all hold.
+
+    The origin is CEG's own graph-read trigger: exactly one graph-inference-result that graph sent
+    through Gate, accepted by EIE (CEG's obligation `accepted` is EIE's complete intake ack) and
+    citing both revisions. The plasticos half is a justified no-op: plasticos authorizes no
+    inference rule, so its Facility sync through Gate sends nothing and EIE holds no target.
+    """
+    return {
+        "exactly one graph-inference-result from graph through Gate": origin_results == 1,
+        "that result completed at Gate": origin_completed == 1,
+        "CEG obligation accepted (EIE intake ack)": obligation_accepted,
+        "evidence_revision and rule_revision cited": revisions_cited,
+        "consuming converge completed": consuming_converge_completed,
+        "changed fact in the converge answer (region=West)": changed_fact,
+        "resync to CEG (Station.region = West)": resynced,
+        "CEG evaluated the resync through Gate": resync_evaluated,
+        "the resync sent no further graph-inference-result": resync_results == 0,
+        "plasticos converge completed": noop_converge_completed,
+        "plasticos sync reached CEG through Gate": noop_synced,
+        "plasticos sync sent no graph-inference-result": noop_results == 0,
+        "plasticos holds no graph-return target": noop_targets == 0,
+        "plasticos answer carries no region": noop_field_absent,
+    }
+
+
+def c_feedback(p: str) -> list[Result]:
+    """P27 and P30 on CEG's own graph-read trigger (A3, CEG #540), with no driver-signed inference.
+
+    EIE's converges are the only writers, and every sync goes through Gate. A baseline converge
+    syncs the Station without postal_code (the authorized rule finds nothing). A second converge
+    adds postal_code 94105: EIE's sync carries the changed fact under a raised sync_version and
+    line_provenance, and CEG's trigger reads the stored Station and sends one graph-inference-result
+    (region West) through Gate, which EIE retains. A third converge whose schema names region
+    consumes it, and its sync writes Station.region back; CEG evaluates that resync and proposes
+    nothing (the graph already holds the value). The plasticos half is a justified no-op: plasticos
+    authorizes no inference rule, so a Facility converge's sync through Gate sends nothing.
     """
     eid = f"sn-fb-{uuid.uuid4().hex[:6]}"
-    out = {
-        "entity_id": eid,
-        "field": "region",
-        "value": "West",
-        "confidence": 0.82,
-        "rule": "infer_geography_from_postal_code",
-        "provenance": {"rig": "driver ceg-gl", "postal_code": "94105"},
-        "rationale": "US zip=94105",
-    }
-    accepted = drive(
-        "execute",
-        {
-            "action": "graph-inference-result",
-            "tenant": "synthneutral",
-            "key_id": "ceg-gl",
-            "idempotency_key": f"gl-fb-{eid}",
-            "payload": {"inference_outputs": [out]},
-        },
-    )
-    sch = {**REQUIRED_SCHEMA["synthneutral"], "region": "string", "band": "string"}
-    targets_intake = graph_return_targets(eid)
-    c1 = drive(
-        "execute", converge_payload(eid, "synthneutral", extra={"postal_code": "94105"}, schema=sch)
-    )
-    seeded_log = logs("l9e2e-eie", "1m", ("graph", eid))
-    targets_after_c1 = graph_return_targets(eid)
-    time.sleep(8)
-    try:
-        after_c1 = cypher(
-            "synthneutral", f"MATCH (s:Station {{station_id:'{eid}'}}) RETURN s.region"
-        )
-    except ProbeError as exc:
-        after_c1 = [["PROBE_ERROR", str(exc)]]
-    c2 = drive(
-        "execute", converge_payload(eid, "synthneutral", extra={"postal_code": "94105"}, schema=sch)
-    )
-    targets_after_c2 = graph_return_targets(eid)
-    f1, f2 = (
-        (c1.get("payload") or {}).get("fields") or {},
-        (c2.get("payload") or {}).get("fields") or {},
-    )
-    acc_ok = (accepted.get("payload") or {}).get("targets_queued") == 1
-    consumed = f1.get("region") == "West"
     pid = f"gl-fbp-{uuid.uuid4().hex[:6]}"
-    pacc = drive(
-        "execute",
-        {
-            "action": "graph-inference-result",
-            "tenant": "plasticos",
-            "key_id": "ceg-gl",
-            "idempotency_key": f"gl-fbp-{pid}",
-            "payload": {"inference_outputs": [{**out, "entity_id": pid}]},
-        },
-    )
-    pc = drive("execute", converge_payload(pid, "plasticos"))
-    pfields = (pc.get("payload") or {}).get("fields") or {}
-    noop = (
-        (pacc.get("payload") or {}).get("targets_queued") == 1
-        and bool(pfields)
-        and "region" not in pfields
-    )
+    sch_base = {**REQUIRED_SCHEMA["synthneutral"], "band": "string"}
+    sch_change = {**sch_base, "postal_code": "string"}
+    sch_consume = {**sch_change, "region": "string"}
+    extra = {"postal_code": P22_POSTAL_CODE}
+    try:
+        operator_step = ceg_init_schema("synthneutral")
+        since0 = stamp()
+        c0 = drive("execute", converge_payload(eid, "synthneutral", schema=sch_base))
+        base_leg = wait_leg_resolved(since0, eid, P22_WITNESS_S)
+        ob0 = _wait_obligation_settled(eid, P22_SETTLE_S)
+        base_ids = frozenset(
+            e["request_id"] for e in gate_events(since0, "sync") if e.get("request_id")
+        )
+        time.sleep(1.1)
+
+        # The changed fact: postal_code arrives on the existing Station through EIE's sync.
+        since1 = stamp()
+        c1 = drive("execute", converge_payload(eid, "synthneutral", extra=extra, schema=sch_change))
+        ob1 = _wait_obligation_moved(eid, ob0.get("evidence_revision"), P22_SETTLE_S)
+        change_leg = wait_leg_resolved(since1, eid, P22_WITNESS_S)
+        results1 = gate_events(since1, "graph-inference-result")
+        targets_intake = return_target_citations(eid)
+        intake_rows = graph_return_targets(eid)
+        ceg_log1 = logs("l9e2e-ceg", since1, ("graph inference",), limit=None)
+        change_ids = frozenset(
+            e["request_id"] for e in gate_events(since1, "sync") if e.get("request_id")
+        )
+        time.sleep(1.1)
+
+        # The consuming pass: region is in the schema, so EIE seeds it from the retained target.
+        since2 = stamp()
+        c2 = drive(
+            "execute", converge_payload(eid, "synthneutral", extra=extra, schema=sch_consume)
+        )
+        targets_after_c2 = graph_return_targets(eid)
+        syncs2, ceg_log2 = _wait_resync_evaluated(since2, P22_WITNESS_S, base_ids | change_ids, eid)
+        resync_done = sync_completions(syncs2, base_ids | change_ids)
+        # The wait returns what it last saw when its budget runs out; bind the evaluation to this
+        # Station's own resync, as c_graph_trigger does.
+        resync_leg = graph_leg_outcomes(
+            logs("l9e2e-eie", since2, ("side_effects_graph_leg_resolved",), limit=None), eid
+        )
+        if resync_done:
+            time.sleep(P22_DELIVERY_GRACE_S)
+        station = cypher(
+            "synthneutral",
+            f"MATCH (s:Station {{station_id:'{eid}'}}) RETURN s.postal_code, s.region",
+        )
+        ob2 = obligation(eid)
+        results2 = gate_events(since2, "graph-inference-result")
+        all_sn_ids = (
+            base_ids
+            | change_ids
+            | frozenset(e["request_id"] for e in syncs2 if e.get("request_id"))
+        )
+        time.sleep(1.1)
+
+        # The plasticos justified no-op: no authorized rule, so nothing is proposed.
+        since3 = stamp()
+        pc = drive("execute", converge_payload(pid, "plasticos"))
+        noop_leg = wait_leg_resolved(since3, pid, P22_WITNESS_S)
+        noop_syncs = sync_completions(gate_events(since3, "sync"), all_sn_ids)
+        if noop_syncs:
+            time.sleep(P22_DELIVERY_GRACE_S)
+        results3 = gate_events(since3, "graph-inference-result")
+        noop_targets = graph_return_target_count("plasticos", pid)
+    except ProbeError as exc:
+        return [
+            not_run(rid, "A8", p, "graph-read inference feedback", str(exc), entity_id=eid)
+            for rid in ("P27", "P30")
+        ]
 
     def _converged(r: dict) -> bool:
         return r.get("ok") is True and (r.get("payload") or {}).get("state") == "completed"
 
-    c1_ok, pc_ok = _converged(c1), _converged(pc)
-    try:
-        synced = cypher("synthneutral", f"MATCH (s:Station {{station_id:'{eid}'}}) RETURN s.region")
-    except ProbeError as exc:
-        synced = [["PROBE_ERROR", str(exc)]]
-    obs = {
-        "entity_id": eid,
-        "accepted": accepted.get("payload"),
-        "converge1_fields": f1,
-        "converge2_fields": f2,
-        "eie_log": seeded_log,
-        "graph_return_targets": {
-            "after_intake": targets_intake,
-            "after_converge1": targets_after_c1,
-            "after_converge2": targets_after_c2,
-        },
-        "graph_after_c1": after_c1,
-        "graph_after": synced,
-        "converge1_completed": c1_ok,
-        "plasticos_noop": {
-            "converge_completed": pc_ok,
-            "entity_id": pid,
-            "accepted": pacc.get("payload"),
-            "fields": pfields,
-            "observed": noop,
-        },
-    }
-    retained = any(t["state"] == "retained" for t in targets_intake)
-    consumed_rows = c1_consumed_rows(targets_after_c1)
+    f2 = (c2.get("payload") or {}).get("fields") or {}
+    pfields = (pc.get("payload") or {}).get("fields") or {}
+    ingress1 = graph_ingress(results1)
+    completed1 = graph_result_completions(results1, ingress1)
+    accepted_key = ob1.get("accepted_key") or ""
+    ev_rev, rule_rev = ob1.get("evidence_revision") or "", ob1.get("rule_revision") or ""
+    ob_accepted = ob1.get("status") == "accepted"
+    cited = bool(ev_rev and rule_rev and accepted_key)
+    consumed = f2.get("region") == P22_EXPECTED_REGION
+    resynced = bool(station) and station[0][1] == f'"{P22_EXPECTED_REGION}"'
+    c2_ok, pc_ok = _converged(c2), _converged(pc)
+    retained = eie_target_cites(targets_intake, accepted_key, ob1.get("wire_key"))
+    consumed_rows = c1_consumed_rows(targets_after_c2)
     req27 = p27_requirements(
-        accepted=acc_ok,
-        converge1_completed=c1_ok,
+        accepted=ob_accepted and len(ingress1) == 1 and len(completed1) == 1,
+        converge1_completed=c2_ok,
         consumed=consumed,
         retained=retained,
         consumed_row=bool(consumed_rows),
     )
-    ok27 = all(req27.values())
-    missing27 = [k for k, v in req27.items() if not v]
+    req30 = p30_requirements(
+        origin_results=len(ingress1),
+        origin_completed=len(completed1),
+        obligation_accepted=ob_accepted,
+        revisions_cited=cited,
+        consuming_converge_completed=c2_ok,
+        changed_fact=c2_ok and consumed,
+        resynced=resynced,
+        resync_evaluated=bool(resync_done) and bool(ceg_log2) and True in resync_leg,
+        resync_results=len(graph_ingress(results2)),
+        noop_converge_completed=pc_ok,
+        noop_synced=noop_leg and bool(noop_syncs),
+        noop_results=len(graph_ingress(results3)),
+        noop_targets=noop_targets,
+        noop_field_absent=bool(pfields) and "region" not in pfields,
+    )
+    obs = {
+        "entity_id": eid,
+        "operator_step": {"ceg_admin_init_schema": operator_step},
+        "baseline": {
+            "converge": {k: c0.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (c0.get("payload") or {}).get("state"),
+            "graph_leg_synced": base_leg,
+            "obligation": ob0,
+        },
+        "changed_fact": {
+            "converge": {k: c1.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (c1.get("payload") or {}).get("state"),
+            "graph_leg_synced": change_leg,
+            "gate_graph_inference_results": results1,
+            "obligation": ob1,
+            "eie_return_targets": targets_intake,
+            "graph_return_targets": intake_rows,
+            "ceg_log": ceg_log1[-20:],
+        },
+        "consume": {
+            "converge": {k: c2.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (c2.get("payload") or {}).get("state"),
+            "fields": f2,
+            "graph_return_targets": targets_after_c2,
+            "station": station,
+            "gate_sync_events": syncs2,
+            "graph_leg_synced": resync_leg,
+            "gate_graph_inference_results": results2,
+            "obligation": ob2,
+            "ceg_log": ceg_log2[-20:],
+        },
+        "plasticos_noop": {
+            "entity_id": pid,
+            "converge": {k: pc.get(k) for k in ("ok", "elapsed_s", "error")},
+            "state": (pc.get("payload") or {}).get("state"),
+            "fields": pfields,
+            "graph_leg_synced": noop_leg,
+            "gate_sync_completions": noop_syncs,
+            "gate_graph_inference_results": results3,
+            "graph_return_targets": noop_targets,
+        },
+        "requirements": {"P27": req27, "P30": req30},
+    }
+    ok27, ok30 = all(req27.values()), all(req30.values())
     p27 = Result(
         "P27",
         "A8",
         p,
         "accepted then consumed on a later pass, with distinct accepted/retained/consumed evidence",
-        verdict(ok27, p, signed_claim=False),
+        verdict(ok27, p, signed_claim=True),
         observed=obs,
         reason=(
-            "accepted through Gate; retained in graph_return_targets after intake; consumed by the next "
-            "converge (consumed_by converge:<op>, outcome seeded). The inference is the driver's ceg-gl "
-            "rig: CEG has no Gate-routable inference trigger (F-A1-02, CEG-W)"
+            "CEG's graph-read trigger sent the finding through Gate after EIE's own sync changed "
+            "postal_code; EIE's intake ack accepted it (CEG obligation accepted), EIE retained it in "
+            "graph_return_targets under CEG's key, and the next converge consumed it "
+            "(consumed_by converge:<op>, outcome seeded)"
         )
         if ok27
-        else "not observed: " + "; ".join(missing27),
+        else "not observed: " + "; ".join(k for k, v in req27.items() if not v),
     )
-    resynced = after_c1 == [['"West"']]
     p30 = Result(
         "P30",
         "A8",
         p,
         "graph inference reaches a later authorized EIE decision: changed fact + resync, or "
         "a justified no-op",
-        "BLOCKED",
+        verdict(ok30, p, signed_claim=True),
         observed=obs,
         reason=(
-            "changed fact "
-            + (
-                "observed in the converge answer"
-                if c1_ok and consumed
-                else "NOT observed (converge c1 did not complete with region=West)"
-            )
-            + "; resync to CEG "
-            + (
-                "observed (Station.region = West right after that pass)"
-                if resynced
-                else "NOT observed"
-            )
-            + "; plasticos justified no-op "
-            + (
-                ("observed (region undeclared, absent from fields)" if noop else "NOT observed")
-                if pc_ok
-                else "evidence missing (plasticos converge did not complete)"
-            )
-            + ". BLOCKED, not PASS: the inference is the driver's ceg-gl rig, because CEG has no "
-            "Gate-routable inference trigger (F-A1-02, CEG-W), so the integrated CEG origin is unproven"
-        ),
+            "integrated CEG origin: one graph-inference-result from CEG's graph-read trigger through "
+            "Gate, citing evidence_revision and rule_revision, accepted by EIE; the next converge "
+            "answered region=West and resynced Station.region = West, and CEG's evaluation of that "
+            "resync sent nothing further; plasticos justified no-op: plasticos authorizes no "
+            "inference rule, so its Facility sync through Gate sent no result and EIE holds no target"
+        )
+        if ok30
+        else "not observed: " + "; ".join(k for k, v in req30.items() if not v),
     )
     return [p27, p30]
 

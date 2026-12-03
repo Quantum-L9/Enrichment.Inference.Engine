@@ -1092,3 +1092,339 @@ def test_every_converge_schema_names_the_candidates_required_properties(tenant: 
     payload = rail.converge_payload("gl-test-1", tenant)["payload"]
     assert required <= set(payload["schema"])
     assert all(payload["entity"].get(name) for name in required)
+
+
+# ── N13: P27 / P30 on CEG's graph-read trigger (F-A1-02 stand-in retired) ──
+
+
+def _sync_events(rid: str) -> list[dict]:
+    return [
+        {"event": "gate.ingress", "source_node": "enrichment-engine", "request_id": rid},
+        {"event": "gate.completed", "source_node": "graph", "request_id": rid},
+    ]
+
+
+def _feedback_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
+    """Fake every rail probe c_feedback uses; return the recorded drive() payloads."""
+    sent: list[dict] = []
+    ob1 = {
+        "status": "accepted",
+        "evidence_revision": "e1",
+        "rule_revision": "r1",
+        "accepted_key": "k1",
+        "wire_key": None,
+    }
+    origin = [
+        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+        {"event": "gate.completed", "source_node": "enrichment-engine", "request_id": "g1"},
+    ]
+    results = over.get("results", {"t1": origin, "t2": [], "t3": []})
+    windows = iter(("t0", "t1", "t2", "t3"))
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        sent.append(args)
+        schema = args["payload"]["schema"]
+        fields = dict.fromkeys(schema, "x")
+        if "region" in schema:
+            fields["region"] = over.get("region", "West")
+        return {"ok": True, "payload": {"state": "completed", "fields": fields}}
+
+    def gate_events(since: str, action: str) -> list[dict]:
+        if action == "sync":
+            return _sync_events(f"s-{since}")
+        return list(results.get(since, []))  # type: ignore[union-attr]
+
+    retained = {
+        "field": "region",
+        "rule": "infer_geography_from_postal_code",
+        "value": '"West"',
+        "producer_key": "k1",
+        "origin_packet_id": "g1",
+        "state": "retained",
+    }
+    consumed = {"state": "consumed", "consumed_by": "converge:op-1", "outcome": "seeded"}
+    mp.setattr(rail, "ceg_init_schema", lambda tenant: {"answer": {}})
+    mp.setattr(rail, "stamp", lambda: next(windows))
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "wait_leg_resolved", lambda *a, **k: True)
+    mp.setattr(
+        rail,
+        "_wait_obligation_settled",
+        lambda *a, **k: {"status": "no_findings", "evidence_revision": "e0"},
+    )
+    mp.setattr(rail, "_wait_obligation_moved", lambda *a, **k: dict(ob1))
+    mp.setattr(rail, "obligation", lambda eid: dict(ob1))
+    mp.setattr(rail, "gate_events", gate_events)
+    mp.setattr(rail, "return_target_citations", lambda eid: [retained])
+    mp.setattr(rail, "graph_return_targets", lambda eid: [consumed])
+
+    def logs(*a: object, **k: object) -> list[str]:
+        legs = [
+            json.dumps(
+                {
+                    "event": "side_effects_graph_leg_resolved",
+                    "entity_id": s["payload"]["entity_id"],
+                    "synced": over.get("leg_synced", True),
+                }
+            )
+            for s in sent
+        ]
+        return ["graph inference after sync", *legs]
+
+    mp.setattr(rail, "logs", logs)
+    mp.setattr(
+        rail,
+        "_wait_resync_evaluated",
+        lambda since, *a, **k: (_sync_events(f"s-{since}"), ["graph inference after sync"]),
+    )
+    mp.setattr(
+        rail, "cypher", lambda *a, **k: [['"94105"', f'"{over.get("station_region", "West")}"']]
+    )
+    mp.setattr(rail, "graph_return_target_count", lambda *a: over.get("noop_targets", 0))
+    mp.setattr(rail.time, "sleep", lambda s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    return sent
+
+
+def test_feedback_drives_only_converges_and_sends_no_inference(mp: pytest.MonkeyPatch) -> None:
+    sent = _feedback_rail(mp)
+    results = _by_id(rail.c_feedback("ed25519"))
+    assert results["P27"].verdict == "PASS", results["P27"].reason
+    assert results["P30"].verdict == "PASS", results["P30"].reason
+    # The driver never sends a graph-inference-result and never signs with CEG's key.
+    assert [a["action"] for a in sent] == ["converge"] * 4
+    assert all(a["key_id"] == "odoo-gl" for a in sent)
+    base, change, consume, noop = (a["payload"] for a in sent)
+    assert base["entity_id"] == change["entity_id"] == consume["entity_id"]
+    assert "postal_code" not in base["entity"] and "postal_code" not in base["schema"]
+    assert change["entity"]["postal_code"] == consume["entity"]["postal_code"] == "94105"
+    assert "region" not in change["schema"] and "region" in consume["schema"]
+    assert noop["domain"] == "plasticos" and noop["entity_id"] != base["entity_id"]
+    assert all("ceg-gl" not in results[c].reason for c in ("P27", "P30"))
+
+
+@pytest.mark.parametrize(
+    ("over", "failed"),
+    [
+        ({"results": {"t1": [], "t2": [], "t3": []}}, "exactly one graph-inference-result"),
+        (
+            {
+                "results": {
+                    "t1": [{"event": "gate.ingress", "source_node": "graph", "request_id": "g1"}]
+                }
+            },
+            "that result completed at Gate",
+        ),
+        ({"region": "det:region"}, "changed fact in the converge answer"),
+        ({"station_region": "det:region"}, "resync to CEG"),
+        (
+            {
+                "results": {
+                    "t1": [
+                        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+                        {
+                            "event": "gate.completed",
+                            "source_node": "enrichment-engine",
+                            "request_id": "g1",
+                        },
+                    ],
+                    "t3": [{"event": "gate.ingress", "source_node": "graph", "request_id": "g3"}],
+                }
+            },
+            "plasticos sync sent no graph-inference-result",
+        ),
+        ({"noop_targets": 1}, "plasticos holds no graph-return target"),
+        ({"leg_synced": False}, "CEG evaluated the resync through Gate"),
+    ],
+)
+def test_feedback_p30_fails_on_each_missing_part(
+    mp: pytest.MonkeyPatch, over: dict, failed: str
+) -> None:
+    _feedback_rail(mp, **over)
+    p30 = _by_id(rail.c_feedback("ed25519"))["P30"]
+    assert p30.verdict == "FAIL"
+    assert failed in p30.reason
+
+
+def test_p30_requires_every_part() -> None:
+    ok = {
+        "origin_results": 1,
+        "origin_completed": 1,
+        "obligation_accepted": True,
+        "revisions_cited": True,
+        "consuming_converge_completed": True,
+        "changed_fact": True,
+        "resynced": True,
+        "resync_evaluated": True,
+        "resync_results": 0,
+        "noop_converge_completed": True,
+        "noop_synced": True,
+        "noop_results": 0,
+        "noop_targets": 0,
+        "noop_field_absent": True,
+    }
+    assert all(rail.p30_requirements(**ok).values())
+    for key, bad in (
+        ("origin_results", 2),
+        ("origin_results", 0),
+        ("resync_results", 1),
+        ("noop_results", 1),
+        ("noop_targets", -1),
+        ("resync_evaluated", False),
+        ("noop_synced", False),
+    ):
+        assert not all(rail.p30_requirements(**{**ok, key: bad}).values()), key
+
+
+def test_graph_ingress_counts_only_results_graph_sent() -> None:
+    events = [
+        {"event": "gate.ingress", "source_node": "graph", "request_id": "a"},
+        {"event": "gate.ingress", "source_node": "enrichment-engine", "request_id": "b"},
+        {"event": "gate.completed", "source_node": "graph", "request_id": "a"},
+    ]
+    assert rail.graph_ingress(events) == [events[0]]
+
+
+# ── N13 REMEDIATE: P23 as an end-to-end replay witness after a CEG restart ──
+
+
+def _dup_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
+    """Fake every rail probe c_inference_dup uses; return the recorded drive() payloads."""
+    sent: list[dict] = []
+    ob = {
+        "status": "accepted",
+        "evidence_revision": "e1",
+        "rule_revision": "r1",
+        "accepted_key": "k1",
+        "wire_key": "k1",
+    }
+    origin = [
+        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+        {"event": "gate.completed", "source_node": "enrichment-engine", "request_id": "g1"},
+    ]
+    results = over.get("results", {"t1": origin, "t2": []})
+    windows = iter(("t1", "t2"))
+    started = iter(over.get("started", ("2026-12-03T20:00:00Z", "2026-12-03T20:05:00Z")))  # type: ignore[arg-type]
+    counts = iter(over.get("counts", (1, 1)))  # type: ignore[arg-type]
+    decision = over.get("decision", "{'unchanged': 1}")
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        sent.append(args)
+        return {"ok": True, "payload": {"state": "completed", "fields": {}}}
+
+    def gate_events(since: str, action: str) -> list[dict]:
+        if action == "sync":
+            return _sync_events(f"s-{since}")
+        return list(results.get(since, []))  # type: ignore[union-attr]
+
+    def logs(*a: object, **k: object) -> list[str]:
+        return [
+            json.dumps(
+                {
+                    "event": "side_effects_graph_leg_resolved",
+                    "entity_id": s["payload"]["entity_id"],
+                    "synced": True,
+                }
+            )
+            for s in sent
+        ]
+
+    restarts: list[list[str]] = []
+
+    def sh(cmd: list[str], timeout: int = 0) -> object:
+        restarts.append(cmd)
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    mp.setattr(rail, "ceg_init_schema", lambda tenant: {"answer": {}})
+    mp.setattr(rail, "stamp", lambda: next(windows))
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "wait_leg_resolved", lambda *a, **k: True)
+    mp.setattr(rail, "_wait_obligation_settled", lambda *a, **k: dict(ob))
+    mp.setattr(rail, "obligation", lambda eid: {**ob, **over.get("ob2", {})})  # type: ignore[dict-item]
+    mp.setattr(rail, "gate_events", gate_events)
+    mp.setattr(rail, "graph_return_target_count", lambda *a: next(counts))
+    mp.setattr(rail, "logs", logs)
+    mp.setattr(
+        rail,
+        "_wait_resync_evaluated",
+        lambda since, *a, **k: (
+            _sync_events(f"s-{since}"),
+            [f"graph inference after sync tenant=synthneutral: {decision}"],
+        ),
+    )
+    mp.setattr(rail, "_started_at", lambda c: next(started))
+    mp.setattr(rail, "sh", sh)
+    mp.setattr(rail, "wait_ready", lambda *a, **k: over.get("ready", {"ready": True}))
+    mp.setattr(rail.time, "sleep", lambda s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    mp.setattr(rail, "_dup_restarts", restarts, raising=False)
+    return sent
+
+
+def test_p23_replays_through_converges_after_a_ceg_restart(mp: pytest.MonkeyPatch) -> None:
+    sent = _dup_rail(mp)
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "PASS", p23.reason
+    # Only EIE converges through Gate; no driver-signed graph-inference-result.
+    assert [a["action"] for a in sent] == ["converge", "converge"]
+    assert all(a["key_id"] == "odoo-gl" for a in sent)
+    first, replay = (a["payload"] for a in sent)
+    assert first["entity"] == replay["entity"] and first["schema"] == replay["schema"]
+    assert first["entity"]["postal_code"] == "94105"
+    assert ["docker", "restart", "l9e2e-ceg"] in rail._dup_restarts  # type: ignore[attr-defined]
+    assert "ceg-gl" not in p23.reason
+    assert "not witnessed" in p23.reason
+
+
+@pytest.mark.parametrize(
+    ("over", "failed"),
+    [
+        ({"results": {"t1": [], "t2": []}}, "exactly one graph-inference-result"),
+        ({"counts": (0, 0)}, "EIE intake queued exactly one target"),
+        ({"started": ("t", "t")}, "CEG restarted"),
+        ({"decision": "{'emit': 1}"}, "CEG decided no new work"),
+        (
+            {
+                "results": {
+                    "t1": [
+                        {"event": "gate.ingress", "source_node": "graph", "request_id": "g1"},
+                        {
+                            "event": "gate.completed",
+                            "source_node": "enrichment-engine",
+                            "request_id": "g1",
+                        },
+                    ],
+                    "t2": [{"event": "gate.ingress", "source_node": "graph", "request_id": "g2"}],
+                }
+            },
+            "the replay sent no graph-inference-result",
+        ),
+        ({"counts": (1, 2)}, "EIE intake gained no target"),
+        ({"ob2": {"evidence_revision": "e2"}}, "obligation revisions, key and status unchanged"),
+        ({"ob2": {"status": "pending"}}, "obligation revisions, key and status unchanged"),
+    ],
+)
+def test_p23_fails_on_each_missing_part(mp: pytest.MonkeyPatch, over: dict, failed: str) -> None:
+    _dup_rail(mp, **over)
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "FAIL"
+    assert failed in p23.reason
+
+
+def test_p23_ceg_that_does_not_come_back_stops_the_run(mp: pytest.MonkeyPatch) -> None:
+    _dup_rail(mp, ready={"ready": False})
+    with pytest.raises(rail.StackUnusableError, match="P23 restart"):
+        rail.c_inference_dup("ed25519")
+
+
+def test_p23_no_new_work_reads_ceg_decisions() -> None:
+    line = "graph inference after sync tenant=synthneutral: {}"
+    assert rail.p23_no_new_work([line.replace("{}", "{'unchanged': 1}")])
+    assert rail.p23_no_new_work([line.replace("{}", "{'same_findings': 1}")])
+    assert not rail.p23_no_new_work([line.replace("{}", "{'emit': 1}")])
+    assert not rail.p23_no_new_work(
+        [line.replace("{}", "{'unchanged': 1}"), line.replace("{}", "{'emit': 1}")]
+    )
+    assert not rail.p23_no_new_work([])
