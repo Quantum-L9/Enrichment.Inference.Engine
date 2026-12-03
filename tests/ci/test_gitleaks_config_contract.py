@@ -177,7 +177,8 @@ def _ignore_entries() -> list[str]:
 # The Core ids are read from that workflow, never restated here; an unreadable
 # or unparsable source fails the test (no skip).
 CORE_RAW = "https://raw.githubusercontent.com/Quantum-L9/l9-ci-core"
-CORE_REF = os.environ.get("L9_CI_CORE_GITLEAKS_REF", "main")
+# Pinned to a Core commit; bump it deliberately when Core's gitleaks rules change.
+CORE_REF = os.environ.get("L9_CI_CORE_GITLEAKS_REF", "cf4c06c3152a72de04b6324f6b8630288609fe91")
 CORE_ORG_CI = ".github/workflows/org-ci.yml"
 _CORE_RULES_BLOCK = re.compile(
     r"""cat > "\$\{core_rules\}" <<'TOML'\n(?P<body>.*?)\n[ \t]*TOML\n""", re.DOTALL

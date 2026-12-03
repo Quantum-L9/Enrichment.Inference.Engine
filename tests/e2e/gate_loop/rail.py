@@ -1165,6 +1165,43 @@ def _p14_reason(
     return "; ".join(parts)
 
 
+# CEG's two-writer admission (CEG flags in compose.gate_loop.yml, since #509) refuses a
+# Facility row whose target declares `line_provenance` unless the row carries the writer
+# marker and every keyed line item carries the same `provenance` (CEG engine/sync/
+# row_contract.py `_row_refusal`; TEST_ONLY plasticos Facility declares it). EIE stamps
+# both as `enriched` on every row it sends (app/engines/sync_field_set.py `label`). A
+# hand-built probe row sent with the eie-gl key must carry them too, or CEG refuses it
+# `line_provenance_absent` before the behaviour the case measures is reached.
+# With provenance precedence on, the Facility's declared int `sync_version` is the
+# stale-write guard and is required on every row (CEG row_contract.py `version_defects`,
+# `_walk_row`): a row without it is rejected whole (`SyncRowRejectedError`). A row whose
+# version equals the stored one is not stale (generator.py: `row.node.sync_version <
+# n.sync_version`), so a redelivery of the same version is written again idempotently.
+EIE_WRITER_PROVENANCE = "enriched"
+FACILITY_LINE_FIELD = "processed_polymers"
+PROBE_SYNC_VERSION = 1
+
+
+def eie_writer_row(row: dict) -> dict:
+    """A hand-built plasticos Facility sync row stamped as EIE's writer stamps it.
+
+    The writer marker on the row and on every line item, and an int `sync_version`
+    (`PROBE_SYNC_VERSION` unless the row names its own).
+    """
+    out = {
+        "sync_version": PROBE_SYNC_VERSION,
+        **row,
+        "line_provenance": EIE_WRITER_PROVENANCE,
+    }
+    lines = row.get(FACILITY_LINE_FIELD)
+    if isinstance(lines, list):
+        out[FACILITY_LINE_FIELD] = [
+            {**item, "provenance": EIE_WRITER_PROVENANCE} if isinstance(item, dict) else item
+            for item in lines
+        ]
+    return out
+
+
 def c_sync_rejects(p: str) -> list[Result]:
     """P17 / P19 through Gate with the misassigned EIE key (rig): CEG ingress and write behaviour."""
     run = uuid.uuid4().hex[:6]
@@ -1178,8 +1215,10 @@ def c_sync_rejects(p: str) -> list[Result]:
             "payload": {
                 "entity_type": "facilities",
                 "batch": [
-                    {"facility_id": bad_ids[0], "name": "ok row"},
-                    {"facility_id": bad_ids[1], "name": "bad row", "min_density": "0.9"},
+                    eie_writer_row({"facility_id": bad_ids[0], "name": "ok row"}),
+                    eie_writer_row(
+                        {"facility_id": bad_ids[1], "name": "bad row", "min_density": "0.9"}
+                    ),
                 ],
             },
         },
@@ -1194,13 +1233,15 @@ def c_sync_rejects(p: str) -> list[Result]:
         },
     )
     fid = f"gl-p19-{run}"
-    row = {
-        "facility_id": fid,
-        "name": "dup",
-        "processed_polymers": [
-            {"code": "PP", "line_id": f"{fid}-l1", "direction": "in", "form": "Pellet"}
-        ],
-    }
+    row = eie_writer_row(
+        {
+            "facility_id": fid,
+            "name": "dup",
+            "processed_polymers": [
+                {"code": "PP", "line_id": f"{fid}-l1", "direction": "in", "form": "Pellet"}
+            ],
+        }
+    )
     acks = [
         drive(
             "execute",
@@ -1285,7 +1326,7 @@ def c_match(p: str) -> list[Result]:
     also match; they are recorded under off_fixture_candidates and never asserted on.
     """
     vec = json.loads((HERE / "vectors/sync_rows.json").read_text())
-    rows = [v["row"] for v in vec["vectors"] if v["id"].startswith("PX-POS")]
+    rows = [eie_writer_row(v["row"]) for v in vec["vectors"] if v["id"].startswith("PX-POS")]
     # The fixture set is exactly what this case seeds; any other returned id (rows written by
     # other cases, e.g. converge_plasticos's tp-fac-010) is recorded, never asserted on.
     seeded = {r["facility_id"] for r in rows}
@@ -1708,6 +1749,102 @@ GRAPH_REG = {
 }
 
 
+# Gate refuses POST /v1/admin/register outright in an environment whose registry is static
+# (staging and above): 403 with detail.code `registration_static`, before the token, body or
+# registry is read (Constellation.Gate 9e4d943 constellation-gate/src/constellation_gate/api/
+# main.py:211-230, config/settings.py:607-616). The rail's Gate runs staging
+# (compose.gate_loop.yml), so there a registration attempt changes nothing.
+REGISTRATION_STATIC = "registration_static"
+
+
+def registration_refused_as_static(resp: dict) -> bool:
+    """True when Gate answered an admin registration with 403 `registration_static`."""
+    return resp.get("http_status") == 403 and REGISTRATION_STATIC in str(resp.get("body", ""))
+
+
+def graph_registration_intact(actions: object, url: object) -> bool:
+    """True when Gate's `graph` registration equals GRAPH_REG (actions and internal_url)."""
+    return actions == sorted(GRAPH_REG["supported_actions"]) and url == GRAPH_REG["internal_url"]
+
+
+def restore_failure(restore: dict, actions: object, read_url: Callable[[], object]) -> str | None:
+    """Why the graph registration is not back to GRAPH_REG after the case, or None when it is.
+
+    A restore answered with anything but 200/201 is accepted only when the registry still
+    equals GRAPH_REG (the registration was never changed, e.g. registration is static).
+    The URL is read only after the action set matched, so a wrong action set stops the run
+    without depending on a second registry read, and a URL read that fails stops it too.
+    """
+    status = restore.get("http_status")
+    if actions != sorted(GRAPH_REG["supported_actions"]):
+        return f"graph registration not restored (HTTP {status}); stop using this stack"
+    try:
+        url = read_url()
+    except Exception as exc:  # noqa: BLE001 - an unverifiable restore must stop the run
+        return (
+            f"graph registration could not be verified after restore (HTTP {status}, "
+            f"{type(exc).__name__}); stop using this stack"
+        )
+    if url != GRAPH_REG["internal_url"]:
+        return "graph registration restored with the wrong internal_url; stop using this stack"
+    return None
+
+
+def registration_verdicts(
+    *,
+    collision: dict,
+    hijack: dict,
+    hijack_left_registry_intact: bool,
+    during: dict,
+    events: list[dict],
+    after: dict,
+) -> dict[str, tuple[str, str]]:
+    """The (verdict, reason) of F-A1-05 and P11-owner-collision from the case's observations.
+
+    PASS/FAIL for P11 still goes through verdict() (profile check); this returns "COLLIDED" or
+    "NOT_COLLIDED" for it unless the collision register was refused as static (NOT_RUN).
+    """
+    # Witness: Gate dispatched this very request to the replacement, and the worker there refused it.
+    dispatched_to_replacement = during.get("http_status") == 502 and any(
+        e["event"] == "gate.failure"
+        and e["error_type"] == "WorkerHTTPError"
+        and "worker 'graph' execute returned HTTP 403" in str(e["error_message"])
+        for e in events
+    )
+    witnessed = (
+        hijack.get("http_status") in (200, 201)
+        and dispatched_to_replacement
+        and after.get("ok") is True
+    )
+    if witnessed:
+        f05 = ("WITNESSED", F_A1_05_OWNER)
+    elif registration_refused_as_static(hijack) and hijack_left_registry_intact:
+        f05 = (
+            "MITIGATED",
+            "the hijack register was refused with 403 registration_static and the graph "
+            "registration is unchanged: Gate's interim fix (static registration outside "
+            "local/dev/test, Constellation.Gate 9e4d943 api/main.py:211-230, "
+            "config/settings.py:607-616) refuses the repoint here. Registration is still not "
+            "bound to the node key; " + F_A1_05_OWNER,
+        )
+    else:
+        f05 = ("NOT_WITNESSED", F_A1_05_OWNER)
+    if registration_refused_as_static(collision):
+        p11 = ("NOT_RUN", "not exercisable: registration is static in this environment")
+    else:
+        collided = collision.get("http_status") == 400 and "is owned by" in str(
+            collision.get("body", "")
+        )
+        p11 = ("COLLIDED" if collided else "NOT_COLLIDED", "")
+    return {"F-A1-05": f05, "P11-owner-collision": p11}
+
+
+F_A1_05_OWNER = (
+    "BLOCKED_WITH_EXACT_OWNER: Constellation.Gate (registration not bound to the node key; "
+    "admin token compared with != in services/admin_registration_service.py:64-68, source-level)"
+)
+
+
 def c_registration(p: str) -> list[Result]:
     """A7 witness for F-A1-05 (registration not bound to the node key) + P11 owner collision."""
     collision = admin_register(
@@ -1723,12 +1860,14 @@ def c_registration(p: str) -> list[Result]:
     hijack: dict = {}
     during: dict = {}
     reg_hijacked: dict = {}
+    url_hijacked: str | None = None
     events: list[dict] = []
     try:
         hijack = admin_register(
             {"graph": {**GRAPH_REG, "internal_url": "http://enrichment-engine:8000"}}
         )
         reg_hijacked = registry()
+        url_hijacked = registry_url("graph")
         since = stamp()
         during = drive("post_signed", MATCH_PROBE)
         dpid = str(during.get("request_packet_id") or "")
@@ -1736,39 +1875,37 @@ def c_registration(p: str) -> list[Result]:
     finally:
         restore = admin_register({"graph": GRAPH_REG})
         restored = registry()
-        if restore.get("http_status") not in (200, 201) or restored.get("graph") != sorted(
-            GRAPH_REG["supported_actions"]
-        ):
-            raise StackUnusableError(
-                f"graph registration not restored (HTTP {restore.get('http_status')}); stop using this stack"
-            )
-        if registry_url("graph") != GRAPH_REG["internal_url"]:
-            raise StackUnusableError(
-                "graph registration restored with the wrong internal_url; stop using this stack"
-            )
+        failure = restore_failure(restore, restored.get("graph"), lambda: registry_url("graph"))
+        if failure:
+            raise StackUnusableError(failure)
     after = drive("execute", MATCH_PROBE)
     obs = {
         "owner_collision_register": collision,
         "hijack_register": hijack,
         "registry_after_hijack": reg_hijacked,
+        "graph_url_after_hijack": url_hijacked,
         "call_while_hijacked": during,
         "gate_events_for_request": events,
         "restore_register": restore,
         "call_after_restore": {k: after.get(k) for k in ("ok", "error", "gate_signature_valid")},
     }
-    # Witness: Gate dispatched this very request to the replacement, and the worker there refused it.
-    dispatched_to_replacement = during.get("http_status") == 502 and any(
-        e["event"] == "gate.failure"
-        and e["error_type"] == "WorkerHTTPError"
-        and "worker 'graph' execute returned HTTP 403" in str(e["error_message"])
-        for e in events
+    got = registration_verdicts(
+        collision=collision,
+        hijack=hijack,
+        hijack_left_registry_intact=graph_registration_intact(
+            reg_hijacked.get("graph"), url_hijacked
+        ),
+        during=during,
+        events=events,
+        after=after,
     )
-    witnessed = (
-        hijack.get("http_status") in (200, 201)
-        and dispatched_to_replacement
-        and after.get("ok") is True
+    f05_verdict, f05_reason = got["F-A1-05"]
+    p11_state, p11_reason = got["P11-owner-collision"]
+    p11_verdict = (
+        p11_state
+        if p11_state == "NOT_RUN"
+        else verdict(p11_state == "COLLIDED", p, signed_claim=False)
     )
-    collided = collision["http_status"] == 400 and "is owned by" in collision["body"]
     return [
         Result(
             "F-A1-05",
@@ -1776,17 +1913,17 @@ def c_registration(p: str) -> list[Result]:
             p,
             "witness: an admin-token holder can repoint a canonical owner's registration; the "
             "replacement is accepted, then the worker rejects the mis-routed packet (403, Gate 502)",
-            "WITNESSED" if witnessed else "NOT_WITNESSED",
+            f05_verdict,
             observed=obs,
-            reason="BLOCKED_WITH_EXACT_OWNER: Constellation.Gate (registration not bound to the node key; "
-            "admin token compared with != in services/admin_registration_service.py:64-68, source-level)",
+            reason=f05_reason,
         ),
         Result(
             "P11-owner-collision",
             "A7",
             p,
             "a registration claiming a canonical action under the wrong owner is refused",
-            verdict(collided, p, signed_claim=False),
+            p11_verdict,
+            reason=p11_reason,
             observed={"owner_collision_register": collision},
         ),
     ]
