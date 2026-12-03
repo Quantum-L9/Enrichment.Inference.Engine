@@ -18,7 +18,6 @@ from unittest.mock import patch
 import pytest
 
 import app.api.v1.converge as cm
-from app.api.v1.converge import ConvergeRequestBody, _record_cost, converge_single
 from app.core.config import get_settings
 from app.engines.convergence.loop_state import LoopState, LoopStateStore
 from app.models.loop_schemas import CostSummary
@@ -81,13 +80,13 @@ def _response(feature_vector: dict[str, Any] | None) -> EnrichResponse:
 
 def test_record_cost_copies_the_loop_summary() -> None:
     state = LoopState(entity_id="e-1", domain="")
-    _record_cost(state, _response({"cost_summary": _SUMMARY}))
+    cm._record_cost(state, _response({"cost_summary": _SUMMARY}))
     assert state.cost_summary.model_dump() == _RUN_COST
 
 
 def test_record_cost_without_a_summary_leaves_the_field_untouched() -> None:
     state = LoopState(entity_id="e-1", domain="")
-    _record_cost(state, _response(None))
+    cm._record_cost(state, _response(None))
     assert state.cost_summary == CostSummary()
 
 
@@ -96,10 +95,10 @@ async def test_converge_single_saves_the_cost_summary(store: _Store) -> None:
     async def run_loop(*_: Any, **__: Any) -> EnrichResponse:
         return _response({"cost_summary": _SUMMARY})
 
-    body = ConvergeRequestBody.model_validate(
+    body = cm.ConvergeRequestBody.model_validate(
         {"entity": {"id": "e-1", "Name": "Acme"}, "object_type": "Account", "objective": "cost"}
     )
     with patch("app.engines.convergence_controller.run_convergence_loop", side_effect=run_loop):
-        answer = await converge_single(body, settings=get_settings())
+        answer = await cm.converge_single(body, settings=get_settings())
 
     assert store.states[answer.run_id].cost_summary.model_dump() == _RUN_COST
