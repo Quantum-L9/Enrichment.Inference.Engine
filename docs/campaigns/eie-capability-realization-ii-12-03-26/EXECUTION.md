@@ -33,7 +33,11 @@ Each gate lists its exit criteria and whether it needs the operator.
 | **D6** Close | Each candidate is classified as activate, complete, consolidate, relocate, retire, defer or blocked. A no-benefit candidate needs no code change. The closure ledger carries revision-bound evidence and residuals | none (D10 merges) |
 
 Standing limits apply at every gate:
-- **Spend:** no paid provider call without explicit approval (D11: `sonar`/`low`, $1 cap, enforced by `app/core/sonar_clamp.py`).
+- **Spend:** no paid provider call without explicit approval (D11). Two separate controls apply:
+  - `app/core/sonar_clamp.py` (#522) pins the model to `sonar` and the search context to `low`. It enforces no dollar limit.
+  - The $1 cap is the sweep's daily budget ceiling, `L9_SWEEP_MAX_DAILY_BUDGET_USD=1` together with the request's `daily_budget_usd`, enforced through the sweep budget ledger (`app/engines/enrichment_sweep.py`). It applies to sweep spend only.
+
+  Neither control is a vendor billing ceiling.
 - **Deployment:** no production enablement.
 - **Out of scope:** no hierarchical synthesis, n-ary inference, CRM adapters, observed relationships, scoring relocation or autonomous agents (D8, CAMPAIGN.md).
 
@@ -68,16 +72,17 @@ The CTO checks in every ten minutes, or every seven minutes or less while a PR h
 3. Answers a question when policy or evidence settles it. Otherwise it runs `decide ask` to the operator.
 4. Relays every new campaign PR head to the auditor: `CTO AUDIT <pr> <head>`.
 5. Classifies every red required check with `ci_triage.py classify`, then routes it: code findings to the lane owner, anything else upstream or to the operator.
-6. Merges a PR the moment both conditions hold at the same live head (D10):
+6. For a lane that touches rail behavior, runs `tests/e2e/gate_loop/rail.py run --profile ed25519 --cases <cases>` on the CTO's local rail at the PR's live head, before any merge.
+7. Merges a PR the moment every applicable condition holds at the same live head (D10):
    - required CI is green, `mergeable_state` is neither `behind` nor `blocked`, and no review thread is open;
-   - for a lane with code, the audit is PASS.
+   - for every lane PR, discovery lanes included, the audit is PASS (the CTO's own PACK PR has no auditor);
+   - for a rail-changing lane, the step 6 rail cases pass.
 
    The command is:
    ```bash
    "$HOME/.cursor-governance/.venv/bin/python" "$HOME/.cursor-governance/ops/autonomy/stack_safe_merge.py" \
      --repo Quantum-L9/Enrichment.Inference.Engine --pr <n> --head-sha <live sha> --run
    ```
-7. For a lane that touches rail behavior, runs `tests/e2e/gate_loop/rail.py run --profile ed25519 --cases <cases>` on the CTO's local rail before merging.
 
 ### Agent launch
 

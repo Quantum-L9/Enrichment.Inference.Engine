@@ -29,7 +29,7 @@ The pack itself is committed by lane R2-AD under docs/campaigns/eie-capability-r
 docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/B_INFERENCE_RULES.md, .../lanes/C_PROVIDER_INTELLIGENCE.md, .../lanes/BC_OVERLAP.md. Nothing else.
 
 ## SPEC
-- docs/campaigns/eie-capability-realization-ii-12-03-26/CAMPAIGN.md and ACCEPTANCE.md (the pack, reproduced below).
+- docs/campaigns/eie-capability-realization-ii-12-03-26/CAMPAIGN.md and ACCEPTANCE.md (the pack). Read them from the PACK branch `cto/eie-r2-campaign-pack` (PR #526), or from main once it merges, and verify them with `sha256sum -c SHA256SUMS` in that directory. The lane base is origin/main, which does not carry the pack until #526 merges.
 - Every rule in lane B and every provider candidate in lane C has an eight-stage trace, observed/inferred/unknown labels, a disposition, an exact proposed delta or a no-op/retire rationale, and executable B01-B06 / C01-C06 specs with frozen thresholds and metrics.
 - No file outside the write paths changes. make check passes.
 
