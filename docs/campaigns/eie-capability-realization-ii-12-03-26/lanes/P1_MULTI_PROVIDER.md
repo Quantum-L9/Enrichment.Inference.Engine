@@ -50,8 +50,10 @@ Requirements:
 **What the active owner now does** (`enrichment_orchestrator.py`):
 
 - **Primary.** `L9_ENRICHMENT_PROVIDER` is one of `perplexity`, `openai`,
-  `anthropic`, `deepseek_pro`, `deepseek_flash` or `deterministic`. The primary is
-  always called; a missing key on it fails as before (EIE-009).
+  `anthropic`, `deepseek_pro`, `deepseek_flash` or `deterministic`. A primary with
+  no key is skipped like a fallback (`provider_skipped`, `role=primary`) and never
+  sends a request with an empty credential; with no configured provider left, the
+  variation fails as before (EIE-009).
 - **Fallback.** `L9_ENRICHMENT_FALLBACK_PROVIDERS` is an ordered list of LLM
   providers, empty by default. Within one variation, the next provider is tried
   only when the previous call produced no answer: a transport error, a retryable
@@ -110,7 +112,9 @@ Request shapes that are **unverified until the live smoke** (§8):
 
 **Generic clamp.** `L9_PROVIDER_MODEL_CLAMPS`, for example
 `{"openai":"gpt-6-luna","deepseek_pro":"deepseek-flash"}`, pins what each
-provider sends. Its values are validated against the catalog at load.
+provider sends. Its values are validated against the catalog at load. It refuses
+a `perplexity` entry: Perplexity's only model clamp is `L9_SONAR_MODEL_CLAMP`, and
+an entry here would have been accepted and never applied.
 
 ## 4. Blocker disposition (Lane C §4, 31 rows)
 
@@ -174,8 +178,11 @@ pinned caller set; the pin still refuses any new caller.
   a selected provider.
 - **Sweep settlement.** The larger of the flat-rate cost and the tracker's
   `total_cost_usd`.
-- **Calls.** Counted per provider in the spend scope (C-K1) and logged on
-  `pipeline_completed` as `provider_calls` and `provider_cost_usd`.
+- **Calls.** Each transport counts every request it sends, EIE's own retries
+  included, so recorded calls equal provider requests (C-K1); a call that sent
+  nothing (open circuit, deadline, unconfigured) counts nothing. Lookups count one
+  per lookup started, the most an adapter sends. Recorded in the spend scope and
+  logged on `pipeline_completed` as `provider_calls` and `provider_cost_usd`.
 
 ## 6. Quality and consensus (unchanged contract)
 

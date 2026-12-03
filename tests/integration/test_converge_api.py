@@ -40,7 +40,11 @@ def _module_env() -> Iterator[None]:
     settings cache is cleared on both sides so neither this module nor the next
     reads a ``Settings`` built from the other's environment.
     """
-    with patch.dict(os.environ, {"API_KEY_HASH": _TEST_API_KEY_HASH}):
+    # A keyless provider is skipped, never called (P1); the provider is mocked,
+    # so this key only marks it configured and never leaves the process.
+    with patch.dict(
+        os.environ, {"API_KEY_HASH": _TEST_API_KEY_HASH, "PERPLEXITY_API_KEY": "pplx-test"}
+    ):
         get_settings.cache_clear()
         try:
             yield

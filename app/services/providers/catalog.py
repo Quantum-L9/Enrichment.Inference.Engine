@@ -20,8 +20,8 @@ could have cost. A model with no recorded price is not selectable: settings refu
 it, so no reply is ever priced at zero by omission.
 
 Perplexity keeps its own clamp (``app.core.sonar_clamp``) and its own cost owner
-(the converge tracker's Sonar rate, the sweep's flat ``TOKEN_RATE_USD_PER_1K``). Its
-models are listed here only so the generic model clamp can name them.
+(the converge tracker's Sonar rate, the sweep's flat ``TOKEN_RATE_USD_PER_1K``). The
+generic model clamp refuses it: ``L9_SONAR_MODEL_CLAMP`` is its only model clamp.
 """
 
 from __future__ import annotations

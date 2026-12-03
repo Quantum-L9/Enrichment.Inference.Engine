@@ -312,6 +312,14 @@ class Settings(BaseSettings):
             if provider not in LLM_PROVIDERS:
                 msg = f"L9_PROVIDER_MODEL_CLAMPS names unknown provider {provider!r}"
                 raise ValueError(msg)
+            if provider == "perplexity":
+                # Perplexity's requests pass its own clamp only (D11); an entry
+                # here would be accepted and never applied.
+                msg = (
+                    "L9_PROVIDER_MODEL_CLAMPS cannot clamp perplexity; "
+                    "use L9_SONAR_MODEL_CLAMP"
+                )
+                raise ValueError(msg)
             if model not in PROVIDERS[provider].models:
                 msg = (
                     f"L9_PROVIDER_MODEL_CLAMPS[{provider!r}]={model!r} is not one of "

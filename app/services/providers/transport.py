@@ -49,6 +49,7 @@ from .catalog import (
     provider_model,
     reply_cost_usd,
 )
+from .spend import count_request
 
 logger = structlog.get_logger("provider_transport")
 
@@ -250,6 +251,7 @@ def _sync_chat(
             ) from last
         logger.info("provider_attempt", provider=name, model=body.get("model"), attempt=attempt)
         can_retry = attempt < _MAX_RETRIES - 1
+        count_request(name)
         try:
             resp = _post(url, headers, body, attempt_timeout)
         except httpx.HTTPError as exc:

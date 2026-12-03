@@ -53,7 +53,7 @@ from ..services.providers.catalog import (
     unconfigured_reason,
 )
 from ..services.providers.lookup import query_lookup
-from ..services.providers.spend import record_spend
+from ..services.providers.spend import RequestCounter, counting_requests, record_spend
 from ..services.providers.transport import query_llm
 from ..services.request_deadline import current_deadline, provider_attempt_timeout
 from ..services.uncertainty_engine import compute_uncertainty
@@ -292,9 +292,12 @@ async def enrich_entity(
         )
 
         sem = asyncio.Semaphore(settings.max_concurrent_variations)
-        # P1: calls made per provider (C-K1). Counts each provider call the
-        # orchestrator makes, whether it answered or not.
-        provider_calls: dict[str, int] = {}
+        # P1: requests sent per provider (C-K1). Each transport counts every
+        # request it sends, EIE's own retries included, so this equals the
+        # provider's request count; a call that sent nothing (open circuit,
+        # deadline, unconfigured) counts nothing.
+        requests_sent = RequestCounter()
+        provider_calls = requests_sent.counts
 
         # EIE-009: the source is a configuration choice, never a fallback. The
         # deterministic source computes the answer from the entity and the target
@@ -314,22 +317,22 @@ async def enrich_entity(
             chain = _callable_chain(settings)
 
             async def _one_provider(name: str) -> SonarResponse:
-                provider_calls[name] = provider_calls.get(name, 0) + 1
-                if name == PERPLEXITY:
-                    # A payload built for another primary names that provider's
-                    # model; a Perplexity fallback must send a Sonar model.
-                    sonar_payload = (
-                        payload
-                        if payload.get("model") == sonar_model
-                        else {**payload, "model": sonar_model}
-                    )
-                    return await query_perplexity(
-                        payload=sonar_payload,
-                        api_key=settings.perplexity_api_key,
-                        breaker=breaker,
-                        timeout=effective_timeout,
-                    )
-                return await query_llm(name, payload, settings, timeout=effective_timeout)
+                with counting_requests(requests_sent):
+                    if name == PERPLEXITY:
+                        # A payload built for another primary names that provider's
+                        # model; a Perplexity fallback must send a Sonar model.
+                        sonar_payload = (
+                            payload
+                            if payload.get("model") == sonar_model
+                            else {**payload, "model": sonar_model}
+                        )
+                        return await query_perplexity(
+                            payload=sonar_payload,
+                            api_key=settings.perplexity_api_key,
+                            breaker=breaker,
+                            timeout=effective_timeout,
+                        )
+                    return await query_llm(name, payload, settings, timeout=effective_timeout)
 
             async def _call() -> SonarResponse:
                 async with sem:
@@ -351,7 +354,7 @@ async def enrich_entity(
             # take what is left now, and none starts without room for an attempt.
             lookup_timeout = provider_attempt_timeout(float(settings.default_timeout_seconds))
             results = results + await _collect_lookups(
-                request, target_schema, settings, lookup_timeout, provider_calls
+                request, target_schema, settings, lookup_timeout, requests_sent
             )
 
         valid, raw_payloads, errors, total_tokens = _process_variation_results(
@@ -517,20 +520,21 @@ async def enrich_entity(
 
 
 def _callable_chain(settings: Settings) -> list[str]:
-    """The primary, then each fallback that is configured, in operator order.
+    """The primary, then each fallback, in operator order, configured ones only.
 
-    The primary is always called, keyed or not: a missing key on the provider
-    the operator chose fails as it always has (EIE-009). A fallback with no key
-    is skipped, and the reason is recorded.
+    A provider with no key is skipped and the reason recorded; it never sends a
+    request with an empty credential. With no provider left the chain is empty,
+    so the call fails (``_with_fallback``), as a missing key always has
+    (EIE-009); it is never answered by another source.
     """
-    chain = selected_llm_providers(settings)
-    callable_chain = chain[:1]
-    for name in chain[1:]:
+    callable_chain = []
+    for index, name in enumerate(selected_llm_providers(settings)):
         reason = unconfigured_reason(name, settings)
         if reason is None:
             callable_chain.append(name)
         else:
-            logger.info("provider_skipped", provider=name, role="fallback", reason=reason)
+            role = "primary" if index == 0 else "fallback"
+            logger.info("provider_skipped", provider=name, role=role, reason=reason)
     return callable_chain
 
 
@@ -568,7 +572,7 @@ async def _collect_lookups(
     target_schema: Any,
     settings: Settings,
     timeout: float | None,
-    provider_calls: dict[str, int],
+    requests_sent: RequestCounter,
 ) -> list[Any]:
     """One reply from each configured lookup; unconfigured ones are skipped.
 
@@ -588,8 +592,9 @@ async def _collect_lookups(
         for name in names:
             logger.info("provider_skipped", provider=name, role="lookup", reason="deadline")
         return []
+    # Each vendor adapter sends at most one request per lookup.
     for name in names:
-        provider_calls[name] = provider_calls.get(name, 0) + 1
+        requests_sent.add(name)
     replies = await asyncio.gather(
         *[
             query_lookup(

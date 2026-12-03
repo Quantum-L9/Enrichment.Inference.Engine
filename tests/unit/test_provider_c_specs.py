@@ -232,7 +232,8 @@ async def test_c02_an_unanswered_primary_falls_back_within_bounds(
     assert router.fallback_invocations == 1
     assert resp.state == "completed"
     assert _admitted(entity_id, resp.fields) == (2, 0)
-    assert spend.calls == {"openai": 1, "deepseek_flash": 1}
+    # C-K1: recorded calls are the requests sent, EIE's retries included.
+    assert spend.calls == {"openai": transport._MAX_RETRIES, "deepseek_flash": 1}
 
 
 async def test_c02_a_malformed_reply_is_a_failed_variation_not_a_fallback(
@@ -409,11 +410,8 @@ async def test_c06_recorded_calls_and_cost_equal_the_scripted_ground_truth(
 ) -> None:
     router = _route(monkeypatch, Router([script(entity_id)], [s_ok(entity_id)]))
     resp, spend = await _enrich(_request(entity_id), _settings())
-    # One orchestrator call per variation per provider tried; EIE's retries stay
-    # inside a call, so requests >= calls, equal when nothing was retried.
-    assert spend.calls.get("openai", 0) <= router.requests[PRIMARY]
-    if script is not s_503:
-        assert spend.calls.get("openai", 0) == router.requests[PRIMARY]
+    # C-K1 (frozen): recorded calls equal the requests sent, EIE's retries included.
+    assert spend.calls.get("openai", 0) == router.requests[PRIMARY]
     assert spend.calls.get("deepseek_flash", 0) == router.fallback_invocations
     expected = (
         router.tokens[PRIMARY] // 400 * (300 * 0.10 + 100 * 0.50) / 1e6

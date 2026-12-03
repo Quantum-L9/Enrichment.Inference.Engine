@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -23,6 +24,7 @@ from app.engines import enrichment_orchestrator as orch
 from app.engines.convergence.cost_tracker import CostTracker
 from app.engines.enrichment_sweep import actual_cost, money, reservation_estimate
 from app.models.schemas import EnrichRequest
+from app.services import perplexity_client
 from app.services.perplexity_client import SonarResponse
 from app.services.providers import catalog, transport
 from app.services.providers.lookup import lookup_domain, lookup_payload
@@ -424,6 +426,36 @@ def _sonar(data: dict[str, Any] = ANSWER, tokens: int = 400) -> SonarResponse:
     return SonarResponse(data=dict(data), tokens_used=tokens, model="sonar")
 
 
+class _SonarSDK:
+    """Fake Perplexity SDK client, so the real Perplexity transport runs (and
+    counts its requests, C-K1) with no network."""
+
+    def __init__(self, data: dict[str, Any] = ANSWER, tokens: int = 400) -> None:
+        self.data = data
+        self.tokens = tokens
+        self.sent = 0
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    def with_options(self, **_: Any) -> _SonarSDK:
+        return self
+
+    def _create(self, **payload: Any) -> Any:
+        self.sent += 1
+        message = SimpleNamespace(content=json.dumps(self.data))
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message)],
+            usage=SimpleNamespace(total_tokens=self.tokens),
+            model=payload.get("model", "sonar"),
+        )
+
+
+def _sonar_sdk(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> _SonarSDK:
+    client = _SonarSDK()
+    monkeypatch.setattr(perplexity_client, "_get_client", lambda api_key: client)
+    monkeypatch.setattr(perplexity_client, "get_settings", lambda: settings)
+    return client
+
+
 class TestOrchestrator:
     async def test_default_is_perplexity_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
         pplx = _Perplexity(_sonar())
@@ -500,9 +532,11 @@ class TestOrchestrator:
     async def test_perplexity_spend_is_not_list_priced(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(orch, "query_perplexity", _Perplexity(_sonar()))
+        settings = _settings()
+        sdk = _sonar_sdk(monkeypatch, settings)
         with spend_scope() as spend:
-            await orch.enrich_entity(_request(max_variations=1), _settings(), _KB())
+            await orch.enrich_entity(_request(max_variations=1), settings, _KB())
+        assert sdk.sent == 1
         assert spend.calls == {"perplexity": 1}
         assert spend.priced_tokens == 0
         assert spend.cost_usd == 0.0
@@ -554,7 +588,8 @@ class TestLookups:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # The lookup covers the whole requested schema and agrees with the LLM.
-        monkeypatch.setattr(orch, "query_perplexity", _Perplexity(_sonar()))
+        settings = self._apollo_settings()
+        _sonar_sdk(monkeypatch, settings)
         schema = {"employee_count": "integer"}
 
         def apollo(request: httpx.Request) -> httpx.Response:
@@ -564,7 +599,7 @@ class TestLookups:
 
         with respx_mock(apollo), spend_scope() as spend:
             resp = await orch.enrich_entity(
-                _request(max_variations=1, schema=schema), self._apollo_settings(), _KB()
+                _request(max_variations=1, schema=schema), settings, _KB()
             )
         assert resp.state == "completed"
         assert resp.fields == {"employee_count": 120}
