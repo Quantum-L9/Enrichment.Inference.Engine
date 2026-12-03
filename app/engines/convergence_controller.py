@@ -629,10 +629,7 @@ async def run_convergence_loop(
             )
 
         state.total_tokens += pass_result.tokens_used
-        # C-K1: the pass's provider requests are its variation calls.
-        cost_tracker.record_pass(
-            pass_num, pass_result.tokens_used, provider_calls=pass_response.variation_count
-        )
+        cost_tracker.record_pass(pass_num, pass_result.tokens_used)
 
         # --- INFERENCE PASS ---
         # Rules run over facts only — the record's values, provider evidence and

@@ -541,8 +541,8 @@ def _record_cost(state: LoopState, response: Any) -> None:
     `GET /v1/converge/{run_id}` reports `state.cost_summary`, which nothing
     wrote, so a finished run reported zero cost. A response without a summary
     leaves the field untouched rather than inventing one. The run's schema
-    (`models.loop_schemas.CostSummary`) is unchanged: keys it does not declare,
-    such as `provider_calls`, stay in the converge answer only.
+    (`models.loop_schemas.CostSummary`) is unchanged: keys it does not declare
+    stay in the converge answer only.
     """
     summary = (response.feature_vector or {}).get("cost_summary")
     if isinstance(summary, dict):

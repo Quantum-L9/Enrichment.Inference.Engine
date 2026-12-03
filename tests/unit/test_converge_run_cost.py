@@ -31,10 +31,10 @@ _SUMMARY = {
     "tokens_per_pass": [500, 300],
     "cost_per_field": 0.002,
     "budget_utilization_pct": 2.67,
-    "provider_calls": 3,
+    "undeclared_metric": 3,
 }
-# The run's schema (T5, unchanged) keeps every key it declares.
-_RUN_COST = {k: v for k, v in _SUMMARY.items() if k != "provider_calls"}
+# The run's schema (T5, unchanged) keeps every key it declares and drops the rest.
+_RUN_COST = {k: v for k, v in _SUMMARY.items() if k != "undeclared_metric"}
 
 
 class _Store(LoopStateStore):
