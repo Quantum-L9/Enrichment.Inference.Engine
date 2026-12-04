@@ -183,6 +183,13 @@ class Settings(BaseSettings):
     # synced. Off restores the converge path with no graph sync at all. Env
     # CONVERGE_GRAPH_SYNC_ENABLED.
     converge_graph_sync_enabled: bool = True
+    # Lane N17, joint retraction v1 (D15): a graph-inference-result output that
+    # retracts a finding is recorded, and the converge values EIE derived purely
+    # from that finding are withdrawn on the node sync row (`withdrawn_fields`;
+    # app/engines/retraction_wire.py). Off: no retraction is read, no lineage is
+    # stored and no withdrawal is sent; behaviour is byte-identical to before.
+    # Env L9_GRAPH_RETRACTION_ENABLED.
+    l9_graph_retraction_enabled: bool = False
     graph_sync_entity_type: str = ""
     graph_sync_id_property: str = ""
     # Lane L5-GUARD bounds (values only; the guard itself has no switch). While

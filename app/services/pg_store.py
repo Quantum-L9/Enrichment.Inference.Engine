@@ -912,6 +912,11 @@ class GraphSyncIntent(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Lane N17 (migration 007): what each sent value was derived from
+    # (`{field: {"findings": [...], "provider_evidence": bool}}`). Written only
+    # while L9_GRAPH_RETRACTION_ENABLED is on, in the result's own transaction;
+    # deferred, so no ordinary load names it.
+    field_lineage: Mapped[dict | None] = mapped_column(JSONB, nullable=True, deferred=True)
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "effect_key", name="uq_graph_sync_intents_tenant_key"),
@@ -935,6 +940,8 @@ class GraphIntentSpec:
     cartridge_revision: str | None = None
     origin: str = "enrich"
     max_attempts: int = GRAPH_INTENT_DEFAULT_MAX_ATTEMPTS
+    # Lane N17: recorded only when set (L9_GRAPH_RETRACTION_ENABLED on).
+    field_lineage: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1145,6 +1152,11 @@ async def _insert_graph_intent(
             state=GRAPH_INTENT_PENDING,
             attempts=0,
             max_attempts=spec.max_attempts,
+            **(
+                {"field_lineage": json.loads(json.dumps(dict(spec.field_lineage), default=str))}
+                if spec.field_lineage is not None
+                else {}
+            ),
         )
         .on_conflict_do_nothing(constraint="uq_graph_sync_intents_tenant_key")
         .returning(GraphSyncIntent.id)
@@ -1188,8 +1200,15 @@ def _intent_record(row: Any) -> GraphIntentRecord:
     )
 
 
+#: Every `graph_sync_intents` column a record carries: not `field_lineage` (N17),
+#: which only the retraction path reads.
+_INTENT_RECORD_COLUMNS = tuple(
+    c for c in GraphSyncIntent.__table__.columns if c.name != "field_lineage"
+)
+
+
 def _orm_intent_record(row: GraphSyncIntent) -> GraphIntentRecord:
-    return _intent_record({c.name: getattr(row, c.name) for c in GraphSyncIntent.__table__.columns})
+    return _intent_record({c.name: getattr(row, c.name) for c in _INTENT_RECORD_COLUMNS})
 
 
 async def get_graph_intent(tenant_id: str, effect_key: str) -> GraphIntentRecord | None:
@@ -1395,7 +1414,7 @@ async def claim_graph_intents(
                 attempts=intent.attempts + 1,
                 updated_at=at,
             )
-            .returning(*GraphSyncIntent.__table__.columns)
+            .returning(*_INTENT_RECORD_COLUMNS)
             .execution_options(synchronize_session=False)
         )
 
@@ -2257,11 +2276,16 @@ class GraphReturnTarget(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Lane N17 (migration 007): the finding the output asserts. Written and read
+    # only while L9_GRAPH_RETRACTION_ENABLED is on; deferred, so no ordinary
+    # load names it.
+    finding_key: Mapped[str | None] = mapped_column(String(256), nullable=True, deferred=True)
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "intake_key", name="uq_graph_return_targets_tenant_intake"),
         Index("ix_graph_return_targets_entity", "tenant_id", "entity_id", "state", "seq"),
         Index("ix_graph_return_targets_fact", "tenant_id", "fact_key"),
+        Index("ix_graph_return_targets_finding", "tenant_id", "finding_key"),
     )
 
 
@@ -2283,6 +2307,8 @@ class GraphReturnIntake:
     producer_key: str
     origin_packet_id: str
     rejection: str | None = None
+    #: Lane N17: the finding the output asserts; None when absent or the flag is off.
+    finding_key: str | None = None
 
     @property
     def value_digest(self) -> str:
@@ -2311,6 +2337,8 @@ class GraphReturnIntakeResult:
     duplicates: int
     unchanged: int
     rejected: int
+    #: Lane N17: retractions this packet recorded (0 unless the flag is on).
+    retractions: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -2334,6 +2362,8 @@ class GraphReturnRecord:
     lease_expires_at: datetime | None
     expires_at: datetime
     created_at: datetime
+    #: Lane N17: read only while L9_GRAPH_RETRACTION_ENABLED is on.
+    finding_key: str | None = None
 
 
 def _digest(text_value: str) -> str:
@@ -2360,7 +2390,21 @@ def _return_record(row: Any) -> GraphReturnRecord:
         lease_expires_at=row.lease_expires_at,
         expires_at=row.expires_at,
         created_at=row.created_at,
+        finding_key=getattr(row, "finding_key", None),
     )
+
+
+def _target_columns() -> tuple[Any, ...]:
+    """The `graph_return_targets` columns a claim returns: `finding_key` only under N17."""
+    if _retraction_enabled():
+        return tuple(GraphReturnTarget.__table__.columns)
+    return tuple(c for c in GraphReturnTarget.__table__.columns if c.name != "finding_key")
+
+
+def _retraction_enabled() -> bool:
+    from app.services.graph_return_channel import retraction_enabled
+
+    return retraction_enabled()
 
 
 def _intake_lock(tenant_id: str) -> Any:
@@ -2479,6 +2523,7 @@ async def retain_graph_return_targets(
     ttl_seconds: float,
     max_attempts: int = GRAPH_RETURN_DEFAULT_MAX_ATTEMPTS,
     now: datetime | None = None,
+    retractions: list[GraphRetractionIntake] | None = None,
 ) -> GraphReturnIntakeResult:
     """Record one packet's outputs atomically and idempotently.
 
@@ -2496,10 +2541,14 @@ async def retain_graph_return_targets(
     When retaining them would take the tenant's open rows past `capacity`,
     nothing is recorded and `GraphReturnCapacityError` is raised: the packet is
     refused whole and retryable, never half-accepted.
+
+    Lane N17: ``retractions`` (passed only while L9_GRAPH_RETRACTION_ENABLED is
+    on) are recorded in the same transaction, under the same lock, after the
+    outputs (:func:`_apply_graph_retractions`).
     """
-    if not intakes:
+    if not intakes and not retractions:
         return GraphReturnIntakeResult(retained=0, duplicates=0, unchanged=0, rejected=0)
-    tenant_id = _packet_tenant(intakes)
+    tenant_id = _packet_tenant(intakes) if intakes else _retraction_tenant(retractions or [])
     at = now or datetime.now(UTC)
     by_key: dict[str, GraphReturnIntake] = {}
     for intake in intakes:
@@ -2530,17 +2579,25 @@ async def retain_graph_return_targets(
                 )
                 for intake, reason in decided
             ]
+            if any(intake.finding_key is not None for intake, _ in decided):
+                # Lane N17: only a packet that carries a finding key writes the column.
+                for row, (intake, _) in zip(rows, decided, strict=True):
+                    row["finding_key"] = intake.finding_key
             await session.execute(
                 insert(GraphReturnTarget)
                 .values(rows)
                 .on_conflict_do_nothing(constraint="uq_graph_return_targets_tenant_intake")
             )
+        retracted = (
+            await _apply_graph_retractions(session, retractions, at=at) if retractions else 0
+        )
     already = sum(1 for state in recorded.values() if state in GRAPH_RETURN_ACCEPTED_STATES)
     result = GraphReturnIntakeResult(
         retained=retained_new + already,
         duplicates=len(intakes) - len(fresh),
         unchanged=unchanged_new,
         rejected=rejected_new,
+        retractions=retracted,
     )
     logger.info(
         "graph_return_targets_recorded",
@@ -2630,7 +2687,7 @@ async def claim_graph_return_targets(
             attempts=target.attempts + 1,
             updated_at=at,
         )
-        .returning(*GraphReturnTarget.__table__.columns)
+        .returning(*_target_columns())
         .execution_options(synchronize_session=False)
     )
     async with get_session() as session:
@@ -2705,6 +2762,306 @@ async def graph_return_status_counts(tenant_id: str | None = None) -> dict[str, 
     stmt = select(GraphReturnTarget.state, func.count()).group_by(GraphReturnTarget.state)
     if tenant_id is not None:
         stmt = stmt.where(GraphReturnTarget.tenant_id == tenant_id)
+    async with get_session() as session:
+        rows = (await session.execute(stmt)).all()
+    return {state: int(count) for state, count in rows}
+
+
+# ── Graph retractions (lane N17, joint retraction v1) ─────────────────────
+# A Half A output retracts a finding CEG asserted earlier. Recorded once per
+# (tenant, producer key, retracts_key); the targets holding that finding are
+# rejected `retracted`, and each converge value EIE derived purely from it is
+# withdrawn on the node sync row through a `retraction` intent. Nothing here
+# runs while L9_GRAPH_RETRACTION_ENABLED is off.
+
+GRAPH_RETRACTION_RECORDED = "recorded"
+GRAPH_RETRACTION_WITHDRAWAL_QUEUED = "withdrawal_queued"
+GRAPH_RETRACTION_NO_MATCH = "no_match"
+#: The origin of an intent that carries only a withdrawal.
+GRAPH_INTENT_ORIGIN_RETRACTION = "retraction"
+#: The origin whose intents carry the lineage a retraction reads.
+_LINEAGE_ORIGIN = "converge"
+#: Source intents whose values may be in the graph (or are about to be).
+_WITHDRAWABLE_SOURCE_STATES = (
+    GRAPH_INTENT_PENDING,
+    GRAPH_INTENT_DISPATCHING,
+    GRAPH_INTENT_DEFERRED,
+    GRAPH_INTENT_ACKNOWLEDGED,
+)
+
+
+class GraphRetraction(Base):
+    """One Half A retraction, recorded once per producer delivery (lane N17)."""
+
+    __tablename__ = "graph_retractions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    retracts_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    field_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    rule: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    origin_packet_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    producer_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    targets_rejected: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    withdrawals: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "producer_key", "retracts_key", name="uq_graph_retractions_delivery"
+        ),
+        Index("ix_graph_retractions_key", "tenant_id", "retracts_key"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GraphRetractionIntake:
+    """One Half A output bound at intake, with the producer's key (lane N17)."""
+
+    tenant_id: str
+    entity_id: str
+    field_name: str
+    rule: str
+    retracts_key: str
+    producer_key: str
+    origin_packet_id: str
+
+
+def _retraction_tenant(retractions: list[GraphRetractionIntake]) -> str:
+    tenants = {r.tenant_id for r in retractions}
+    if len(tenants) != 1:
+        raise ValueError("one packet's retractions share one tenant")
+    return next(iter(tenants))
+
+
+def withdrawable_fields(lineage: Mapping[str, Any] | None, retracts_key: str) -> list[str]:
+    """The fields of one intent's lineage that a retraction of ``retracts_key`` withdraws.
+
+    A field is withdrawn only when the key is among the findings every
+    derivation of its value needed and EIE holds no provider evidence for it
+    (N17 SPEC §4.3). Anything not shaped as recorded is kept, never guessed.
+    """
+    if not isinstance(lineage, Mapping):
+        return []
+    withdrawn: list[str] = []
+    for name, entry in lineage.items():
+        if not isinstance(name, str) or not isinstance(entry, Mapping):
+            continue
+        findings = entry.get("findings")
+        if entry.get("provider_evidence") is not False or not isinstance(findings, list):
+            continue
+        if retracts_key in findings:
+            withdrawn.append(name)
+    return sorted(withdrawn)
+
+
+def _withdrawal_fields(source: Mapping[str, Any], withdrawn: list[str]) -> dict[str, Any] | None:
+    """The field set of a withdrawal intent, or None when none may be sent (W2).
+
+    Only an enriched writer's row withdraws (``line_provenance: enriched``), and
+    only a field its source row labelled ``<field>_provenance: enriched``. No
+    value is carried, never a null (G5): a withdrawn field is named in the list
+    only, beside the row's line label.
+    """
+    from app.engines.retraction_wire import WITHDRAWN_FIELDS
+    from app.engines.sync_field_set import ENRICHED, LINE_PROVENANCE, provenance_property
+
+    if source.get(LINE_PROVENANCE) != ENRICHED:
+        return None
+    governed = [name for name in withdrawn if source.get(provenance_property(name)) == ENRICHED]
+    if not governed:
+        return None
+    return {WITHDRAWN_FIELDS: governed, LINE_PROVENANCE: ENRICHED}
+
+
+async def _reject_retracted_targets(
+    session: AsyncSession, retraction: GraphRetractionIntake, at: datetime
+) -> int:
+    """Reject the open targets that assert the retracted finding; returns how many."""
+    target = GraphReturnTarget
+    conditions = [
+        target.tenant_id == retraction.tenant_id,
+        target.finding_key == retraction.retracts_key,
+        target.entity_id == retraction.entity_id,
+        target.field_name == retraction.field_name,
+        target.state.in_(GRAPH_RETURN_OPEN_STATES),
+    ]
+    if retraction.rule is not None:
+        conditions.append(target.rule == retraction.rule)
+    rows = (
+        await session.execute(
+            update(target)
+            .where(*conditions)
+            .values(
+                state=GRAPH_RETURN_REJECTED,
+                reason="retracted",
+                lease_owner=None,
+                lease_expires_at=None,
+                resolved_at=at,
+                updated_at=at,
+            )
+            .returning(target.id)
+            .execution_options(synchronize_session=False)
+        )
+    ).all()
+    return len(rows)
+
+
+async def _consumed_finding(session: AsyncSession, retraction: GraphRetractionIntake) -> bool:
+    """Whether a converge consumed a target asserting the retracted finding."""
+    target = GraphReturnTarget
+    conditions = [
+        target.tenant_id == retraction.tenant_id,
+        target.finding_key == retraction.retracts_key,
+        target.entity_id == retraction.entity_id,
+        target.field_name == retraction.field_name,
+        target.state == GRAPH_RETURN_CONSUMED,
+    ]
+    if retraction.rule is not None:
+        conditions.append(target.rule == retraction.rule)
+    found = await session.execute(select(target.id).where(*conditions).limit(1))
+    return found.scalar_one_or_none() is not None
+
+
+async def _queue_withdrawals(
+    session: AsyncSession, retraction: GraphRetractionIntake, retraction_id: uuid.UUID
+) -> int:
+    """Record one `retraction` intent per endpoint whose latest converge value must go.
+
+    The source is the newest converge intent of the entity per endpoint: its
+    lineage says which of the values it sent were derived purely from the
+    retracted finding. A source that recorded no lineage (written while the
+    flag was off) withdraws nothing.
+    """
+    intent = GraphSyncIntent
+    rows = (
+        await session.execute(
+            select(
+                intent.seq,
+                intent.endpoint,
+                intent.node_label,
+                intent.domain,
+                intent.contract_digest,
+                intent.cartridge_revision,
+                intent.state,
+                intent.fields,
+                intent.field_lineage,
+            )
+            .where(
+                intent.tenant_id == retraction.tenant_id,
+                intent.entity_id == retraction.entity_id,
+                intent.origin == _LINEAGE_ORIGIN,
+            )
+            .order_by(intent.seq.desc())
+        )
+    ).all()
+    latest: dict[str | None, Any] = {}
+    for row in rows:
+        latest.setdefault(row.endpoint, row)
+    queued = 0
+    for endpoint, row in sorted(latest.items(), key=lambda item: item[1].seq):
+        if row.state not in _WITHDRAWABLE_SOURCE_STATES:
+            continue
+        withdrawn = withdrawable_fields(row.field_lineage, retraction.retracts_key)
+        fields = _withdrawal_fields(row.fields or {}, withdrawn) if withdrawn else None
+        if fields is None:
+            continue
+        spec = GraphIntentSpec(
+            tenant_id=retraction.tenant_id,
+            effect_key=f"retraction:{retraction_id}:{endpoint or ''}"[:512],
+            entity_id=retraction.entity_id,
+            fields=fields,
+            domain=row.domain,
+            node_label=row.node_label,
+            endpoint=endpoint,
+            contract_digest=row.contract_digest,
+            cartridge_revision=row.cartridge_revision,
+            origin=GRAPH_INTENT_ORIGIN_RETRACTION,
+        )
+        await _insert_graph_intent(session, spec, None)
+        queued += 1
+    return queued
+
+
+async def _apply_graph_retractions(
+    session: AsyncSession, retractions: list[GraphRetractionIntake], *, at: datetime
+) -> int:
+    """Record each new retraction and act on it; returns how many were new.
+
+    A delivery already recorded (same tenant, producer key and retracts_key)
+    changes nothing: one row, one withdrawal, however often it is replayed.
+    """
+    recorded = 0
+    seen: set[tuple[str, str]] = set()
+    for retraction in retractions:
+        identity = (retraction.producer_key, retraction.retracts_key)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        retraction_id = (
+            await session.execute(
+                insert(GraphRetraction)
+                .values(
+                    id=uuid.uuid4(),
+                    tenant_id=retraction.tenant_id,
+                    retracts_key=retraction.retracts_key[:256],
+                    entity_id=retraction.entity_id[:256],
+                    field_name=retraction.field_name[:128],
+                    rule=retraction.rule[:128] if retraction.rule else None,
+                    origin_packet_id=retraction.origin_packet_id[:128],
+                    producer_key=retraction.producer_key[:256],
+                    state=GRAPH_RETRACTION_RECORDED,
+                    targets_rejected=0,
+                    withdrawals=0,
+                    created_at=at,
+                )
+                .on_conflict_do_nothing(constraint="uq_graph_retractions_delivery")
+                .returning(GraphRetraction.id)
+            )
+        ).scalar_one_or_none()
+        if retraction_id is None:
+            continue
+        recorded += 1
+        rejected = await _reject_retracted_targets(session, retraction, at)
+        consumed = await _consumed_finding(session, retraction)
+        withdrawals = (
+            await _queue_withdrawals(session, retraction, retraction_id) if consumed else 0
+        )
+        if withdrawals:
+            state = GRAPH_RETRACTION_WITHDRAWAL_QUEUED
+        elif rejected or consumed:
+            state = GRAPH_RETRACTION_RECORDED
+        else:
+            state = GRAPH_RETRACTION_NO_MATCH
+        await session.execute(
+            update(GraphRetraction)
+            .where(GraphRetraction.id == retraction_id)
+            .values(state=state, targets_rejected=rejected, withdrawals=withdrawals)
+            .execution_options(synchronize_session=False)
+        )
+        logger.info(
+            "graph_retraction_recorded",
+            tenant_id=retraction.tenant_id,
+            entity_id=retraction.entity_id,
+            field=retraction.field_name,
+            state=state,
+            targets_rejected=rejected,
+            withdrawals=withdrawals,
+        )
+    return recorded
+
+
+async def graph_retraction_status_counts(tenant_id: str | None = None) -> dict[str, int]:
+    """Operator view: how many recorded retractions are in each state."""
+    stmt = select(GraphRetraction.state, func.count()).group_by(GraphRetraction.state)
+    if tenant_id is not None:
+        stmt = stmt.where(GraphRetraction.tenant_id == tenant_id)
     async with get_session() as session:
         rows = (await session.execute(stmt)).all()
     return {state: int(count) for state, count in rows}
