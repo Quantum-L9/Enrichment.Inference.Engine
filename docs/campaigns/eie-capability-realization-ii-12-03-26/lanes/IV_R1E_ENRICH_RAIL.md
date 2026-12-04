@@ -1,0 +1,51 @@
+# IV-R1E — single enrichment through Gate (rail case `enrich_single`)
+
+Campaign IV row 1 ("Single enrichment, Implemented but acceptance incomplete") named
+the missing Gate-rail receipt for `enrich` as a proof gap. This lane adds it, test-only:
+`tests/e2e/gate_loop/rail.py` case `enrich_single`, results `IV-R1-E1..E3`.
+
+Provider: deterministic (`L9_ENVIRONMENT=test`, rail deviation D-1,
+`app/services/deterministic_provider.py`). No relay, no key, no paid call.
+
+## Results
+
+| Id | Assertion | Evidence read |
+|---|---|---|
+| IV-R1-E1 | Consumer `odoo-gl` calls `enrich` on plasticos. Gate routes it to `enrichment-engine` and returns a response it signed (`gate-gl`, verified against Gate's key). The response carries every requested field and its provenance. EIE persisted it. | Driver result; Gate `gate.completed` for the request's root; `enrichment_results` row. |
+| IV-R1-E2 | Unauthorized callers are refused by Gate before dispatch: `op-gl` (a consumer whose policy omits `enrich`: 403 `action_not_permitted`) and `rogue-gl` (a key Gate does not hold: 400 `invalid_transport_packet`). Neither reaches EIE. | HTTP status and code; no `gate.completed` for the request packet; no `enrichment_results` row. NOT_RUN if E1 (the positive control) failed. |
+| IV-R1-E3 | `enrich-and-sync` through Gate. | See "Open". |
+
+**Provenance on `enrich`.** The response carries it at three levels, all asserted:
+Gate's packet provenance (`resolved_by_gate`, `requested_action: enrich`,
+`original_source_node: odoo`); `feature_vector` (`fields_enriched` and
+`per_field_confidence` for each requested field); and `enrichment_payload.raw`
+(the provider, `deterministic`, and the fields it produced, each equal to the value
+returned; a requested field it did not produce is the request's own value, unchanged).
+The `<field>_provenance` companions belong to converge and graph-sync rows, not to the
+`enrich` response.
+
+The verdict logic is two pure functions, `judge_enrich` and `judge_refusal`, unit-tested
+without a rail in `test_rail_harness.py` (each broken check fails exactly that check).
+
+## Open: IV-R1-E3 (`enrich-and-sync`)
+
+Two facts on the rail make the brief's positive Neo4j readback unreachable without a
+change outside this lane:
+
+1. **Gate policy.** The rail's caller policy (`compose.gate_loop.yml`,
+   `L9_KEY_ALLOWED_ACTIONS_JSON`) grants `enrich-and-sync` to no consumer. Gate answers
+   403 `action_not_permitted`; E3 records **BLOCKED** with that reason.
+2. **EIE contract.** Both rail tenants' graph targets (plasticos `Facility`,
+   synthneutral `Station`) declare the two-writer row marker `line_provenance`. Only
+   `converge` writes such a row; `enrich` and `enrich-and-sync` skip the graph leg by
+   design (`GRAPH_WRITE_REQUIRES_CONVERGE`, `app/engines/handlers.py`
+   `_enrich_graph_skip_reason`; `docs/contracts/data/graph_sync_intents.md`). If Gate
+   routes the call, E3 asserts that documented path: a signed completed response, EIE's
+   `graph_write_requires_converge` record for the entity, and no Facility in Neo4j.
+
+Both are raised to the CTO (CTO-QUESTION IV-R1E). The positive graph write stays proven by
+the converge cases (P07, P18).
+
+## Runs
+
+Recorded in the PR: run id, image revisions, and per-case verdicts.

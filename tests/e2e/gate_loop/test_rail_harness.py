@@ -1563,3 +1563,107 @@ def test_m2_obligation_reads_accepted_values_one_row_per_key(mp: pytest.MonkeyPa
         "evidence_revision": "e2",
         "accepted": {"accepted_findings_digest": "d1", "accepted_key": "k1"},
     }
+
+
+# ── IV-R1E enrich_single: the pure judges ─────────────────────────────────────────────────────
+
+
+def _enrich_result(eid: str = "gl-enr-x") -> tuple[dict, dict]:
+    """A driver `execute` result in the shape recorded on the rail (deterministic provider)."""
+    request = rail.enrich_payload(eid)
+    fields = {"name": f"TEST_ONLY {eid}", "capacity_tons_month": 24.9, "tier": "det:tier:23ebcc4b"}
+    result = {
+        "ok": True,
+        "gate_signature_valid": True,
+        "response": {
+            "packet_type": "response",
+            "action": "enrich",
+            "source_node": "enrichment-engine",
+            "tenant": "plasticos",
+            "generation": 2,
+            "root_id": "r-1",
+            "signing_key_id": "gate-gl",
+            "provenance": {
+                "origin_kind": "gate",
+                "requested_action": "enrich",
+                "resolved_by_gate": True,
+                "route_kind": "external_ingress",
+                "original_source_node": "odoo",
+            },
+        },
+        "payload": {
+            "state": "completed",
+            "fields": dict(fields),
+            "feature_vector": {
+                "fields_enriched": ["capacity_tons_month", "tier", "name"],
+                "per_field_confidence": {"capacity_tons_month": 0.95, "tier": 0.95, "name": 0.95},
+                "requested_fields": ["capacity_tons_month", "name", "tier"],
+            },
+            "enrichment_payload": {
+                "raw": [
+                    {
+                        "confidence": 0.95,
+                        "fields": dict(fields),
+                        "provider": "deterministic",
+                        "synthetic_fields": ["capacity_tons_month", "tier"],
+                    }
+                ]
+            },
+        },
+    }
+    return result, request
+
+
+def test_enrich_judge_passes_the_recorded_shape() -> None:
+    result, request = _enrich_result()
+    checks = rail.judge_enrich(result, request)
+    assert all(checks.values()), checks
+
+
+@pytest.mark.parametrize(
+    ("mutate", "failed"),
+    [
+        (lambda r: r.update(gate_signature_valid=False), "response signed by Gate (gate-gl) and verified"),
+        (lambda r: r["response"].update(signing_key_id="eie-gl"), "response signed by Gate (gate-gl) and verified"),
+        (lambda r: r["response"].update(source_node="graph"), "routed by Gate to enrichment-engine"),
+        (lambda r: r["response"]["provenance"].update(original_source_node="operator"), "packet provenance names the consumer origin"),
+        (lambda r: r["payload"].update(state="failed"), "state completed"),
+        (
+            lambda r: r["payload"]["fields"].pop("tier"),
+            ("every requested field returned", "each provider-produced field is the value returned"),
+        ),
+        (lambda r: r["payload"]["feature_vector"]["per_field_confidence"].pop("tier"), "feature_vector lists each requested field as enriched, with a confidence"),
+        (lambda r: r["payload"]["enrichment_payload"]["raw"][0].update(provider="perplexity"), "enrichment_payload names the deterministic provider"),
+        (lambda r: r["payload"]["fields"].update(capacity_tons_month=1.0), "each provider-produced field is the value returned"),
+        (lambda r: r["payload"]["fields"].update(name="renamed"), "each field not produced is the request's own value"),
+    ],
+)
+def test_enrich_judge_fails_exactly_the_broken_checks(mutate, failed) -> None:  # type: ignore[no-untyped-def]
+    result, request = _enrich_result()
+    mutate(result)
+    checks = rail.judge_enrich(result, request)
+    expected = [failed] if isinstance(failed, str) else list(failed)
+    assert [k for k, v in checks.items() if not v] == expected
+
+
+def test_refusal_judge_needs_status_code_and_no_dispatch() -> None:
+    refused = {
+        "http_status": 403,
+        "body": {"detail": {"code": "action_not_permitted", "message": "not permitted"}},
+    }
+    expected = rail.ENRICH_REFUSALS["op-gl"]
+    assert rail.judge_refusal(refused, expected, [{"event": "gate.failure"}]) is True
+    # Dispatched anyway: Gate recorded a completion for this request.
+    assert rail.judge_refusal(refused, expected, [{"event": "gate.completed"}]) is False
+    # Wrong code, wrong status, or an answered request: not a refusal.
+    wrong_code = {**refused, "body": {"detail": {"code": "invalid_transport_packet"}}}
+    assert rail.judge_refusal(wrong_code, expected, []) is False
+    assert rail.judge_refusal({**refused, "http_status": 400}, expected, []) is False
+    assert rail.judge_refusal({"http_status": 200, "payload": {"state": "completed"}}, expected, []) is False
+    rogue = {"http_status": 400, "body": {"detail": {"code": "invalid_transport_packet"}}}
+    assert rail.judge_refusal(rogue, rail.ENRICH_REFUSALS["rogue-gl"], []) is True
+
+
+def test_enrich_single_is_registered_with_its_ids() -> None:
+    assert rail.CASES["enrich_single"] is rail.c_enrich_single
+    assert rail.CASE_IDS["enrich_single"] == ("IV-R1-E1", "IV-R1-E2", "IV-R1-E3")
