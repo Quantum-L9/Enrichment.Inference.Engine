@@ -92,3 +92,21 @@ The 15 existing tests the N18 census named are extended only; none is weakened.
   - (b) Let the EIE cartridge declare `compliance.pii.fields`, mirroring CEG's `ComplianceSpec.pii.fields`. When the cartridge declares it, unlisted fields are non-PII. This is a cartridge-contract addition. EIE's proposal is (b), at the same time as CEG's packs.
 - **Q3: marker-only rows.** Should a row whose only change is a marker (F omitted, `F_state: conflicting`) be sent? EIE proposes yes, as design 9 above; otherwise a conflict that arises without any value change never reaches CEG.
 - **Q4: `known`.** EIE proposes never to send `F_state: known` explicitly; an absent key means known. A field that goes from conflicting back to a value sends the value, and the echo guard sees the marker disappear. Please confirm CEG treats an absent `F_state` on a row that carries F as clearing a stored conflict.
+
+## As built (pending the CTO answers)
+
+- **Endpoints.** Markers are emitted only on an endpoint whose row schema declares `line_provenance`, because the contract puts them under `line_provenance: enriched`. On any other endpoint no marker is built.
+- **Q1.** A candidate without a valid confidence (an observation's) currently makes the block fall back to state only (`candidate_confidence`). Option (a) changes one branch in `sync_field_set.conflict_block`.
+- **Q2.** `handlers._pii_fields` reads the cartridge's own `compliance.pii.fields` when present. A field not listed there may carry candidates; without the declaration EIE cannot tell, so the row carries state only. No cartridge declares it today, so in practice the rail and production send state only until Q2 (b) lands in the cartridges.
+- **Flag-off byte identity** holds at every new point, each gated on `L9_GRAPH_CONFLICT_MARKER_ENABLED`:
+  - `handlers.field_states` returns nothing;
+  - the projection's marker branch (`_marker_base`);
+  - the L5-GUARD withhold of marker names;
+  - the `_state` / `_conflict` extension-suffix refusal (`_EXTENSION_MARKER_SUFFIXES`).
+
+  With the flag off, an undeclared key ending in `_state` is dropped as before, and an extension key so named is judged as before.
+- **Echo guard.** `MARKER_STATE` (`eie:marker_state`) records the markers sent for each marker field. `pg_store.settled_graph_fields` settles it as that field's entry. A later intent carrying the field's value replaces it.
+- **Tests.**
+  - `tests/unit/test_n20_conflict_marker.py`: 30 tests covering T1-T14, plus the wiring through `handlers.converge_graph_fields` on the TEST_ONLY synthneutral cartridge.
+  - `tests/contracts/tier2/test_n20_conflict_marker_contract.py`: 11 tests covering the flag declaration, the wire names and bounds, and the wire validator.
+  - The existing tests that cover these modules (644 in the run) pass unedited.
