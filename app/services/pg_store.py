@@ -1164,6 +1164,9 @@ async def _insert_graph_intent(
     inserted = (await session.execute(stmt)).scalar_one_or_none()
     if inserted is None:
         raise GraphIntentDuplicateError(spec.tenant_id, spec.effect_key)
+    if spec.field_lineage:
+        # Lane N17: only a converge intent recorded with the flag on carries lineage.
+        await _reconcile_recorded_retractions(session, spec)
     logger.info(
         "graph_intent_recorded",
         tenant_id=spec.tenant_id,
@@ -1735,13 +1738,24 @@ def settled_graph_fields(
     lane) leaves the state unknown: ``X_confidence`` is absent from the field's
     entry, and the echo guard resends X.
     """
+    from app.engines.retraction_wire import WITHDRAWN_FIELDS
     from app.engines.sync_field_set import COMPANION_STATE, CONFIDENCE_SUFFIX
 
     latest: dict[str, dict[str, Any]] = {}
     latest_acked: dict[str, bool] = {}
     uncertain: set[str] = set()
+    retracting = _retraction_enabled()
     for state, attempts, fields in intents:
         acked = state == GRAPH_INTENT_ACKNOWLEDGED
+        withdrawn = fields.get(WITHDRAWN_FIELDS) if retracting else None
+        if isinstance(withdrawn, list):
+            # Lane N17: a withdrawal (sent, pending or acknowledged) leaves no
+            # value the graph provably holds for the fields it names, so the
+            # echo guard never suppresses their next write. It names no value.
+            for name in withdrawn:
+                latest.pop(str(name), None)
+                latest_acked.pop(str(name), None)
+            continue
         recorded = fields.get(COMPANION_STATE)
         companions = recorded if isinstance(recorded, Mapping) else {}
         for name, value in fields.items():
@@ -2849,16 +2863,10 @@ def withdrawable_fields(lineage: Mapping[str, Any] | None, retracts_key: str) ->
     """
     if not isinstance(lineage, Mapping):
         return []
-    withdrawn: list[str] = []
-    for name, entry in lineage.items():
-        if not isinstance(name, str) or not isinstance(entry, Mapping):
-            continue
-        findings = entry.get("findings")
-        if entry.get("provider_evidence") is not False or not isinstance(findings, list):
-            continue
-        if retracts_key in findings:
-            withdrawn.append(name)
-    return sorted(withdrawn)
+    keys = frozenset({retracts_key})
+    return sorted(
+        name for name, entry in lineage.items() if isinstance(name, str) and _withdraws(entry, keys)
+    )
 
 
 def _withdrawal_fields(source: Mapping[str, Any], withdrawn: list[str]) -> dict[str, Any] | None:
@@ -2931,21 +2939,41 @@ async def _consumed_finding(session: AsyncSession, retraction: GraphRetractionIn
     return found.scalar_one_or_none() is not None
 
 
-async def _queue_withdrawals(
-    session: AsyncSession, retraction: GraphRetractionIntake, retraction_id: uuid.UUID
-) -> int:
-    """Record one `retraction` intent per endpoint whose latest converge value must go.
+def _withdraws(entry: Any, keys: frozenset[str]) -> bool:
+    """Whether one lineage entry is withdrawn by a retraction of any of ``keys``."""
+    if not isinstance(entry, Mapping) or entry.get("provider_evidence") is not False:
+        return False
+    findings = entry.get("findings")
+    return isinstance(findings, list) and any(key in findings for key in keys)
 
-    The source is the newest converge intent of the entity per endpoint: its
-    lineage says which of the values it sent were derived purely from the
-    retracted finding. A source that recorded no lineage (written while the
-    flag was off) withdraws nothing.
+
+async def _withdraw_findings(
+    session: AsyncSession,
+    tenant_id: str,
+    entity_id: str,
+    keys: frozenset[str],
+    effect_key: str,
+) -> int:
+    """Record one `retraction` intent per endpoint for the values ``keys`` invalidate.
+
+    Resolved per field, newest first: the latest intent that reached the graph
+    (or is about to) with a field decides it. A later withdrawal of the field,
+    or a later write of it, supersedes an earlier write's lineage; an intent
+    that ended failed or superseded never decides anything. The field is
+    withdrawn only when its deciding write recorded a lineage that needed one of
+    ``keys``, labelled it enriched on an enriched writer's row (W2), and had no
+    provider evidence. A write without lineage (flag off, or an enrich leg)
+    withdraws nothing.
     """
+    from app.engines.retraction_wire import WITHDRAWN_FIELDS
+    from app.engines.sync_field_set import ENRICHED, LINE_PROVENANCE, provenance_property
+
     intent = GraphSyncIntent
     rows = (
         await session.execute(
             select(
                 intent.seq,
+                intent.origin,
                 intent.endpoint,
                 intent.node_label,
                 intent.domain,
@@ -2955,40 +2983,112 @@ async def _queue_withdrawals(
                 intent.fields,
                 intent.field_lineage,
             )
-            .where(
-                intent.tenant_id == retraction.tenant_id,
-                intent.entity_id == retraction.entity_id,
-                intent.origin == _LINEAGE_ORIGIN,
-            )
+            .where(intent.tenant_id == tenant_id, intent.entity_id == entity_id)
             .order_by(intent.seq.desc())
         )
     ).all()
-    latest: dict[str | None, Any] = {}
+    by_endpoint: dict[str | None, list[Any]] = {}
     for row in rows:
-        latest.setdefault(row.endpoint, row)
+        by_endpoint.setdefault(row.endpoint, []).append(row)
     queued = 0
-    for endpoint, row in sorted(latest.items(), key=lambda item: item[1].seq):
-        if row.state not in _WITHDRAWABLE_SOURCE_STATES:
-            continue
-        withdrawn = withdrawable_fields(row.field_lineage, retraction.retracts_key)
-        fields = _withdrawal_fields(row.fields or {}, withdrawn) if withdrawn else None
-        if fields is None:
+    for endpoint, group in sorted(by_endpoint.items(), key=lambda item: item[1][-1].seq):
+        decided: set[str] = set()
+        withdrawn: list[str] = []
+        source: Any = None
+        for row in group:
+            if row.state not in _WITHDRAWABLE_SOURCE_STATES:
+                continue
+            fields = row.fields or {}
+            if row.origin == GRAPH_INTENT_ORIGIN_RETRACTION:
+                listed = fields.get(WITHDRAWN_FIELDS)
+                if isinstance(listed, list):
+                    decided.update(str(name) for name in listed)
+                continue
+            lineage = row.field_lineage if isinstance(row.field_lineage, Mapping) else {}
+            for name in fields:
+                if name in decided:
+                    continue
+                decided.add(name)
+                if (
+                    _withdraws(lineage.get(name), keys)
+                    and fields.get(LINE_PROVENANCE) == ENRICHED
+                    and fields.get(provenance_property(name)) == ENRICHED
+                ):
+                    withdrawn.append(name)
+                    source = source or row
+        if not withdrawn or source is None:
             continue
         spec = GraphIntentSpec(
-            tenant_id=retraction.tenant_id,
-            effect_key=f"retraction:{retraction_id}:{endpoint or ''}"[:512],
-            entity_id=retraction.entity_id,
-            fields=fields,
-            domain=row.domain,
-            node_label=row.node_label,
+            tenant_id=tenant_id,
+            effect_key=f"{effect_key}:{endpoint or ''}"[:512],
+            entity_id=entity_id,
+            fields={WITHDRAWN_FIELDS: sorted(withdrawn), LINE_PROVENANCE: ENRICHED},
+            domain=source.domain,
+            node_label=source.node_label,
             endpoint=endpoint,
-            contract_digest=row.contract_digest,
-            cartridge_revision=row.cartridge_revision,
+            contract_digest=source.contract_digest,
+            cartridge_revision=source.cartridge_revision,
             origin=GRAPH_INTENT_ORIGIN_RETRACTION,
         )
         await _insert_graph_intent(session, spec, None)
         queued += 1
     return queued
+
+
+async def _reconcile_recorded_retractions(session: AsyncSession, spec: GraphIntentSpec) -> None:
+    """Withdraw what a just-recorded converge intent sends from an already retracted finding.
+
+    A retraction can land while a converge is in flight: before it settled its
+    targets (none was consumed yet) or before its intent committed (no source
+    intent to read). Its delivery is recorded, so a replay changes nothing; the
+    converge reconciles instead, in its own transaction, against every recorded
+    retraction of the findings its lineage names. The withdrawal is recorded
+    after the source intent, so it is sent after it, at a greater version.
+    """
+    keys = {
+        key
+        for entry in (spec.field_lineage or {}).values()
+        if isinstance(entry, Mapping) and isinstance(entry.get("findings"), list)
+        for key in entry["findings"]
+        if isinstance(key, str)
+    }
+    if not keys:
+        return
+    found = (
+        await session.execute(
+            select(GraphRetraction.id, GraphRetraction.retracts_key).where(
+                GraphRetraction.tenant_id == spec.tenant_id,
+                GraphRetraction.entity_id == spec.entity_id,
+                GraphRetraction.retracts_key.in_(sorted(keys)),
+            )
+        )
+    ).all()
+    if not found:
+        return
+    queued = await _withdraw_findings(
+        session,
+        spec.tenant_id,
+        spec.entity_id,
+        frozenset(str(k) for _, k in found),
+        f"retraction:reconcile:{_digest(spec.effect_key)[:40]}",
+    )
+    if queued:
+        await session.execute(
+            update(GraphRetraction)
+            .where(GraphRetraction.id.in_([i for i, _ in found]))
+            .values(
+                state=GRAPH_RETRACTION_WITHDRAWAL_QUEUED,
+                withdrawals=GraphRetraction.withdrawals + queued,
+            )
+            .execution_options(synchronize_session=False)
+        )
+    logger.info(
+        "graph_retraction_reconciled",
+        tenant_id=spec.tenant_id,
+        entity_id=spec.entity_id,
+        retractions=len(found),
+        withdrawals=queued,
+    )
 
 
 async def _apply_graph_retractions(
@@ -3033,7 +3133,15 @@ async def _apply_graph_retractions(
         consumed = await _consumed_finding(session, retraction)
         rejected = await _reject_retracted_targets(session, retraction, at)
         withdrawals = (
-            await _queue_withdrawals(session, retraction, retraction_id) if consumed else 0
+            await _withdraw_findings(
+                session,
+                retraction.tenant_id,
+                retraction.entity_id,
+                frozenset({retraction.retracts_key}),
+                f"retraction:{retraction_id}",
+            )
+            if consumed
+            else 0
         )
         if withdrawals:
             state = GRAPH_RETRACTION_WITHDRAWAL_QUEUED

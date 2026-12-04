@@ -897,6 +897,17 @@ Only while `L9_GRAPH_RETRACTION_ENABLED` is on (default off). Wire names:
   - Its `seq` (sent as `sync_version`) is above the source's, so the version
     is strictly greater (W4). It is claimed only after the source, like any
     newer version.
+- **Which fields go.**
+  - Each field is decided by its own latest write or withdrawal that reached
+    the graph, or is about to; one in `failed_terminal` or `superseded` decides
+    nothing.
+  - The field is withdrawn only when that deciding write's lineage needed the
+    retracted finding.
+  - A converge intent recorded after the retraction (it was in flight)
+    reconciles in its own transaction, against every recorded retraction of
+    the findings it names.
+  - The echo guard's settled history drops a withdrawn field, so a later write
+    of it is sent.
 - **Never emitted** (refused locally, settled terminal, nothing sent):
   - a name the row does not declare `<name>_provenance` for
     (`withdrawal_field_not_governed`);

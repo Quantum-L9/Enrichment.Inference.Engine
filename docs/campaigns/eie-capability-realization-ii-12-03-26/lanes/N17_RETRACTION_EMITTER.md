@@ -280,8 +280,13 @@ M2-L3 is pinned.
   - `tests/integration/test_n17_retraction_pg.py` (T2-T6, T8, T9, the Q1
     NULL-column proof, and the Q2 migration up, down and up);
   - `tests/contracts/tier2/test_n17_retraction_contract.py`.
-- **Residual risk.**
-  - A retraction that arrives while a converge holds the target `consuming`
-    rejects the row; that converge may still seed it. Its lineage then
-    names K, and no later retraction of K arrives to withdraw it.
-  - The in-process fallback withdraws nothing.
+- **Review on #541 (Codex), fixed:**
+  - **In-flight converge.** A retraction recorded before a converge settles or
+    commits is reconciled when that converge's intent is recorded, in the same
+    transaction, against every recorded retraction of the findings its lineage
+    names (`_reconcile_recorded_retractions`).
+  - **Per-field resolution.** Each field is decided by its own latest write or
+    withdrawal, not by the endpoint's newest intent (`_withdraw_findings`).
+  - **Echo guard.** Settled history drops a withdrawn field, so a value derived
+    again later is sent, not suppressed (`settled_graph_fields`, flag on only).
+- **Residual risk.** The in-process fallback withdraws nothing.

@@ -474,3 +474,98 @@ async def test_migration_007_adds_and_removes_only_its_own_objects(db: None) -> 
         assert await objects() == (set(), set())
     finally:
         await probe.dispose()
+
+
+# ── Codex review on #541: in-flight converge, per-field lineage, echo guard ──
+
+
+async def test_a_retraction_during_an_in_flight_converge_is_reconciled_at_commit(
+    db: None,
+) -> None:
+    """P1: the retraction lands after the converge seeded K but before its intent commits."""
+    channel = GraphReturnChannel.get_instance()
+    await channel.submit(_packet([_assert()], "assert-1"))
+    lineage = SeedLineage()
+    with seed_lineage_scope(lineage):
+        claim = await channel.claim_for_entity(TENANT, "d-1")
+        # The retraction arrives while the converge holds the target.
+        await channel.submit(_packet([_retract()], "retract-1"))
+        await channel.settle(
+            claim,
+            outcomes={t.intake_id: "seeded" for t in claim.targets},
+            rejections={},
+            consumed_by="converge:op-1",
+        )
+    assert await _rows("SELECT state FROM graph_retractions") == [("recorded",)]
+    await _converge({}, field_lineage(RESULT, lineage.finding_keys(), SENT, None))
+
+    rows = await _rows("SELECT origin, fields FROM graph_sync_intents ORDER BY seq")
+    assert [r[0] for r in rows] == ["converge", "retraction"]
+    assert rows[1][1] == {wire.WITHDRAWN_FIELDS: ["region"], "line_provenance": "enriched"}
+    assert await _rows("SELECT state, withdrawals FROM graph_retractions") == [
+        ("withdrawal_queued", 1)
+    ]
+
+
+async def _intent(key: str, fields: dict[str, Any], lineage: dict[str, Any] | None) -> None:
+    spec = pg_store.GraphIntentSpec(
+        tenant_id=TENANT,
+        effect_key=key,
+        entity_id="d-1",
+        fields=fields,
+        domain=TENANT,
+        node_label="Depot",
+        endpoint="depots",
+        contract_digest="c" * 64,
+        origin="converge",
+        field_lineage=lineage,
+    )
+    async with pg_store.get_session() as session:
+        await pg_store._insert_graph_intent(session, spec, None)
+    await _sql("UPDATE graph_sync_intents SET state = 'acknowledged' WHERE effect_key = :k", k=key)
+
+
+NEEDS_K = {"region": {"findings": [K], "provider_evidence": False}}
+
+
+async def _consumed_k() -> None:
+    channel = GraphReturnChannel.get_instance()
+    await channel.submit(_packet([_assert()], "assert-1"))
+    claim = await channel.claim_for_entity(TENANT, "d-1")
+    await channel.settle(
+        claim,
+        outcomes={t.intake_id: "seeded" for t in claim.targets},
+        rejections={},
+        consumed_by="c",
+    )
+
+
+async def test_a_later_intent_without_the_field_does_not_hide_its_lineage(db: None) -> None:
+    """P2: the field's own latest write decides it, not the endpoint's latest intent."""
+    await _consumed_k()
+    await _intent("op-1", dict(SENT), NEEDS_K)
+    await _intent("op-2", {"line_provenance": "enriched", "capacity": 3.0}, {})
+    await GraphReturnChannel.get_instance().submit(_packet([_retract()], "retract-1"))
+    rows = await _rows("SELECT fields FROM graph_sync_intents WHERE origin='retraction'")
+    assert rows == [({wire.WITHDRAWN_FIELDS: ["region"], "line_provenance": "enriched"},)]
+
+
+async def test_a_later_write_of_the_field_without_the_finding_keeps_it(db: None) -> None:
+    await _consumed_k()
+    await _intent("op-1", dict(SENT), NEEDS_K)
+    await _intent("op-2", dict(SENT), {})  # region re-derived without K
+    await GraphReturnChannel.get_instance().submit(_packet([_retract()], "retract-1"))
+    assert await _scalar("SELECT count(*) FROM graph_sync_intents WHERE origin='retraction'") == 0
+
+
+async def test_an_acknowledged_withdrawal_leaves_nothing_settled_for_the_echo_guard(
+    db: None,
+) -> None:
+    """P2: a valid value derived again after its withdrawal is sent, never suppressed."""
+    await _consumed_k()
+    await _intent("op-1", dict(SENT), NEEDS_K)
+    await GraphReturnChannel.get_instance().submit(_packet([_retract()], "retract-1"))
+    await _sql("UPDATE graph_sync_intents SET state = 'acknowledged', attempts = 1")
+    settled = await pg_store.graph_sync_settled_fields(TENANT, "d-1", "depots")
+    assert "region" not in settled
+    assert wire.WITHDRAWN_FIELDS not in settled

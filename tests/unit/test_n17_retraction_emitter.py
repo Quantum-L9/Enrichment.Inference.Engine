@@ -500,3 +500,28 @@ def test_a_malformed_withdrawals_block_never_confirms(flag_on: None) -> None:
 def test_flag_off_the_withdrawal_members_are_not_part_of_the_ack(flag_off: None) -> None:
     assert parse_sync_ack_v1(_ack([], {wire.ACK_WITHDRAWN: []})) is None
     assert parse_sync_ack_v1(_ack([_na(wire.REASON_NOT_APPLICABLE_OBSERVED)])) is None
+
+
+# ── Codex review on #541: the echo guard reads a withdrawal ──────────────────
+
+
+def test_settled_history_drops_a_withdrawn_field(flag_on: None) -> None:
+    from app.services.pg_store import settled_graph_fields
+
+    sent = ("acknowledged", 1, dict(SENT))
+    withdrawal = ("acknowledged", 1, {wire.WITHDRAWN_FIELDS: ["region"], **SENT_LINE})
+    assert "region" in settled_graph_fields([sent])
+    settled = settled_graph_fields([sent, withdrawal])
+    assert "region" not in settled and wire.WITHDRAWN_FIELDS not in settled
+    # A write after the withdrawal settles again.
+    assert "region" in settled_graph_fields([sent, withdrawal, sent])
+
+
+def test_settled_history_is_unchanged_with_the_flag_off(flag_off: None) -> None:
+    from app.services.pg_store import settled_graph_fields
+
+    history = [("acknowledged", 1, dict(SENT))]
+    assert "region" in settled_graph_fields(history)
+
+
+SENT_LINE = {"line_provenance": "enriched"}
