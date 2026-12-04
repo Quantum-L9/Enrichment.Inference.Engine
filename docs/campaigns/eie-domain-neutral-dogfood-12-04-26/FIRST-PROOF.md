@@ -53,7 +53,7 @@ Q-E1 and Q-E2 avoid CEG VERIFY Q1–Q15: consumers of CEG, Gate routing of CEG a
 **Accepted:**
 
 - source bytes at the frozen revisions: contracts, source, configuration, CI workflows and tests in EIE, Gate, Topology and Meta;
-- the S2c committed extract, cited by `record_id` and `record_sha256`;
+- the S2c committed extract at CEG artifact revision `81d4138b80d6cc0c95814ac1d14be668c8191599` (subject `0c0a3d92`), cited by `record_id` and `record_sha256`;
 - for the `executed in CI` class only: a GitHub check-run record for the frozen head SHA, fetched once read-only, frozen into the extract with its run id, conclusion and the sha256 of the fetched JSON. Replay never refetches it.
 
 **Not accepted:**

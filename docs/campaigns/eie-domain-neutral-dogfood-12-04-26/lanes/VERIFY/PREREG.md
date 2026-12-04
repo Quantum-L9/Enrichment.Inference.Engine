@@ -8,7 +8,7 @@ Frozen at admission of #550. This file changes only by a superseding commit that
 - **What it may read before reveal:**
   - the frozen revisions in the table below;
   - this pack's question text ([FIRST-PROOF.md](../../FIRST-PROOF.md) Q-E1/Q-E2 and accepted evidence);
-  - the S2c committed extract.
+  - the S2c committed extract. It is the compiled record **of** subject CEG `0c0a3d92`, published as an artifact at CEG `81d4138b80d6cc0c95814ac1d14be668c8191599` (#669), path `docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2/`. It is cited by `record_id` and `record_sha256`, and no later CEG revision is read. (Clarified 2026-12-04, OD-S2C: the extract is not in the tree at `0c0a3d92`. The verifier superseded its first commitment before any E2 output existed.)
 - **What it may not read before its own answer is committed:**
   - E1–E5 branches, lane PRs, extractor output, CTO briefs to execution lanes;
   - Memory records about this campaign.
