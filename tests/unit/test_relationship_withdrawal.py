@@ -922,3 +922,42 @@ async def test_core_refuses_a_non_string_reason_without_raising(
 def test_the_pg_ledger_stores_versions_as_bigint() -> None:
     column = ledger_module.RelationshipEvidenceRecord.__table__.c.evidence_version
     assert column.type.compile(dialect=postgresql.dialect()) == "BIGINT"
+
+
+# ── Auditor findings for #548 (N21): CEG M2-L9 assert-row outcomes ───────────
+#
+# CEG #666 (054b37f, engine/handlers.py:5629-5754) answers a versioned assert row
+# with one of created, replayed, version_advanced, reinstated or
+# assertion_not_newer, and counts only `created` and `replayed` in
+# created_count / replayed_count. A strictly newer assert of live evidence is
+# `version_advanced` with both counts 0: the graph changed (the edge's version
+# moved), so it is a success, and the ledger must carry the new version.
+# `assertion_not_newer` (an equal-version assert of withdrawn evidence) changes
+# nothing and must be recorded as a refusal, never left retryable.
+
+
+async def test_audit_a_newer_assert_of_live_evidence_is_acknowledged_and_recorded(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    gate = withdrawal_ack(ref, "version_advanced", op=relwire.OP_ASSERT)
+    result, _ = await run(router, env, _assert_request(4), ledger, gate=gate)
+    assert result["outcome"] == "synced", result
+    assert ledger.rows[(TENANT, ref)].evidence_version == 4
+
+
+async def test_audit_an_equal_version_assert_of_withdrawn_evidence_is_refused(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    await run(
+        router, env, _withdraw_request(4), ledger, gate=withdrawal_ack(ref, relwire.ACK_WITHDRAWN)
+    )
+    gate = withdrawal_ack(ref, "assertion_not_newer", op=relwire.OP_ASSERT)
+    result, _ = await run(router, env, _assert_request(4), ledger, gate=gate)
+    assert result["outcome"] == "refused", result
+    assert ledger.rows[(TENANT, ref)].state == STATE_WITHDRAWN
