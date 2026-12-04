@@ -155,6 +155,21 @@ def test_s02_both_flags_on_registration_is_every_advertised_action() -> None:
     assert set(registration.supported_actions) <= set(RUNTIME_ALLOWED_ACTIONS)
 
 
+def test_the_ingest_flag_alone_adds_exactly_the_ingest_action() -> None:
+    with patch.dict(
+        os.environ,
+        {"L9_ENRICHMENT_SWEEP_ENABLED": "false", "L9_OBSERVED_ASSOCIATION_INGEST_ENABLED": "true"},
+    ):
+        get_settings.cache_clear()
+        registration = build_node_registration(get_settings())
+    get_settings.cache_clear()
+    assert OBSERVED_ASSOCIATION_INGEST_ACTIONS == ("observed-association-ingest",)
+    assert tuple(registration.supported_actions) == (
+        *CONVERGE_ONLY,
+        *OBSERVED_ASSOCIATION_INGEST_ACTIONS,
+    )
+
+
 def test_the_sweep_flag_never_advertises_observed_association_ingest() -> None:
     with _flag("true"):
         get_settings.cache_clear()

@@ -27,7 +27,6 @@ from app.core.config import Settings, get_settings
 from app.main import (
     ADVERTISED_ACTIONS,
     NODE_TIMEOUT_MS,
-    OBSERVED_ASSOCIATION_INGEST_ACTIONS,
     _register_with_gate,
     build_node_registration,
     start_reregistration_loop,
@@ -494,24 +493,3 @@ def test_sweep_actions_are_advertised_only_while_the_sweep_is_enabled():
         "enrichment-sweep",
         "enrichment-sweep-results",
     ]
-
-
-def test_observed_association_ingest_is_advertised_only_under_its_own_flag():
-    """Same GATE-OWN-01 rule as the sweep, under a separate default-off flag:
-    off, the registration is exactly the legacy one; on, only the ingest action
-    follows it, and the sweep flag never advertises it.
-    """
-    assert OBSERVED_ASSOCIATION_INGEST_ACTIONS == ("observed-association-ingest",)
-    off = build_node_registration(_settings()).to_payload()["enrichment-engine"]
-    assert off["supported_actions"] == _LEGACY_NODE_BODY["supported_actions"]
-
-    on = _settings(l9_observed_association_ingest_enabled=True)
-    node = build_node_registration(on).to_payload()["enrichment-engine"]
-    assert node["supported_actions"] == [
-        *_LEGACY_NODE_BODY["supported_actions"],
-        "observed-association-ingest",
-    ]
-
-    sweep_only = _settings(l9_enrichment_sweep_enabled=True)
-    node = build_node_registration(sweep_only).to_payload()["enrichment-engine"]
-    assert "observed-association-ingest" not in node["supported_actions"]
