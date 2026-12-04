@@ -16,11 +16,11 @@ is backdated.
    itself stays unused.
 2. **D3 implementation admission** (named inside D13). Is Realization II implementation admitted, and for which deltas?
    (`A-1`, `D-1`, `A-5` are **proposed** on `main`.)
-3. **C-K2** is **deferred, P3** on `main`, yet merged #534 implemented it. Ratify it under a new id, or have its owner
-   revert it?
+3. **C-K2** is **deferred, P3** on `main`, yet merged #534 implemented it. **Answered: RATIFIED (OD-22 (C-K2
+   ratification)).** The EIE ledger entry, if any, is a new `D`-id assigned by the ledger owner; nothing is backdated.
 4. **Row 35 simulation bridge.** The pack carried a HOLD recommendation (OPERATOR_DECISIONS §E, never an OP decision).
-   Merged #537 (`db2cf4bb`) retired the module on `main`, so that HOLD is superseded in fact. Ratify the retirement
-   under a new ledger id, or not? This is a question, not a decision of this pack.
+   Merged #537 (`db2cf4bb`) retired the module on `main`. **Answered: RATIFIED (OD-23).** Row 35 is "Retired (#537,
+   ratified OD-23)"; that completed work is not reopened.
 
 If the operator answers "no" to any item, the owning lane's author removes or reverts the affected change in a new PR.
 Campaign IV does not edit another lane's work.
@@ -158,8 +158,7 @@ keep pre-P1 behaviour exactly") is untrue after #532, where settlement is `max(f
 - **HOLD** (carried recommendations, not operator decisions):
   - CRM writeback resumes only with a trusted connector, an approval, a journal and an owner.
   - MCP serving resumes only with a real consumer and a Gate boundary.
-  - ~~The simulation bridge stays offline as a test and demo artifact.~~ Superseded: merged #537 retired it
-    (IV-G0 item 4 asks whether to ratify).
+  - ~~The simulation bridge stays offline as a test and demo artifact.~~ Retired (#537, ratified OD-23).
 
 ## Agents and publication
 

@@ -1,7 +1,9 @@
 # EIE Capability Realization III + IV: consolidated, audited execution pack
 
-**Status:** spec only. Nothing here authorizes a merge, a production flag, a key, a paid call or an infrastructure
-change (OD-12).
+**Status (2026-12-04):** G0 answered (OD-21 … OD-23). G2 authorized for W2, W3, W4-S, W5-S and IV rows 23–25
+(OD-24); implementation is in progress in their own PRs. G3 not admitted (OD-25): UP-9 is the preferred candidate,
+waiting on CEG coordination (OD-26). Odoo W1 deferred. Nothing here authorizes a merge, a production flag, a key, a
+paid call or an infrastructure change (OD-12, OD-24).
 **Supersedes:** Quantum-L9/Enrichment.Inference.Engine#533 **entirely**. That PR is to be closed. This pack is
 self-contained: it carries no source packs and needs none (OD-13).
 

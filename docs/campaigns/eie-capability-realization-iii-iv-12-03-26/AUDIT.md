@@ -141,7 +141,7 @@ Existing active rows need evidence of use, not new code.
 | 14 | Governed schema proposal/approval | I | 32 | CRM writeback | HOLD |
 | 15 | Corrective retrieval | I | 33 | CRM source adapters (Odoo ingress) | **III** |
 | 16 | Legacy inference registry | II (retired by #531, merged) | 34 | MCP server | HOLD |
-| 17 | Waterfall engine | II (retired by #532, merged) | 35 | Synthetic simulation bridge | Retired by #537 (merged); the carried HOLD (§E) is moot — G0 question IV-G0 4 |
+| 17 | Waterfall engine | II (retired by #532, merged) | 35 | Synthetic simulation bridge | Retired (#537, ratified OD-23) |
 | 18 | Provider quality scoring | II (retired by #532, merged) | | | |
 
 Partition check: I = 3 rows (5, 14, 15; row 27 sits in IV-E but must not reopen I); II = 5 rows (16-20, all merged);

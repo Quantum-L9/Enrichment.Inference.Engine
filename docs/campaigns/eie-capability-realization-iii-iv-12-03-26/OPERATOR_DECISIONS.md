@@ -8,7 +8,7 @@ Every entry below carries exactly one **provenance class**. Read the class befor
 
 | Class | Meaning | May an executor act on it? |
 |---|---|---|
-| **OP** | Explicit operator decision. The quoted words are the operator's own, copied from a user message in governed session `session_01FYrDGXC4pZSp5Gtk5BuULu` on 2026-12-03 (OD-1 … OD-14) or 2026-12-04 (OD-15 … OD-20). | Yes. |
+| **OP** | Explicit operator decision. The quoted words are the operator's own, copied from a user message in governed session `session_01FYrDGXC4pZSp5Gtk5BuULu` on 2026-12-03 (OD-1 … OD-14) or 2026-12-04 (OD-15 … OD-27; OD-21 onward from the second 2026-12-04 message). | Yes. |
 | **AR** | Architectural recommendation the assistant presented and the operator explicitly selected. The selection is OP; the content was assistant-authored. | Yes, as selected. |
 | **IC** | Implementation constraint: a fact of the code at the pinned SHAs ([PHASE0_REBIND.md](PHASE0_REBIND.md)), with file and line evidence. It is not a decision. Re-verify it at G1. | Yes, after G1 re-verifies it. |
 | **UP** | Unapproved proposal written by the assistant. It has **no authority** until the operator answers it at the gate named. | No. Each UP names its gate. |
@@ -43,11 +43,18 @@ governs.
 | OD-13 | OP | This pack supersedes #533 with no source packs. #533 is closed. | "i want the revised consolidated improved audited and fixed plan as a new pr to supersede 533 entirely - you must make it cto execution ready, rich, detailed enough to avoid errors mistakes and redo's" / "that's how i get drift later - NO new means without the source packs otherwise i'd have you commit your version to 533 - i want to close 533 and forget it and use YOUR PACK" |
 | OD-14 | OP | Six bounded corrections (below), applied throughout this pack. | Quoted per section below. |
 | OD-15 | OP | DQ-1: the `plasticos.match.exclusion` → `EXCLUDED_FROM` fixture is rejected. The quoted conditions apply to any transaction-based fixture; the selection itself is UP-9 (provisional, G3). | "A buyer–supplier-specific exclusion must never inadvertently exclude the buyer from every supplier." / "Do not silently discard legitimate transaction history merely because a record can be reopened." / "Do not publish mutable evidence that cannot subsequently be corrected or withdrawn." / "If the existing transaction model cannot satisfy these requirements, present the smallest viable alternative." / "Do not introduce a new semantic primitive or relationship type." |
-| OD-16 | OP | DQ-3: relationship-evidence withdrawal must have a correct lifecycle before production. It is a production blocker. | "Do not assume scalar evidence withdrawal automatically covers relationship withdrawal. Do not introduce a separate relationship-specific mechanism until the existing authoritative mechanisms have been assessed." |
+| OD-16 | OP | DQ-3: relationship-evidence withdrawal must have a correct lifecycle before production. It is a production blocker. | "Do not assume scalar evidence withdrawal automatically covers relationship withdrawal. Do not introduce a separate relationship-specific mechanism until the existing authoritative mechanisms have been assessed." / "This is a production activation blocker, not a blanket blocker for synthetic adapter development." |
 | OD-17 | OP | DQ-4: N16, CEG D3 (JOINT) and CEG D4 (A) are cross-campaign coordination inputs. This pack does **not** record them in the owning repositories; the CEG CTO records CEG's. | "The CEG CTO owns their formal reconciliation, decision recording and implementation. Do not backdate or invent ledger entries. If CEG still records these decisions as open, route the discrepancy to its CTO." |
 | OD-18 | OP | DQ-2, DQ-5, DQ-9: answer from existing authority where it already resolves the item. | "Do not manufacture unnecessary operator decisions." |
 | OD-19 | OP | #535 corrections authorized; publication through the governed PR mechanism; no merge. Immediate preparation work authorized. | "Publication is authorized through the existing governed PR mechanism. Merging is not authorized by this instruction." / "Do not wait for my answers to unrelated decisions." / "I want to move into implementation, not another planning cycle." |
 | OD-20 | OP | Campaign IV: reuse valid evidence; do not reopen or expand. Scope limits of the 2026-12-04 instruction. | "Do not reopen completed capabilities or expand deferred work." / "No production activation, paid provider calls, infrastructure upgrades, new semantic admission or unrestricted product implementation are authorized by this instruction." |
+| OD-21 | OP | G0-1: UP-3 … UP-6 confirmed; existing contract shapes preserved. | "G0-1: APPROVED. Confirm UP-3 through UP-6 as documented: `observed-association-ingest`, provider-neutral structural translation, no new observation-time field in v1, and Gate-attested provider identity enforcement. Preserve existing contract shapes." |
+| OD-22 (C-K2 ratification) | OP | G0-2: #534's C-K2 change to a P3 deferral on `main` is ratified under this fresh, pack-local id. Any EIE ledger entry is a new `D`-id assigned by the EIE ledger owner at G0 transcription; this pack invents no ledger number and backdates nothing. | "G0-2: RATIFIED. Record the #534 C-K2 P3 deferral under a fresh, unambiguous decision ID. Do not backdate it." |
+| OD-23 | OP | G0-3: #537's simulation bridge retirement ratified; census row 35 is "Retired (#537, ratified OD-23)". | "G0-3: RATIFIED. Accept #537's simulation bridge retirement. Update the residual census; do not reopen that completed work." |
+| OD-24 | OP | G2: write authorization for five bounded work units (EXECUTION §1a). No merge, no production flag, no paid operation. | "I approve the listed, bounded write scopes for:" / "G2-Gate W2: Gate action registration, ownership, replay policy, registries and tests." / "G2-EIE W3: Provider-neutral Odoo ingress adapter, existing contract integration, flags, fixtures and tests." / "G2-CEG W4-S: Synthetic acceptance tests only. No engine modifications." / "G2-EIE W5-S: End-to-end synthetic rail tests, with verified CEG graph readback." / "G2-EIE Campaign IV rows 23–25: Retirement of the three specified unreachable agents and their obsolete test/CI references, preserving the MCP interfaces and contracts." / "Each authorization is restricted to the listed repository and paths, subject to current authority and repository-specific controls. Rebind exact base revisions before implementation." / "Do not merge, activate production flags or perform paid operations under this authorization." |
+| OD-25 | OP | G3: UP-9 is **not admitted** to the production PlasticOS tenant spec. It is the preferred candidate; admission waits on CEG coordination (five questions, §A index). Synthetic acceptance proceeds without G3. G2-Odoo W1 stays deferred. | "Do not admit UP-9 into the production PlasticOS tenant specification yet." / "The closed-load facility-pair aggregate is the preferred candidate, and its source evidence appears stronger than the original transaction proposal." / "However, CEG's Louvain tenant isolation and potential negative scoring effects are material blockers to admitting this association as production matching intelligence." / "Do not add domain-specific scoring policy to CEG's generic engine." / "Synthetic acceptance may proceed without G3. Do not fabricate a real production mapping to unblock development." / "G2-Odoo W1 remains deferred pending the source mapping decision and confirmation of the exact Odoo work-unit scope." |
+| OD-26 | OP | CEG coordination: D3, D4, P-11, P-12, P-13 routed to the CEG CTO through the existing campaign coordination mechanism; CEG returns evidence-bound dispositions. | "Route the following directly to the CEG CTO using the existing campaign coordination mechanism:" / "Do not modify CEG's decision ledger from EIE, duplicate its campaign or silently expand its implementation scope." / "CEG must return evidence-bound dispositions and identify whether corrections belong to existing work or a separately authorized lane." |
+| OD-27 | OP | Execution: W2, W3, W4-S and rows 23–25 in parallel; W5-S when its predecessor interfaces exist; independent audit per PR; the eight-probe rail's scope is limited. | "Start W2, W3, W4-S and the three-agent retirement work in parallel, subject to actual write-path independence." / "Begin W5-S once its required predecessor interfaces are available; no unnecessary merge wait." / "The eight-probe deterministic rail is accepted as evidence for exactly the revisions and behaviors it tested, not as proof of the new adapter." / "Have the independent auditor validate each implementation PR and the combined cross-engine acceptance." / "Correct the stale provider documentation in its proper owner without enlarging these work units." |
 
 The instruction in the same message (its §6) "Keep the revised audited plan with PR #533 … as a separately identified execution-plan addendum"
 was itself superseded by OD-13 in the operator's later words, and is not in force.
@@ -122,6 +129,22 @@ from the governed session.
 - **Campaign IV (OD-20).** Reconcile proven rows against current `main`; reuse the evidence for rows 2, 5, 6, 7, 10, 14
   and 15; rerun only where a change materially affects the proof; prepare the remaining residual units for dispatch.
 
+### OD-21 … OD-27: the second 2026-12-04 instruction (index of the parts not quoted above)
+
+Assistant's words; cite the table quotes, not this index.
+
+- **G3 coordination questions (OD-25).** With the CEG CTO, establish: (1) tenant isolation in Louvain projections and
+  community persistence; (2) exclusion of withdrawn, expired, negative or invalid relationship evidence; (3) actual
+  scoring behavior for facilities with and without transaction history; (4) whether `TRANSACTED_WITH` should influence
+  matching at all, and under which tenant-declared policy; (5) stable identity and correct retraction behavior when
+  source facilities or their eligibility change.
+- **Routed items (OD-26).** D3 (JOINT evidence withdrawal, scalar/inference scope distinguished from relationship
+  retraction); D4 (A, bounded durable inference-delivery recovery); P-11; P-12; P-13 (BLOCKERS.md).
+- **OD-16 wording restored.** The DQ-3 quote now carries the operator's sentence on synthetic development, at the
+  operator's instruction in this message.
+- **Execution (OD-27).** Publish through `make pr`, run appropriate tests, obtain independent audits; return with
+  published PRs, audit results, verified tests, remaining blockers and the smallest next action.
+
 ## B. Implementation constraints (IC)
 
 These are code facts at the pinned SHAs, not decisions. Each has an id that [ACCEPTANCE.md](ACCEPTANCE.md) and the lane
@@ -169,13 +192,13 @@ UP marked **rejected** or **superseded** is not in force.
 |---|---|---|---|---|
 | UP-1 | First fixture = Odoo `plasticos.match.exclusion` → CEG `EXCLUDED_FROM`. | **REJECTED by OD-15.** CEG's `exclusion_check` is not scoped to a supplier–buyer pair, so one edge would exclude the buyer from every supplier; the supplier side is a company, not a facility; and the edge could never be withdrawn. Replaced by UP-9. | — | W1, W4-M, W3-M, W5-P fixture data |
 | UP-2 | Mapping admission on `EXCLUDED_FROM` (Facility `refnamespace`, an `EXCLUDED_FROM` sync endpoint, an `observedfrom` key with category `PLASTICOS_MATCH_EXCLUSION`). | **REJECTED by OD-15** with UP-1. The `refnamespace: res.partner` part (IC-4, IC-8) carries over unchanged into UP-9 (b). | — | — |
-| UP-3 | Gate action name `observed-association-ingest`: one consumer action owned by `eie`, provider-neutral. | **Resolved (assistant reading of OD-3; G0 confirms by non-objection)** ("Introduce the smallest necessary EIE-owned action through its existing registration mechanisms"): an implementation choice. The operator may override the spelling; nothing else depends on it. | — | W1, W2, W3 constants |
-| UP-4 | Odoo structural translation rule in EIE's adapter: model `a.b.c` → object type `a_b_c`; category = the source model token in upper snake; type id `1`; direction = the payload's `from`/`to`. No model list, business word or direction logic in the adapter. | **Resolved (assistant reading of OD-3 and OD-14 §2; G0 confirms by non-objection)** (provider-specific structural translation at the adapter boundary) as implementation. The **values** it produces for a given source model are mapping data, admitted at G3 (UP-9 (c)). | G3 (values only) | W1 payload builder, W3 adapter |
-| UP-5 | No time field in v1. | **Resolved (assistant reading of OD-9 + IC-5; G0 confirms by non-objection).** `source_revision` is not a verified revision contract, so Odoo `write_date` is never carried there. `expires_at` stays unused unless G3 confirms a meaning (only CEG scoring honours `expires_at`, never a gate or GDS: BLOCKERS P-7). | G3 (expiry meaning only) | W1, W3 |
-| UP-6 | EIE ingress provider binding: admit `provider` only when the Gate-attested `packet.provenance.original_source_node` is on that provider's allow-list (default empty); require `observed_association_send_enabled` so CEG cross-checks every row. No CEG-side writer binding. | **Resolved (assistant reading of OD-8 + OD-3; G0 confirms by non-objection).** This is existing enforcement reused. | — | W3 |
+| UP-3 | Gate action name `observed-association-ingest`: one consumer action owned by `eie`, provider-neutral. | **Confirmed (OD-21).** Earlier reading of OD-3 ("Introduce the smallest necessary EIE-owned action through its existing registration mechanisms"): an implementation choice. The operator may override the spelling; nothing else depends on it. | — | W1, W2, W3 constants |
+| UP-4 | Odoo structural translation rule in EIE's adapter: model `a.b.c` → object type `a_b_c`; category = the source model token in upper snake; type id `1`; direction = the payload's `from`/`to`. No model list, business word or direction logic in the adapter. | **Confirmed (OD-21).** Earlier reading of OD-3 and OD-14 §2 (provider-specific structural translation at the adapter boundary) as implementation. The **values** it produces for a given source model are mapping data, admitted at G3 (UP-9 (c)). | G3 (values only) | W1 payload builder, W3 adapter |
+| UP-5 | No time field in v1. | **Confirmed (OD-21).** Earlier reading of OD-9 + IC-5. `source_revision` is not a verified revision contract, so Odoo `write_date` is never carried there. `expires_at` stays unused unless G3 confirms a meaning (only CEG scoring honours `expires_at`, never a gate or GDS: BLOCKERS P-7). | G3 (expiry meaning only) | W1, W3 |
+| UP-6 | EIE ingress provider binding: admit `provider` only when the Gate-attested `packet.provenance.original_source_node` is on that provider's allow-list (default empty); require `observed_association_send_enabled` so CEG cross-checks every row. No CEG-side writer binding. | **Confirmed (OD-21).** Earlier reading of OD-8 + OD-3. This is existing enforcement reused. | — | W3 |
 | UP-7 | Odoo publisher shape: a dedicated association outbox model, an `ir.cron` created `active=False`, a new root ADR-023, module version bumps. These are "Ask" items under Odoo `AGENTS.md:94-96`. Publishing uses an explicit company allow-list and an `is_private = False` filter, never superuser visibility alone. | **Open**, part of **G2-Odoo**, which is requested only after G3 answers UP-9. OD-6 already covers the isolation rule. | G2-Odoo | W1 |
 | UP-8 | No retraction in v1; recorded as a production blocker. | **Superseded by OD-16.** Withdrawal is a production blocker with a defined direction, coordinated with the CEG CTO (BLOCKERS P-7). Development proceeds. | — | None in development |
-| UP-9 | **First fixture, smallest viable alternative under OD-15:** a facility-pair aggregate on the existing `TRANSACTED_WITH`, sourced from closed `plasticos.load` rows. Detail in §D.1. | **Open, provisional.** Needs G3. Introduces no node type, edge type or semantic primitive. | G3 | W1, W4-M, W3-M, W5-P |
+| UP-9 | **First fixture, smallest viable alternative under OD-15:** a facility-pair aggregate on the existing `TRANSACTED_WITH`, sourced from closed `plasticos.load` rows. Detail in §D.1. | **Not admitted (OD-25); preferred candidate.** G3 waits on CEG coordination (OD-25 questions, BLOCKERS P-11/P-12). Introduces no node type, edge type or semantic primitive. Synthetic acceptance proceeds without it. | G3 | W1, W4-M, W3-M, W5-P |
 
 ### D.1 UP-9: why not per-transaction, and the load-pair aggregate
 
@@ -234,14 +257,14 @@ Resumption prerequisites are in [lanes/IV_RESIDUALS.md](lanes/IV_RESIDUALS.md) �
 
 - CRM writeback stays disabled until it has a trusted connector, an approval, a journal and an owner.
 - MCP serving stays held until it has a real consumer and a Gate boundary.
-- ~~The synthetic simulation bridge stays an offline test and demo artifact.~~ Superseded: merged #537 retired it.
+- ~~The synthetic simulation bridge stays an offline test and demo artifact.~~ Retired (#537, ratified OD-23).
 
 ## F. What this register does not authorize
 
 - Merging any PR, enabling any production flag, provisioning credentials or keys, paid provider calls, or upgrading
   Neo4j (OD-12, OD-14 §6).
-- Writing to Gate, Odoo or CEG, or EIE product code, before gate **G2** records the operator's write authorization for
-  that repository and work unit (OD-12).
-- Changing a tenant spec before **G3** (UP-9).
+- Writing to Gate, Odoo or CEG, or EIE product code, outside a work unit **G2** authorized (OD-12; OD-24 authorizes
+  W2, W3, W4-S, W5-S and IV rows 23–25 only; Odoo W1 is deferred).
+- Changing a tenant spec before **G3** (UP-9, not admitted: OD-25).
 - Recording any CEG decision (D3, D4) or any N16 status in another repository's ledger (OD-17).
 - Treating any UP or CU entry as authority before its gate.

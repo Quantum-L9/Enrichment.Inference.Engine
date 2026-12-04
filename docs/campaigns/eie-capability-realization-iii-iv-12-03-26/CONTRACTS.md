@@ -1,7 +1,7 @@
 # Contracts: the one new transport payload, and the existing contracts it maps onto
 
-Freeze §1-§3 and §5 at **G0**. UP-3, UP-4, UP-5 and UP-6 are resolved by the assistant's reading of OD-3, OD-8 and OD-9
-([OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md) §D); G0 confirms them by non-objection. The fixture **values**
+Freeze §1-§3 and §5 at **G0**. UP-3, UP-4, UP-5 and UP-6 are **confirmed by G0 (OD-21)**
+([OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md) §D); §1-§3 and §5 are frozen. The fixture **values**
 (`plasticos.load`, `PLASTICOS_LOAD`, the endpoint fields) are UP-9 and are admitted only at G3; the transport shape does
 not depend on them. If G3 changes UP-9, regenerate both examples and [SHA256SUMS](SHA256SUMS) before W1 or W3 copy them.
 After G0, W1 (Odoo) and W3 (EIE) build against these bytes in parallel. Any change after G0 needs a CTO-QUESTION and a
