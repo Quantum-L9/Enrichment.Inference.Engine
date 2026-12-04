@@ -24,9 +24,11 @@ RETRACTS_KEY: Final = "retracts_key"
 #: Why CEG retracts; any other value is refused (CEG never sends one).
 REASON: Final = "reason"
 RETRACTION_REASONS: Final = frozenset({"premise_superseded", "rule_revision_changed"})
-#: Path, member by member, of the same key on an assert output: the intake
-#: records it on the retained target, so a later retraction finds what EIE consumed.
-FINDING_KEY_PATH: Final[tuple[str, ...]] = ("finding_key",)
+#: ``RETRACTS_KEY`` names the wire key CEG sent the asserting emission under: that
+#: packet's header ``idempotency_key``, which EIE already records as the target's
+#: ``producer_key`` (CEG ``engine/feedback/graph_inference_trigger.py`` at
+#: ``baf8c42``). It is not a member of an assert output, so the intake records the
+#: packet's key as each target's finding key (N17b).
 
 # ── W2, Half B: the node sync row's withdrawal member (EIE -> CEG) ──
 
