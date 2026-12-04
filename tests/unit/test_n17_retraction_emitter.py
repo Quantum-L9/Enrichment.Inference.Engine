@@ -525,3 +525,73 @@ def test_settled_history_is_unchanged_with_the_flag_off(flag_off: None) -> None:
 
 
 SENT_LINE = {"line_provenance": "enriched"}
+
+
+# ── Auditor findings for #541 (N17), CTO check 8 ─────────────────────────────
+#
+# W1 defines exactly two operations: no `op` (assert) and `op: "retract"`. With
+# the flag on, an output whose `op` is anything else (a case or whitespace
+# variant of "retract", or an unknown operation) is a malformed element. It is
+# neither a retraction nor an assert, so it must be refused (or recorded as a
+# no-op) and never retained as a target: today it is classified as an ordinary
+# assert and retained, with `value: None` or whatever value it carries, as a
+# fact to seed. Flag off is unaffected: `op` is then not read at all.
+
+
+@pytest.mark.parametrize(
+    ("op", "value"),
+    [("Retract", None), ("retract ", None), ("RETRACT", "west"), ("withdraw", "west")],
+)
+def test_audit_an_unknown_op_is_never_retained_as_a_target(
+    flag_on: None, op: str, value: Any
+) -> None:
+    output = _retract(**{wire.OP: op, "value": value})
+    targets, rejections, recordable = classify_packet(_packet([output]))
+    retractions, refused = classify_retractions(_packet([output]))
+    assert targets == [], f"op={op!r} was retained as an assert target"
+    assert not retractions
+    assert all(row.get("reason") is not None for row in recordable), recordable
+    assert REJECT_MALFORMED in {r.reason for r in [*rejections, *refused]}
+
+
+# Auditor finding for #541: test_n17_retraction_contract.py parametrizes over
+# `*wire.RETRACTION_REASONS`, a frozenset, so the order of its test ids depends
+# on the interpreter's hash seed. Under pytest-xdist every worker has its own
+# seed, and a run aborts with "Different tests were collected between gw0 and
+# gwN" before any test runs. Collection must be the same under any hash seed.
+
+
+def _collected_ids(seed: str) -> list[str]:
+    import os
+    import subprocess
+    import sys
+
+    target = "tests/contracts/tier2/test_n17_retraction_contract.py"
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    env["PYTHONHASHSEED"] = seed
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-o",
+            "addopts=",
+            "-p",
+            "no:cacheprovider",
+            target,
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return [line for line in done.stdout.splitlines() if line.startswith(target)]
+
+
+def test_audit_the_contract_collects_in_the_same_order_under_any_hash_seed() -> None:
+    first, second = _collected_ids("1"), _collected_ids("2")
+    assert first, "nothing collected"
+    assert first == second, "test ids depend on the hash seed (xdist collection mismatch)"
