@@ -54,10 +54,12 @@ half-accepted and a retransmit is queued once.
 | `expires_at` | TIMESTAMPTZ | TTL: a target no converge reached by then expires. |
 | `consumed_by` | VARCHAR(512) NULL | The converge that settled it (`converge:<idempotency key>`, else `converge:<tenant>:<entity>`). |
 | `created_at`, `updated_at`, `resolved_at` | TIMESTAMPTZ | Lifecycle timestamps; `resolved_at` set on a terminal state. |
+| `finding_key` | VARCHAR(256) NULL | Lane N17 (migration 007): the finding the output asserts. Written only while `L9_GRAPH_RETRACTION_ENABLED` is on; see *Retractions*. |
 
 Constraints: `uq_graph_return_targets_tenant_intake` UNIQUE (`tenant_id`, `intake_key`).
 Indexes: `ix_graph_return_targets_entity` (`tenant_id`, `entity_id`, `state`, `seq`),
-`ix_graph_return_targets_fact` (`tenant_id`, `fact_key`).
+`ix_graph_return_targets_fact` (`tenant_id`, `fact_key`),
+`ix_graph_return_targets_finding` (`tenant_id`, `finding_key`; migration 007).
 
 ## States
 
@@ -138,6 +140,47 @@ retained/consuming ──attempts spent────────▶ expired (atte
 `accepted` (intake answer) ≠ `retained` (row state) ≠ `consumed` (a converge
 used it) ≠ improved: whether the converge's result changed is the converge's
 own evidence (`graph_seeded` per pass, the response's field evidence).
+
+## Retractions (lane N17, joint retraction v1, D15)
+
+Only while `L9_GRAPH_RETRACTION_ENABLED` is on (default off; off, every output
+is classified exactly as above and nothing below is read or written). Wire
+names: `app/engines/retraction_wire.py` (CEG M2-L3, W1-W4).
+
+- **A retraction** is an output with `op: retract`. It names `retracts_key`,
+  `entity_id`, `field`, `rule` and a `reason` (`premise_superseded` |
+  `rule_revision_changed`). Any of them missing or empty, or another reason, is
+  `malformed`; one naming another tenant is `cross_tenant` and changes nothing.
+  It is never a target and never counts in `targets_queued`.
+- **Any other `op`.** With the flag on, an output whose `op` is present and is
+  not `retract` (for example `Retract` or `withdraw`) is `malformed`. Like any
+  unbindable output it is never recorded or seeded. No `op` is an assert, as
+  before.
+- **Finding key at intake.** An assert output's key
+  (`retraction_wire.FINDING_KEY_PATH`) is stored in
+  `graph_return_targets.finding_key` (migration 007, nullable).
+- **Recorded once** in `graph_retractions` per (tenant, producer key,
+  `retracts_key`), in the packet's own transaction under the tenant lock. A
+  replay records nothing more.
+- **Effect.** Every target of that tenant, entity, field, rule and finding key,
+  whether `retained`, `consuming` or `consumed`, becomes `rejected` (`reason`
+  `retracted`; a consumed one keeps its `outcome`). It is never seeded again.
+  When one had been consumed, the newest converge intent of the entity per
+  endpoint is read for its `field_lineage`. Each field it sent purely from that
+  finding is withdrawn by a `retraction` intent (`graph_sync_intents.md`
+  *Withdrawal*).
+- **Retraction states:**
+  - `withdrawal_queued`: at least one intent was recorded;
+  - `recorded`: targets matched, but nothing sent needed withdrawing;
+  - `no_match`: no target holds the key, so nothing changed.
+- **In-process fallback.** Without a store, a retraction drops the matching
+  queued targets only; nothing consumed can be withdrawn without durable
+  lineage, and this is logged.
+- **Seed lineage.** A converge run inside `seed_lineage_scope` records which
+  durable target seeded each field (`SeedLineage`). The flag-off converge
+  opens no scope.
+- **Operator view:** `pg_store.graph_retraction_status_counts`. Log:
+  `graph_retraction_recorded`.
 
 ## Operator view
 

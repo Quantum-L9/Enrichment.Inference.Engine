@@ -153,6 +153,14 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_GRAPH_RETRACTION_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Joint retraction v1 (N17, D15): record CEG retractions and withdraw converge values derived purely from the retracted finding (withdrawn_fields on the node sync row). Off: byte-identical to before."
+    sensitive: false
+    source: env
+
   - name: L9_LOOKUP_ASSERTED_CONFIDENCE
     type: float
     required: false

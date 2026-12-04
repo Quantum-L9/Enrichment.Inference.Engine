@@ -23,7 +23,9 @@ import threading
 import time
 import uuid
 from collections import Counter, OrderedDict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,6 +52,10 @@ class EnrichmentTarget:
     # The durable row this target was leased from (A4); None from the
     # in-process queue. Internal: never part of to_dict or any payload.
     intake_id: str | None = field(default=None, compare=False)
+    # Lane N17: the finding this target asserts (retraction_wire.FINDING_KEY_PATH),
+    # recorded only while L9_GRAPH_RETRACTION_ENABLED is on. Internal like
+    # intake_id: never part of to_dict or any payload.
+    finding_key: str | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -79,6 +85,8 @@ REJECT_CROSS_TENANT = "cross_tenant"
 REJECT_BELOW_THRESHOLD = "below_threshold"
 REJECT_FIELD_NOT_IN_SCHEMA = "field_not_in_schema"
 REJECT_TYPE_MISMATCH = "type_mismatch"
+#: Lane N17: CEG retracted the finding the target asserts; it is never seeded.
+REJECT_RETRACTED = "retracted"
 
 
 class GraphReturnCapacityError(RuntimeError):
@@ -108,6 +116,22 @@ class GraphReturnRejection:
     reason: str
     entity_id: str | None = None
     field_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GraphReturnRetraction:
+    """One Half A output: CEG retracts the finding ``retracts_key`` (lane N17).
+
+    Read only while ``L9_GRAPH_RETRACTION_ENABLED`` is on. The tenant is the
+    packet's, never the output's (EIE-SEC-01).
+    """
+
+    tenant_id: str
+    entity_id: str
+    field_name: str
+    rule: str
+    retracts_key: str
+    origin_packet_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +182,111 @@ def _confidence(output: Mapping[str, Any]) -> float | None:
     if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
         return None
     return confidence
+
+
+def retraction_enabled() -> bool:
+    """Whether joint retraction v1 is on (``L9_GRAPH_RETRACTION_ENABLED``), read per call."""
+    from app.core.config import get_settings
+
+    return bool(get_settings().l9_graph_retraction_enabled)
+
+
+def _finding_key(output: Mapping[str, Any]) -> str | None:
+    """The finding an ordinary output asserts, at ``retraction_wire.FINDING_KEY_PATH``."""
+    from app.engines.retraction_wire import FINDING_KEY_PATH
+
+    value: Any = output
+    for member in FINDING_KEY_PATH:
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(member)
+    key = _identity(value)
+    return key[:256] if key is not None else None
+
+
+def is_retraction_output(output: Any) -> bool:
+    """Whether ``output`` is a Half A retraction (``op: retract``); no ``op`` is an assert."""
+    from app.engines.retraction_wire import OP, OP_RETRACT
+
+    return isinstance(output, Mapping) and output.get(OP) == OP_RETRACT
+
+
+def _unknown_op(output: Mapping[str, Any]) -> bool:
+    """Whether ``output`` names an ``op`` that is neither an assert nor ``retract`` (W1)."""
+    from app.engines.retraction_wire import OP, OP_RETRACT
+
+    op = output.get(OP)
+    return op is not None and op != OP_RETRACT
+
+
+def _classify_retraction(
+    index: int, output: Mapping[str, Any], tenant_id: str, packet_id: str
+) -> tuple[GraphReturnRetraction | None, GraphReturnRejection | None]:
+    """Bind one retraction output, or say why it is refused (lane N17).
+
+    CEG never sends a malformed retraction; EIE still refuses one (W1): a
+    missing or empty key, entity, field or rule, or a reason outside
+    ``RETRACTION_REASONS``, is ``malformed``. One naming another tenant is
+    ``cross_tenant`` and changes nothing in either tenant. An unknown key is
+    recorded ``no_match`` by the store.
+    """
+    from app.engines.retraction_wire import REASON, RETRACTION_REASONS, RETRACTS_KEY
+
+    key = _identity(output.get(RETRACTS_KEY))
+    entity_id = _identity(output.get("entity_id"))
+    field_name = _identity(output.get("field"))
+    rule = _identity(output.get("rule"))
+    reason = output.get(REASON)
+    if (
+        key is None
+        or entity_id is None
+        or field_name is None
+        or rule is None
+        or not isinstance(reason, str)
+        or reason not in RETRACTION_REASONS
+    ):
+        return None, GraphReturnRejection(index, REJECT_MALFORMED, entity_id, field_name)
+    for member in ("tenant_id", "tenant"):
+        claimed = output.get(member)
+        if claimed is not None and str(claimed) != tenant_id:
+            return None, GraphReturnRejection(index, REJECT_CROSS_TENANT, entity_id, field_name)
+    return (
+        GraphReturnRetraction(
+            tenant_id=tenant_id,
+            entity_id=entity_id,
+            field_name=field_name,
+            rule=rule,
+            retracts_key=key[:256],
+            origin_packet_id=packet_id,
+        ),
+        None,
+    )
+
+
+def classify_retractions(
+    packet: TransportPacket,
+) -> tuple[list[GraphReturnRetraction], list[GraphReturnRejection]]:
+    """The packet's Half A retractions and refused retraction outputs (lane N17).
+
+    Empty while the flag is off: every output is then an ordinary output,
+    classified exactly as before (:func:`classify_packet`).
+    """
+    if not retraction_enabled():
+        return [], []
+    validate_graph_inference_packet(packet)
+    tenant_id = packet.tenant.org_id
+    packet_id = str(packet.header.packet_id)
+    retractions: list[GraphReturnRetraction] = []
+    rejections: list[GraphReturnRejection] = []
+    for index, output in enumerate(packet.payload.get("inference_outputs", [])):
+        if not is_retraction_output(output):
+            continue
+        retraction, rejection = _classify_retraction(index, output, tenant_id, packet_id)
+        if retraction is not None:
+            retractions.append(retraction)
+        if rejection is not None:
+            rejections.append(rejection)
+    return retractions, rejections
 
 
 def _classify_output(
@@ -214,8 +343,27 @@ def classify_packet(
     targets: list[EnrichmentTarget] = []
     rejections: list[GraphReturnRejection] = []
     recordable: list[dict[str, Any]] = []
+    # Lane N17: read once per packet. Off, nothing below differs from before.
+    retracting = retraction_enabled()
     for index, output in enumerate(packet.payload.get("inference_outputs", [])):
+        if retracting and is_retraction_output(output):
+            continue  # a Half A retraction: classify_retractions owns it
+        if retracting and isinstance(output, Mapping) and _unknown_op(output):
+            # W1 defines two operations: no `op` (assert) and `op: retract`. Any
+            # other `op` is neither: malformed, like any unbindable output, so it
+            # is refused and never bound, recorded or seeded.
+            rejections.append(
+                GraphReturnRejection(
+                    index,
+                    REJECT_MALFORMED,
+                    _identity(output.get("entity_id")),
+                    _identity(output.get("field")),
+                )
+            )
+            continue
         bound, rejection = _classify_output(index, output, tenant_id)
+        if retracting and bound is not None and isinstance(output, Mapping):
+            bound["finding_key"] = _finding_key(output)
         if rejection is not None:
             rejections.append(rejection)
         if bound is None:
@@ -274,6 +422,44 @@ def _log_rejections(tenant_id: str, packet_id: str, rejections: list[GraphReturn
         packet_id,
         dict(sorted(reasons.items())),
     )
+
+
+@dataclass
+class SeedLineage:
+    """Which finding each field a converge seeded came from (lane N17).
+
+    Filled while a :func:`seed_lineage_scope` is open: a durable claim records
+    each leased target's field and finding key, and the settle records which of
+    them the converge seeded. Only a durable target carries a finding key.
+    """
+
+    claimed: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+    seeded: set[str] = field(default_factory=set)
+
+    def finding_keys(self) -> dict[str, str]:
+        """``{seeded field: finding key}`` for every seeded target that names one."""
+        keys: dict[str, str] = {}
+        for intake_id in self.seeded:
+            field_name, finding = self.claimed.get(intake_id, ("", None))
+            if field_name and finding:
+                keys[field_name] = finding
+        return keys
+
+
+_seed_lineage: ContextVar[SeedLineage | None] = ContextVar("graph_seed_lineage", default=None)
+
+
+@contextmanager
+def seed_lineage_scope(lineage: SeedLineage | None) -> Iterator[None]:
+    """Record the seeds of every converge run inside the block into ``lineage``.
+
+    Scoped to the current task. ``None`` (the flag off) records nothing.
+    """
+    token = _seed_lineage.set(lineage)
+    try:
+        yield
+    finally:
+        _seed_lineage.reset(token)
 
 
 class GraphReturnChannel:
@@ -339,21 +525,47 @@ class GraphReturnChannel:
         take every eligible target: a packet is never half-accepted.
         """
         targets, rejections, recordable = classify_packet(packet)
+        retractions, refused_retractions = classify_retractions(packet)
+        rejections = rejections + refused_retractions
         tenant_id = packet.tenant.org_id
         packet_id = str(packet.header.packet_id)
         self._rejected += len(rejections)
         _log_rejections(tenant_id, packet_id, rejections)
         store = _durable_store()
         if store is not None:
-            return await self._retain(store, packet, recordable)
+            return await self._retain(store, packet, recordable, retractions)
+        if retractions:
+            self._retract_queued(retractions)
         return self._enqueue(packet, targets)
 
     async def _retain(
-        self, store: Any, packet: TransportPacket, recordable: list[dict[str, Any]]
+        self,
+        store: Any,
+        packet: TransportPacket,
+        recordable: list[dict[str, Any]],
+        retractions: list[GraphReturnRetraction] | None = None,
     ) -> int:
-        """Durable intake: one transaction for the whole packet (A4)."""
+        """Durable intake: one transaction for the whole packet (A4).
+
+        Lane N17: the packet's retractions are recorded in the same transaction
+        (``retractions`` is passed only when it holds any).
+        """
         tenant_id = packet.tenant.org_id
         key = producer_key(packet)
+        extra: dict[str, Any] = {}
+        if retractions:
+            extra["retractions"] = [
+                store.GraphRetractionIntake(
+                    tenant_id=r.tenant_id,
+                    entity_id=r.entity_id,
+                    field_name=r.field_name,
+                    rule=r.rule,
+                    retracts_key=r.retracts_key,
+                    producer_key=key,
+                    origin_packet_id=r.origin_packet_id,
+                )
+                for r in retractions
+            ]
         intakes = [
             store.GraphReturnIntake(
                 tenant_id=tenant_id,
@@ -365,6 +577,7 @@ class GraphReturnChannel:
                 producer_key=key,
                 origin_packet_id=str(packet.header.packet_id),
                 rejection=item["rejection"],
+                **({"finding_key": item["finding_key"]} if "finding_key" in item else {}),
             )
             for item in recordable
         ]
@@ -373,6 +586,7 @@ class GraphReturnChannel:
                 intakes,
                 capacity=GRAPH_RETURN_TENANT_CAPACITY,
                 ttl_seconds=GRAPH_RETURN_TTL_SECONDS,
+                **extra,
             )
         except GraphReturnCapacityError:
             self._refused_packets += 1
@@ -434,6 +648,39 @@ class GraphReturnChannel:
         # A retransmit is answered with what the packet got accepted.
         return len({k for k, _ in keyed})
 
+    def _retract_queued(self, retractions: list[GraphReturnRetraction]) -> int:
+        """In-process fallback (lane N17): drop queued targets a retraction names.
+
+        Without a durable store no lineage survives a converge, so nothing
+        already consumed can be withdrawn; that is logged, never guessed.
+        """
+        dropped = 0
+        for tenant_id in {r.tenant_id for r in retractions}:
+            q = self._queues.get(tenant_id)
+            mine = [r for r in retractions if r.tenant_id == tenant_id]
+            if q is None:
+                continue
+            kept: list[EnrichmentTarget] = []
+            removed: list[EnrichmentTarget] = []
+            for _ in range(q.qsize()):
+                target = q.get_nowait()
+                q.task_done()
+                if any(_retracts(r, target) for r in mine):
+                    removed.append(target)
+                else:
+                    kept.append(target)
+            for target in kept:
+                q.put_nowait(target)
+            self._forget(tenant_id, removed)
+            dropped += len(removed)
+        logger.info(
+            "graph_return_retractions_in_process dropped=%d retractions=%d "
+            "withdrawal=unavailable_without_durable_store",
+            dropped,
+            len(retractions),
+        )
+        return dropped
+
     def _remember(self, key: str) -> None:
         self._seen[key] = None
         while len(self._seen) > self._seen_limit:
@@ -467,6 +714,10 @@ class GraphReturnChannel:
             limit=max_targets,
         )
         self._drained += len(records)
+        lineage = _seed_lineage.get()
+        if lineage is not None:
+            for r in records:
+                lineage.claimed[str(r.id)] = (r.field_name, getattr(r, "finding_key", None))
         token = records[0].lease_owner if records else None
         return GraphReturnClaim(
             owner=token,
@@ -481,6 +732,7 @@ class GraphReturnChannel:
                     origin_inference_rule=r.rule,
                     created_at=r.created_at.timestamp(),
                     intake_id=str(r.id),
+                    finding_key=getattr(r, "finding_key", None),
                 )
                 for r in records
             ],
@@ -507,6 +759,9 @@ class GraphReturnChannel:
             logger.warning("GraphReturnChannel: durable store gone before settle")
             return 0
         held = {t.intake_id for t in claim.targets}
+        lineage = _seed_lineage.get()
+        if lineage is not None:
+            lineage.seeded.update(k for k, v in outcomes.items() if k in held and v == "seeded")
         return int(
             await store.settle_graph_return_targets(
                 owner=claim.owner,
@@ -613,6 +868,17 @@ class GraphReturnChannel:
             "durable": _durable_store() is not None,
             "queue_sizes": {t: q.qsize() for t, q in self._queues.items()},
         }
+
+
+def _retracts(retraction: GraphReturnRetraction, target: EnrichmentTarget) -> bool:
+    """Whether ``retraction`` names ``target``'s finding (same entity, field, rule if given)."""
+    return (
+        target.finding_key is not None
+        and target.finding_key == retraction.retracts_key
+        and target.entity_id == retraction.entity_id
+        and target.field_name == retraction.field_name
+        and target.origin_inference_rule == retraction.rule
+    )
 
 
 def build_graph_inference_result_envelope(

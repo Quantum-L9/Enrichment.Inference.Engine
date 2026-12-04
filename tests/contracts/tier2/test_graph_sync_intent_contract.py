@@ -47,11 +47,29 @@ COLUMNS = {
 }
 
 
+#: Added by migration 007 (lane N17), nullable; written only while
+#: L9_GRAPH_RETRACTION_ENABLED is on (graph_sync_intents.md *Withdrawal*).
+N17_COLUMNS = {"field_lineage"}
+N17_MIGRATION = REPO / "migrations" / "versions" / "007_graph_retraction.py"
+
+
 def test_model_columns_are_the_documented_columns() -> None:
-    assert set(GraphSyncIntent.__table__.columns.keys()) == COLUMNS
+    assert set(GraphSyncIntent.__table__.columns.keys()) == COLUMNS | N17_COLUMNS
     doc = DOC.read_text(encoding="utf-8")
-    for column in COLUMNS:
+    for column in COLUMNS | N17_COLUMNS:
         assert f"`{column}`" in doc, column
+
+
+def test_migration_007_adds_the_n17_column_nullable() -> None:
+    source = N17_MIGRATION.read_text(encoding="utf-8")
+    assert re.search(r'^down_revision = "006"$', source, re.M)
+    assert re.search(
+        r'op\.add_column\("graph_sync_intents", sa\.Column\("field_lineage", JSONB\(\), '
+        r"nullable=True\)\)",
+        source,
+    )
+    assert 'op.drop_column("graph_sync_intents", "field_lineage")' in source
+    assert all(GraphSyncIntent.__table__.columns[c].nullable for c in N17_COLUMNS)
 
 
 def test_migration_creates_every_model_column_after_004() -> None:
