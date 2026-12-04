@@ -10,19 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Joint retraction v1, EIE half (2026-12-04, lane N17, decision D15 v1),
-  behind `L9_GRAPH_RETRACTION_ENABLED` (default off; off is byte-identical).**
-  - A `graph-inference-result` output with `op: retract` is recorded once in
-    `graph_retractions`, and the targets holding its finding become
-    `rejected(retracted)`.
-  - Each converge value EIE derived purely from that finding (lineage stored
-    per intent in `graph_sync_intents.field_lineage`) is withdrawn on the node
-    sync row as `withdrawn_fields`, with a strictly greater `sync_version`.
-  - The ack's `withdrawals` block and `not_applicable` entries are parsed and
-    recorded.
-  - Migration 007 is additive and reversible.
-  - Contracts: `graph_return_intake.md` *Retractions*, `graph_sync_intents.md`
-    *Withdrawal*.
 - **An echoed request line list is never sent as EIE's `enriched` lines
   (2026-12-02, lane L5-C-F1, decision L5-C-F1-PREREQ).** On a two-writer row
   (it declares `line_provenance`), `converge_graph_fields` drops each line of a
@@ -133,6 +120,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds its extension values in the intent's own field set
   (`eie:extension_held`), read back as pending, so the next readable sync
   sends them. The three *As built* limits of L10-b are removed.
+- **Joint retraction v1, EIE half (2026-12-04, lane N17, decision D15 v1),
+  behind `L9_GRAPH_RETRACTION_ENABLED` (default off; off is byte-identical).**
+  - A `graph-inference-result` output with `op: retract` is recorded once in
+    `graph_retractions`, and the targets holding its finding become
+    `rejected(retracted)`.
+  - Each converge value EIE derived purely from that finding (lineage stored
+    per intent in `graph_sync_intents.field_lineage`) is withdrawn on the node
+    sync row as `withdrawn_fields`, with a strictly greater `sync_version`.
+  - The ack's `withdrawals` block and `not_applicable` entries are parsed and
+    recorded.
+  - Migration 007 is additive and reversible.
+  - Contracts: `graph_return_intake.md` *Retractions*, `graph_sync_intents.md`
+    *Withdrawal*.
 
 ### Fixed
 - **An empty converge writes nothing to the graph (2026-12-02, lane
