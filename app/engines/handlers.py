@@ -1606,6 +1606,7 @@ async def _run_canonical_converge(
         graph_fields = None
         if defer_graph:
             from app.engines.polymer_capability import shape_graph_fields
+            from app.engines.sourcemap import bind_shaper
 
             labelled = await converge_graph_fields(
                 tenant=tenant,
@@ -1617,7 +1618,7 @@ async def _run_canonical_converge(
                 request_entity=payload.get("entity"),
                 domain_spec=domain_spec,
                 node_label=node_label,
-                shape=shape_graph_fields,
+                shape=bind_shaper(domain_spec, node_label, fallback=shape_graph_fields),
                 graph_only=graph_only,
                 include_graph_only=include_graph_only,
                 graph_only_extra=graph_only_extra,

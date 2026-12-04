@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Declared line shaping: `items.sourcemap` on a childsync list<map> field
+  (2026-12-04, lane N15 (a), operator decision D14).** A cartridge declares how
+  a source record list becomes wire lines:
+  - `detect` keys;
+  - per line key, `from` dotted paths with a closed converter set
+    (`trimmed`, `text`, `decimal_id`) and `optional`;
+  - `on_empty: omit|keep`.
+
+  `app/engines/sourcemap.py` evaluates it with no domain vocabulary. Native
+  spec validation refuses a malformed or misplaced sourcemap, and requires the
+  childsync `targetid` and `edgeidentity` keys to be mapped and required. The
+  key is EIE-only: the `eie-ceg-sync/v2` verdict does not change. The converge
+  graph leg uses a declared sourcemap and otherwise falls back to
+  `polymer_capability`, so no cartridge changes behaviour in this release. A
+  parity oracle proves the PlasticOS declaration that N15 (b) will publish is
+  byte-identical to that module.
 - **An echoed request line list is never sent as EIE's `enriched` lines
   (2026-12-02, lane L5-C-F1, decision L5-C-F1-PREREQ).** On a two-writer row
   (it declares `line_provenance`), `converge_graph_fields` drops each line of a
