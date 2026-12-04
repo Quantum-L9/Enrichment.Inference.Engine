@@ -685,7 +685,7 @@ class SideEffectCoordinator:
         leased to exactly one. While converge graph sync is switched off,
         converge-origin intents are held (neither claimed nor resolved).
         """
-        held = frozenset() if _converge_graph_sync_enabled(settings) else frozenset({"converge"})
+        held = _held_origins(settings)
         # Lane L5-GUARD: bound the deferred intents, dispatch what is due, and
         # only then give every unproven tenant holding deferred intents its
         # re-probe opportunity, so a slow probe never delays a due intent.
@@ -831,9 +831,7 @@ class SideEffectCoordinator:
         await asyncio.gather(*(probe(tenant) for tenant in due))
         replay = await self._release_live_tenants(settings, router, labels)
         if replay and dispatch_limit > 0:
-            held = (
-                frozenset() if _converge_graph_sync_enabled(settings) else frozenset({"converge"})
-            )
+            held = _held_origins(settings)
             self._replay_dispatched = await self._dispatch_due(
                 settings, limit=dispatch_limit, held=held
             )
@@ -989,6 +987,7 @@ class SideEffectCoordinator:
         defer_graph_sync: bool = False,
         graph_fields: Mapping[str, Any] | None = None,
         graph_origin: str = "enrich",
+        field_lineage: Mapping[str, Any] | None = None,
     ) -> SideEffectReport:
         """Commit post-enrich side effects once per semantic key.
 
@@ -1089,6 +1088,7 @@ class SideEffectCoordinator:
                 defer_graph_sync=defer_graph_sync,
                 graph_fields=graph_fields,
                 graph_origin=graph_origin,
+                field_lineage=field_lineage,
             )
         finally:
             del self._in_flight[key]
@@ -1112,6 +1112,7 @@ class SideEffectCoordinator:
         defer_graph_sync: bool = False,
         graph_fields: Mapping[str, Any] | None = None,
         graph_origin: str = "enrich",
+        field_lineage: Mapping[str, Any] | None = None,
     ) -> SideEffectReport:
         """Run the effects for a key this call holds the reservation for."""
         report = SideEffectReport(key=key)
@@ -1173,6 +1174,8 @@ class SideEffectCoordinator:
                         endpoint=pin.entity_type if pin is not None else None,
                         contract_digest=graph_contract_digest,
                         origin=graph_origin,
+                        # Lane N17: None unless L9_GRAPH_RETRACTION_ENABLED is on.
+                        field_lineage=field_lineage,
                     )
                 store = ResultStore(tenant_id=tenant)
                 resp_obj = EnrichResponse.model_validate(response_dict)
@@ -1431,6 +1434,22 @@ def _deferral_bounds(settings: Any) -> tuple[int, timedelta]:
         )
         return _DEFERRED_MAX_COUNT_DEFAULT, timedelta(days=_DEFERRED_MAX_AGE_DAYS_DEFAULT)
     return max_count, max_age
+
+
+def _held_origins(settings: Any) -> frozenset[str]:
+    """The origins recovery leaves untouched, neither claimed nor resolved.
+
+    Converge intents while converge graph sync is off. Lane N17: a `retraction`
+    intent (a withdrawal) belongs to converge graph sync too, and is also held
+    while L9_GRAPH_RETRACTION_ENABLED is off, so no withdrawal is ever sent
+    with the flag off.
+    """
+    held: set[str] = set()
+    if not _converge_graph_sync_enabled(settings):
+        held.update({"converge", "retraction"})
+    if not getattr(settings, "l9_graph_retraction_enabled", False):
+        held.add("retraction")
+    return frozenset(held)
 
 
 def _converge_graph_sync_enabled(settings: Any) -> bool:

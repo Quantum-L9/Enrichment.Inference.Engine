@@ -15,6 +15,13 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from app.engines.inference.rule_loader import RuleDefinition, bound_node
+from app.engines.sourcemap import (
+    CONVERTERS,
+    LINE_KEY_FIELDS,
+    ON_EMPTY,
+    SOURCEMAP_KEYS,
+    childsync_fields,
+)
 from app.engines.spec_types import (
     TypeDeclarationError,
     describe,
@@ -276,6 +283,7 @@ def _sync_row_contract(
     _check_wire_shapes(row, children, path)
     for name, child in children.items():
         _check_childsync_field(row.get(name), name, child["targetid"], path)
+        _check_sourcemap(row[name], name, child, path)
     for edge in endpoint.get("taxonomyedges", []):
         _check_taxonomy_field(row.get(edge["field"]), edge["field"], path)
 
@@ -303,6 +311,85 @@ def _check_childsync_field(
     element = container["items"] if container["type"] == "list" else container
     if targetid not in {p["name"] for p in element["properties"]}:
         raise ValueError(f"{path}: childsync field {name} items must declare {targetid}")
+
+
+def _check_sourcemap(
+    container: dict[str, Any], name: str, child: dict[str, Any], path: str
+) -> None:
+    """A childsync field's declared line shaping (``items.sourcemap``, lane N15)."""
+    if "sourcemap" in container:
+        raise ValueError(f"{path}: {name}.sourcemap belongs on the items of a list<map> field")
+    element = container["items"] if container["type"] == "list" else container
+    if any(_carries_sourcemap(prop) for prop in element["properties"]):
+        raise ValueError(f"{path}: {name} declares a sourcemap below its items")
+    if "sourcemap" not in element:
+        return
+    context = f"{path}: {name}.items.sourcemap"
+    sourcemap = _mapping(element["sourcemap"], context)
+    if sourcemap.keys() - SOURCEMAP_KEYS:
+        raise ValueError(f"{context}: unsupported keys {sorted(sourcemap.keys() - SOURCEMAP_KEYS)}")
+    detect: set[str] = set()
+    for key in _list(sourcemap.get("detect"), f"{context}.detect", nonempty=True):
+        _unique(_identifier(key, f"{context}.detect"), detect, "sourcemap detect key")
+    if sourcemap.get("on_empty", "keep") not in ON_EMPTY:
+        raise ValueError(f"{context}.on_empty must be one of {sorted(ON_EMPTY)}")
+    keys = _sourcemap_keys(sourcemap, {p["name"] for p in element["properties"]}, context)
+    _check_identity_keys(keys, child, context)
+
+
+def _sourcemap_keys(sourcemap: dict[str, Any], declared: set[str], context: str) -> dict[str, Any]:
+    keys = _mapping(sourcemap.get("keys"), f"{context}.keys")
+    if not keys:
+        raise ValueError(f"{context}.keys must not be empty")
+    for key, raw in keys.items():
+        _identifier(key, f"{context}.keys")
+        if key not in declared:
+            raise ValueError(f"{context}.keys.{key} is not a declared item property")
+        _check_line_key(_mapping(raw, f"{context}.keys.{key}"), f"{context}.keys.{key}")
+    return keys
+
+
+def _check_identity_keys(keys: dict[str, Any], child: dict[str, Any], context: str) -> None:
+    """The childsync targetid and edgeidentity must be mapped and required."""
+    identities = {child["targetid"]}
+    if isinstance(child.get("edgeidentity"), str):
+        identities.add(child["edgeidentity"])
+    for identity in sorted(identities):
+        if identity not in keys or keys[identity].get("optional") is True:
+            raise ValueError(f"{context}: identity key {identity} must be mapped and required")
+
+
+def _check_line_key(rule: dict[str, Any], context: str) -> None:
+    if rule.keys() - LINE_KEY_FIELDS:
+        raise ValueError(f"{context}: unsupported keys {sorted(rule.keys() - LINE_KEY_FIELDS)}")
+    for source in _list(rule.get("from"), f"{context}.from", nonempty=True):
+        text = _text(source, f"{context}.from")
+        for part in text.split("."):
+            _identifier(part, f"{context}.from")
+    if "as" in rule and rule["as"] not in CONVERTERS:
+        raise ValueError(f"{context}.as must be one of {sorted(CONVERTERS)}")
+    if "optional" in rule and type(rule["optional"]) is not bool:
+        raise ValueError(f"{context}.optional must be boolean")
+
+
+def _sourcemap_placements(declarations: dict[str, dict[str, dict[str, Any]]], sync: object) -> None:
+    """A sourcemap is valid only on the items of a synced childsync field."""
+    allowed = childsync_fields({"sync": sync})
+    for label, props in declarations.items():
+        for name, prop in props.items():
+            if _carries_sourcemap(prop) and (label, name) not in allowed:
+                raise ValueError(
+                    f"{label}.{name}: a sourcemap is valid only on a childsync field's items"
+                )
+
+
+def _carries_sourcemap(decl: object) -> bool:
+    if not isinstance(decl, dict):
+        return False
+    if "sourcemap" in decl:
+        return True
+    nested = [decl.get("items")] + list(decl.get("properties") or [])
+    return any(_carries_sourcemap(item) for item in nested)
 
 
 def _check_taxonomy_field(decl: dict[str, Any] | None, name: str, path: str) -> None:
@@ -384,4 +471,5 @@ def validate_spec(raw: object, tenant_id: str) -> dict[str, Any]:
         _subjects(spec["subjects"], nodes)
     if "sync" in spec:
         _sync(spec["sync"], declarations)
+    _sourcemap_placements(declarations, spec.get("sync"))
     return deepcopy(spec)

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import ast
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -78,8 +80,12 @@ class CountingStore(MemoryStore):
         return await super().reserve(tenant_id, day, amount, cap)
 
 
-def _flag(value: str) -> Any:
-    return patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_ENABLED": value})
+@contextmanager
+def _flag(value: str) -> Iterator[None]:
+    """The sweep flag set, the observed-association ingest flag unset (its default)."""
+    with patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_ENABLED": value}):
+        os.environ.pop("L9_OBSERVED_ASSOCIATION_INGEST_ENABLED", None)
+        yield
 
 
 # ── S01 / S02: flag off ────────────────────────────────────────────────────

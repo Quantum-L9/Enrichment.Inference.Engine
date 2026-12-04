@@ -46,7 +46,7 @@ contracts:
     - AGENTS.md
     - AI_AGENT_REVIEW_CHECKLIST.md
     - REPO_MAP.md
-    description: Production action handlers aligned to runtime registrations
+    description: Production action handlers aligned to runtime registrations; with L9_GRAPH_RETRACTION_ENABLED on, the converge intent records each sent value's field_lineage (Realization II N17)
   - path: app/engines/graph_sync_client.py
     contract_version: "1.0.0"
     required_refs:
@@ -55,12 +55,12 @@ contracts:
     - REPO_MAP.md
     description: Gate-only outbound transport client
   - path: app/engines/packet_router.py
-    contract_version: "1.0.0"
+    contract_version: "1.1.0"
     required_refs:
     - AGENTS.md
     - ARCHITECTURE.md
     - REPO_MAP.md
-    description: Gate-only egress for graph sync and score invalidation with bounded, key-gated retry
+    description: Gate-only egress for graph sync and score invalidation with bounded, key-gated retry; with L9_GRAPH_RETRACTION_ENABLED on, a withdrawal row carries withdrawn_fields and its sync-ack withdrawals block is parsed (Realization II N17)
   - path: app/services/gate_client.py
     contract_version: "1.1.0"
     required_refs:

@@ -467,3 +467,15 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > and the registry. The domain-vocabulary guard's allowlist no longer names the
 > demo; the N14 block above that keeps it "until its retirement PR" is
 > superseded.
+
+> **2026-12-04 correction (additive; append-only), lane IV rows 23-25:** the
+> "Lint / test gotchas" note that `ruff format --check .` flags
+> `app/agents/deal_risk.py` is stale: that file no longer exists. Realization
+> III-IV retired the unreachable `app/agents/lead_router.py`
+> (`LeadRouterAgent`), `app/agents/deal_risk.py` (`DealRiskAgent`) and
+> `app/agents/handoff.py` (`HandoffAgent`), with their
+> `tests/test_agents.py` classes, their `UNREACHABLE_BASELINE` entries and the
+> `audit-pr-review.yml` legacy-baseline entry for `deal_risk.py`. The MCP tools
+> named `lead_router` and `deal_risk` in `app/agents/mcp_server.py` are
+> different symbols that route to `enrich`; they, their tool schemas and their
+> contract tests are unchanged, as is the `HANDOFF` packet type.

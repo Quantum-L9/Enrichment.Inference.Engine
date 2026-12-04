@@ -37,7 +37,7 @@ leaves none.
 | `endpoint` | VARCHAR(128) NULL | CEG sync endpoint (`entity_type`) resolved at commit, when one resolved. |
 | `contract_digest` | VARCHAR(64) NULL | SHA-256 of the endpoint contract (entity type, id property, target node, typed row schema) the fields were admitted against. NULL when no contract resolved at commit; such a row is refused at dispatch (`refused:unpinned`), never sent. |
 | `cartridge_revision` | VARCHAR(128) NULL | Reserved for the effective spec revision; not populated by A2. |
-| `origin` | VARCHAR(32) | Workflow the obligation belongs to: `enrich` or `converge`. Recovery holds `converge` rows while `CONVERGE_GRAPH_SYNC_ENABLED` is off. |
+| `origin` | VARCHAR(32) | Workflow the obligation belongs to: `enrich`, `converge`, or (lane N17) `retraction`, a withdrawal. Recovery holds `converge` and `retraction` rows while `CONVERGE_GRAPH_SYNC_ENABLED` is off, and `retraction` rows while `L9_GRAPH_RETRACTION_ENABLED` is off. |
 | `fields` | JSONB | Exactly the typed fields the leg sends (see *Field set and provenance*): in full mode each with its provenance property, in legacy mode the admitted values unlabelled; a `list<map>` stays a list of maps. |
 | `enrichment_result_id` | UUID NULL | The `enrichment_results` row this obligation follows. |
 | `state` | VARCHAR(32) | See *States*. |
@@ -46,6 +46,7 @@ leaves none.
 | `lease_owner` / `lease_expires_at` | VARCHAR(128) / TIMESTAMPTZ NULL | Fencing token of the current claim (`<owner>#<token>`, new on every claim) and its lease. |
 | `last_error` / `last_ack` | TEXT / JSONB NULL | Last failure reason; CEG's acknowledgment when acknowledged. An acknowledged or refused row whose transport retried inside its claim carries `retried_in_claim` here (rule 5). |
 | `created_at`, `updated_at`, `resolved_at` | TIMESTAMPTZ | Lifecycle timestamps; `resolved_at` set on a terminal state. |
+| `field_lineage` | JSONB NULL | Lane N17 (migration 007): per sent value, the CEG findings it needed. Written only while `L9_GRAPH_RETRACTION_ENABLED` is on; see *Withdrawal*. |
 
 Constraints: `uq_graph_sync_intents_tenant_key` UNIQUE (`tenant_id`, `effect_key`).
 Indexes: `ix_graph_sync_intents_due` (`state`, `next_attempt_at`),
@@ -867,6 +868,68 @@ fails on any other.
 bundle. This subsection, the tier-2 test
 `tests/contracts/tier2/test_empty_converge_contract.py` and the CHANGELOG
 entry change together with them.
+
+### Withdrawal (lane N17, joint retraction v1, D15)
+
+Only while `L9_GRAPH_RETRACTION_ENABLED` is on (default off). Wire names:
+`app/engines/retraction_wire.py`. With the flag off:
+
+- no row carries `withdrawn_fields`;
+- `field_lineage` is never written or read (the column is deferred, and left
+  out of every record and claim);
+- `retraction` intents are held by recovery, neither claimed nor resolved.
+
+- **`field_lineage`** (JSONB, migration 007, nullable).
+  - It is written in the result's transaction by a converge intent:
+    `{field: {"findings": [key, ...], "provider_evidence": false}}`.
+  - It lists only the sent values a retraction could withdraw. Each is
+    labelled `X_provenance: enriched` on an enriched writer's row, derived by a
+    rule, with no provider evidence and no observation.
+  - `findings` holds the CEG findings every derivation of the value needed
+    (`handlers.field_lineage`). An input of unknown origin needs none, so it is
+    never withdrawn.
+- **Withdrawal intent** (`origin: retraction`), recorded by the retraction in
+  its own transaction:
+  - It copies the source converge intent's endpoint, label, domain and pinned
+    contract.
+  - Its field set is `{withdrawn_fields: [names], line_provenance: enriched}`.
+    No value is carried, and never a null (G5).
+  - Its `seq` (sent as `sync_version`) is above the source's, so the version
+    is strictly greater (W4). It is claimed only after the source, like any
+    newer version.
+- **Which fields go.**
+  - Each field is decided by its own latest write or withdrawal that reached
+    the graph, or is about to; one in `failed_terminal` or `superseded` decides
+    nothing.
+  - The field is withdrawn only when that deciding write's lineage needed the
+    retracted finding.
+  - A converge intent recorded after the retraction (it was in flight)
+    reconciles in its own transaction, against every recorded retraction of
+    the findings it names.
+  - The echo guard's settled history drops a withdrawn field, so a later write
+    of it is sent.
+- **Never emitted** (refused locally, settled terminal, nothing sent):
+  - a name the row does not declare `<name>_provenance` for
+    (`withdrawal_field_not_governed`);
+  - a row that is not the enriched writer's on a two-writer endpoint
+    (`withdrawal_requires_enriched_row`);
+  - a row without a durable `sync_version` (`withdrawal_requires_sync_version`);
+  - a malformed list (`withdrawal_malformed`).
+- **Ack (W3).** With the flag on, the v1 ack may carry `withdrawals`
+  (`withdrawn` and `not_applicable_observed`, each a list of `{id, field}`).
+  - A malformed `withdrawals` block never confirms.
+  - `not_applicable` rows entries (`withdrawal_not_applicable_observed`, or
+    `withdrawal_not_newer` for an equal version) are parsed. A row with no
+    field withdrawn settles as `not_applicable:<reasons>`, recorded and never
+    taken for a success.
+  - `stale_sync_version` stays the stale path, and a whole-row refusal stays a
+    refusal.
+  - An acknowledged withdrawal keeps the ack, `withdrawals` included, in
+    `last_ack`.
+- **C-13 lockstep.** `handlers.py` (1.1.0) and `packet_router.py` (1.1.0) change
+  with this section. They are pinned by `tests/unit/test_n17_retraction_emitter.py`,
+  `tests/integration/test_n17_retraction_pg.py` and
+  `tests/contracts/tier2/test_n17_retraction_contract.py`.
 
 ## Operator view
 

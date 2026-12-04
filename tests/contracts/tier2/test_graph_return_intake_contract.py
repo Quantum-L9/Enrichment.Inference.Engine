@@ -50,11 +50,28 @@ COLUMNS = {
 }
 
 
+#: Added by migration 007 (lane N17), nullable; written only while
+#: L9_GRAPH_RETRACTION_ENABLED is on (graph_return_intake.md *Retractions*).
+N17_COLUMNS = {"finding_key"}
+N17_MIGRATION = REPO / "migrations" / "versions" / "007_graph_retraction.py"
+
+
 def test_model_columns_are_the_documented_columns() -> None:
-    assert set(GraphReturnTarget.__table__.columns.keys()) == COLUMNS
+    assert set(GraphReturnTarget.__table__.columns.keys()) == COLUMNS | N17_COLUMNS
     doc = DOC.read_text(encoding="utf-8")
-    for column in COLUMNS:
+    for column in COLUMNS | N17_COLUMNS:
         assert f"`{column}`" in doc, column
+
+
+def test_migration_007_adds_the_n17_column_nullable() -> None:
+    source = N17_MIGRATION.read_text(encoding="utf-8")
+    assert re.search(r'^down_revision = "006"$', source, re.M)
+    assert re.search(
+        r'"graph_return_targets", sa\.Column\("finding_key", sa\.String\(256\), nullable=True\)',
+        source,
+    )
+    assert 'op.drop_column("graph_return_targets", "finding_key")' in source
+    assert all(GraphReturnTarget.__table__.columns[c].nullable for c in N17_COLUMNS)
 
 
 def test_migration_creates_every_model_column_after_005() -> None:
@@ -82,10 +99,13 @@ def test_entity_and_fact_indexes_match_the_migration() -> None:
     assert indexes == {
         "ix_graph_return_targets_entity": ("tenant_id", "entity_id", "state", "seq"),
         "ix_graph_return_targets_fact": ("tenant_id", "fact_key"),
+        # Migration 007 (lane N17): a retraction finds its targets by finding key.
+        "ix_graph_return_targets_finding": ("tenant_id", "finding_key"),
     }
     source = MIGRATION.read_text(encoding="utf-8")
-    for name in indexes:
+    for name in ("ix_graph_return_targets_entity", "ix_graph_return_targets_fact"):
         assert name in source
+    assert "ix_graph_return_targets_finding" in N17_MIGRATION.read_text(encoding="utf-8")
 
 
 def test_states_reasons_and_outcomes_are_documented() -> None:

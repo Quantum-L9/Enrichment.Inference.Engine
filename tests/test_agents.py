@@ -1,16 +1,13 @@
 """
 Tests for agent modules.
 
-Validates MCP server, lead router, deal risk, and handoff agents.
+Validates the MCP server.
 """
 
 from __future__ import annotations
 
 import json
 
-from app.agents.deal_risk import DealRiskAgent
-from app.agents.handoff import HandoffAgent
-from app.agents.lead_router import LeadRouterAgent
 from app.agents.mcp_server import MCPServer
 
 # ---------------------------------------------------------------------------
@@ -94,144 +91,3 @@ class TestMCPServer:
             assert schema["type"] == "object"
             assert "properties" in schema
             assert "required" in schema
-
-
-# ---------------------------------------------------------------------------
-# Lead Router Tests
-# ---------------------------------------------------------------------------
-
-
-class TestLeadRouter:
-    """Lead routing agent tests."""
-
-    def test_no_reps_returns_unassigned(self) -> None:
-        agent = LeadRouterAgent()
-        result = agent.route({"company_name": "Test"})
-        assert result.assigned_rep == "unassigned"
-        assert result.confidence == 0.0
-
-    def test_territory_match(self) -> None:
-        config = {
-            "reps": [
-                {"name": "Alice", "territories": ["US"], "industries": []},
-                {"name": "Bob", "territories": ["UK"], "industries": []},
-            ]
-        }
-        agent = LeadRouterAgent(team_config=config)
-        result = agent.route({"company_location_country": "US"})
-        assert result.assigned_rep == "Alice"
-        assert result.confidence > 0
-
-    def test_industry_match(self) -> None:
-        config = {
-            "reps": [
-                {"name": "Alice", "territories": [], "industries": ["SaaS"]},
-                {"name": "Bob", "territories": [], "industries": ["Finance"]},
-            ]
-        }
-        agent = LeadRouterAgent(team_config=config)
-        result = agent.route({"company_industry": "SaaS"})
-        assert result.assigned_rep == "Alice"
-
-    def test_fallback_reps_populated(self) -> None:
-        config = {
-            "reps": [
-                {"name": "Alice", "territories": ["US"], "industries": []},
-                {"name": "Bob", "territories": [], "industries": []},
-                {"name": "Carol", "territories": [], "industries": []},
-            ]
-        }
-        agent = LeadRouterAgent(team_config=config)
-        result = agent.route({"company_location_country": "US"})
-        assert len(result.fallback_reps) <= 2
-
-
-# ---------------------------------------------------------------------------
-# Deal Risk Tests
-# ---------------------------------------------------------------------------
-
-
-class TestDealRisk:
-    """Deal risk assessment agent tests."""
-
-    def test_complete_deal_low_risk(self) -> None:
-        agent = DealRiskAgent()
-        result = agent.assess(
-            {
-                "opportunity_name": "Big Deal",
-                "opportunity_stage": "negotiation",
-                "opportunity_amount": 100000,
-                "opportunity_close_date": "2026-06-01",
-                "opportunity_account_id": "acc-123",
-                "opportunity_stakeholders": [{"name": "CEO", "role": "decision_maker"}],
-            },
-            enrichment_quality=0.9,
-        )
-        assert result.risk_level in ("low", "medium")
-        assert result.risk_score < 0.5
-
-    def test_missing_fields_high_risk(self) -> None:
-        agent = DealRiskAgent()
-        result = agent.assess({}, enrichment_quality=0.1)
-        assert result.risk_level in ("high", "critical")
-        assert result.risk_score > 0.5
-
-    def test_dimension_scores_present(self) -> None:
-        agent = DealRiskAgent()
-        result = agent.assess({"opportunity_name": "Test"})
-        assert "data_completeness" in result.dimension_scores
-        assert "enrichment_quality" in result.dimension_scores
-        assert "timeline" in result.dimension_scores
-        assert "stakeholder_coverage" in result.dimension_scores
-        assert "competitive_pressure" in result.dimension_scores
-
-
-# ---------------------------------------------------------------------------
-# Handoff Tests
-# ---------------------------------------------------------------------------
-
-
-class TestHandoff:
-    """Sales-to-CS handoff agent tests."""
-
-    def test_basic_handoff(self) -> None:
-        agent = HandoffAgent()
-        doc = agent.generate(
-            deal_data={
-                "opportunity_id": "opp-123",
-                "account_name": "Test Corp",
-                "opportunity_name": "Big Deal",
-                "opportunity_amount": 100000,
-                "opportunity_stage": "closed_won",
-            },
-            enrichment_data={
-                "company_name": "Test Corp",
-                "company_industry": "SaaS",
-                "company_location_city": "Austin",
-                "company_location_state": "TX",
-                "company_location_country": "US",
-            },
-        )
-        assert doc.deal_id == "opp-123"
-        assert doc.account_name == "Test Corp"
-        assert "account_overview" in doc.sections
-        assert "deal_summary" in doc.sections
-        assert len(doc.action_items) > 0
-
-    def test_missing_stakeholders_flagged(self) -> None:
-        agent = HandoffAgent()
-        doc = agent.generate(deal_data={"opportunity_id": "opp-1"})
-        assert any("stakeholder" in f.lower() for f in doc.risk_flags)
-
-    def test_location_builder(self) -> None:
-        agent = HandoffAgent()
-        loc = agent._build_location(
-            {
-                "company_location_city": "Austin",
-                "company_location_state": "TX",
-                "company_location_country": "US",
-            }
-        )
-        assert "Austin" in loc
-        assert "TX" in loc
-        assert "US" in loc

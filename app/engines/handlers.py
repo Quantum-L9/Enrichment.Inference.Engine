@@ -129,6 +129,7 @@ async def _persist_and_sync(
     defer_graph_sync: bool = False,
     graph_fields: Mapping[str, Any] | None = None,
     graph_origin: str = "enrich",
+    field_lineage: Mapping[str, Any] | None = None,
 ) -> SideEffectReport:
     """
     Delegate post-enrich side effects to the single SideEffectCoordinator (TASK-021).
@@ -198,6 +199,7 @@ async def _persist_and_sync(
         defer_graph_sync=defer_graph_sync,
         graph_fields=graph_fields,
         graph_origin=graph_origin,
+        **({"field_lineage": field_lineage} if field_lineage is not None else {}),
     )
 
 
@@ -343,6 +345,82 @@ def graph_origin_fields(result: Mapping[str, Any]) -> frozenset[str]:
             for name in entry.get(key) or []:
                 last[str(name)] = "run"
     return frozenset(name for name, source in last.items() if source == "graph")
+
+
+def field_lineage(
+    result: Mapping[str, Any],
+    seed_keys: Mapping[str, str],
+    graph_fields: Mapping[str, Any],
+    request_entity: Mapping[str, Any] | None,
+) -> dict[str, dict[str, Any]]:
+    """What each value the converge row sends was derived from (lane N17, SPEC §4.3).
+
+    For every sent field ``F`` labelled ``F_provenance: enriched`` on an enriched
+    writer's row (``line_provenance: enriched``) and derived by a rule, the
+    entry is ``{"findings": [...], "provider_evidence": False}``. ``findings``
+    holds the keys of the CEG findings whose retraction leaves ``F`` with no
+    derivation: the keys every derivation of ``F`` needed. A rule needs all of
+    its inputs, so one derivation needs every finding any input needs; a field
+    derived more than once, or seeded as well as derived, needs only the keys
+    common to all of them. A field with provider evidence (a pass enriched it,
+    or the request observed it) has none, and neither has an input with such
+    evidence or of unknown origin: an unknown is kept, never withdrawn. Fields
+    that no retraction could withdraw are omitted.
+
+    ``seed_keys`` maps each field the converge seeded from a durable graph
+    target to that target's finding key
+    (:meth:`graph_return_channel.SeedLineage.finding_keys`).
+    """
+    from app.engines.sync_field_set import ENRICHED, LINE_PROVENANCE, provenance_property
+
+    if graph_fields.get(LINE_PROVENANCE) != ENRICHED:
+        return {}
+    passes = [e for e in result.get("inferences") or [] if isinstance(e, Mapping)]
+    observed, _ = observed_values(request_entity, result)
+    evidence = set(observed)
+    seeded: set[str] = set()
+    derivations: dict[str, list[frozenset[str]]] = {}
+    for entry in passes:
+        evidence.update(str(n) for n in entry.get("enriched") or [])
+        seeded.update(str(n) for n in entry.get("graph_seeded") or [])
+        provenance = entry.get("inference_provenance")
+        if not isinstance(provenance, Mapping):
+            continue
+        for name, record in provenance.items():
+            inputs = record.get("inputs") if isinstance(record, Mapping) else None
+            if isinstance(inputs, Mapping):
+                derivations.setdefault(str(name), []).append(frozenset(str(i) for i in inputs))
+
+    memo: dict[str, frozenset[str]] = {}
+
+    def needed(name: str, path: frozenset[str]) -> frozenset[str]:
+        if name in memo:
+            return memo[name]
+        if name in evidence or name in path:
+            return frozenset()
+        supports: list[frozenset[str]] = []
+        if name in seeded:
+            key = seed_keys.get(name)
+            supports.append(frozenset({key}) if key else frozenset())
+        for inputs in derivations.get(name, []):
+            support: frozenset[str] = frozenset()
+            for item in inputs:
+                support |= needed(item, path | {name})
+            supports.append(support)
+        found = frozenset.intersection(*supports) if supports else frozenset()
+        memo[name] = found
+        return found
+
+    lineage: dict[str, dict[str, Any]] = {}
+    for name in sorted(graph_fields):
+        if name not in derivations or name in evidence:
+            continue
+        if graph_fields.get(provenance_property(name)) != ENRICHED:
+            continue
+        findings = needed(name, frozenset())
+        if findings:
+            lineage[name] = {"findings": sorted(findings), "provider_evidence": False}
+    return lineage
 
 
 async def converge_graph_fields(
@@ -1529,26 +1607,34 @@ async def _run_canonical_converge(
     # of X_confidence. The answer (v2 `field_evidence` included) is unchanged.
     field_confidences = _request_confidences(loop_kwargs)
 
+    # Lane N17: with L9_GRAPH_RETRACTION_ENABLED on, the finding each seeded
+    # field came from is recorded for the graph leg's lineage; off, nothing is.
+    from app.services.graph_return_channel import SeedLineage, seed_lineage_scope
+
+    seed_lineage = (
+        SeedLineage() if getattr(settings, "l9_graph_retraction_enabled", False) else None
+    )
     # EIE-POST-F001: identity lets each pass consume this entity's
     # graph-inference-result targets from GraphReturnChannel.
-    response = await run_convergence_loop(
-        request=request,
-        settings=settings,
-        kb_resolver=_kb,
-        idem_store=_idem,
-        inference_rules=inference_rules,
-        domain_hints=domain_hints,
-        # The effective revision's full spec, from the same single read as the
-        # hints and rules, so field classification and planning see the domain.
-        domain_spec=domain_spec,
-        tenant_id=tenant,
-        entity_id=entity_id,
-        # F06: inference is bound to the node this request addresses -- the
-        # resolved node of a v2 request (its body carries it), else the v1
-        # body's `node_label`, else the spec's only node. None runs every rule.
-        node_label=node_label,
-        **loop_kwargs,
-    )
+    with seed_lineage_scope(seed_lineage):
+        response = await run_convergence_loop(
+            request=request,
+            settings=settings,
+            kb_resolver=_kb,
+            idem_store=_idem,
+            inference_rules=inference_rules,
+            domain_hints=domain_hints,
+            # The effective revision's full spec, from the same single read as the
+            # hints and rules, so field classification and planning see the domain.
+            domain_spec=domain_spec,
+            tenant_id=tenant,
+            entity_id=entity_id,
+            # F06: inference is bound to the node this request addresses -- the
+            # resolved node of a v2 request (its body carries it), else the v1
+            # body's `node_label`, else the spec's only node. None runs every rule.
+            node_label=node_label,
+            **loop_kwargs,
+        )
     result = response.model_dump()
     # Lane L10-a: admitted graph-only values the request schema does not name
     # reach CEG, never the answer. Captured before the cut below drops them, and
@@ -1604,8 +1690,10 @@ async def _run_canonical_converge(
         # recovered it.
         defer_graph = settings.converge_graph_sync_enabled
         graph_fields = None
+        lineage: dict[str, Any] | None = None
         if defer_graph:
             from app.engines.polymer_capability import shape_graph_fields
+            from app.engines.sourcemap import bind_shaper
 
             labelled = await converge_graph_fields(
                 tenant=tenant,
@@ -1617,7 +1705,7 @@ async def _run_canonical_converge(
                 request_entity=payload.get("entity"),
                 domain_spec=domain_spec,
                 node_label=node_label,
-                shape=shape_graph_fields,
+                shape=bind_shaper(domain_spec, node_label, fallback=shape_graph_fields),
                 graph_only=graph_only,
                 include_graph_only=include_graph_only,
                 graph_only_extra=graph_only_extra,
@@ -1632,6 +1720,10 @@ async def _run_canonical_converge(
                 tenant, entity_id, labelled, domain_spec, node_label
             )
             defer_graph = graph_fields is not None
+            if seed_lineage is not None and graph_fields is not None:
+                lineage = field_lineage(
+                    result, seed_lineage.finding_keys(), graph_fields, payload.get("entity")
+                )
         try:
             report = await _persist_and_sync(
                 tenant,
@@ -1644,6 +1736,7 @@ async def _run_canonical_converge(
                 defer_graph_sync=defer_graph,
                 graph_fields=graph_fields,
                 graph_origin="converge",
+                **({"field_lineage": lineage} if lineage is not None else {}),
             )
         except PersistenceRequiredError as exc:
             logger.error(
