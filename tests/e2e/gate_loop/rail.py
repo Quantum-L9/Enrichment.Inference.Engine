@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -1450,24 +1451,67 @@ def p23_requirements(
     }
 
 
-def _restart_ceg() -> dict:
-    """Restart the CEG container and prove it: StartedAt moved and Gate is ready again.
+GRAPH_ROUTE_PROBE = {
+    "action": "health-assess",
+    "tenant": "synthneutral",
+    "key_id": "op-gl",
+    "payload": {"subaction": "health_report"},
+}
+GRAPH_ROUTABLE_S = 180.0
 
-    A CEG that does not come back leaves the stack unusable for every later case.
+
+def graph_routed(r: dict) -> bool:
+    """A routed call came back from graph: Gate sent it to a node it holds healthy."""
+    return r.get("ok") is True and (r.get("response") or {}).get("source_node") == "graph"
+
+
+def _wait_graph_routable(budget_s: float) -> tuple[bool, list[dict]]:
+    """Poll an operator health-assess through Gate until it is answered by graph again.
+
+    Gate's /v1/ready reports the seam routable from registrations, not node health: right after a
+    CEG restart it can answer ready while Gate still holds graph unhealthy and refuses every sync to
+    it (NoHealthyNodeError). Only a call Gate actually routed to graph proves the route is back.
     """
+    deadline = time.monotonic() + budget_s
+    tries: list[dict] = []
+    while True:
+        r = drive("execute", GRAPH_ROUTE_PROBE)
+        tries.append({k: r.get(k) for k in ("ok", "elapsed_s", "error")})
+        if graph_routed(r):
+            return True, tries[-5:]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, tries[-5:]
+        time.sleep(min(5.0, remaining))
+
+
+def _restart_ceg() -> dict:
+    """Restart the CEG container and prove it: StartedAt moved and Gate routes to graph again.
+
+    The route probe must reach graph before the restart, so its success afterwards means the route
+    came back (ProbeError otherwise: the case is NOT_RUN, nothing is restarted). A CEG that does
+    not come back leaves the stack unusable for every later case.
+    """
+    baseline = drive("execute", GRAPH_ROUTE_PROBE)
+    if not graph_routed(baseline):
+        raise ProbeError(f"graph route probe did not reach graph before the restart: {baseline}")
     before = _started_at("l9e2e-ceg")
     restart = sh(["docker", "restart", "l9e2e-ceg"], timeout=180)
     after = _started_at("l9e2e-ceg")
     ready = wait_ready()
-    if restart.returncode != 0 or not ready.get("ready"):
+    routable, tries = _wait_graph_routable(GRAPH_ROUTABLE_S) if ready.get("ready") else (False, [])
+    if restart.returncode != 0 or not ready.get("ready") or not routable:
         raise StackUnusableError(
-            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready})"
+            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready}, "
+            f"graph routable {routable}: {tries})"
         )
     return {
         "started_before": before,
         "started_after": after,
         "restarted": bool(before) and bool(after) and before != after,
         "ready": ready,
+        "graph_routable": routable,
+        "route_probes": tries,
     }
 
 
@@ -1505,7 +1549,12 @@ def c_inference_dup(p: str) -> list[Result]:
         raise
     except ProbeError as exc:
         return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
-    restart = _restart_ceg()
+    try:
+        restart = _restart_ceg()
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
     try:
         time.sleep(1.1)
         since2 = stamp()
@@ -2822,6 +2871,442 @@ def c_graph_trigger(p: str) -> list[Result]:
     ]
 
 
+# ── N16: the M2 first proof through Gate (CEG CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE, M2-L1) ──
+# CEG's hand-off: docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L1/EVIDENCE.md
+# at CEG 1ebf9467, pack synthneutral r9. CEG's own proof is
+# tests/integration/m2_first_proof/test_first_proof_real_graph.py.
+M2_OBSERVED_KEY = "obsw-gl"  # the rail observed-writer fixture (stand-in for Odoo)
+M2_LOADS = {"heavy": 900.0, "light": 300.0}
+M2_WEIGHTS = {"w_load": 0.5, "w_region": 0.5}
+M2_REGION = "West"
+M2_US_ZIP = "94105"  # USPS zone West
+M2_NON_US = "SW1A 1AA"  # the rule refuses it (inference_geo_usps_zones_enabled)
+M2_CONTRADICTION = "East"
+M2_SCORE_TOL = 1e-3
+M2_SETTLE_S = 60.0
+M2_GRACE_S = 15.0
+M2_TOP_N = 500
+# Expected per step (EVIDENCE.md "Rail hand-off package"): the light station's region seen by
+# ranking, and the order the two stations must rank in.
+M2_EXPECTED_ORDER = {
+    "M2-FP-1": ("heavy", "light"),
+    "M2-FP-2": ("heavy", "light"),
+    "M2-FP-3": ("light", "heavy"),
+    "M2-FP-4": ("light", "heavy"),
+    "M2-FP-5a": ("heavy", "light"),
+}
+M2_LIGHT_REGION = {
+    "M2-FP-1": None,
+    "M2-FP-2": None,
+    "M2-FP-3": M2_REGION,
+    "M2-FP-4": M2_REGION,
+    "M2-FP-5a": M2_CONTRADICTION,
+}
+M2_NOT_OBSERVABLE = {
+    "M2-FP-5b": {
+        "status": "UNKNOWN",
+        "verdict": "NOT OBSERVABLE ON RAIL",
+        "expected": "enriched region East v3, then an enriched v2 replay refused stale_sync_version",
+        "reason": (
+            "EIE never sends a lower sync_version than one it already sent, so a v2 replay after v3 "
+            "can only be a packet signed with EIE's key by a stand-in, which would prove nothing about "
+            "the real writer. Its proof belongs to the IB-Odoo_19 owner seam; CEG's own "
+            "test_p02_higher_version_enriched_contradiction_and_lower_version_is_refused covers it"
+        ),
+    },
+    "gate keyed dedup": {
+        "status": "UNKNOWN",
+        "verdict": "NOT OBSERVABLE ON RAIL",
+        "expected": "Gate refuses a duplicate graph-inference-result by its idempotency key",
+        "reason": (
+            "CEG never resends an accepted finding set, so no duplicate reaches Gate on this rail; "
+            "the rail can count sends but cannot provoke Gate's dedup"
+        ),
+    },
+}
+
+
+def m2_region_term(candidate: str | None, requested: str | None) -> float:
+    """region_fit (communitymatch): 1.0 same region, 0.2 different, 0.5 either unknown."""
+    if candidate is None or requested is None:
+        return 0.5
+    return 1.0 if candidate == requested else 0.2
+
+
+def m2_oracle(load: float, region: str | None, requested: str | None = M2_REGION) -> float:
+    """CEG's independent oracle (EVIDENCE.md): clamp01(0.5 log(1+load)/log(1001) + 0.5 R)."""
+    raw = M2_WEIGHTS["w_load"] * math.log(1 + load) / math.log(1001) + M2_WEIGHTS[
+        "w_region"
+    ] * m2_region_term(region, requested)
+    return min(1.0, max(0.0, raw))
+
+
+def m2_observed_row(station: str, version: int, **values: object) -> dict:
+    """A system-of-record row: every value with its observed companion, and the observed line."""
+    row: dict = {"station_id": station, "sync_version": version, "line_provenance": "observed"}
+    for name, value in values.items():
+        row[name] = value
+        row[f"{name}_provenance"] = "observed"
+    row["handled_kinds"] = [
+        {"code": "K1", "slot_id": f"{station}-s1", "direction": "in", "provenance": "observed"}
+    ]
+    return row
+
+
+def m2_observed_sync(*rows: dict) -> dict:
+    """The observed writer's sync through Gate, signed by the rail observed-writer fixture."""
+    return drive(
+        "execute",
+        {
+            "action": "sync",
+            "tenant": "synthneutral",
+            "key_id": M2_OBSERVED_KEY,
+            "idempotency_key": f"gl-m2-obs-{uuid.uuid4().hex[:8]}",
+            "payload": {"entity_type": "stations", "batch": list(rows)},
+        },
+    )
+
+
+def m2_rank(ids: dict[str, str]) -> dict:
+    """Consumer match through Gate; the two stations' order and scores (other stations ignored)."""
+    r = drive(
+        "execute",
+        {
+            "action": "match",
+            "tenant": "synthneutral",
+            "payload": {
+                "query": {"kind_code": "K1", "region": M2_REGION},
+                "match_direction": "request_to_station",
+                "top_n": M2_TOP_N,
+                "weights": dict(M2_WEIGHTS),
+            },
+        },
+    )
+    pl = r.get("payload") or {}
+    role_of = {v: k for k, v in ids.items()}
+    order, scores = [], {}
+    for c in pl.get("candidates") or []:
+        sid = (c.get("candidate") or {}).get("station_id")
+        if sid in role_of:
+            order.append(role_of[sid])
+            scores[role_of[sid]] = c.get("score")
+    return {
+        "ok": r.get("ok") is True and pl.get("status") == "success",
+        "order": tuple(order),
+        "scores": scores,
+        "total_candidates": pl.get("total_candidates"),
+        "error": r.get("error"),
+    }
+
+
+def m2_ranking_holds(rank: dict, step: str) -> bool:
+    """The step's expected order, and each score equal to the oracle within tolerance."""
+    if not rank.get("ok") or rank.get("order") != M2_EXPECTED_ORDER[step]:
+        return False
+    regions = {"heavy": None, "light": M2_LIGHT_REGION[step]}
+    for role, load in M2_LOADS.items():
+        got = rank["scores"].get(role)
+        if not isinstance(got, int | float):
+            return False
+        if abs(float(got) - m2_oracle(load, regions[role])) > M2_SCORE_TOL:
+            return False
+    return True
+
+
+def m2_station(station: str) -> dict:
+    keys = (
+        "max_load",
+        "title",
+        "postal_code",
+        "region",
+        "region_provenance",
+        "max_load_provenance",
+    )
+    rows = cypher(
+        "synthneutral",
+        f"MATCH (s:Station {{station_id:'{station}'}}) RETURN " + ", ".join(f"s.{k}" for k in keys),
+    )
+    if not rows:
+        return {}
+    return {k: (v.strip('"') if v != "NULL" else None) for k, v in zip(keys, rows[0], strict=False)}
+
+
+def m2_obligation(station: str) -> dict:
+    """CEG's obligation for one Station: status, decision, pending_key and every accepted_* value.
+
+    cypher() splits plain output on ", ", so the accepted_* values are read one row per key.
+    """
+    match = (
+        "MATCH (o:CegInferenceObligation {tenant:'synthneutral', entity_type:'Station', "
+        f"entity_id:'{station}'}}) "
+    )
+    rows = cypher(
+        "synthneutral",
+        match + "RETURN o.status, o.decision, o.pending_key, o.evidence_revision",
+    )
+    if not rows:
+        return {}
+
+    def _v(cell: str) -> str | None:
+        return cell.strip('"') if cell != "NULL" else None
+
+    status, decision, pending, evidence = (rows[0] + ["NULL"] * 4)[:4]
+    accepted = cypher(
+        "synthneutral",
+        match + "UNWIND [k IN keys(o) WHERE k STARTS WITH 'accepted_'] AS k "
+        "RETURN k, toString(o[k]) ORDER BY k",
+    )
+    return {
+        "status": _v(status),
+        "decision": _v(decision),
+        "pending_key": _v(pending),
+        "evidence_revision": _v(evidence),
+        "accepted": {_v(r[0]): _v(", ".join(r[1:])) for r in accepted if r},
+    }
+
+
+def _m2_wait_obligation(station: str, base_evidence: str | None, budget_s: float) -> dict:
+    """Until CEG recorded a decision on a new evidence revision (not pending), within the budget."""
+    deadline = time.monotonic() + budget_s
+    ob: dict = {}
+    while time.monotonic() < deadline:
+        ob = m2_obligation(station)
+        if ob.get("evidence_revision") not in (None, base_evidence) and ob.get("status") not in (
+            None,
+            "pending",
+        ):
+            return ob
+        time.sleep(min(3.0, max(0.0, deadline - time.monotonic())))
+    return ob
+
+
+def m2_sends(since: str) -> int:
+    """graph-inference-results CEG originated through Gate since a window opened."""
+    return len(graph_ingress(gate_events(since, "graph-inference-result")))
+
+
+def m2_requirements(step: str, **parts: bool) -> dict[str, bool]:
+    """Every requirement of one step by name; a step passes only when all hold."""
+    return {f"{step}: {k.replace('_', ' ')}": bool(v) for k, v in parts.items()}
+
+
+def c_m2_first_proof(p: str) -> list[Result]:
+    """The M2 first proof on the rail: changed and contradicted evidence through Gate.
+
+    Two fresh Stations (heavy max_load 900, light 300). Observed rows come from the rail
+    observed-writer fixture (stand-in for Odoo, node odoo-plasticos-sync); the enriched write-back
+    is EIE's own converge consuming CEG's finding. Ranking is a consumer match through Gate with
+    kind_code K1, region West, w_load 0.5, w_region 0.5, judged on the two stations only.
+    Step 5b and Gate's keyed dedup are not observable on the rail (M2_NOT_OBSERVABLE).
+    """
+    run = uuid.uuid4().hex[:6]
+    ids = {"heavy": f"st-heavy-{run}", "light": f"st-light-{run}"}
+    light = ids["light"]
+    title = {r: f"Station {sid}" for r, sid in ids.items()}
+    a = "M2 first proof through Gate: inference outcome, obligation state and ranking per step"
+    steps: dict[str, dict] = {}
+    req: dict[str, dict[str, bool]] = {}
+    try:
+        operator_step = ceg_init_schema("synthneutral")
+
+        # Step 1: base observed rows, v1.
+        s1 = stamp()
+        ack1 = m2_observed_sync(
+            *(
+                m2_observed_row(ids[r], 1, title=title[r], max_load=M2_LOADS[r])
+                for r in ("heavy", "light")
+            )
+        )
+        ob1 = _m2_wait_obligation(light, None, M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st1, rank1, sends1 = m2_station(light), m2_rank(ids), m2_sends(s1)
+        steps["M2-FP-1"] = {
+            "ack": ack1.get("payload"),
+            "obligation": ob1,
+            "station": st1,
+            "rank": rank1,
+            "sends": sends1,
+        }
+        req["M2-FP-1"] = m2_requirements(
+            "M2-FP-1",
+            observed_sync_acknowledged=node_acked(ack1, "synthneutral", "stations", 2),
+            obligation_no_findings=ob1.get("status") == "no_findings",
+            nothing_sent=sends1 == 0,
+            ranking_heavy_light_at_the_oracle=m2_ranking_holds(rank1, "M2-FP-1"),
+        )
+
+        # Step 2: observed postal_code 94105, v2: one finding, accepted.
+        time.sleep(1.1)
+        s2 = stamp()
+        ack2 = m2_observed_sync(
+            m2_observed_row(
+                light, 2, title=title["light"], max_load=M2_LOADS["light"], postal_code=M2_US_ZIP
+            )
+        )
+        ob2 = _m2_wait_obligation(light, ob1.get("evidence_revision"), M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st2, rank2 = m2_station(light), m2_rank(ids)
+        results2 = gate_events(s2, "graph-inference-result")
+        ingress2 = graph_ingress(results2)
+        targets2 = return_target_citations(light)
+        steps["M2-FP-2"] = {
+            "ack": ack2.get("payload"),
+            "obligation": ob2,
+            "station": st2,
+            "rank": rank2,
+            "gate_graph_inference_results": results2,
+            "eie_return_targets": targets2,
+        }
+        req["M2-FP-2"] = m2_requirements(
+            "M2-FP-2",
+            observed_sync_acknowledged=node_acked(ack2, "synthneutral", "stations", 1),
+            postal_code_stored=st2.get("postal_code") == M2_US_ZIP,
+            exactly_one_send_through_gate=len(ingress2) == 1,
+            send_completed_at_eie=len(graph_result_completions(results2, ingress2)) == 1,
+            obligation_emit_accepted=(ob2.get("status"), ob2.get("decision"))
+            == ("accepted", "emit"),
+            accepted_recorded=bool(ob2.get("accepted")),
+            eie_retained_region_west=any(
+                t["field"] == "region" and t["state"] == "retained" and M2_REGION in t["value"]
+                for t in targets2
+            ),
+            ranking_heavy_light_at_the_oracle=m2_ranking_holds(rank2, "M2-FP-2"),
+        )
+
+        # Step 3: EIE's write-back (enriched region West) by its own converge through Gate.
+        time.sleep(1.1)
+        s3 = stamp()
+        c3 = drive(
+            "execute",
+            converge_payload(
+                light,
+                "synthneutral",
+                schema={**REQUIRED_SCHEMA["synthneutral"], "region": "string"},
+            ),
+        )
+        leg3 = wait_leg_resolved(s3, light, P22_WITNESS_S)
+        ob3 = _m2_wait_obligation(light, ob2.get("evidence_revision"), M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st3, rank3, sends3 = m2_station(light), m2_rank(ids), m2_sends(s3)
+        f3 = (c3.get("payload") or {}).get("fields") or {}
+        steps["M2-FP-3"] = {
+            "converge": {k: c3.get(k) for k in ("ok", "elapsed_s", "error")},
+            "fields": f3,
+            "graph_leg_synced": leg3,
+            "obligation": ob3,
+            "station": st3,
+            "rank": rank3,
+            "sends": sends3,
+        }
+        req["M2-FP-3"] = m2_requirements(
+            "M2-FP-3",
+            converge_consumed_region_west=c3.get("ok") is True and f3.get("region") == M2_REGION,
+            write_back_synced_through_gate=leg3,
+            region_west_enriched_stored=(st3.get("region"), st3.get("region_provenance"))
+            == (M2_REGION, "enriched"),
+            no_new_send=sends3 == 0,
+            accepted_kept=ob3.get("accepted") == ob2.get("accepted"),
+            ranking_light_heavy_at_the_oracle=m2_ranking_holds(rank3, "M2-FP-3"),
+        )
+
+        # Step 4: observed postal_code SW1A 1AA, v3: the premise is superseded; no retraction (F8/F9).
+        time.sleep(1.1)
+        s4 = stamp()
+        ack4 = m2_observed_sync(
+            m2_observed_row(
+                light, 3, title=title["light"], max_load=M2_LOADS["light"], postal_code=M2_NON_US
+            )
+        )
+        ob4 = _m2_wait_obligation(light, ob3.get("evidence_revision"), M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st4, rank4, sends4 = m2_station(light), m2_rank(ids), m2_sends(s4)
+        steps["M2-FP-4"] = {
+            "ack": ack4.get("payload"),
+            "obligation": ob4,
+            "station": st4,
+            "rank": rank4,
+            "sends": sends4,
+        }
+        req["M2-FP-4"] = m2_requirements(
+            "M2-FP-4",
+            observed_sync_acknowledged=node_acked(ack4, "synthneutral", "stations", 1),
+            postal_code_superseded=st4.get("postal_code") == M2_NON_US,
+            obligation_no_findings=(ob4.get("status"), ob4.get("decision"))
+            == ("no_findings", "no_findings"),
+            accepted_kept=ob4.get("accepted") == ob2.get("accepted"),
+            pending_key_null=ob4.get("pending_key") is None,
+            no_send_no_retraction=sends4 == 0,
+            enriched_region_west_still_stored=(st4.get("region"), st4.get("region_provenance"))
+            == (M2_REGION, "enriched"),
+            ranking_light_heavy_at_the_oracle=m2_ranking_holds(rank4, "M2-FP-4"),
+        )
+
+        # Step 5a: observed region East, v4: observed beats enriched and ranking follows.
+        time.sleep(1.1)
+        ack5 = m2_observed_sync(
+            m2_observed_row(
+                light,
+                4,
+                title=title["light"],
+                max_load=M2_LOADS["light"],
+                postal_code=M2_NON_US,
+                region=M2_CONTRADICTION,
+            )
+        )
+        time.sleep(M2_GRACE_S)
+        st5, rank5 = m2_station(light), m2_rank(ids)
+        steps["M2-FP-5a"] = {"ack": ack5.get("payload"), "station": st5, "rank": rank5}
+        req["M2-FP-5a"] = m2_requirements(
+            "M2-FP-5a",
+            observed_sync_acknowledged=node_acked(ack5, "synthneutral", "stations", 1),
+            region_east_observed_stored=(st5.get("region"), st5.get("region_provenance"))
+            == (M2_CONTRADICTION, "observed"),
+            ranking_heavy_light_at_the_oracle=m2_ranking_holds(rank5, "M2-FP-5a"),
+        )
+        # Observed truth: the light station's observed max_load and title never moved.
+        truth = [m2_station(light)]
+        observed_truth = all(
+            s.get("max_load") in ("300.0", "300") and s.get("title") == title["light"]
+            for s in (st1, st2, st3, st4, st5, *truth)
+        )
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [
+            not_run(rid, "M2", p, a, str(exc), stations=ids, steps=steps)
+            for rid in M2_EXPECTED_ORDER
+        ]
+    obs = {
+        "stations": ids,
+        "observed_writer": f"{M2_OBSERVED_KEY}: rail observed-writer fixture (stand-in for Odoo), "
+        "node odoo-plasticos-sync",
+        "operator_step": {"ceg_admin_init_schema": operator_step},
+        "steps": steps,
+        "observed_truth_unchanged": observed_truth,
+        "not_observable_on_rail": M2_NOT_OBSERVABLE,
+        "requirements": req,
+    }
+    out = []
+    for step in M2_EXPECTED_ORDER:
+        parts = dict(req[step])
+        parts[f"{step}: observed max_load and title unchanged"] = observed_truth
+        ok = all(parts.values())
+        out.append(
+            Result(
+                step,
+                "M2",
+                p,
+                a,
+                verdict(ok, p, signed_claim=True),
+                observed=obs,
+                reason="every expectation of this step held"
+                if ok
+                else "not observed: " + "; ".join(k for k, v in parts.items() if not v),
+            )
+        )
+    return out
+
+
 def sweep_probe_document(stdout: str, stderr: str) -> dict | None:
     """The probe's JSON evidence document from the launcher's output, or None.
 
@@ -2899,6 +3384,7 @@ CASES: dict[str, Callable[[str], list[Result]]] = {
     "feedback": c_feedback,
     "graph_trigger": c_graph_trigger,
     "sweep_consumer": c_sweep_consumer,
+    "m2_first_proof": c_m2_first_proof,
 }
 
 # Ledger case ids each scenario produces; test_gate_loop.py derives its expectations from this map.
@@ -2920,6 +3406,7 @@ CASE_IDS: dict[str, tuple[str, ...]] = {
     "feedback": ("P27", "P30"),
     "graph_trigger": ("P22",),
     "sweep_consumer": ("S03",),
+    "m2_first_proof": ("M2-FP-1", "M2-FP-2", "M2-FP-3", "M2-FP-4", "M2-FP-5a"),
 }
 
 

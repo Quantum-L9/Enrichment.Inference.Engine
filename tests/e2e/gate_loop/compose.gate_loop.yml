@@ -38,7 +38,9 @@ services:
          "eie-gl":  {"node": "enrichment-engine", "kind": "worker", "tenants": ["plasticos", "synthneutral"],
                      "actions": ["sync", "health-assess", "score", "match"]},
          "ceg-gl":  {"node": "graph", "kind": "worker", "tenants": ["plasticos", "synthneutral"],
-                     "actions": ["graph-inference-result", "health-assess", "score"]}}
+                     "actions": ["graph-inference-result", "health-assess", "score"]},
+         "obsw-gl": {"node": "odoo-plasticos-sync", "kind": "consumer", "tenants": ["synthneutral"],
+                     "actions": ["sync"]}}
 
   enrichment-engine:
     environment:
@@ -96,6 +98,13 @@ services:
       SYNC_PROVENANCE_PRECEDENCE_ENABLED: "true"
       SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED: "true"
       SYNC_WRITER_NODE_PROVENANCE: '{"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"}'
+      SYNC_DECLARED_PROJECTION_ENABLED: "true"
+      ZERO_WEIGHT_DIMENSION_EXCLUDED_ENABLED: "true"
+      MATCH_CANDIDATE_TIEBREAK_ENABLED: "true"
+      SCORE_CLAMP_ENABLED: "true"
+      GRAPH_INFERENCE_CONTENT_KEY_ENABLED: "true"
+      GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED: "true"
+      INFERENCE_GEO_USPS_ZONES_ENABLED: "true"
     volumes:
       - ${GL_CEG_PACKS:?}:/gl/ceg_packs:ro
 

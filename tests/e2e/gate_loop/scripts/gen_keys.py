@@ -16,7 +16,9 @@ secret, and 1.3.4 refuses such an undeclared key when signatures are required.
 
 Identities: gate-gl (Gate), eie-gl (enrichment-engine worker), ceg-gl (graph
 worker), odoo-gl (consumer), op-gl (operator consumer), rogue-gl (a well-formed
-key Gate does NOT trust).
+key Gate does NOT trust), and obsw-gl: the rail observed-writer fixture (stand-in
+for Odoo), node odoo-plasticos-sync, sync only (N16, CTO ANSWER 2026-12-03). It is
+rail key material only: never production policy, Gate's shipped config, or deploy/.
 """
 
 from __future__ import annotations
@@ -31,9 +33,9 @@ import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-IDS = ("gate-gl", "eie-gl", "ceg-gl", "odoo-gl", "op-gl", "rogue-gl")
-TRUSTED_BY_GATE = ("eie-gl", "ceg-gl", "odoo-gl", "op-gl")
-KEYSET = "3"
+IDS = ("gate-gl", "eie-gl", "ceg-gl", "odoo-gl", "op-gl", "rogue-gl", "obsw-gl")
+TRUSTED_BY_GATE = ("eie-gl", "ceg-gl", "odoo-gl", "op-gl", "obsw-gl")
+KEYSET = "4"
 
 
 def main(out: str) -> None:
