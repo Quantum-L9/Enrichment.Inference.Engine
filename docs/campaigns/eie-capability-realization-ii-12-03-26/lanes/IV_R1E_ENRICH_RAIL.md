@@ -13,7 +13,7 @@ Provider: deterministic (`L9_ENVIRONMENT=test`, rail deviation D-1,
 |---|---|---|
 | IV-R1-E1 | Consumer `odoo-gl` calls `enrich` on plasticos. Gate routes it to `enrichment-engine` and returns a response it signed (`gate-gl`, verified against Gate's key). The response carries every requested field and its provenance. EIE persisted it. | Driver result; Gate `gate.completed` for the request's root; `enrichment_results` row. |
 | IV-R1-E2 | Unauthorized callers are refused by Gate before dispatch: `op-gl` (a consumer whose policy omits `enrich`: 403 `action_not_permitted`) and `rogue-gl` (a key Gate does not hold: 400 `invalid_transport_packet`). Neither reaches EIE. | HTTP status and code; no `gate.completed` for the request packet; no `enrichment_results` row. NOT_RUN if E1 (the positive control) failed. |
-| IV-R1-E3 | `enrich-and-sync` through Gate. | See "Open". |
+| IV-R1-E3 | Consumer `odoo-gl` calls `enrich-and-sync` through Gate and receives a signed completed response. The Facility row takes the documented two-writer path: EIE records `graph_write_requires_converge` for the entity, and Neo4j holds no Facility for it. | Driver result; EIE log for the entity; Neo4j read. |
 
 **Provenance on `enrich`.** The response carries it at three levels, all asserted:
 Gate's packet provenance (`resolved_by_gate`, `requested_action: enrich`,
@@ -27,14 +27,12 @@ The `<field>_provenance` companions belong to converge and graph-sync rows, not 
 The verdict logic is two pure functions, `judge_enrich` and `judge_refusal`, unit-tested
 without a rail in `test_rail_harness.py` (each broken check fails exactly that check).
 
-## Open: IV-R1-E3 (`enrich-and-sync`)
-
-Two facts on the rail make the brief's positive Neo4j readback unreachable without a
-change outside this lane:
+## IV-R1-E3 (`enrich-and-sync`)
 
 1. **Gate policy.** The rail's caller policy (`compose.gate_loop.yml`,
-   `L9_KEY_ALLOWED_ACTIONS_JSON`) grants `enrich-and-sync` to no consumer. Gate answers
-   403 `action_not_permitted`; E3 records **BLOCKED** with that reason.
+   `L9_KEY_ALLOWED_ACTIONS_JSON`) granted `enrich-and-sync` to no consumer. With CTO
+   approval it now grants it to `odoo-gl`, in rail test config only (no production or
+   deploy file). If the action is refused again, E3 records **BLOCKED** with that reason.
 2. **EIE contract.** Both rail tenants' graph targets (plasticos `Facility`,
    synthneutral `Station`) declare the two-writer row marker `line_provenance`. Only
    `converge` writes such a row; `enrich` and `enrich-and-sync` skip the graph leg by
@@ -43,8 +41,10 @@ change outside this lane:
    routes the call, E3 asserts that documented path: a signed completed response, EIE's
    `graph_write_requires_converge` record for the entity, and no Facility in Neo4j.
 
-Both are raised to the CTO (CTO-QUESTION IV-R1E). The positive graph write stays proven by
-the converge cases (P07, P18).
+The brief asked for a Neo4j readback of the synced fields after `enrich-and-sync`. EIE's
+contract sends no such sync on either rail tenant, so E3 asserts the documented absence
+instead (CTO-QUESTION IV-R1E). The positive graph write stays proven by the converge cases
+(P07, P18).
 
 ## Runs
 
