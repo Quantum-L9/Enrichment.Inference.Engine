@@ -93,7 +93,8 @@ class FakeLedger:
 
 class _NoLedger:
     def __getattr__(self, name: str) -> Any:
-        raise AssertionError(f"the ledger must not be used with the flag off ({name})")
+        # AttributeError, as the data model expects: any use still fails the test.
+        raise AttributeError(f"the ledger must not be used with the flag off ({name})")
 
 
 def _assert_request(version: int | None = None) -> dict[str, Any]:

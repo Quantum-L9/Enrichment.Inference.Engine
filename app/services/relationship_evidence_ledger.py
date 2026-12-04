@@ -89,13 +89,18 @@ class CarriedEvidence:
 
 
 class RelationshipEvidenceLedger(Protocol):
-    async def get(self, tenant_id: str, evidence_ref: str) -> CarriedEvidence | None: ...
+    """What withdrawal needs from persistence. Every method may raise."""
 
-    async def record_carried(self, evidence: CarriedEvidence) -> None: ...
+    async def get(self, tenant_id: str, evidence_ref: str) -> CarriedEvidence | None:
+        """The tenant's record of ``evidence_ref``, or None when EIE never carried it."""
+
+    async def record_carried(self, evidence: CarriedEvidence) -> None:
+        """Record an acknowledged assert: keep the first carrier, only raise the version."""
 
     async def record_withdrawal_answer(
         self, tenant_id: str, evidence_ref: str, evidence_version: int, status: str
-    ) -> None: ...
+    ) -> None:
+        """Record CEG's outcome for a withdraw row; only ``withdrawn`` moves the state."""
 
 
 class PgRelationshipEvidenceLedger:
