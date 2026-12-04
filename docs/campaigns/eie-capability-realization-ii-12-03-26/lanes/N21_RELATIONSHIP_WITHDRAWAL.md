@@ -5,8 +5,9 @@ Status: SPEC, awaiting CTO approval. No code is written until it is approved.
 | | |
 |---|---|
 | Authority | Operator decision D19 A (2026-12-04). CEG counterpart lane M2-L9. |
-| Branch | `agent/eie/n21-relationship-withdrawal`, stacked on #542 at its exact head `a1a8556` (W3 observed-association ingress, not yet merged). Published with `PR_STACK=auto`. |
-| Base contract | `docs/contracts/observed-association-ingest.md` (from #542), §5: "No withdrawal path exists in v1." N21 adds that path. |
+| Branch | `agent/eie/n21-relationship-withdrawal`, from origin/main `33b8e67`. W3 #542 (`f5c17f8`) and N17 #541 (`fbe46a6`) have both merged. Not stacked. |
+| Base contract | `docs/contracts/observed-association-ingest.md` (W3), §5: "No withdrawal path exists in v1." N21 adds that path. |
+| Precedent | N17 joint retraction v1 (#541): wire names in one module (`app/engines/retraction_wire.py`); per-row answers through CEG's `l9.ceg.sync-ack/v1` `rows` (`id`, `outcome`, `reason`, `stored_version`, `incoming_version`); `withdrawal_not_newer` is already `retraction_wire.REASON_NOT_NEWER`. N21 follows the same pattern. |
 
 ## 0. Contract (CTO ASSIGN N21, restated)
 
@@ -48,8 +49,17 @@ withdraw op is refused.
 
 **Field-name rule.** Every wire name is provisional until CEG's M2-L9 head is
 relayed. Each one lives in exactly one module,
-`app/engines/relationship_withdrawal_contract.py` (§7), and nothing else
-spells them.
+`app/engines/relationship_withdrawal_wire.py` (§7), modelled on N17's
+`retraction_wire.py`, and nothing else spells them.
+
+**Hypothesis for Q1, to be confirmed against M2-L9.** The ack is the existing
+`l9.ceg.sync-ack/v1`. A relationship row's `id` is its `evidence_ref`, and:
+- a withdrawn row is absent from `rows` and counted in a summary member;
+- any other answer is a `rows` entry, `outcome: refused` or `stale`, whose
+  `reason` is one of the four non-success statuses.
+
+If M2-L9 instead adds a dedicated block, as N17's `withdrawals` did, only
+`_parse_relationship_withdrawal_ack` and the wire module change.
 
 ## 1. Ingress validation (`odoo_ingress.translate` and the handler)
 
@@ -161,30 +171,32 @@ constants module. It returns one of:
 
 ## 6. Files touched
 
-The overlap with #542 is limited to what N21 needs. The PR description lists
-every file.
+The PR description lists every file. The third column notes files that W3
+(#542) or N17 (#541) also changed.
 
-| File | Change | Also in #542 |
+| File | Change | Also in W3/N17 |
 |---|---|---|
 | `app/core/config.py` | `l9_relationship_withdrawal_enabled: bool = False` | yes (adds one field) |
-| `app/engines/relationship_withdrawal_contract.py` | **new**: every wire name, the reasons, the ack statuses | no |
+| `app/engines/relationship_withdrawal_wire.py` | **new**: every wire name, the reasons, the ack statuses | no |
 | `app/services/crm/odoo_ingress.py` | flag-gated `op`, `evidence_version` and `reason` validation | yes |
 | `app/services/crm/observed_association_core.py` | `evidence_version` on the fact; `withdraw_observed_association` (§3) | yes |
 | `app/engines/observed_association_ingest.py` | the withdraw branch, the flag step, the status mapping | yes |
-| `app/engines/packet_router.py` | `evidence_version` on the assertion and row; `RelationshipWithdrawal`, row builder, `notify_relationship_withdrawal`, ack parser | no |
+| `app/engines/packet_router.py` | `evidence_version` on the assertion and row; `RelationshipWithdrawal`, row builder, `notify_relationship_withdrawal`, ack parser (reusing N17's ack v1 row parsing) | N17 |
 | `docs/contracts/observed-association-ingest.md` | replace §5's "no withdrawal path" with the v1 withdrawal section; config table row | yes |
 | `docs/contracts/dependencies/constellation-gate.yaml` | the withdraw row on the relationship `sync` | yes |
 | `tests/fixtures/observed_association_ingest/*.withdraw.*.json` | **new** golden withdraw request and result | no |
 | `tests/unit/test_relationship_withdrawal.py` | **new** | no |
-| `tests/contracts/test_relationship_withdrawal_contract.py` | **new**: the contract doc in lockstep with the constants module; flag-off byte identity | no |
+| `tests/contracts/test_relationship_withdrawal_wire.py` | **new**: the contract doc in lockstep with the constants module; flag-off byte identity | no |
 | `CHANGELOG.md` | entry | no |
 
-Untouched: the HubSpot producer, `expires_at` handling, and #542's tests.
-#542's tests must stay green unedited; that is the flag-off identity proof.
+Untouched: the HubSpot producer, `expires_at` handling, N17's
+retraction path and wire module, and the W3 and N17 tests. Those tests must
+stay green unedited; that is the flag-off identity proof.
 
-## 7. Constants module (`relationship_withdrawal_contract.py`)
+## 7. Wire module (`relationship_withdrawal_wire.py`)
 
-It holds `OP_KEY`, `OP_ASSERT`, `OP_WITHDRAW`, `EVIDENCE_VERSION_KEY`,
+It mirrors `retraction_wire.py`: `Final` names, a docstring naming the CEG
+PR they came from, and nothing read or written while the flag is off. It holds `OP_KEY`, `OP_ASSERT`, `OP_WITHDRAW`, `EVIDENCE_VERSION_KEY`,
 `REASON_KEY`, `RELATIONSHIP_TYPE_KEY`, `WITHDRAW_REASONS` (frozenset of 5) and
 `ACK_*` (the 5 CEG row statuses). It also holds the ack container key names,
 `ACK_ROWS_KEY` and `ACK_ROW_STATUS_KEY`, which are provisional. Every value is
