@@ -57,6 +57,8 @@
 - `app/engines/graph_sync_client.py`
 - `app/middleware/gate_ingress.py`
 
+**C-13 note (2026-12-04, `observed-association-ingest`)**: the action is added in lockstep across `app/main.py` (`OBSERVED_ASSOCIATION_INGEST_ACTIONS` in `ADVERTISED_ACTIONS`, advertised only while `L9_OBSERVED_ASSOCIATION_INGEST_ENABLED` is on; listed in `RUNTIME_ALLOWED_ACTIONS`), `app/engines/orchestration_layer.py` (`register_handler`, unconditional like the sweep) and `app/engines/handlers.py` (`get_handler_map`, lazy import). The handler lives in `app/engines/observed_association_ingest.py`, binds `payload.provider` to `packet.provenance.original_source_node` before any mapping resolution or send, takes the tenant from the packet only, and egresses only through `PacketRouter.notify_relationship_sync` (no new client). It answers `refused/DISABLED` while its flag or `observed_association_send_enabled` is off. Gate routing is Constellation.Gate PR #117 (pending, not merged). Contract: `docs/contracts/observed-association-ingest.md`; enforced by `tests/unit/test_observed_association_ingest_handler.py` (flags, binding, tenant, outcomes) and `tests/unit/test_sweep_activation.py` (advertisement under its own flag); `tests/services/test_gate_registration.py` covers it generically (advertised ⊂ runtime-allowed, advertised ⊆ implemented).
+
 ### INV-2: API / Engine Import Boundary
 **Severity**: CRITICAL | **Enforcement**: COVERED
 **Rule**: Pure engine modules under `engine/` and engine-only portions of `app/engines/` MUST NOT import FastAPI.
