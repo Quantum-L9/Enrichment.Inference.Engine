@@ -415,6 +415,31 @@ class Rail:
         ).wait_http(f"{self.ctx.gate_url}/v1/health")
         self._wait_registry()
 
+    def ensure_ingest_enabled(self) -> None:
+        """EIE serving with ingest on (a case after FLAG-OFF finds it off)."""
+        if "eie" not in self.procs:
+            self.stop_eie()
+            self.start_eie(ingest_enabled=True)
+
+    def serve_ceg_spec(self, spec: dict[str, Any]) -> None:
+        """Restart CEG serving ``spec`` for the tenant; EIE's mirror is left as it is."""
+        (self.domains_root / TENANT / "spec.yaml").write_text(
+            yaml.safe_dump(spec, sort_keys=False), encoding="utf-8"
+        )
+        self.procs.pop("ceg").stop()
+        self._start(
+            "ceg", self.ctx.ceg_command(self.ctx.ceg.port), self.ctx.ceg.root, self.ceg_env()
+        ).wait_http(f"{self.ctx.ceg.url}/v1/health", ok=(200, 503))
+        self._wait_registry()
+
+    def log(self, label: str) -> str:
+        """A node's log so far (the file is appended across restarts of that label)."""
+        path = self.ctx.receipt_dir / f"{label}.log"
+        return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+    def eie_log(self) -> str:
+        return self.log("eie") + self.log("eie-ingest-off")
+
     def _wait_registry(self) -> None:
         deadline = time.monotonic() + 60
         snapshot: dict[str, Any] = {}
@@ -443,12 +468,18 @@ class Rail:
     # ── calls ──
 
     def call(
-        self, node: str, action: str, payload: dict[str, Any], *, idempotency_key: str | None = None
+        self,
+        node: str,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+        tenant: str = TENANT,
     ) -> dict[str, Any]:
         caller = self.h.Peer("caller", self.ctx.gate_root, self.ctx.gate_python, self.ctx.gate_port)
         args = {
             "action": action,
-            "tenant": TENANT,
+            "tenant": tenant,
             "payload": payload,
             "idempotency_key": idempotency_key,
         }
@@ -507,6 +538,60 @@ class Rail:
         return self.gate_events("sync", "gate.ingress")
 
 
+def _admin_url(database_url: str) -> Any:
+    from sqlalchemy.engine import make_url
+
+    return make_url(database_url)
+
+
+async def _create_database(base_url: str, name: str) -> None:
+    import asyncpg
+
+    admin = _admin_url(base_url).set(drivername="postgresql").render_as_string(hide_password=False)
+    conn = await asyncpg.connect(admin)
+    try:
+        await conn.execute(f'CREATE DATABASE "{name}"')
+    finally:
+        await conn.close()
+
+
+async def _drop_database(base_url: str, name: str) -> None:
+    import asyncpg
+
+    admin = _admin_url(base_url).set(drivername="postgresql").render_as_string(hide_password=False)
+    conn = await asyncpg.connect(admin)
+    try:
+        await conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    finally:
+        await conn.close()
+
+
+@pytest.fixture(scope="module")
+def eie_database(harness: ModuleType) -> Iterator[str]:
+    """A fresh, empty EIE database for this rail, created from ``L9_SEAM_EIE_DATABASE_URL``.
+
+    The seam passes in CI each point the harness at their own new database for the same
+    reason: the shared integration database can already hold EIE's tables without an
+    Alembic stamp (left by earlier modules), and ``alembic upgrade head`` then fails at
+    its first ``create_table``. The rail creates its own database on the same server,
+    points the harness's variable at it for this module only, and drops it afterwards.
+    """
+    import asyncio
+
+    del harness  # ordering only: skip before touching any database
+    variable = "L9_SEAM_EIE_DATABASE_URL"
+    base = os.environ[variable].strip()
+    name = f"eie_oai_rail_{secrets.token_hex(4)}"
+    asyncio.run(_create_database(base, name))
+    fresh = _admin_url(base).set(database=name).render_as_string(hide_password=False)
+    os.environ[variable] = fresh
+    try:
+        yield name
+    finally:
+        os.environ[variable] = base
+        asyncio.run(_drop_database(base, name))
+
+
 @pytest.fixture(scope="module")
 def evidence(harness: ModuleType, tmp_path_factory: pytest.TempPathFactory) -> Any:
     record = harness.Evidence(tmp_path_factory.mktemp("oai-rail-evidence") / "evidence.json")
@@ -516,7 +601,10 @@ def evidence(harness: ModuleType, tmp_path_factory: pytest.TempPathFactory) -> A
 
 @pytest.fixture(scope="module")
 def rail(
-    harness: ModuleType, tmp_path_factory: pytest.TempPathFactory, evidence: Any
+    harness: ModuleType,
+    tmp_path_factory: pytest.TempPathFactory,
+    evidence: Any,
+    eie_database: str,
 ) -> Iterator[Rail]:
     live = Rail(harness, tmp_path_factory.mktemp("oai-rail"))
     assert re.fullmatch(r"[A-Za-z][A-Za-z0-9.-]*", TENANT)
@@ -531,6 +619,7 @@ def rail(
             "eie_root": str(EIE_ROOT),
             "tenant": TENANT,
             "edge": EDGE,
+            "eie_database": eie_database,
         }
     )
     try:
@@ -668,6 +757,156 @@ def test_ingest_disabled_answers_disabled_and_writes_nothing(rail: Rail, evidenc
     evidence.record("FLAG-OFF", direction="odoo->Gate->EIE", status="PASS", answer=answer, edges=[])
 
 
+# ── RL-04 … RL-08: the rows the auditor's pending test names (ACCEPTANCE.md) ─────────────
+#
+# Each case sets up what it needs (ingest on; a distinct source record, so Gate's routing
+# cache never answers for an earlier case) and is dispatched by the auditor's test below
+# under its row id.
+
+OTHER_TENANT = "it-odoo-other"  # in no caller's Gate policy
+
+
+def _variant(source_record_id: int) -> dict[str, Any]:
+    """The golden request for another source record (same partners, a distinct evidence_ref)."""
+    request = golden_request()
+    request["association"]["source_record_id"] = source_record_id
+    return request
+
+
+def case_rl04(rail: Rail, evidence: Any) -> None:
+    """Cross-tenant: the odoo key sending for a tenant outside its policy is refused at Gate;
+    EIE and CEG record nothing."""
+    rail.ensure_ingest_enabled()
+    before, syncs_before = rail.edges(), rail.ceg_sync_executes()
+    dispatched_before = rail.gate_events(ACTION, "gate.completed")
+    request = _variant(4401)
+    result = rail.call(
+        ODOO, ACTION, request, idempotency_key=idempotency_key(request), tenant=OTHER_TENANT
+    )
+    assert result["ok"] is False, result
+    assert result.get("status_code") == 403, result
+    assert rail.gate_events(ACTION, "gate.completed") == dispatched_before, "Gate dispatched it"
+    assert OTHER_TENANT not in rail.eie_log(), "EIE recorded the out-of-policy tenant"
+    assert OTHER_TENANT not in rail.log("ceg"), "CEG recorded the out-of-policy tenant"
+    assert rail.ceg_sync_executes() == syncs_before
+    assert rail.edges() == before
+    evidence.record(
+        "RL-04", direction=f"{ODOO}->Gate ({OTHER_TENANT})", status="PASS", refusal=result
+    )
+
+
+def case_rl05(rail: Rail, evidence: Any) -> None:
+    """Mapping drift: CEG's spec lacks the observedfrom key EIE's mirror declares."""
+    rail.ensure_ingest_enabled()
+    drifted = synthetic_tenant_spec()
+    [endpoint] = [e for e in drifted["sync"]["endpoints"] if e.get("targetedge") == EDGE]
+    # CEG now declares a different key; EIE's mirror still declares the golden one.
+    endpoint["observedfrom"] = [{**ODOO_KEY, "associationtypeid": 999}]
+    rail.serve_ceg_spec(drifted)
+    try:
+        before, syncs_before = rail.edges(), rail.ceg_sync_executes()
+        answer = rail.ingest(ODOO, _variant(4501))
+        assert (answer["outcome"], answer["status"]) == ("refused", "MAPPING_REJECTED_BY_CEG"), (
+            answer
+        )
+        assert rail.ceg_sync_executes() == syncs_before + 1, "the refusal was not CEG's"
+        assert rail.edges() == before
+        assert rail.relationship_count() == len(before)
+        evidence.record(
+            "RL-05",
+            direction="odoo->Gate->EIE->Gate->CEG (drifted spec)",
+            status="PASS",
+            answer=answer,
+            edges=rail.edges(),
+        )
+    finally:
+        rail.serve_ceg_spec(synthetic_tenant_spec())
+
+
+def case_rl06(rail: Rail, evidence: Any) -> None:
+    """Missing endpoint: `to` names a partner with no node; never synced, no edge."""
+    rail.ensure_ingest_enabled()
+    before = rail.edges()
+    request = _variant(4601)
+    request["association"]["to"]["record_id"] = 303
+    answer = rail.ingest(ODOO, request)
+    assert answer["outcome"] != "synced" and answer["status"] != "SYNCED", answer
+    assert answer["outcome"] == "refused" or answer["status"] == "NOT_ACKNOWLEDGED", answer
+    assert rail.edges() == before
+    missing = rail.cypher(
+        "MATCH (f:Facility {facility_id: $ref}) RETURN count(f) AS n", ref=f"{NAMESPACE}:303"
+    )
+    assert missing == [{"n": 0}], f"CEG created the missing endpoint: {missing}"
+    evidence.record(
+        "RL-06", direction="odoo->Gate->EIE->Gate->CEG", status="PASS", answer=answer
+    )
+
+
+def case_rl07(rail: Rail, evidence: Any) -> None:
+    """Malformed input reaching EIE through Gate: INVALID_INPUT, and CEG receives no sync."""
+    rail.ensure_ingest_enabled()
+    before, syncs_before = rail.edges(), rail.ceg_sync_executes()
+    request = _variant(4701)
+    request["association"]["from"]["field"] = "a.b"  # not a field name
+    answer = rail.ingest(ODOO, request)
+    assert (answer["outcome"], answer["status"]) == ("refused", "INVALID_INPUT"), answer
+    assert rail.ceg_sync_executes() == syncs_before, "a malformed ingest reached CEG sync"
+    assert rail.edges() == before
+    evidence.record("RL-07", direction="odoo->Gate->EIE", status="PASS", answer=answer)
+
+
+def case_rl08(rail: Rail, evidence: Any) -> None:
+    """Unauthorized writeback: the run issued none, and a direct attempt is refused.
+
+    EIE does not advertise ``writeback`` (app/main.py ADVERTISED_ACTIONS), so Gate refuses
+    the direct attempt before any node; the handler behind it is disabled, which the rail
+    checks in EIE's own interpreter.
+    """
+    import asyncio
+
+    from app.engines.handlers import handle_writeback
+
+    def writeback_lines() -> list[str]:
+        return [ln for ln in rail.log("gate").splitlines() if '"action": "writeback"' in ln]
+
+    def eie_writeback_lines() -> list[str]:
+        # A writeback EIE received: a dispatch record naming the action, or the handler's
+        # own refusal event. EIE's boot lists `writeback` among its registered handlers;
+        # that line is not a request.
+        return [
+            ln
+            for ln in rail.eie_log().splitlines()
+            if '"action": "writeback"' in ln or "writeback_refused" in ln
+        ]
+
+    assert writeback_lines() == [], "the run issued a writeback action"
+    assert eie_writeback_lines() == [], "EIE received a writeback"
+    result = rail.call(ODOO, "writeback", {"record_id": FROM_REF, "fields": {"name": "X"}})
+    assert result["ok"] is False, result
+    assert result.get("status_code") in (403, 404), result
+    assert eie_writeback_lines() == [], "the direct writeback reached EIE"
+    disabled = asyncio.run(handle_writeback(TENANT, {"record_id": FROM_REF}))
+    assert (disabled["success"], disabled["status"]) == (False, "disabled"), disabled
+    assert disabled["fields_written"] == [], disabled
+    evidence.record(
+        "RL-08",
+        direction=f"{ODOO}->Gate (writeback)",
+        status="PASS",
+        refusal=result,
+        gate_writeback_lines=writeback_lines(),
+        handler=disabled,
+    )
+
+
+ROW_CASES = {
+    "RL-04": case_rl04,
+    "RL-05": case_rl05,
+    "RL-06": case_rl06,
+    "RL-07": case_rl07,
+    "RL-08": case_rl08,
+}
+
+
 # ── Auditor: rows the W5-S brief requires and this rail does not prove ───────
 #
 # lanes/W5_RAIL_PROOF.md CASES: "RL-01 … RL-10 from ACCEPTANCE.md, each with a
@@ -701,5 +940,6 @@ _REQUIRED_ROWS = {
 
 
 @pytest.mark.parametrize("row", sorted(_REQUIRED_ROWS))
-def test_audit_required_rail_row_is_proven(row: str) -> None:
-    pytest.fail(f"{row} has no rail case (W5_RAIL_PROOF.md CASES): {_REQUIRED_ROWS[row]}")
+def test_audit_required_rail_row_is_proven(row: str, rail: Rail, evidence: Any) -> None:
+    # The rail case that proves the row as ACCEPTANCE.md words it (_REQUIRED_ROWS[row]).
+    ROW_CASES[row](rail, evidence)
