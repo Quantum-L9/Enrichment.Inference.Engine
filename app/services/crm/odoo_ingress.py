@@ -149,13 +149,16 @@ def _shape_defects(payload: Any, *, withdrawal_enabled: bool = False) -> list[st
         not isinstance(provider, str) or PROVIDER_TOKEN.fullmatch(provider) is None
     ):
         defects.append("request.provider must match the provider token grammar")
-    association = payload.get("association")
-    if "association" not in payload:
-        return defects
+    if "association" in payload:
+        defects.extend(_association_defects(payload["association"]))
+    return defects
+
+
+def _association_defects(association: Any) -> list[str]:
+    """The ``association`` object's defects (unchanged rules, split out of the request check)."""
     if not isinstance(association, dict):
-        defects.append("request.association must be an object")
-        return defects
-    defects.extend(_key_defects("association", association, _ASSOCIATION_KEYS))
+        return ["request.association must be an object"]
+    defects = _key_defects("association", association, _ASSOCIATION_KEYS)
     if "source_model" in association and not _is_model(association["source_model"]):
         defects.append(
             "association.source_model must match the model grammar (at most 63 characters)"
