@@ -48,6 +48,33 @@ Optional `semantic_registry` is a mapping with a boolean `enabled` when supplied
 
 Optional `sync.endpoints` is a nonempty list of mappings with unique local `/v1/sync/<endpoint>` paths and identifier-shaped `targetnode`/`idproperty`. Optional `batchstrategy` is `UNWINDMERGE`, optional `method` is `POST` or `PATCH`, and optional `childsync` (`field`, `targetnode`, `targetid`, `edgetype`, `edgedirection` of `parenttochild`/`childtoparent`) and `taxonomyedges` (`field`, `edgetype`, `targetlabel`, `targetid`) take CEG's `SyncEndpointSpec` shapes. Sync target and identifier vocabulary belongs to CEG. When the endpoint's `targetnode` is declared in this ontology, its properties that are not `evidenceonly` are the endpoint's typed **row contract**: the id property must be a declared scalar; a `map` or `list<map>` is a wire-only shape valid only as the `field` of one of the endpoint's childsync entries, whose items must declare that entry's `targetid`; a taxonomy-edge field must be a scalar or a list of scalars. `packet_router` builds every sync row from exactly that declaration (see `docs/contracts/dependencies/constellation-gate.yaml` `sync`). An endpoint whose target node this ontology does not declare has no row, and EIE sends nothing to it. The compatibility contract `eie-ceg-sync/v2` (`app/engines/domain_spec_compatibility.py`) proves, for every endpoint EIE declares, that the endpoint keys, childsync and taxonomyedges are identical to CEG's and that every property EIE can send is declared by CEG's target node with the identical typed shape (subset semantics: CEG-owned properties EIE never produces are not declared by EIE and pass).
 
+### Declared line shaping (`items.sourcemap`, lane N15)
+
+The `items` of a `list<map>` property that a childsync entry of an endpoint targeting its node names as `field` may declare `sourcemap`. It tells EIE how a list of source records becomes the wire lines of that field. A `sourcemap` anywhere else is refused, including on the list itself or below its items.
+
+```yaml
+sourcemap:
+  detect: [<source key>, ...]    # nonempty, unique identifiers
+  keys:                          # nonempty; each key is a declared item property
+    <line key>: {from: [<dotted.identifier.path>, ...], as: trimmed|text|decimal_id, optional: <bool>}
+  on_empty: omit|keep            # default keep
+```
+
+**Detection and keys.**
+- A list is a source list when **any** member is a mapping carrying a `detect` key. Any other value is returned unchanged.
+- For each line key, the first `from` path whose converted value is not null wins. The converters are a closed set:
+  - `trimmed` (the default) gives a non-empty string, stripped.
+  - `text` gives a non-empty string, verbatim.
+  - `decimal_id` gives an int (never a bool), or an ASCII-digit string, as a bare decimal string.
+
+**Lines.**
+- A member that is not a mapping is not a line.
+- A member whose required (non-`optional`) key resolves to nothing is not a line.
+- The childsync `targetid` and, when declared, its `edgeidentity` must be mapped and required.
+- A source list that yields no line omits the field (`on_empty: omit`) or sends `[]` (`keep`).
+
+**Who reads it.** The key is EIE-only: `eie-ceg-sync/v2` does not compare it, so a spec's compatibility verdict is the same with or without it. The converge graph leg (`app/engines/sourcemap.py`) uses a declared sourcemap. Until a cartridge declares one, it keeps the cartridge's previous shaper. Contract test: `tests/contracts/test_sourcemap_grammar_contract.py`.
+
 Nonempty `gates`, `ranking`, `ranking_rules`, `matching`, `matchentities`, `match_entities`, or `scoring_dimensions` are refused at the root, node, and rule ownership surfaces. EIE `gates: []` and `scoring: {dimensions: []}` remain compatible with PlasticOS. No nonempty scoring dimensions or alternative scoring policy is admitted.
 
 ## Sync provenance

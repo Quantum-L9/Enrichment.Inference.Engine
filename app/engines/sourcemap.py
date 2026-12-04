@@ -160,19 +160,18 @@ def shape_graph_fields(
     sourcemaps: Mapping[str, Mapping[str, Any]], fields: dict[str, Any]
 ) -> dict[str, Any]:
     """Apply each declared sourcemap to its field; ``fields`` itself when none applies."""
-    shaped: dict[str, Any] | None = None
-    for name, sourcemap in sourcemaps.items():
-        value = fields.get(name)
-        if value is None:
-            continue
-        if shaped is None:
-            shaped = dict(fields)
+    present = {name: sm for name, sm in sourcemaps.items() if fields.get(name) is not None}
+    if not present:
+        return fields
+    shaped = dict(fields)
+    for name, sourcemap in present.items():
+        value = fields[name]
         lines = shape_lines(value, sourcemap)
         if lines == [] and is_source_list(value, sourcemap) and sourcemap.get("on_empty") == "omit":
             del shaped[name]
         else:
             shaped[name] = lines
-    return fields if shaped is None else shaped
+    return shaped
 
 
 def bind_shaper(
