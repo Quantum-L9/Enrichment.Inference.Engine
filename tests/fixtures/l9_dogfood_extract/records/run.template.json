@@ -1,0 +1,6 @@
+{
+  "conclusion": "success",
+  "head_sha": "@REV:synthetic/beta@",
+  "run_id": 424242,
+  "workflow": "synthetic-ci"
+}
