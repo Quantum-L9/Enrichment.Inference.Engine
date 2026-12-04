@@ -2793,8 +2793,6 @@ GRAPH_RETRACTION_WITHDRAWAL_QUEUED = "withdrawal_queued"
 GRAPH_RETRACTION_NO_MATCH = "no_match"
 #: The origin of an intent that carries only a withdrawal.
 GRAPH_INTENT_ORIGIN_RETRACTION = "retraction"
-#: The origin whose intents carry the lineage a retraction reads.
-_LINEAGE_ORIGIN = "converge"
 #: Source intents whose values may be in the graph (or are about to be).
 _WITHDRAWABLE_SOURCE_STATES = (
     GRAPH_INTENT_PENDING,
