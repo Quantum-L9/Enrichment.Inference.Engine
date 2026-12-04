@@ -387,6 +387,9 @@ def extract(manifest: Mapping[str, Any], clones: Mapping[str, Path]) -> dict[str
 
 
 def write_output(files: Mapping[str, str], out: Path) -> None:
+    """Write into a new or empty directory only, so no earlier file outlives its run."""
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise ExtractionError(f"output directory must be new or empty: {out}")
     out.mkdir(parents=True, exist_ok=True)
     for name in sorted(files):
         (out / name).write_bytes(files[name].encode("utf-8"))

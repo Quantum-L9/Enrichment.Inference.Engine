@@ -12,7 +12,7 @@ python extract.py extract --manifest manifest.json \
 python extract.py verify --out out/ --clone Quantum-L9/Constellation.Gate=/path/to/gate ...
 ```
 
-`extract` writes `<subject>.observations.jsonl` for each manifest subject, plus `SHA256SUMS` (`<sha256>  <file>`, sorted by name). If any manifest entry is refused, it exits 1 and writes nothing. `verify` checks `SHA256SUMS`, checks that every line is canonical, and re-resolves every `source_ref`.
+`extract` writes `<subject>.observations.jsonl` for each manifest subject, plus `SHA256SUMS` (`<sha256>  <file>`, sorted by name). `--out` must be new or empty, so no file from an earlier run survives. If any manifest entry is refused, it exits 1 and writes nothing. `verify` checks `SHA256SUMS`, checks that every line is canonical, and re-resolves every `source_ref`.
 
 ## Manifest (`eie.l9-dogfood.source-manifest/v1`)
 

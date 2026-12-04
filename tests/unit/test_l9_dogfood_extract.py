@@ -474,3 +474,16 @@ def test_cli_reports_refusal_and_writes_nothing(built: Built, tmp_path: Path) ->
     clone_args = [arg for n, p in built.clones.items() for arg in ("--clone", f"{n}={p}")]
     assert ex.main(["extract", "--manifest", str(path), *clone_args, "--out", str(out)]) == 1
     assert not out.exists()
+
+
+def test_extract_refuses_a_nonempty_output_directory(built: Built, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    ex.write_output(ex.extract(built.manifest, built.clones), out)
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    # A rerun with a subject removed must not leave the old subject's file behind.
+    manifest = copy.deepcopy(built.manifest)
+    manifest["sources"] = [s for s in manifest["sources"] if s["subject"] != "beta-gamma"]
+    with pytest.raises(ex.ExtractionError, match="new or empty"):
+        ex.write_output(ex.extract(manifest, built.clones), out)
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+    assert ex.verify_output(out, built.clones) == 6
