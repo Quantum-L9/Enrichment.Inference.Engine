@@ -2869,25 +2869,6 @@ def withdrawable_fields(lineage: Mapping[str, Any] | None, retracts_key: str) ->
     )
 
 
-def _withdrawal_fields(source: Mapping[str, Any], withdrawn: list[str]) -> dict[str, Any] | None:
-    """The field set of a withdrawal intent, or None when none may be sent (W2).
-
-    Only an enriched writer's row withdraws (``line_provenance: enriched``), and
-    only a field its source row labelled ``<field>_provenance: enriched``. No
-    value is carried, never a null (G5): a withdrawn field is named in the list
-    only, beside the row's line label.
-    """
-    from app.engines.retraction_wire import WITHDRAWN_FIELDS
-    from app.engines.sync_field_set import ENRICHED, LINE_PROVENANCE, provenance_property
-
-    if source.get(LINE_PROVENANCE) != ENRICHED:
-        return None
-    governed = [name for name in withdrawn if source.get(provenance_property(name)) == ENRICHED]
-    if not governed:
-        return None
-    return {WITHDRAWN_FIELDS: governed, LINE_PROVENANCE: ENRICHED}
-
-
 async def _reject_retracted_targets(
     session: AsyncSession, retraction: GraphRetractionIntake, at: datetime
 ) -> int:

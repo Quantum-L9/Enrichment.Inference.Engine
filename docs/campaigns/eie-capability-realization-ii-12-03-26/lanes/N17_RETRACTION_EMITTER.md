@@ -64,8 +64,10 @@ Every name below is in `app/engines/retraction_wire.py` and nowhere else in
 - **W4, version (as corrected).**
   - A withdrawal applies only when its `sync_version` is strictly greater
     than CEG's stored one.
-  - An equal version is a no-op that CEG reports, `withdrawal_not_newer` (the
-    exact name is to be confirmed by the CTO).
+  - An equal version is a no-op that CEG reports per field in the ack rows as
+    `withdrawal_not_newer` (confirmed; CEG #660 merged at `baf8c42`). EIE
+    recognises a per-field no-op by its reason.
+  - A stored NULL version counts as older.
   - A lower version is `stale_sync_version`.
   - EIE always sends a strictly greater version.
 

@@ -695,8 +695,10 @@ def _parse_ack_row(entry: Any, *, withdrawal: bool = False) -> SyncAckRow | None
     row_id, outcome, reason = entry["id"], entry["outcome"], entry["reason"]
     if not isinstance(row_id, str) or not row_id or not isinstance(reason, str):
         return None  # a non-string reason (e.g. [] or {}) is malformed, never a TypeError
-    if withdrawal and outcome == wire.ROW_OUTCOME_NOT_APPLICABLE:
-        if reason not in _NOT_APPLICABLE_REASONS:
+    if withdrawal and reason in _NOT_APPLICABLE_REASONS:
+        # W3/W4: a per-field no-op (an observed value, or an equal version) is
+        # known by its reason; CEG lists one entry per field, so an id may repeat.
+        if not isinstance(outcome, str) or not outcome:
             return None
     elif outcome == "refused":
         if not reason:
@@ -833,7 +835,7 @@ def parse_sync_ack_v1(ack: Any) -> SyncAckV1 | None:
     not_applicable: list[SyncAckRow] = []
     for entry in entries:
         parsed = _parse_ack_row(entry, withdrawal=withdrawal)
-        if parsed is not None and parsed.outcome == wire.ROW_OUTCOME_NOT_APPLICABLE:
+        if parsed is not None and withdrawal and parsed.reason in _NOT_APPLICABLE_REASONS:
             not_applicable.append(parsed)  # one entry per field: an id may repeat
             continue
         if parsed is None or parsed.id in rows:
