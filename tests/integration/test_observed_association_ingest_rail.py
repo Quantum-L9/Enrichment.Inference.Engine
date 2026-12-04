@@ -666,3 +666,40 @@ def test_ingest_disabled_answers_disabled_and_writes_nothing(rail: Rail, evidenc
     assert rail.relationship_count() == 0
     assert rail.ceg_sync_executes() == syncs_before, "a disabled ingest reached CEG sync"
     evidence.record("FLAG-OFF", direction="odoo->Gate->EIE", status="PASS", answer=answer, edges=[])
+
+
+# ── Auditor: rows the W5-S brief requires and this rail does not prove ───────
+#
+# lanes/W5_RAIL_PROOF.md CASES: "RL-01 … RL-10 from ACCEPTANCE.md, each with a
+# Cypher assertion on edge count and properties where the row names one". The
+# rows below have no case. Each stays a failing test until a rail case proves
+# its row exactly as ACCEPTANCE.md words it; replace the body, keep the id.
+# They take no fixture, so they fail whether or not the rail is available.
+
+_REQUIRED_ROWS = {
+    "RL-04": (
+        "cross-tenant: the `odoo` key sending for a tenant outside its Gate policy is refused "
+        "at Gate; EIE and CEG record nothing (Cypher edge count unchanged)"
+    ),
+    "RL-05": (
+        "mapping drift: CEG's spec lacks the observedfrom key EIE's mirror declares; result "
+        "refused/MAPPING_REJECTED_BY_CEG and no edge"
+    ),
+    "RL-06": (
+        "missing endpoint: `to` names a partner with no Facility node; result refused or "
+        "NOT_ACKNOWLEDGED, never synced, and no edge"
+    ),
+    "RL-07": (
+        "malformed input reaching EIE through Gate gives INVALID_INPUT, and CEG receives no "
+        "sync (Gate log or CEG audit)"
+    ),
+    "RL-08": (
+        "unauthorized writeback: the run issues no `writeback` action, and a direct `writeback` "
+        "attempt is refused (handler disabled)"
+    ),
+}
+
+
+@pytest.mark.parametrize("row", sorted(_REQUIRED_ROWS))
+def test_audit_required_rail_row_is_proven(row: str) -> None:
+    pytest.fail(f"{row} has no rail case (W5_RAIL_PROOF.md CASES): {_REQUIRED_ROWS[row]}")
