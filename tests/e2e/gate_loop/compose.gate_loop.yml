@@ -52,6 +52,10 @@ services:
       L9_ENRICHMENT_PROVIDER: deterministic
       # Lane L1 S03 (D9.3): the sweep is on inside this rail only; the code default stays false.
       L9_ENRICHMENT_SWEEP_ENABLED: "true"
+      # Lane N19: joint retraction v1 on this rail only, inside case retraction_v1's
+      # window (GL_RETRACTION=true recreates this service and graph); the code
+      # default stays false and every other case runs with it off.
+      L9_GRAPH_RETRACTION_ENABLED: ${GL_RETRACTION:-false}
       L9_GATE_SIGNING_KEY_IDS: gate-gl
       GATE_ADMIN_TOKEN: ${GL_ADMIN_TOKEN:?}
       L9_SIGNING_ALGORITHM: ed25519
@@ -105,6 +109,11 @@ services:
       GRAPH_INFERENCE_CONTENT_KEY_ENABLED: "true"
       GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED: "true"
       INFERENCE_GEO_USPS_ZONES_ENABLED: "true"
+      # Lane N19: CEG's half of joint retraction v1 (CEG #660, M2-L3), in case
+      # retraction_v1's window only (GL_RETRACTION=true); default False in settings.py.
+      # The withdrawal needs the two-writer precedence and scoped delete set above.
+      GRAPH_INFERENCE_RETRACTION_ENABLED: ${GL_RETRACTION:-false}
+      SYNC_ENRICHED_WITHDRAWAL_ENABLED: ${GL_RETRACTION:-false}
     volumes:
       - ${GL_CEG_PACKS:?}:/gl/ceg_packs:ro
 
