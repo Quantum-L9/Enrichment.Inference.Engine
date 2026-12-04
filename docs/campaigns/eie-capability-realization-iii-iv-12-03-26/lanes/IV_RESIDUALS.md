@@ -150,6 +150,34 @@ keep pre-P1 behaviour exactly") is untrue after #532, where settlement is `max(f
   - an old supported consumer.
 - Delete nothing solely because static imports look absent.
 
+## Read-only closures (2026-12-04, at `db2cf4bb`)
+
+Ten census rows were closed read-only under OD-27 ("Continue the remaining read-only Campaign IV closures").
+The evidence for each row is in [`IV_CLOSURES.md`](IV_CLOSURES.md). No code changed and no test ran (NOT RUN).
+Every witness is a test or receipt that exists at `db2cf4bb`.
+
+| Row (census #) | Disposition | Operator decision |
+|---|---|---|
+| Single enrichment (1) | Implemented but acceptance incomplete | No. There is no Gate-rail receipt for `enrich` / `enrich-and-sync` after #532, which is a proof gap |
+| Inference rule engine (3) | Implemented and operationally proven | No |
+| CRM scanner (8) | Implemented but acceptance incomplete | Only if a production consumer is wanted |
+| Domain spec reader/publication (11) | Implemented and operationally proven | No |
+| **Batch enrichment (12)** | Implemented but acceptance incomplete | **Yes**: a graph leg needs an admitted consumer contract |
+| Schema discovery (13) | Implemented but acceptance incomplete (response-only) | No for closure |
+| **Automatic schema promotion (27, narrow)** | Redundant and eligible for retirement (HOLD; G08 witness holds) | **Yes**: retire it or keep the HOLD |
+| **Local scoring/decay (22)** | Dormant but reusable | **Yes**: scoring ownership, EIE vs CEG (IV-D) |
+| **Legacy transport enforcement (28)** | Redundant and eligible for retirement | **Yes**: retirement, after the IV-E inventory |
+| **Event emission (9)** | Inventory only | **Yes**: whether any delivery obligation exists (IV-C) |
+
+The five rows in bold need an operator decision. Nothing is mutated until one is recorded.
+
+These closures produced findings that are routed and not fixed:
+- `enrich` / `enrich-and-sync` have no live or rail receipt after #532.
+- A keyless Perplexity primary is still called (`enrichment_orchestrator.py:530-537`, a Campaign II residual).
+- Batch partial failure (IV-10) is untested. Read from the code, not confirmed by test: an idempotency-store error at `enrichment_orchestrator.py:141` sits outside the try block and could fail a whole batch.
+- `event_emitted=True` is set on schedule, not on delivery (`side_effect_coordinator.py:1286`, IV-13).
+- `enrichbatch` and `discover` are allowed at runtime but are not advertised to Gate (`app/main.py:228-234` vs `:370-382`).
+
 ## Holds
 
 - **Deferred** (OD-10, OP): n-ary inference and hierarchical synthesis. No activation, tests, refactor or integration.
