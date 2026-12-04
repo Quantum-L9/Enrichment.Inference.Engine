@@ -37,7 +37,8 @@ campaign (OD-12).
 | O05 | The request built for the fixture equals the golden request byte-for-byte (key order and formatting per CONTRACTS §2), and its checksum matches SHA256SUMS. |
 | O06 | Record identity is per database and model. Two records with equal ids in different models never share a `source_ref` or idempotency header. |
 | O07 | Only closed loads publish. A pair with no load in state `closed`, or whose endpoint does not resolve to exactly one facility (`is_facility`; the partner itself, else its single site child), publishes nothing and records the reason. No pair is derived from anything else. |
-| O11 | Pair identity: two closed loads for the same facility pair give one outbox row and byte-identical requests (`source_record_id` = the lowest closed load id). A third load closing later re-sends the same request. |
+| O11 | Pair identity: two closed loads for the same facility pair give one outbox row and byte-identical requests (`source_record_id` = the first closed load published for the pair, stored in the outbox row). A third load closing later re-sends the same request. |
+| O13 | Out-of-order close: a load with a **lower** id than the stored `source_record_id` closes later. The re-sent request is byte-identical and CEG reports `replayed`, not the refusal "evidence_ref is already recorded with different endpoints or evidence" (CEG `engine/sync/generator.py:1133`, `engine/handlers.py:5377-5386`). |
 | O12 | Terminal state only: a load in `delivered`, `exception` or any earlier state publishes nothing, including after `exception` → `draft`. Only the transition to `closed` enqueues. |
 | O08 | Publishing writes nothing to `res.partner`, `crm.lead` or company records, and changes no schema outside the new outbox. |
 | O09 | The existing `converge`, `match`, `sync` and sweep suites pass unchanged (W1 §Regression). |

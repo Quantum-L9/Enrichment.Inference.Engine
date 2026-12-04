@@ -1,9 +1,9 @@
 # Contracts: the one new transport payload, and the existing contracts it maps onto
 
-Freeze §1-§3 and §5 at **G0**. UP-3, UP-4, UP-5 and UP-6 are resolved by existing OP entries (OD-18;
-[OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md) §D), so G0 asks no question about them. The fixture **values**
+Freeze §1-§3 and §5 at **G0**. UP-3, UP-4, UP-5 and UP-6 are resolved by the assistant's reading of OD-3, OD-8 and OD-9
+([OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md) §D); G0 confirms them by non-objection. The fixture **values**
 (`plasticos.load`, `PLASTICOS_LOAD`, the endpoint fields) are UP-9 and are admitted only at G3; the transport shape does
-not depend on them.
+not depend on them. If G3 changes UP-9, regenerate both examples and [SHA256SUMS](SHA256SUMS) before W1 or W3 copy them.
 After G0, W1 (Odoo) and W3 (EIE) build against these bytes in parallel. Any change after G0 needs a CTO-QUESTION and a
 new G0 answer, because it changes both sides at once.
 
@@ -35,7 +35,7 @@ One association per packet: CEG acknowledges exactly one row (IC-10), and Gate m
 | `contract` | Exactly `"l9.observed_association_ingest/v1"`. | EIE |
 | `provider` | Provider token (IC-3 grammar). Must be bound to the attested caller (UP-6). | EIE binding config |
 | `association.source_model` | Odoo model name, `^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`, ≤ 63 characters. It becomes the category (UP-4). | Odoo |
-| `association.source_record_id` | int ≥ 1, not bool. Used for audit (`source_ref`) and the idempotency header; **not** part of `evidence_ref`. Odoo chooses a record that stays stable for the association: for the UP-9 load pair, the lowest id among the pair's closed loads (closed is terminal and an evidenced load cannot be deleted), so `source_ref` and the header are pair-level and deterministic. | Odoo |
+| `association.source_record_id` | int ≥ 1, not bool. Used for audit (`source_ref`) and the idempotency header; **not** part of `evidence_ref`. Odoo chooses a record that stays stable for the association: for the UP-9 load pair, the id of the first closed load published for the pair, stored in the outbox row and reused on every re-send (never recomputed: loads close out of id order, so a minimum would change). `source_ref` and the header are therefore pair-level and stable. | Odoo |
 | `association.from` / `association.to` | Objects with exactly the keys `model` (same grammar), `record_id` (int ≥ 1, not bool) and `field` (`^[a-z][a-z0-9_]{0,63}$`). `from` and `to` are not the same record. | Odoo (direction is Odoo's extraction) |
 
 **Refused, with nothing sent:**
@@ -51,7 +51,7 @@ One association per packet: CEG acknowledges exactly one row (IC-10), and Gate m
 |---|---|
 | `provider` | `payload.provider` |
 | `from_object_type` / `to_object_type` | `model.replace(".", "_")` (`res.partner` → `res_partner`), then checked against the IC-3 grammar |
-| `from_record_id` / `to_record_id` | `str(record_id)` |
+| `from_record_id` / `to_record_id` | `str(record_id)`. `record_id` is the **resolved facility** id; `field` names the source field it was resolved from (the facility may be a child of the partner in that field). |
 | `category` | `source_model.replace(".", "_").upper()` (`plasticos.load` → `PLASTICOS_LOAD`), then checked against the IC-3 grammar |
 | `type_id` | `1` |
 | `source_ref` | `odoo:{source_model}/{source_record_id}#{from.field}->{to.field}` |
@@ -88,7 +88,9 @@ The core builds a `RelationshipAssertion` exactly as the producer does today
   are the existing values, not new defaults.
 - `evidence_ref = evidence:odoo:association:{sha256[:24]}` over tenant, provider, ordered from/to `[type, id]`,
   category, type id and both ref namespaces. It does not include `source_record_id`, so it is **one per facility pair**:
-  every later closed load for the same pair re-sends an identical row, and CEG replays and creates nothing new.
+  every later closed load for the same pair re-sends an identical row (byte-identical only because `source_record_id`
+  is stored, not recomputed: CEG stores `source_ref` (`engine/sync/generator.py:1133`) and on replay compares every row
+  property, refusing a changed one (`engine/handlers.py:5377-5386`)), and CEG replays and creates nothing new.
   Parallel per-load edges cannot arise.
 - `source_revision = None` and `expires_at = None` (UP-5). `expires_at` would be honoured only by CEG scoring, never by
   gates or GDS, so it is not a withdrawal mechanism (BLOCKERS P-7).

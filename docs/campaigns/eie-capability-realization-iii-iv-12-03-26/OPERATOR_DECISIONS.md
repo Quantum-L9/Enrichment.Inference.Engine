@@ -42,8 +42,8 @@ governs.
 | OD-12 | OP | Publication and authority. Route A is shown, not reopened. | "No merge, production activation, paid operations or infrastructure upgrades are authorized by this decision." / "This is not blanket permission to mutate all four." / "The revised plan must show the original Option A analysis, why that route is technically sufficient for graph writes, and why the operator nevertheless requires EIE-owned translation for the product architecture." / "Do not reopen the route decision merely because the simpler route also works." |
 | OD-13 | OP | This pack supersedes #533 with no source packs. #533 is closed. | "i want the revised consolidated improved audited and fixed plan as a new pr to supersede 533 entirely - you must make it cto execution ready, rich, detailed enough to avoid errors mistakes and redo's" / "that's how i get drift later - NO new means without the source packs otherwise i'd have you commit your version to 533 - i want to close 533 and forget it and use YOUR PACK" |
 | OD-14 | OP | Six bounded corrections (below), applied throughout this pack. | Quoted per section below. |
-| OD-15 | OP | DQ-1: the `plasticos.match.exclusion` → `EXCLUDED_FROM` fixture is rejected. Historical transactions → the existing `TRANSACTED_WITH` is the **provisional** selection, subject to the conditions indexed below and to G3. | "A buyer–supplier-specific exclusion must never inadvertently exclude the buyer from every supplier." / "Do not silently discard legitimate transaction history merely because a record can be reopened." / "Do not publish mutable evidence that cannot subsequently be corrected or withdrawn." / "If the existing transaction model cannot satisfy these requirements, present the smallest viable alternative." / "Do not introduce a new semantic primitive or relationship type." |
-| OD-16 | OP | DQ-3: relationship-evidence withdrawal must have a correct lifecycle before production. It is a production blocker, not a development blocker. | "Do not assume scalar evidence withdrawal automatically covers relationship withdrawal. Do not introduce a separate relationship-specific mechanism until the existing authoritative mechanisms have been assessed." |
+| OD-15 | OP | DQ-1: the `plasticos.match.exclusion` → `EXCLUDED_FROM` fixture is rejected. The quoted conditions apply to any transaction-based fixture; the selection itself is UP-9 (provisional, G3). | "A buyer–supplier-specific exclusion must never inadvertently exclude the buyer from every supplier." / "Do not silently discard legitimate transaction history merely because a record can be reopened." / "Do not publish mutable evidence that cannot subsequently be corrected or withdrawn." / "If the existing transaction model cannot satisfy these requirements, present the smallest viable alternative." / "Do not introduce a new semantic primitive or relationship type." |
+| OD-16 | OP | DQ-3: relationship-evidence withdrawal must have a correct lifecycle before production. It is a production blocker. | "Do not assume scalar evidence withdrawal automatically covers relationship withdrawal. Do not introduce a separate relationship-specific mechanism until the existing authoritative mechanisms have been assessed." |
 | OD-17 | OP | DQ-4: N16, CEG D3 (JOINT) and CEG D4 (A) are cross-campaign coordination inputs. This pack does **not** record them in the owning repositories; the CEG CTO records CEG's. | "The CEG CTO owns their formal reconciliation, decision recording and implementation. Do not backdate or invent ledger entries. If CEG still records these decisions as open, route the discrepancy to its CTO." |
 | OD-18 | OP | DQ-2, DQ-5, DQ-9: answer from existing authority where it already resolves the item. | "Do not manufacture unnecessary operator decisions." |
 | OD-19 | OP | #535 corrections authorized; publication through the governed PR mechanism; no merge. Immediate preparation work authorized. | "Publication is authorized through the existing governed PR mechanism. Merging is not authorized by this instruction." / "Do not wait for my answers to unrelated decisions." / "I want to move into implementation, not another planning cycle." |
@@ -169,10 +169,10 @@ UP marked **rejected** or **superseded** is not in force.
 |---|---|---|---|---|
 | UP-1 | First fixture = Odoo `plasticos.match.exclusion` → CEG `EXCLUDED_FROM`. | **REJECTED by OD-15.** CEG's `exclusion_check` is not scoped to a supplier–buyer pair, so one edge would exclude the buyer from every supplier; the supplier side is a company, not a facility; and the edge could never be withdrawn. Replaced by UP-9. | — | W1, W4-M, W3-M, W5-P fixture data |
 | UP-2 | Mapping admission on `EXCLUDED_FROM` (Facility `refnamespace`, an `EXCLUDED_FROM` sync endpoint, an `observedfrom` key with category `PLASTICOS_MATCH_EXCLUSION`). | **REJECTED by OD-15** with UP-1. The `refnamespace: res.partner` part (IC-4, IC-8) carries over unchanged into UP-9 (b). | — | — |
-| UP-3 | Gate action name `observed-association-ingest`: one consumer action owned by `eie`, provider-neutral. | **Resolved by OD-3** ("Introduce the smallest necessary EIE-owned action through its existing registration mechanisms"): an implementation choice. The operator may override the spelling; nothing else depends on it. | — | W1, W2, W3 constants |
-| UP-4 | Odoo structural translation rule in EIE's adapter: model `a.b.c` → object type `a_b_c`; category = the source model token in upper snake; type id `1`; direction = the payload's `from`/`to`. No model list, business word or direction logic in the adapter. | **Resolved by OD-3 and OD-14 §2** (provider-specific structural translation at the adapter boundary) as implementation. The **values** it produces for a given source model are mapping data, admitted at G3 (UP-9 (c)). | G3 (values only) | W1 payload builder, W3 adapter |
-| UP-5 | No time field in v1. | **Resolved by OD-9 + IC-5.** `source_revision` is not a verified revision contract, so Odoo `write_date` is never carried there. `expires_at` stays unused unless G3 confirms a meaning (only CEG scoring honours `expires_at`, never a gate or GDS: BLOCKERS P-7). | G3 (expiry meaning only) | W1, W3 |
-| UP-6 | EIE ingress provider binding: admit `provider` only when the Gate-attested `packet.provenance.original_source_node` is on that provider's allow-list (default empty); require `observed_association_send_enabled` so CEG cross-checks every row. No CEG-side writer binding. | **Resolved by OD-8 (+ OD-3).** This is existing enforcement reused. | — | W3 |
+| UP-3 | Gate action name `observed-association-ingest`: one consumer action owned by `eie`, provider-neutral. | **Resolved (assistant reading of OD-3; G0 confirms by non-objection)** ("Introduce the smallest necessary EIE-owned action through its existing registration mechanisms"): an implementation choice. The operator may override the spelling; nothing else depends on it. | — | W1, W2, W3 constants |
+| UP-4 | Odoo structural translation rule in EIE's adapter: model `a.b.c` → object type `a_b_c`; category = the source model token in upper snake; type id `1`; direction = the payload's `from`/`to`. No model list, business word or direction logic in the adapter. | **Resolved (assistant reading of OD-3 and OD-14 §2; G0 confirms by non-objection)** (provider-specific structural translation at the adapter boundary) as implementation. The **values** it produces for a given source model are mapping data, admitted at G3 (UP-9 (c)). | G3 (values only) | W1 payload builder, W3 adapter |
+| UP-5 | No time field in v1. | **Resolved (assistant reading of OD-9 + IC-5; G0 confirms by non-objection).** `source_revision` is not a verified revision contract, so Odoo `write_date` is never carried there. `expires_at` stays unused unless G3 confirms a meaning (only CEG scoring honours `expires_at`, never a gate or GDS: BLOCKERS P-7). | G3 (expiry meaning only) | W1, W3 |
+| UP-6 | EIE ingress provider binding: admit `provider` only when the Gate-attested `packet.provenance.original_source_node` is on that provider's allow-list (default empty); require `observed_association_send_enabled` so CEG cross-checks every row. No CEG-side writer binding. | **Resolved (assistant reading of OD-8 + OD-3; G0 confirms by non-objection).** This is existing enforcement reused. | — | W3 |
 | UP-7 | Odoo publisher shape: a dedicated association outbox model, an `ir.cron` created `active=False`, a new root ADR-023, module version bumps. These are "Ask" items under Odoo `AGENTS.md:94-96`. Publishing uses an explicit company allow-list and an `is_private = False` filter, never superuser visibility alone. | **Open**, part of **G2-Odoo**, which is requested only after G3 answers UP-9. OD-6 already covers the isolation rule. | G2-Odoo | W1 |
 | UP-8 | No retraction in v1; recorded as a production blocker. | **Superseded by OD-16.** Withdrawal is a production blocker with a defined direction, coordinated with the CEG CTO (BLOCKERS P-7). Development proceeds. | — | None in development |
 | UP-9 | **First fixture, smallest viable alternative under OD-15:** a facility-pair aggregate on the existing `TRANSACTED_WITH`, sourced from closed `plasticos.load` rows. Detail in §D.1. | **Open, provisional.** Needs G3. Introduces no node type, edge type or semantic primitive. | G3 | W1, W4-M, W3-M, W5-P |
@@ -195,9 +195,9 @@ UP marked **rejected** or **superseded** is not in force.
   sites; `plasticos_logistics/models/load.py:389-409`). Why a closed load is an enduring fact:
   - the load state machine is forward-only and `closed` is terminal (`plasticos_logistics/services/state_machine.py:9-20`,
     `"closed": []`); `exception` is reachable only from pre-closed states and returns to `draft`;
-  - state changes only through `_transition` (`load.py:1089`);
+  - state changes only through `_transition` (`load.py:1089`, `_transition` and `VALID_TRANSITIONS` at `:2662-2687`);
   - the endpoints are locked from `dispatched` onward (`load.py:1117-1154`);
-  - `company_id` is fixed after `draft` (`load.py:154-162`);
+  - `company_id` is fixed after `draft` (enforced at `load.py:561-583` and `:1071-1075`; field at `:154-162`);
   - a dispatched or evidenced load cannot be deleted (`load.py:938-952`).
 - (b) **Admission.** A pair is published when at least one closed load exists for it, and:
   - both endpoints resolve to exactly one facility through `is_facility` (`plasticos_facility_profile/models/res_partner.py:175-197`):
@@ -206,7 +206,7 @@ UP marked **rejected** or **superseded** is not in force.
   - neither endpoint, nor its commercial partner, has `is_private = True` (guarded by `"is_private" in Partner._fields`).
   Facility `refnamespace: res.partner` (carried from UP-2).
 - (c) **Identity.** One association per `(tenant, from facility, to facility)` pair, so one `evidence_ref`, derived
-  deterministically. The request's `source_record_id` is the lowest id among the pair's closed loads, so `source_ref`
+  deterministically. The request's `source_record_id` is the id of the first closed load published for the pair, stored in the outbox row and reused on every re-send, so `source_ref`
   and the idempotency header are pair-level and stable. A later closed load for the same pair replays an identical row
   (confidence 1.0). Per-load edges are rejected: parallel edges would weight CEG's unweighted Louvain by multiplicity
   (GDS relationship aggregation defaults to NONE, I). Proposed `observedfrom` key: `{provider: odoo, fromobjecttype:
@@ -224,8 +224,8 @@ UP marked **rejected** or **superseded** is not in force.
     database would share communities, and withdrawn, expired or negative evidence would still count.
   - `community_match` (plasticos pack :506-515; `engine/scoring/assembler.py:674-725`) scores a null community 0.5,
     an equal one with bias 0.92, and otherwise 0.2. Once Louvain writes `community_id`, a facility with no
-    `TRANSACTED_WITH` edge becomes a singleton (I, GDS default) and scores 0.2 instead of the neutral 0.5 against
-    everyone. Publishing any edge therefore changes scores for facilities with no trade history.
+    `TRANSACTED_WITH` edge becomes a singleton (I, GDS default) and scores 0.2 instead of the neutral 0.5 when the
+    query supplies `community_id` (a null query side still scores 0.5). Publishing any edge therefore changes scores for facilities with no trade history.
 
 ## E. Carried HOLD recommendations (UP, not decisions)
 
@@ -234,7 +234,7 @@ Resumption prerequisites are in [lanes/IV_RESIDUALS.md](lanes/IV_RESIDUALS.md) �
 
 - CRM writeback stays disabled until it has a trusted connector, an approval, a journal and an owner.
 - MCP serving stays held until it has a real consumer and a Gate boundary.
-- The synthetic simulation bridge stays an offline test and demo artifact.
+- ~~The synthetic simulation bridge stays an offline test and demo artifact.~~ Superseded: merged #537 retired it.
 
 ## F. What this register does not authorize
 

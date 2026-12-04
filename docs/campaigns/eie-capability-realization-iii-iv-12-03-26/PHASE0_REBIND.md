@@ -9,7 +9,7 @@ the same PR as the G1 record. Do not execute against stale anchors.
 | Repository | Ref | SHA | Notes |
 |---|---|---|---|
 | Quantum-L9/Enrichment.Inference.Engine (EIE) | `main` | `db2cf4bba9cb6f661f467c3ccf76b4fbb57b5f75` | Moved from `e44d2116` through #531 `7a172102`, #532 `6b1e4808`, #534 `39da58ab`, #500 `d89f2836`, #536 `6911eabc` and #537 `db2cf4bb`. The observed-association seams (`packet_router.py`, `observed_association_contract.py`, `observed_relationship_producer.py`, `gate_ingress.py`, `test_sweep_activation.py`, `test_gate_registration.py`, the e6 test) are byte-unchanged since `aea4e5b7`'s base; `main.py`, `handlers.py`, `orchestration_layer.py` and `config.py` moved (§5). |
-| Quantum-L9/cognitive.engine.graphs (CEG) | `main` | `e1504b9c` | Moved from `13eb75c`, including `engine/sync/compiler.py` and `engine/config/settings.py`. G1 re-verifies the CEG anchors in §5. EIE's `tests/contracts/ceg_revision.py` still pins `1ebf9467`; CEG `main` is 3 commits ahead of the pin (#656-#658). |
+| Quantum-L9/cognitive.engine.graphs (CEG) | `main` | `e1504b9c` | Moved from `13eb75c`, via #658: `engine/gates/compiler.py`, `engine/handlers.py` and `engine/config/settings.py`. G1 re-verifies the CEG anchors in §5. EIE's `tests/contracts/ceg_revision.py` still pins `1ebf9467`; CEG `main` is 3 commits ahead of the pin (#656-#658). |
 | Quantum-L9/constellation.gate (Gate) | `main` | `142dec4` | — |
 | IB-Odoo_19 (Odoo) | `Staging` | `eddd3fc` | The earlier pin `0b24cd9` is not in the shallow clone; G1 fetches enough history to confirm or drop it. |
 | Quantum-L9/.github | `main` | `95015fcb` | Authority for the projection bundles below. |
@@ -74,7 +74,7 @@ No open PR shares a write path with W3 at `db2cf4bb`. G1(c) still re-probes agai
 | EIE | `tests/services/test_gate_registration.py:106-132` | Advertised ⊂ allowed. |
 | CEG | `engine/config/schema.py:1052-1077`; `engine/sync/generator.py:1002-1008`, :1082-1095, :1159-1235, :1328-1351 | Grammar; time fields; edge declaration; ref namespaces; uniqueness constraint. |
 | CEG | `engine/handlers.py:2100-2155`, :5358-5366, :5404-5517 | Refusals; revision conflict; ack. |
-| CEG | `tests/fixtures/design_packs/plasticos/spec.yaml` (edges `EXCLUDED_FROM`, `TRANSACTED_WITH` :24-26; :406-411; :506-515; :583-587) | The ontology edges exist; no endpoint, `observedfrom` or `refnamespace`; `community_match`. |
+| CEG | `tests/fixtures/design_packs/plasticos/spec.yaml` (edges `EXCLUDED_FROM`, `TRANSACTED_WITH` :274-293; domain description :24-26; :406-411; :506-515; :583-587) | The ontology edges exist; no endpoint, `observedfrom` or `refnamespace`; `community_match`. |
 | CEG | `engine/gds/scheduler.py:735-797` (projection :775-779); `engine/scoring/assembler.py:674-725` | Louvain projection without tenant filter; `community_match` values (UP-9 (f)). |
 | CEG | `tests/unit/test_tenant_mapping_identity.py:56-81`, :127-147 | Synthetic `observedfrom` fixture pattern. |
 | Gate | `routing/hand_curated_owners.py:20-62`; `routing/action_ownership.py:35-134`; `resilience/replay_safety.py:28-92` | Owner map; classes; one attempt. |

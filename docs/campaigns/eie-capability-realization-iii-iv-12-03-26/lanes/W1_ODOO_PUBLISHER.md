@@ -17,8 +17,8 @@ using the exact request contract `l9.observed_association_ingest/v1`. Record the
 the pair. Odoo owns extraction, isolation, identity and direction (OD-3, OD-6). It derives nothing beyond closed loads.
 
 Why a closed load (UP-9 (a), Odoo `eddd3fc`): the load state machine is forward-only and `closed` is terminal
-(`plasticos_logistics/services/state_machine.py:9-20`); state changes only through `_transition` (`load.py:1089`);
-endpoints are locked from `dispatched` (`load.py:1117-1154`); `company_id` is fixed after `draft` (`load.py:154-162`);
+(`plasticos_logistics/services/state_machine.py:9-20`); state changes only through `_transition` (`load.py:1089`, `:2662-2687`);
+endpoints are locked from `dispatched` (`load.py:1117-1154`); `company_id` is fixed after `draft` (`load.py:561-583`, `:1071-1075`);
 an evidenced load cannot be deleted (`load.py:938-952`).
 
 ## WRITE PATHS (final list recorded at G2-ODOO)
@@ -29,7 +29,7 @@ an evidenced load cannot be deleted (`load.py:938-952`).
   the sync identity.
 - An association outbox model (new), keyed unique by `(from facility id, to facility id)`. Fields: `state` (pending,
   sent, refused, failed), `attempts`, `last_status`, `last_detail`, `evidence_ref`, `request_digest`,
-  `source_record_id` (the lowest closed load id for the pair). Add its `ir.model.access` CSV row. The owning module is
+  `source_record_id` (the first closed load published for the pair, set once and never recomputed). Add its `ir.model.access` CSV row. The owning module is
   named at G2-ODOO (`plasticos_logistics` owns `plasticos.load`).
 - A post-commit enqueue hook on the load's transition to `closed` only. The hook only enqueues; it never sends inline.
 - A drain cron data file (new), **`active="False"`**, every 15 minutes, copying `cron_graph_sync_drain`. Add
@@ -59,14 +59,14 @@ fields, the load state machine, or the record rules.
    the explicit domain's result (I05). **Never derive pairs** from transactions, sister sites or anything but closed
    loads.
 2. **Request.** Build CONTRACTS §2 exactly:
-   - `source_model = "plasticos.load"`, `source_record_id` = the lowest id among the pair's closed loads;
+   - `source_model = "plasticos.load"`, `source_record_id` = the id of the first closed load published for the pair, stored in the outbox row and reused on every re-send;
    - `from = {model: "res.partner", record_id: <from facility id>, field: "pickup_partner_id"}`;
    - `to = {model: "res.partner", record_id: <to facility id>, field: "delivery_partner_id"}`.
 
    Send no tenant, no time field and no extra keys. Serialize with sorted keys and two-space indent only for the golden
    comparison; the wire body is the SDK's encoding of the same dict.
 3. **Idempotency header:** `odoo:oai:{tenant}:{source_model}:{source_record_id}:{sha256(body)[:16]}`. It is pair-level
-   and stable because `source_record_id` is (O11).
+   and stable because `source_record_id` is stored, not recomputed (O11).
 4. **Result handling (CONTRACTS §3):**
    - parsed `outcome == "synced"` and `mapping_verification == "MAPPING_VERIFIED_BY_CEG"` → `sent` and store `evidence_ref`;
    - `refused` → `refused` (no retry);

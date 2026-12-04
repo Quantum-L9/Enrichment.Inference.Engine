@@ -149,7 +149,8 @@ III = 2 rows (31, 33); IV = 19 rows plus the narrow row-27 check; DEFER = 2; HOL
 outside Campaign II = 1 (35, #537). Every row has exactly one destination. ACCEPTANCE IV-01 re-checks this.
 
 "Proof reused" (rows 2, 6, 7, 10; and I rows 5, 14, 15): the earlier proofs remain valid at `db2cf4bb` (OD-20). One
-combined deterministic rail run on a post-#531 image is recommended under IV-21, not a per-row rerun.
+combined deterministic rail run on a post-#531 image was completed under IV-21 (run `20261204T001317Z-ed25519` at
+`6911eabc`), not a per-row rerun.
 
 ## 4. Campaign III write set against PRs (OD-14 §5; rebound at `db2cf4bb`)
 

@@ -63,7 +63,7 @@ logic has to live outside the producer.
 |---|---|---|---|
 | Relationship row to CEG | CEG relationship `sync` row, built by EIE `RelationshipAssertion` | CEG (IC-1) | None |
 | Type, direction, labels | Tenant spec `sync.endpoints[]`, `observedfrom`, `refnamespace` | Domain owner via CEG (IC-2) | Declaration only, at G3 (UP-9) |
-| Edge meaning | `TRANSACTED_WITH` ontology edge, plasticos pack (provisional, OD-15) | Domain owner (IC-6) | None. G3 confirms the meaning is compatible. |
+| Edge meaning | `TRANSACTED_WITH` ontology edge, plasticos pack (UP-9, provisional; OD-15's conditions apply) | Domain owner (IC-6) | None. G3 confirms the meaning is compatible. |
 | Association key | 5-field key, grammar IC-3 | CEG, mirrored by EIE | None |
 | Expiry | `expires_at` (IC-5) | CEG | None. Honoured by scoring only, never gates or GDS; not a withdrawal mechanism (BLOCKERS P-7). |
 | Withdrawal | None exists for relationship evidence. Assess CEG D3 (scalar and inferred) with the CEG CTO first (OD-16). | CEG CTO | Production blocker; no mechanism is added in this campaign's development units. |
