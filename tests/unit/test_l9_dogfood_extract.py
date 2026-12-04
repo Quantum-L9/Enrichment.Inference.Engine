@@ -88,11 +88,12 @@ def built(tmp_path: Path) -> Built:
         shutil.copytree(FIXTURES / "repos" / folder, repo)
         revs[name] = _commit_tree(repo)
         clones[name] = repo
-    # The frozen run record names beta's frozen revision, so it is built after beta.
+    # The frozen run record names frozen revisions, so it is built after them.
     records = tmp_path / "clones" / "records"
     records.mkdir()
     record = (FIXTURES / "records/run.template.json").read_text("utf-8")
-    record = record.replace("@REV:synthetic/beta@", revs["synthetic/beta"])
+    for name, rev in revs.items():
+        record = record.replace(f"@REV:{name}@", rev)
     (records / "run.json").write_text(record, "utf-8")
     revs["synthetic/records"] = _commit_tree(records)
     clones["synthetic/records"] = records
@@ -368,8 +369,11 @@ def test_a12_executed_ci_carries_a_complete_frozen_run_record(built: Built) -> N
     assert len(executed) == 1
     ref = ex.parse_source_ref(executed[0]["source_ref"])
     extras = dict(ref.extras)
+    # head_sha is the frozen revision of the repository whose workflow ran (A12).
+    alpha = built.manifest["repositories"]["synthetic/alpha"]
+    assert extras == {"run_id": "424242", "conclusion": "success", "head_sha": alpha}
     beta = built.manifest["repositories"]["synthetic/beta"]
-    assert extras == {"run_id": "424242", "conclusion": "success", "head_sha": beta}
+    assert executed[0]["value"] == beta  # the provider revision the run executed against
     declared = _entry(built.manifest, "l9.executed.ci")["run_record"]["sha256"]
     assert ref.sha256 == declared  # the record is cited whole
     configured = [o for o in observations if o["source_kind"] == "l9.configured.ci"]
@@ -381,7 +385,8 @@ def test_a12_executed_ci_carries_a_complete_frozen_run_record(built: Built) -> N
     [
         (lambda e: e.pop("run_record"), "run_record is required"),
         (lambda e: e["run_record"].update(sha256="0" * 64), "sha256 does not match"),
-        (lambda e: e["run_record"].update(subject_repo="synthetic/alpha"), "head_sha is not"),
+        (lambda e: e["run_record"].update(workflow_repo="synthetic/beta"), "repository is not"),
+        (lambda e: e["run_record"].pop("workflow_repo"), "workflow_repo"),
         (lambda e: e.update(lines=[1, 5]), "cited whole"),
     ],
 )
@@ -398,6 +403,10 @@ def test_a12_incomplete_run_record_is_refused(built: Built, mutation: Any, messa
         ({"conclusion": "failure", "run_id": 1}, "conclusion is not 'success'"),
         ({"conclusion": "success"}, "no run_id"),
         ({"conclusion": "success", "run_id": 1, "head_sha": "a" * 40}, "head_sha is not"),
+        (
+            {"conclusion": "success", "run_id": 1, "repository": "synthetic/beta"},
+            "repository is not",
+        ),
     ],
 )
 def test_a12_unsuccessful_or_partial_records_are_refused(
@@ -405,7 +414,8 @@ def test_a12_unsuccessful_or_partial_records_are_refused(
 ) -> None:
     records = built.clones["synthetic/records"]
     body = dict(record)
-    body.setdefault("head_sha", built.manifest["repositories"]["synthetic/beta"])
+    body.setdefault("repository", "synthetic/alpha")
+    body.setdefault("head_sha", built.manifest["repositories"]["synthetic/alpha"])
     text = json.dumps(body, sort_keys=True, indent=2) + "\n"
     (records / "run.json").write_text(text, "utf-8")
     _git(records, "commit", "-q", "-am", "replace record")
@@ -461,7 +471,49 @@ def test_manifest_entries_that_state_nothing_are_refused(
 def test_topology_record_id_must_appear_in_the_cited_bytes(built: Built) -> None:
     manifest = copy.deepcopy(built.manifest)
     _entry(manifest, "l9.observed.topology")["record_id"] = "rec-9999"
-    with pytest.raises(ex.ExtractionError, match="record_id does not appear"):
+    with pytest.raises(ex.ExtractionError, match="record_id does not name"):
+        ex.extract(manifest, built.clones)
+
+
+@pytest.mark.parametrize(
+    ("cited", "record_id", "named"),
+    [
+        (b"id: rec-0001\n", "rec-0001", True),
+        (b"id: rec-00012\n", "rec-0001", False),
+        (b"id: xrec-0001\n", "rec-0001", False),
+        (b"ids: rec-0001 rec-0001\n", "rec-0001", False),
+        (b'{"record_id":"rec-0001"}\n{"record_id":"rec-0002"}\n', "rec-0002", True),
+        (b'{"record_id":"rec-0001","note":"rec-0002"}\n', "rec-0002", False),
+    ],
+)
+def test_record_id_must_name_one_whole_record(cited: bytes, record_id: str, named: bool) -> None:
+    if named:
+        ex._check_record_id(record_id, cited, "t")
+    else:
+        with pytest.raises(ex.ExtractionError, match="record_id"):
+            ex._check_record_id(record_id, cited, "t")
+
+
+def test_a5_disjoint_spans_of_one_blob_are_two_sources(built: Built) -> None:
+    manifest = copy.deepcopy(built.manifest)
+    twin = copy.deepcopy(_entry(manifest, "l9.declared.contract"))
+    twin["lines"] = [6, 7]  # gamma's declaration: a different, disjoint statement
+    manifest["sources"].append(twin)
+    refs = [
+        o["source_ref"]
+        for o in _observations(ex.extract(manifest, built.clones))
+        if o["source_kind"] == "l9.declared.contract"
+    ]
+    assert len(refs) == 2
+
+
+def test_value_is_one_ref_token_never_a_source_line(built: Built) -> None:
+    manifest = copy.deepcopy(built.manifest)
+    _entry(manifest, "l9.implemented.code")["value"] = {"text": True}
+    with pytest.raises(ex.ExtractionError, match="value must be"):
+        ex.extract(manifest, built.clones)
+    _entry(manifest, "l9.implemented.code")["value"] = {"regex": "^(from .*)$"}
+    with pytest.raises(ex.ExtractionError, match="single ref token"):
         ex.extract(manifest, built.clones)
 
 

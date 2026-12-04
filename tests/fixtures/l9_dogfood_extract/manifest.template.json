@@ -28,7 +28,7 @@
     },
     {
       "subject": "alpha-beta",
-      "field": "ci_witness_revision",
+      "field": "implemented_ref",
       "source_kind": "l9.configured.ci",
       "repo": "synthetic/alpha",
       "path": "ci/workflow.yml",
@@ -41,9 +41,9 @@
       "source_kind": "l9.executed.ci",
       "repo": "synthetic/records",
       "path": "run.json",
-      "lines": [1, 6],
-      "run_record": {"subject_repo": "synthetic/beta", "sha256": "@SHA256:synthetic/records:run.json@"},
-      "value": {"regex": "\"head_sha\": \"([0-9a-f]{40})\""}
+      "lines": [1, 8],
+      "run_record": {"workflow_repo": "synthetic/alpha", "sha256": "@SHA256:synthetic/records:run.json@"},
+      "value": {"regex": "\"peer_sha\": \"([0-9a-f]{40})\""}
     },
     {
       "subject": "beta-gamma",
@@ -52,7 +52,7 @@
       "repo": "synthetic/beta",
       "path": "src/client.py",
       "lines": [3, 3],
-      "value": {"text": true}
+      "value": {"regex": "# pinned: (\\S+)"}
     },
     {
       "subject": "beta-gamma",

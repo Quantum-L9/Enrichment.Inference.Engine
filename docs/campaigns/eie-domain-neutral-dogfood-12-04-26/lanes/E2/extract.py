@@ -12,7 +12,9 @@ Contract (EVIDENCE-SOURCES.md, ACCEPTANCE.md A2-A5, A11, A12; launch constraints
       deduplicated across sources, scored or concluded here.
 * C3  ``l9.configured.ci`` is configuration. ``l9.executed.ci`` is emitted only
       from a frozen run record whose sha256, ``run_id``, ``conclusion ==
-      "success"`` and ``head_sha`` == the subject's frozen revision all check.
+      "success"``, ``repository`` == the manifest's ``workflow_repo`` and
+      ``head_sha`` == that repository's frozen revision all check. The workflow
+      repository is the consumer whose CI was executed.
 * C5  The output is the existing v2.1 observation shape; no new carrier.
 * A4  Offline: bytes are read with ``git cat-file`` from local clones, with
       protocols disabled. No socket, HTTP client or provider is imported.
@@ -50,15 +52,26 @@ from typing import Any
 
 MANIFEST_SCHEMA = "eie.l9-dogfood.source-manifest/v1"
 
-# Provisional until lane E1 publishes the l9-org-eie cartridge (ROADMAP E1 row).
-# One table; the extractor refuses any field not named here. Inferred fields of
+# Field names follow lane E1's l9-org-eie cartridge (EIE PR #551, spec.yaml);
+# provisional until it merges. Each field names the authority classes that may
+# state it. The extractor refuses any other field or pairing. Inferred fields of
 # the cartridge are deliberately absent: the extractor never produces them.
-FIELDS: tuple[str, ...] = (
-    "declared_ref",
-    "implemented_ref",
-    "ci_witness_revision",
-    "runtime_witness",
-)
+#
+# * declared_ref: a contract or registry declaration, or the compiled topology
+#   record of one.
+# * implemented_ref: what code or configuration pins (E1: "code or configuration
+#   pins"), including a CI workflow's peer-checkout pin, or its topology record.
+# * ci_witness_revision: only a completed, successful, frozen CI run. CI
+#   configuration is never its evidence (C3).
+# * runtime_witness: no class. Runtime has no offline witness (A7), so no other
+#   class may stand in for one.
+FIELD_KINDS: dict[str, tuple[str, ...]] = {
+    "declared_ref": ("l9.declared.contract", "l9.observed.topology"),
+    "implemented_ref": ("l9.implemented.code", "l9.configured.ci", "l9.observed.topology"),
+    "ci_witness_revision": ("l9.executed.ci",),
+    "runtime_witness": (),
+}
+FIELDS: tuple[str, ...] = tuple(FIELD_KINDS)
 
 # Authority classes the extractor can emit offline. l9.demonstrated.runtime has
 # no offline witness: it is refused, never emitted (its absence is EIE's to
@@ -77,6 +90,9 @@ SUMS_FILE = "SHA256SUMS"
 OUTPUT_SUFFIX = ".observations.jsonl"
 
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
+_TOKEN = re.compile(r"^\S+$")
+# Characters that may continue an identifier; a record_id must not abut one.
+_ID_CHAR = r"[A-Za-z0-9_.:/-]"
 _SHA64 = re.compile(r"^[0-9a-f]{64}$")
 _SUBJECT = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
@@ -219,25 +235,42 @@ def _repositories(manifest: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _value(spec: object, cited: bytes, where: str) -> str:
-    """The value exactly as the cited bytes state it. Never computed."""
-    if not isinstance(spec, Mapping) or len(spec) != 1:
-        raise ExtractionError(f"{where}: value must be {{'regex': ...}} or {{'text': true}}")
-    text = cited.decode("utf-8")
-    if spec.get("text") is True:
-        stated = text.strip()
-    elif "regex" in spec:
-        pattern = re.compile(_string(spec["regex"], f"{where}.value.regex"))
-        if pattern.groups != 1:
-            raise ExtractionError(f"{where}: value regex needs exactly one group")
-        found = [m.group(1) for m in pattern.finditer(text)]
-        if len(found) != 1:
-            raise ExtractionError(f"{where}: value regex matched {len(found)} times, need 1")
-        stated = found[0]
-    else:
-        raise ExtractionError(f"{where}: value must be {{'regex': ...}} or {{'text': true}}")
-    if not stated:
-        raise ExtractionError(f"{where}: the cited bytes state an empty value")
+    """The ref exactly as the cited bytes state it: one token, never computed (C1)."""
+    if not isinstance(spec, Mapping) or set(spec) != {"regex"}:
+        raise ExtractionError(f"{where}: value must be {{'regex': ...}}")
+    pattern = re.compile(_string(spec["regex"], f"{where}.value.regex"))
+    if pattern.groups != 1:
+        raise ExtractionError(f"{where}: value regex needs exactly one group")
+    found = [m.group(1) for m in pattern.finditer(cited.decode("utf-8"))]
+    if len(found) != 1:
+        raise ExtractionError(f"{where}: value regex matched {len(found)} times, need 1")
+    stated = found[0]
+    if not _TOKEN.match(stated):
+        # Every field is a ref or revision: a whole line or phrase is not one.
+        raise ExtractionError(f"{where}: the stated value is not a single ref token")
     return stated
+
+
+def _check_record_id(record_id: str, cited: bytes, where: str) -> None:
+    """A3: the record_id names a whole record in the cited bytes, never a fragment."""
+    if ";" in record_id:
+        raise ExtractionError(f"{where}: record_id is not citable")
+    text = cited.decode("utf-8")
+    records = []
+    for line in text.splitlines():
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError:
+            records = []
+            break
+    if records and all(isinstance(r, Mapping) for r in records):
+        # A compiled-record extract: one cited record must carry exactly this id.
+        named = sum(1 for r in records if r.get("record_id") == record_id)
+    else:
+        pattern = re.compile(f"(?<!{_ID_CHAR}){re.escape(record_id)}(?!{_ID_CHAR})")
+        named = len(pattern.findall(text))
+    if named != 1:
+        raise ExtractionError(f"{where}: record_id does not name exactly one cited record")
 
 
 def _run_record_extras(
@@ -248,9 +281,12 @@ def _run_record_extras(
     if not isinstance(spec, Mapping):
         raise ExtractionError(f"{where}: run_record must be an object")
     declared_sha = _string(_require(spec, "sha256", f"{where}.run_record"), where)
-    subject_repo = _string(_require(spec, "subject_repo", f"{where}.run_record"), where)
-    if subject_repo not in pinned:
-        raise ExtractionError(f"{where}: run_record.subject_repo {subject_repo!r} is not pinned")
+    # The repository whose workflow ran: the consumer whose CI was executed.
+    workflow_repo = _string(_require(spec, "workflow_repo", f"{where}.run_record"), where)
+    if workflow_repo not in pinned:
+        raise ExtractionError(f"{where}: run_record.workflow_repo {workflow_repo!r} is not pinned")
+    if spec.keys() - {"workflow_repo", "sha256"}:
+        raise ExtractionError(f"{where}: run_record has unrecognized keys")
     if cited != whole:
         raise ExtractionError(f"{where}: a run record is cited whole")
     if not _SHA64.match(declared_sha) or hashlib.sha256(whole).hexdigest() != declared_sha:
@@ -264,16 +300,18 @@ def _run_record_extras(
     run_id = record.get("run_id")
     if isinstance(run_id, bool) or not isinstance(run_id, (int, str)) or str(run_id) == "":
         raise ExtractionError(f"{where}: run record has no run_id")
+    if record.get("repository") != workflow_repo:
+        raise ExtractionError(f"{where}: run record repository is not {workflow_repo}")
     if record.get("conclusion") != "success":
         raise ExtractionError(f"{where}: run record conclusion is not 'success'")
-    if record.get("head_sha") != pinned[subject_repo]:
+    if record.get("head_sha") != pinned[workflow_repo]:
         raise ExtractionError(
-            f"{where}: run record head_sha is not {subject_repo}'s frozen revision"
+            f"{where}: run record head_sha is not {workflow_repo}'s frozen revision"
         )
     run_text = str(run_id)
     if ";" in run_text or "=" in run_text:
         raise ExtractionError(f"{where}: run_id is not citable")
-    return (("run_id", run_text), ("conclusion", "success"), ("head_sha", pinned[subject_repo]))
+    return (("run_id", run_text), ("conclusion", "success"), ("head_sha", pinned[workflow_repo]))
 
 
 def _observation(
@@ -297,6 +335,9 @@ def _observation(
         raise ExtractionError(f"{where}: {kind} has no offline witness and is never emitted")
     if kind not in SOURCE_KINDS:
         raise ExtractionError(f"{where}: unrecognized source_kind {kind!r}")
+    if kind not in FIELD_KINDS[field]:
+        allowed_kinds = ", ".join(FIELD_KINDS[field]) or "no class offline"
+        raise ExtractionError(f"{where}: {kind} may not state {field} (allowed: {allowed_kinds})")
     if ("run_record" in entry) != (kind == "l9.executed.ci"):
         raise ExtractionError(f"{where}: run_record is required for, and only for, l9.executed.ci")
     if ("record_id" in entry) != (kind == "l9.observed.topology"):
@@ -325,8 +366,7 @@ def _observation(
     extras: tuple[tuple[str, str], ...] = ()
     if kind == "l9.observed.topology":
         record_id = _string(entry["record_id"], f"{where}.record_id")
-        if ";" in record_id or record_id.encode("utf-8") not in cited:
-            raise ExtractionError(f"{where}: record_id does not appear in the cited bytes")
+        _check_record_id(record_id, cited, where)
         extras = (("record_id", record_id),)
     elif kind == "l9.executed.ci":
         extras = _run_record_extras(entry, cited, whole, pinned, where)
@@ -365,14 +405,20 @@ def extract(manifest: Mapping[str, Any], clones: Mapping[str, Path]) -> dict[str
         raise ExtractionError("manifest.sources must be a nonempty list")
 
     by_subject: dict[str, list[dict[str, str]]] = {}
-    seen: set[tuple[str, str, str]] = set()
+    spans: dict[tuple[str, str, str, str, str], list[tuple[int, int]]] = {}
     for index, entry in enumerate(sources):
         subject, observation = _observation(entry, index, pinned, clones)
-        key = (subject, observation["field"], observation["source_ref"])
-        if key in seen:
-            # One source cited twice would count as two sources (A5): refuse.
-            raise ExtractionError(f"sources[{index}]: duplicate citation {key}")
-        seen.add(key)
+        ref = parse_source_ref(observation["source_ref"])
+        # One source cited twice, even through overlapping line spans of the same
+        # blob, would count as two sources (A5): refuse.
+        blob = (subject, observation["field"], ref.repo, ref.revision, ref.path)
+        for start, end in spans.get(blob, []):
+            if ref.start <= end and start <= ref.end:
+                raise ExtractionError(
+                    f"sources[{index}]: duplicate citation of {ref.repo}:{ref.path} "
+                    f"L{ref.start}-L{ref.end} overlaps L{start}-L{end}"
+                )
+        spans.setdefault(blob, []).append((ref.start, ref.end))
         by_subject.setdefault(subject, []).append(observation)
 
     files: dict[str, str] = {}
