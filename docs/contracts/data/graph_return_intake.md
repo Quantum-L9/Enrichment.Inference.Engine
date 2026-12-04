@@ -158,10 +158,15 @@ names: `app/engines/retraction_wire.py` (CEG M2-L3, W1-W4).
   before.
 - **Finding key at intake (N17b).** CEG's `retracts_key` names the wire key of the
   accepted emission, which is the asserting packet's header `idempotency_key`
-  (CEG `engine/feedback/graph_inference_trigger.py` at `baf8c42`). Each target
-  of an assert packet therefore stores that packet's `producer_key` as its
-  `graph_return_targets.finding_key` (migration 007, nullable). No output member
-  is read for it.
+  (CEG `engine/feedback/graph_inference_trigger.py` at `baf8c42`). One packet
+  may assert several outputs, so each target's `graph_return_targets.finding_key`
+  (migration 007, nullable) is that output's finding identity: SHA-256 of the
+  packet's `producer_key`, entity, field and rule
+  (`graph_return_channel.finding_identity`). No output member is read for it.
+  A retraction is keyed the same way, from its `retracts_key`, entity, field
+  and rule. The recorded `graph_retractions.retracts_key` and a converge's
+  `field_lineage` both hold that identity, so a retraction reaches only its own
+  output, and one delivery retracting several outputs records each once.
 - **Recorded once** in `graph_retractions` per (tenant, producer key,
   `retracts_key`), in the packet's own transaction under the tenant lock. A
   replay records nothing more.

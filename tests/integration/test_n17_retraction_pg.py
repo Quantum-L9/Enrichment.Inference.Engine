@@ -35,7 +35,12 @@ from app.engines.domain_yaml_reader import DomainYamlReader
 from app.engines.handlers import field_lineage
 from app.engines.packet_router import PacketRouter, graph_sync_contract_digest
 from app.services import pg_store
-from app.services.graph_return_channel import GraphReturnChannel, SeedLineage, seed_lineage_scope
+from app.services.graph_return_channel import (
+    GraphReturnChannel,
+    SeedLineage,
+    finding_identity,
+    seed_lineage_scope,
+)
 from app.services.side_effect_coordinator import SideEffectCoordinator
 from tests.conftest import skip_or_fail_unavailable
 from tests.unit.l5_guard_live import make_contract_live
@@ -48,6 +53,8 @@ OTHER = "othertenant"
 #: CEG's wire key for the asserting emission: the assert packet's idempotency
 #: key, which every assert below is sent under (N17b).
 K = "assert-1"
+#: The finding of the assert of `a` under K, as EIE keys it internally (N17b).
+KA = finding_identity(K, "d-1", "a", "r1")
 DB_URL = os.environ.get("EIE_TEST_DATABASE_URL", "")
 REPO = Path(__file__).resolve().parents[2]
 
@@ -201,7 +208,7 @@ async def _converged_on_k() -> None:
             rejections={},
             consumed_by="converge:op-1",
         )
-    assert lineage.finding_keys() == {"a": K}
+    assert lineage.finding_keys() == {"a": KA}
     await _converge({}, field_lineage(RESULT, lineage.finding_keys(), SENT, None))
 
 
@@ -526,7 +533,7 @@ async def _intent(key: str, fields: dict[str, Any], lineage: dict[str, Any] | No
     await _sql("UPDATE graph_sync_intents SET state = 'acknowledged' WHERE effect_key = :k", k=key)
 
 
-NEEDS_K = {"region": {"findings": [K], "provider_evidence": False}}
+NEEDS_K = {"region": {"findings": [KA], "provider_evidence": False}}
 
 
 async def _consumed_k() -> None:
@@ -570,3 +577,47 @@ async def test_an_acknowledged_withdrawal_leaves_nothing_settled_for_the_echo_gu
     settled = await pg_store.graph_sync_settled_fields(TENANT, "d-1", "depots")
     assert "region" not in settled
     assert wire.WITHDRAWN_FIELDS not in settled
+
+
+# ── Codex review on #545: one wire key, several outputs ──────────────────────
+
+
+async def test_two_retractions_in_one_delivery_are_each_recorded(db: None) -> None:
+    """P2: a delivery retracting two outputs of one assert packet records both."""
+    channel = GraphReturnChannel.get_instance()
+    await channel.submit(_packet([_assert(), _assert("b")], K))
+    await channel.submit(_packet([_retract(), _retract(field="b")], "retract-1"))
+    assert await _rows("SELECT field_name, state FROM graph_retractions ORDER BY field_name") == [
+        ("a", "recorded"),
+        ("b", "recorded"),
+    ]
+    assert await _rows(
+        "SELECT field_name, reason FROM graph_return_targets ORDER BY field_name"
+    ) == [("a", "retracted"), ("b", "retracted")]
+
+
+async def test_retracting_one_output_withdraws_only_what_needed_it(db: None) -> None:
+    """P1: a value derived from field b of the same packet survives the retraction of a."""
+    channel = GraphReturnChannel.get_instance()
+    await channel.submit(_packet([_assert(), _assert("b")], K))
+    claim = await channel.claim_for_entity(TENANT, "d-1")
+    await channel.settle(
+        claim,
+        outcomes={t.intake_id: "seeded" for t in claim.targets},
+        rejections={},
+        consumed_by="c",
+    )
+    kb = finding_identity(K, "d-1", "b", "r1")
+    sent = {
+        **SENT,
+        "max_load": 9.0,
+        "max_load_provenance": "enriched",
+    }
+    lineage = {
+        "region": {"findings": [KA], "provider_evidence": False},
+        "max_load": {"findings": [kb], "provider_evidence": False},
+    }
+    await _intent("op-1", sent, lineage)
+    await channel.submit(_packet([_retract()], "retract-1"))
+    rows = await _rows("SELECT fields FROM graph_sync_intents WHERE origin='retraction'")
+    assert rows == [({wire.WITHDRAWN_FIELDS: ["region"], "line_provenance": "enriched"},)]

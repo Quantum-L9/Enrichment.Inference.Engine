@@ -169,8 +169,9 @@ def test_flag_on_a_retraction_is_not_a_target(flag_on: None) -> None:
     targets, _, _ = classify_packet(packet)
     retractions, refused = classify_retractions(packet)
     assert [t.field_name for t in targets] == ["region"]
-    # N17b: the finding key is the packet's idempotency key (CEG's wire key).
-    assert targets[0].finding_key == K
+    # N17b: the finding is CEG's wire key (the packet's idempotency key) plus
+    # the output's entity, field and rule.
+    assert targets[0].finding_key == grc.finding_identity(K, "d-1", "region", "r1")
     assert [(r.retracts_key, r.entity_id, r.field_name, r.rule) for r in retractions] == [
         (K, "d-1", "region", "r1")
     ]
@@ -615,6 +616,17 @@ async def test_n17b_an_output_finding_key_member_is_not_the_finding(flag_on: Non
     output = {**_assert(), "finding_key": "member-key"}
     await channel.submit(_packet([output], key="ceg-wire-key-2"))
     (target,) = classify_packet(_packet([output], key="ceg-wire-key-2"))[0]
-    assert target.finding_key == "ceg-wire-key-2"
+    assert target.finding_key == grc.finding_identity("ceg-wire-key-2", "d-1", "region", "r1")
     await channel.submit(_packet([_retract(**{wire.RETRACTS_KEY: "member-key"})], key="r"))
     assert [t.field_name for t in channel.take_for_entity(TENANT, "d-1")] == ["region"]
+
+
+@pytest.mark.asyncio
+async def test_n17b_a_retraction_reaches_only_its_own_output_of_a_shared_packet(
+    flag_on: None,
+) -> None:
+    """Codex P1 on #545: two outputs share one wire key; retracting one leaves the other."""
+    channel = GraphReturnChannel.get_instance()
+    await channel.submit(_packet([_assert(), _assert("capacity", 3.0)], key="ceg-wire-key-3"))
+    await channel.submit(_packet([_retract(**{wire.RETRACTS_KEY: "ceg-wire-key-3"})], key="r"))
+    assert [t.field_name for t in channel.take_for_entity(TENANT, "d-1")] == ["capacity"]
