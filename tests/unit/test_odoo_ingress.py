@@ -129,7 +129,7 @@ MALFORMED: dict[str, Mutation] = {
     "dotted-field": _set(("association", "from", "field"), "a.b"),
     "upper-field": _set(("association", "from", "field"), "Field"),
     "bad-model": _set(("association", "from", "model"), "Res.Thing"),
-    "category-over-64": _set(("association", "source_model"), "a" * 65),
+    "source-model-over-63": _set(("association", "source_model"), "a" * 65),
     "from-equals-to": _set(
         ("association", "to"), {"model": "res.partner", "record_id": 101, "field": "b"}
     ),
@@ -161,6 +161,13 @@ def test_a_tenant_key_is_refused_with_the_reason() -> None:
     request["tenant"] = "orbit-yard"
     with pytest.raises(OdooIngressRefusedError, match="tenant comes from the packet"):
         translate(request)
+
+
+def test_a_category_over_64_characters_fails_the_key_grammar() -> None:
+    # A source model is capped at 63 characters, so the adapter cannot build a
+    # longer category; the grammar it checks against refuses one regardless.
+    assert key_grammar.PROVIDER_ASSOCIATION_CATEGORY.fullmatch("A" * 64) is not None
+    assert key_grammar.PROVIDER_ASSOCIATION_CATEGORY.fullmatch("A" * 65) is None
 
 
 def test_the_key_grammar_is_imported_not_copied() -> None:
