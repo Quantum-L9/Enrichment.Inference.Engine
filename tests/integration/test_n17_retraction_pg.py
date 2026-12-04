@@ -45,8 +45,9 @@ pytestmark = pytest.mark.integration
 
 TENANT = "synthco"
 OTHER = "othertenant"
-K = "emission-k1"
-K2 = "emission-k2"
+#: CEG's wire key for the asserting emission: the assert packet's idempotency
+#: key, which every assert below is sent under (N17b).
+K = "assert-1"
 DB_URL = os.environ.get("EIE_TEST_DATABASE_URL", "")
 REPO = Path(__file__).resolve().parents[2]
 
@@ -90,14 +91,14 @@ def _packet(outputs: list[dict[str, Any]], key: str, tenant: str = TENANT) -> Tr
     )
 
 
-def _assert(field: str = "a", key: str = K, value: Any = 1.0) -> dict[str, Any]:
+def _assert(field: str = "a", value: Any = 1.0) -> dict[str, Any]:
+    """An assert output; its finding key is its packet's idempotency key (N17b)."""
     return {
         "entity_id": "d-1",
         "field": field,
         "value": value,
         "confidence": 0.9,
         "rule": "r1",
-        wire.FINDING_KEY_PATH[0]: key,
     }
 
 
@@ -190,7 +191,7 @@ RESULT = {
 async def _converged_on_k() -> None:
     """CEG asserts `a` (finding K); a converge seeds it and derives `region` from it."""
     channel = GraphReturnChannel.get_instance()
-    assert await channel.submit(_packet([_assert()], "assert-1")) == 1
+    assert await channel.submit(_packet([_assert()], K)) == 1
     lineage = SeedLineage()
     with seed_lineage_scope(lineage):
         claim = await channel.claim_for_entity(TENANT, "d-1")
@@ -282,7 +283,7 @@ async def _sql(sql: str, **params: Any) -> None:
 
 async def test_t3_a_value_with_provider_evidence_is_never_withdrawn(db: None) -> None:
     channel = GraphReturnChannel.get_instance()
-    await channel.submit(_packet([_assert()], "assert-1"))
+    await channel.submit(_packet([_assert()], K))
     lineage = SeedLineage()
     with seed_lineage_scope(lineage):
         claim = await channel.claim_for_entity(TENANT, "d-1")
@@ -377,7 +378,7 @@ async def test_t8_another_tenants_retraction_changes_nothing(db: None) -> None:
 
 async def test_t9_a_pending_target_is_retracted_and_never_seeded(db: None) -> None:
     channel = GraphReturnChannel.get_instance()
-    await channel.submit(_packet([_assert(), _assert("b", K2)], "assert-1"))
+    await channel.submit(_packet([_assert(), _assert("b")], K))
     await channel.submit(_packet([_retract()], "retract-1"))
     claim = await channel.claim_for_entity(TENANT, "d-1")
     assert [t.field_name for t in claim.targets] == ["b"]
@@ -396,7 +397,7 @@ async def test_flag_off_the_new_columns_stay_null(
 ) -> None:
     monkeypatch.setattr(get_settings(), "l9_graph_retraction_enabled", False)
     channel = GraphReturnChannel.get_instance()
-    await channel.submit(_packet([_assert()], "assert-1"))
+    await channel.submit(_packet([_assert()], K))
     with seed_lineage_scope(None):
         claim = await channel.claim_for_entity(TENANT, "d-1")
         assert all(t.finding_key is None for t in claim.targets)
@@ -484,7 +485,7 @@ async def test_a_retraction_during_an_in_flight_converge_is_reconciled_at_commit
 ) -> None:
     """P1: the retraction lands after the converge seeded K but before its intent commits."""
     channel = GraphReturnChannel.get_instance()
-    await channel.submit(_packet([_assert()], "assert-1"))
+    await channel.submit(_packet([_assert()], K))
     lineage = SeedLineage()
     with seed_lineage_scope(lineage):
         claim = await channel.claim_for_entity(TENANT, "d-1")
@@ -530,7 +531,7 @@ NEEDS_K = {"region": {"findings": [K], "provider_evidence": False}}
 
 async def _consumed_k() -> None:
     channel = GraphReturnChannel.get_instance()
-    await channel.submit(_packet([_assert()], "assert-1"))
+    await channel.submit(_packet([_assert()], K))
     claim = await channel.claim_for_entity(TENANT, "d-1")
     await channel.settle(
         claim,

@@ -156,9 +156,12 @@ names: `app/engines/retraction_wire.py` (CEG M2-L3, W1-W4).
   not `retract` (for example `Retract` or `withdraw`) is `malformed`. Like any
   unbindable output it is never recorded or seeded. No `op` is an assert, as
   before.
-- **Finding key at intake.** An assert output's key
-  (`retraction_wire.FINDING_KEY_PATH`) is stored in
-  `graph_return_targets.finding_key` (migration 007, nullable).
+- **Finding key at intake (N17b).** CEG's `retracts_key` names the wire key of the
+  accepted emission, which is the asserting packet's header `idempotency_key`
+  (CEG `engine/feedback/graph_inference_trigger.py` at `baf8c42`). Each target
+  of an assert packet therefore stores that packet's `producer_key` as its
+  `graph_return_targets.finding_key` (migration 007, nullable). No output member
+  is read for it.
 - **Recorded once** in `graph_retractions` per (tenant, producer key,
   `retracts_key`), in the packet's own transaction under the tenant lock. A
   replay records nothing more.

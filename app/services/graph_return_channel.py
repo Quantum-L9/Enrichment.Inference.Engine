@@ -52,7 +52,8 @@ class EnrichmentTarget:
     # The durable row this target was leased from (A4); None from the
     # in-process queue. Internal: never part of to_dict or any payload.
     intake_id: str | None = field(default=None, compare=False)
-    # Lane N17: the finding this target asserts (retraction_wire.FINDING_KEY_PATH),
+    # Lane N17: the finding this target asserts: CEG's wire key, which is the
+    # asserting packet's producer key (N17b),
     # recorded only while L9_GRAPH_RETRACTION_ENABLED is on. Internal like
     # intake_id: never part of to_dict or any payload.
     finding_key: str | None = field(default=None, compare=False)
@@ -189,19 +190,6 @@ def retraction_enabled() -> bool:
     from app.core.config import get_settings
 
     return bool(get_settings().l9_graph_retraction_enabled)
-
-
-def _finding_key(output: Mapping[str, Any]) -> str | None:
-    """The finding an ordinary output asserts, at ``retraction_wire.FINDING_KEY_PATH``."""
-    from app.engines.retraction_wire import FINDING_KEY_PATH
-
-    value: Any = output
-    for member in FINDING_KEY_PATH:
-        if not isinstance(value, Mapping):
-            return None
-        value = value.get(member)
-    key = _identity(value)
-    return key[:256] if key is not None else None
 
 
 def is_retraction_output(output: Any) -> bool:
@@ -345,6 +333,10 @@ def classify_packet(
     recordable: list[dict[str, Any]] = []
     # Lane N17: read once per packet. Off, nothing below differs from before.
     retracting = retraction_enabled()
+    # N17b: the finding an assert names is CEG's wire key for its emission, the
+    # packet's header idempotency key (`producer_key`), never an output member.
+    # A later `op: retract` names exactly that key as `retracts_key`.
+    finding = producer_key(packet)[:256] if retracting else None
     for index, output in enumerate(packet.payload.get("inference_outputs", [])):
         if retracting and is_retraction_output(output):
             continue  # a Half A retraction: classify_retractions owns it
@@ -363,7 +355,7 @@ def classify_packet(
             continue
         bound, rejection = _classify_output(index, output, tenant_id)
         if retracting and bound is not None and isinstance(output, Mapping):
-            bound["finding_key"] = _finding_key(output)
+            bound["finding_key"] = finding
         if rejection is not None:
             rejections.append(rejection)
         if bound is None:
