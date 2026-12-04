@@ -49,25 +49,12 @@ packet, a Gate 4xx or an unconfirming answer is ``NOT_ACKNOWLEDGED``.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import Any
 
 import structlog
 
-from app.engines.observed_association_contract import (
-    MAPPING_VERIFIED_BY_CEG,
-    ObservedRelationshipContract,
-)
-from app.engines.packet_router import (
-    CEG_OBSERVED_ASSOCIATION_REJECTED,
-    PacketRouter,
-    RelationshipAssertion,
-    RelationshipSyncOutcome,
-    relationship_assertion_defects,
-)
+from app.engines.observed_association_contract import ObservedRelationshipContract
+from app.engines.packet_router import PacketRouter
 
 from .hubspot_client import (
     HubSpotAssociation,
@@ -77,24 +64,35 @@ from .hubspot_client import (
     native_object_type,
 )
 
+# The provider-neutral half lives in observed_association_core; these names are
+# re-exported so every existing import of them from this module keeps working.
+from .observed_association_core import (
+    OBSERVED_MEMBERSHIP_CONFIDENCE,
+    ObservedAssociationFact,
+    ObservedRelationshipResult,
+    ProducerStatus,
+    assert_resolved_association,
+    association_key_defects,
+    resolved_result,
+    tenant_defects,
+)
+from .observed_association_core import observed_evidence_ref as _core_evidence_ref
+from .observed_association_core import resolve_observed_contract as _resolve
+
+__all__ = [
+    "OBSERVED_MEMBERSHIP_CONFIDENCE",
+    "PROVIDER",
+    "ObservedAssociationKey",
+    "ObservedRelationshipResult",
+    "ProducerStatus",
+    "observed_evidence_ref",
+    "observed_source_ref",
+    "produce_observed_relationship",
+]
+
 logger = structlog.get_logger("observed_relationship_producer")
 
 PROVIDER = "hubspot"
-# Certainty that the association is present in the source -- never relevance.
-OBSERVED_MEMBERSHIP_CONFIDENCE = 1.0
-
-
-class ProducerStatus(StrEnum):
-    SYNCED = "SYNCED"
-    INVALID_INPUT = "INVALID_INPUT"
-    PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
-    SOURCE_NOT_AVAILABLE = "SOURCE_NOT_AVAILABLE"
-    CONTRACT_NOT_DECLARED = "CONTRACT_NOT_DECLARED"
-    TRANSPORT_UNAVAILABLE = "TRANSPORT_UNAVAILABLE"
-    NOT_ACKNOWLEDGED = "NOT_ACKNOWLEDGED"
-    # D-9: CEG refused the provider association this mirror mapped, because CEG's
-    # own tenant spec does not declare it -- the mirror has drifted from CEG.
-    MAPPING_REJECTED_BY_CEG = "MAPPING_REJECTED_BY_CEG"
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,18 +110,16 @@ class ObservedAssociationKey:
     association_type_id: int
 
 
-@dataclass(frozen=True, slots=True)
-class ObservedRelationshipResult:
-    status: ProducerStatus
-    detail: str
-    evidence_ref: str | None = None
-    source_ref: str | None = None
-    ceg_ack: dict[str, Any] | None = None
-    # Set once a mapping was resolved: which spec mirror decided it, and whether
-    # CEG cross-checked it (D-9): MAPPING_VERIFIED_BY_CEG only on SYNCED with the
-    # association on the row, MAPPING_UNVERIFIED_MIRROR otherwise.
-    mapping_fingerprint: str | None = None
-    mapping_verification: str | None = None
+def _fact(association: HubSpotAssociation) -> ObservedAssociationFact:
+    return ObservedAssociationFact(
+        provider=PROVIDER,
+        from_object_type=association.from_object_type,
+        from_record_id=association.from_record_id,
+        to_object_type=association.to_object_type,
+        to_record_id=association.to_record_id,
+        category=association.category,
+        type_id=association.type_id,
+    )
 
 
 def observed_evidence_ref(
@@ -136,17 +132,7 @@ def observed_evidence_ref(
     timestamp, randomness or label: the same association always yields the
     same ref; a different direction, type or endpoint identity a different one.
     """
-    identity = {
-        "tenant": tenant_id,
-        "provider": PROVIDER,
-        "from": [association.from_object_type, association.from_record_id],
-        "to": [association.to_object_type, association.to_record_id],
-        "category": contract.association_category,
-        "type_id": contract.association_type_id,
-        "ref_namespaces": [contract.subject_ref_namespace, contract.object_ref_namespace],
-    }
-    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
-    return f"evidence:{PROVIDER}:association:{digest[:24]}"
+    return _core_evidence_ref(tenant_id, contract, _fact(association))
 
 
 def observed_source_ref(association: HubSpotAssociation) -> str:
@@ -157,39 +143,6 @@ def observed_source_ref(association: HubSpotAssociation) -> str:
         f"{association.to_object_type}/{association.to_record_id}"
         f"#{association.category}:{association.type_id}"
     )
-
-
-def _resolved(
-    contract: ObservedRelationshipContract,
-    status: ProducerStatus,
-    detail: str,
-    evidence_ref: str | None = None,
-    source_ref: str | None = None,
-    ceg_ack: dict[str, Any] | None = None,
-    mapping_verification: str | None = None,
-) -> ObservedRelationshipResult:
-    """A result after resolution: it always names the mirror mapping that decided it."""
-    return ObservedRelationshipResult(
-        status,
-        detail,
-        evidence_ref,
-        source_ref,
-        ceg_ack,
-        mapping_fingerprint=contract.mapping_fingerprint,
-        mapping_verification=mapping_verification or contract.mapping_verification,
-    )
-
-
-def _key_defects(key: ObservedAssociationKey) -> list[str]:
-    defects = [
-        f"{name} missing"
-        for name in ("from_object_type", "to_object_type", "association_category")
-        if not isinstance(getattr(key, name), str) or not getattr(key, name).strip()
-    ]
-    type_id = key.association_type_id
-    if isinstance(type_id, bool) or not isinstance(type_id, int) or type_id < 1:
-        defects.append("association_type_id must be a positive integer")
-    return defects
 
 
 def _matching_association(
@@ -227,40 +180,34 @@ async def produce_observed_relationship(
         from app.core.config import get_settings
 
         send_observed_association = get_settings().observed_association_send_enabled
-    defects = _key_defects(key)
+    defects = association_key_defects(
+        key.from_object_type,
+        key.to_object_type,
+        key.association_category,
+        key.association_type_id,
+    )
     for name, value in (("from_record_id", from_record_id), ("to_record_id", to_record_id)):
         if not is_canonical_record_id(value):
             defects.append(f"{name} must be a canonical numeric HubSpot record id")
-    if not isinstance(tenant_id, str) or not tenant_id.strip():
-        defects.append("tenant_id missing")
+    defects.extend(tenant_defects(tenant_id))
     if defects:
         return ObservedRelationshipResult(ProducerStatus.INVALID_INPUT, "; ".join(defects))
 
     from_type = native_object_type(key.from_object_type)
     to_type = native_object_type(key.to_object_type)
-    contract = router.observed_association_contract(
-        tenant_id,
+    # Resolve-before-read: an undeclared mapping costs no HubSpot call.
+    resolved = _resolve(
+        tenant_id=tenant_id,
         provider=PROVIDER,
         from_object_type=from_type,
         to_object_type=to_type,
         association_category=key.association_category,
         association_type_id=key.association_type_id,
+        router=router,
     )
-    if contract is None:
-        return ObservedRelationshipResult(
-            ProducerStatus.CONTRACT_NOT_DECLARED,
-            f"tenant {tenant_id!r} declares no relationship for the {PROVIDER} association "
-            f"{from_type}->{to_type} {key.association_category}:{key.association_type_id} "
-            "(one observedfrom entry on a valid relationship endpoint, refnamespace on both nodes)",
-        )
-    logger.info(
-        "observed_association_mapping_resolved",
-        tenant_id=tenant_id,
-        relation_type=contract.sync.relation_type,
-        entity_type=contract.sync.entity_type,
-        mapping_fingerprint=contract.mapping_fingerprint,
-        mapping_verification=contract.mapping_verification,
-    )
+    if isinstance(resolved, ObservedRelationshipResult):
+        return resolved
+    contract = resolved
 
     try:
         associations = await asyncio.to_thread(
@@ -273,101 +220,23 @@ async def produce_observed_relationship(
             status_code=exc.status_code,
             reason=exc.reason,
         )
-        return _resolved(contract, ProducerStatus.PROVIDER_UNAVAILABLE, exc.reason)
+        return resolved_result(contract, ProducerStatus.PROVIDER_UNAVAILABLE, exc.reason)
 
     association = _matching_association(associations, contract, to_record_id)
     if association is None:
-        return _resolved(
+        return resolved_result(
             contract,
             ProducerStatus.SOURCE_NOT_AVAILABLE,
             f"HubSpot reports no {contract.association_category}:{contract.association_type_id} "
             f"association from {from_type}/{from_record_id} to {to_type}/{to_record_id}",
         )
 
-    evidence_ref = observed_evidence_ref(tenant_id, contract, association)
-    source_ref = observed_source_ref(association)
-    assertion = RelationshipAssertion(
-        subject_label=contract.sync.from_label,
-        subject_id=f"{contract.subject_ref_namespace}:{association.from_record_id}",
-        relation_type=contract.sync.relation_type,
-        object_label=contract.sync.to_label,
-        object_id=f"{contract.object_ref_namespace}:{association.to_record_id}",
-        evidence_ref=evidence_ref,
-        source_ref=source_ref,
-        confidence=OBSERVED_MEMBERSHIP_CONFIDENCE,
-        assertion_status="observed",
-        polarity="positive",
-        observed_association=(
-            (
-                contract.provider,
-                contract.from_object_type,
-                contract.to_object_type,
-                contract.association_category,
-                contract.association_type_id,
-            )
-            if send_observed_association
-            else None
-        ),
-    )
-    assertion_defects = relationship_assertion_defects(assertion)
-    if assertion_defects:
-        return _resolved(
-            contract,
-            ProducerStatus.INVALID_INPUT,
-            "; ".join(assertion_defects),
-            evidence_ref,
-            source_ref,
-        )
-
-    # notify_relationship_sync re-resolves the endpoint by labels from the same
-    # spec; that second resolution must agree (defence in depth).
-    sync = await router.notify_relationship_sync(tenant_id, assertion, correlation_id)
-    if sync.outcome is RelationshipSyncOutcome.ACKNOWLEDGED and sync.ack is not None:
-        # D-9: CEG refuses a row whose association its own observedfrom does not
-        # declare, so its acknowledgment of a row carrying one is a cross-check.
-        return _resolved(
-            contract,
-            ProducerStatus.SYNCED,
-            "acknowledged by CEG",
-            evidence_ref,
-            source_ref,
-            sync.ack,
-            mapping_verification=(
-                MAPPING_VERIFIED_BY_CEG if assertion.observed_association is not None else None
-            ),
-        )
-    if sync.outcome is RelationshipSyncOutcome.TRANSPORT_UNAVAILABLE:
-        return _resolved(
-            contract,
-            ProducerStatus.TRANSPORT_UNAVAILABLE,
-            f"Gate could not carry the relationship after retries: {sync.detail}",
-            evidence_ref,
-            source_ref,
-        )
-    if (
-        assertion.observed_association is not None
-        and CEG_OBSERVED_ASSOCIATION_REJECTED in sync.detail
-    ):
-        logger.warning(
-            "observed_association_mirror_drift",
-            tenant_id=tenant_id,
-            relation_type=contract.sync.relation_type,
-            entity_type=contract.sync.entity_type,
-            mapping_fingerprint=contract.mapping_fingerprint,
-            detail=sync.detail,
-        )
-        return _resolved(
-            contract,
-            ProducerStatus.MAPPING_REJECTED_BY_CEG,
-            "CEG refused the association this node's spec mirror mapped; the mirror has "
-            f"drifted from CEG's tenant spec: {sync.detail}",
-            evidence_ref,
-            source_ref,
-        )
-    return _resolved(
-        contract,
-        ProducerStatus.NOT_ACKNOWLEDGED,
-        f"CEG did not acknowledge the relationship: {sync.detail}",
-        evidence_ref,
-        source_ref,
+    return await assert_resolved_association(
+        tenant_id=tenant_id,
+        contract=contract,
+        fact=_fact(association),
+        source_ref=observed_source_ref(association),
+        router=router,
+        correlation_id=correlation_id,
+        send_observed_association=send_observed_association,
     )
