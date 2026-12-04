@@ -67,8 +67,15 @@ Requirements:
   and its reply votes like a variation. A lookup is configured only when it has
   its key, `L9_<VENDOR>_BASE_URL` and `L9_<VENDOR>_COST_USD_PER_CALL`. No
   endpoint and no price is guessed.
-- **Default settings** keep the pre-P1 behavior exactly: Perplexity only, no
+- **Default settings** keep the pre-P1 provider routing: Perplexity only, no
   fallback, no lookups. The 889 active-path and tier-2 tests pass unchanged.
+  Sweep settlement does change (§5). It was the flat `TOKEN_RATE_USD_PER_1K`
+  cost alone; it is now the larger of that and the tracker's `total_cost_usd`,
+  which prices Sonar tokens at `MODEL_COST_PER_1K` × the context multiplier.
+  With the default flat rate of 0.005, a converge whose tracked rate is higher
+  (for example `sonar-reasoning-pro` or `sonar-pro` at high context, or
+  `sonar-deep-research` at medium or high context) settles above the pre-P1
+  value. Settlement never falls below the pre-P1 value.
 
 **Modules**:
 
@@ -92,7 +99,7 @@ is never underpriced. Settings refuse any model without a recorded price.
 | `anthropic` | `claude-haiku-5-5`; also haiku-4-5, sonnet-5-5, sonnet-5, sonnet-4-6 | 0.50 / 2.50 (the over-100K tier) | platform.claude.com/docs/en/about-claude/pricing |
 | `deepseek_pro` | `deepseek-v4-pro`; the clamp may pin it to `deepseek-flash` | 1.32 / 3.96 (peak, cache miss) | api-docs.deepseek.com/quick_start/pricing |
 | `deepseek_flash` | `deepseek-flash` | 0.30 / 1.20 (peak, cache miss) | same |
-| `perplexity` | `PERPLEXITY_MODEL`, under `L9_SONAR_MODEL_CLAMP` / `L9_SONAR_CONTEXT_CLAMP` (D11) | unchanged: the converge tracker's Sonar rate and the sweep's flat `TOKEN_RATE_USD_PER_1K` | — |
+| `perplexity` | `PERPLEXITY_MODEL`, under `L9_SONAR_MODEL_CLAMP` / `L9_SONAR_CONTEXT_CLAMP` (D11) | the converge tracker's Sonar rate, unchanged; the sweep settles at the larger of the flat `TOKEN_RATE_USD_PER_1K` cost and the tracker total (§5) | — |
 
 DeepSeek notes:
 
