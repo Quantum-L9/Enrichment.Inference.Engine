@@ -96,15 +96,13 @@ STAGED_ARTIFACTS = {
 # reachability: a module can be fully covered and still imported by nothing
 # under app/. (app/services/outcome_delegator.py was such a module; it and
 # app/models/events.py were retired in Realization II, A-1. app/agents/
-# data_hygiene.py was retired the same way, D-1.)
+# data_hygiene.py was retired the same way, D-1; app/agents/lead_router.py,
+# deal_risk.py and handoff.py in Realization III-IV, lane IV rows 23-25.)
 #
 # This list may only shrink. Adding to it is a rule violation; removing from it
 # (by wiring the module up or deleting it) is the point. test_baseline_is_shrink_only
 # fails if an entry here has since become reachable and was not removed.
 UNREACHABLE_BASELINE = {
-    "app.agents.deal_risk",
-    "app.agents.handoff",
-    "app.agents.lead_router",
     "app.engines.convergence.hierarchical_synthesis",
     "app.services.contract_enforcement",
 }
