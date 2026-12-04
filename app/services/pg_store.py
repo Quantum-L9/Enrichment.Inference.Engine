@@ -1739,7 +1739,7 @@ def settled_graph_fields(
     entry, and the echo guard resends X.
     """
     from app.engines.retraction_wire import WITHDRAWN_FIELDS
-    from app.engines.sync_field_set import COMPANION_STATE, CONFIDENCE_SUFFIX
+    from app.engines.sync_field_set import COMPANION_STATE, CONFIDENCE_SUFFIX, MARKER_STATE
 
     latest: dict[str, dict[str, Any]] = {}
     latest_acked: dict[str, bool] = {}
@@ -1758,9 +1758,26 @@ def settled_graph_fields(
             continue
         recorded = fields.get(COMPANION_STATE)
         companions = recorded if isinstance(recorded, Mapping) else {}
+        marker_record = fields.get(MARKER_STATE)
+        markers = marker_record if isinstance(marker_record, Mapping) else {}
+        marker_keys = {
+            key for entry in markers.values() if isinstance(entry, Mapping) for key in entry
+        }
+        for name, entry in markers.items():
+            # Lane N20: a marker field was sent with no value, only its state (and
+            # candidates): that is what the graph holds for it once acknowledged.
+            if isinstance(entry, Mapping) and str(name) not in fields:
+                latest[str(name)], latest_acked[str(name)] = dict(entry), acked
+                if attempts > 0 and not acked:
+                    uncertain.add(str(name))
         for name, value in fields.items():
-            if name in ("eie:extension_keys", COMPANION_STATE) or name in _FIELD_SET_RECORDS:
+            if (
+                name in ("eie:extension_keys", COMPANION_STATE, MARKER_STATE)
+                or name in _FIELD_SET_RECORDS
+            ):
                 continue  # EIE's own records (packet_router, sync_field_set), not values
+            if name in marker_keys:
+                continue  # a conflict-carrier marker travels with its field (lane N20)
             if name.endswith(("_provenance", CONFIDENCE_SUFFIX)) and (
                 name.rsplit("_", 1)[0] in fields
             ):

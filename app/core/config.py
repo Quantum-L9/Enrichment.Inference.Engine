@@ -194,6 +194,13 @@ class Settings(BaseSettings):
     # stored and no withdrawal is sent; behaviour is byte-identical to before.
     # Env L9_GRAPH_RETRACTION_ENABLED.
     l9_graph_retraction_enabled: bool = False
+    # Lane N20, joint conflict carrier v1 (D16 A): beside a provenance-governed
+    # field F sent with no value, the node sync row carries F_state
+    # (conflicting | unknown) and, when allowed, F_conflict (the candidates),
+    # read from the converge's field_evidence (app/engines/sync_field_set.py).
+    # Off: no marker key is built or sent; behaviour is byte-identical to before.
+    # Env L9_GRAPH_CONFLICT_MARKER_ENABLED.
+    l9_graph_conflict_marker_enabled: bool = False
     graph_sync_entity_type: str = ""
     graph_sync_id_property: str = ""
     # Lane L5-GUARD bounds (values only; the guard itself has no switch). While
