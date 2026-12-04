@@ -161,6 +161,14 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_GRAPH_CONFLICT_MARKER_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Joint conflict carrier v1 (N20, D16 A): beside a provenance-governed field sent with no value, the node sync row carries F_state (conflicting | unknown) and, when allowed, F_conflict (2-8 candidates). Off: byte-identical to before."
+    sensitive: false
+    source: env
+
   - name: L9_LOOKUP_ASSERTED_CONFIDENCE
     type: float
     required: false

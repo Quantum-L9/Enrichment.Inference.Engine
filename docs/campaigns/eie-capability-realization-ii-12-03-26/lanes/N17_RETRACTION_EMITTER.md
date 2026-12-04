@@ -71,10 +71,12 @@ Every name below is in `app/engines/retraction_wire.py` and nowhere else in
   - A lower version is `stale_sync_version`.
   - EIE always sends a strictly greater version.
 
-**Still open (CTO-QUESTION).** W1 does not say where the key a later
-`retracts_key` names appears on an **assert** output. The build reads it at
-`retraction_wire.FINDING_KEY_PATH`, a one-line constant that is currently
-`("finding_key",)`.
+**Settled in N17b.** The key a later `retracts_key` names is the asserting
+packet's header `idempotency_key`, CEG's wire key (CEG
+`engine/feedback/graph_inference_trigger.py:885`, `:1124` at `baf8c42`). EIE
+already records it as the target's `producer_key`. N17 read it from an output
+member (`FINDING_KEY_PATH`) that CEG never sends, a production defect found while
+specifying N19. N17b records the packet key and retires `FINDING_KEY_PATH`.
 
 ## 3. What EIE has today (O)
 

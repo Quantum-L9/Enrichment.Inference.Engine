@@ -52,7 +52,8 @@ class EnrichmentTarget:
     # The durable row this target was leased from (A4); None from the
     # in-process queue. Internal: never part of to_dict or any payload.
     intake_id: str | None = field(default=None, compare=False)
-    # Lane N17: the finding this target asserts (retraction_wire.FINDING_KEY_PATH),
+    # Lane N17: the finding this target asserts: CEG's wire key, which is the
+    # asserting packet's producer key (N17b),
     # recorded only while L9_GRAPH_RETRACTION_ENABLED is on. Internal like
     # intake_id: never part of to_dict or any payload.
     finding_key: str | None = field(default=None, compare=False)
@@ -191,17 +192,23 @@ def retraction_enabled() -> bool:
     return bool(get_settings().l9_graph_retraction_enabled)
 
 
-def _finding_key(output: Mapping[str, Any]) -> str | None:
-    """The finding an ordinary output asserts, at ``retraction_wire.FINDING_KEY_PATH``."""
-    from app.engines.retraction_wire import FINDING_KEY_PATH
+def finding_identity(wire_key: str, entity_id: str, field_name: str, rule: str) -> str:
+    """One output's finding: CEG's wire key plus the entity, field and rule it names (N17b).
 
-    value: Any = output
-    for member in FINDING_KEY_PATH:
-        if not isinstance(value, Mapping):
-            return None
-        value = value.get(member)
-    key = _identity(value)
-    return key[:256] if key is not None else None
+    The wire key is per packet, and one packet may assert several outputs, so the
+    key alone would make a retraction of one of them reach the others. Every
+    internal comparison uses this identity: the target's ``finding_key``, the
+    recorded retraction's key, and a converge's field lineage.
+    """
+    material = "|".join((wire_key, entity_id, field_name, rule))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def retraction_identity(retraction: GraphReturnRetraction) -> str:
+    """The finding a retraction names, as :func:`finding_identity` keys it."""
+    return finding_identity(
+        retraction.retracts_key, retraction.entity_id, retraction.field_name, retraction.rule
+    )
 
 
 def is_retraction_output(output: Any) -> bool:
@@ -345,6 +352,11 @@ def classify_packet(
     recordable: list[dict[str, Any]] = []
     # Lane N17: read once per packet. Off, nothing below differs from before.
     retracting = retraction_enabled()
+    # N17b: the finding an assert names is CEG's wire key for its emission, the
+    # packet's header idempotency key (`producer_key`), never an output member.
+    # A later `op: retract` names exactly that key as `retracts_key`, beside the
+    # output's entity, field and rule (see `finding_identity`).
+    wire_key = producer_key(packet) if retracting else None
     for index, output in enumerate(packet.payload.get("inference_outputs", [])):
         if retracting and is_retraction_output(output):
             continue  # a Half A retraction: classify_retractions owns it
@@ -363,7 +375,12 @@ def classify_packet(
             continue
         bound, rejection = _classify_output(index, output, tenant_id)
         if retracting and bound is not None and isinstance(output, Mapping):
-            bound["finding_key"] = _finding_key(output)
+            bound["finding_key"] = finding_identity(
+                str(wire_key),
+                bound["entity_id"],
+                bound["field_name"],
+                bound["origin_inference_rule"],
+            )
         if rejection is not None:
             rejections.append(rejection)
         if bound is None:
@@ -560,7 +577,9 @@ class GraphReturnChannel:
                     entity_id=r.entity_id,
                     field_name=r.field_name,
                     rule=r.rule,
-                    retracts_key=r.retracts_key,
+                    # The recorded key is the finding's identity, so one
+                    # delivery retracting several outputs records each once.
+                    retracts_key=retraction_identity(r),
                     producer_key=key,
                     origin_packet_id=r.origin_packet_id,
                 )
@@ -874,7 +893,7 @@ def _retracts(retraction: GraphReturnRetraction, target: EnrichmentTarget) -> bo
     """Whether ``retraction`` names ``target``'s finding (same entity, field, rule if given)."""
     return (
         target.finding_key is not None
-        and target.finding_key == retraction.retracts_key
+        and target.finding_key == retraction_identity(retraction)
         and target.entity_id == retraction.entity_id
         and target.field_name == retraction.field_name
         and target.origin_inference_rule == retraction.rule

@@ -395,7 +395,7 @@ jobs:
     env:
       # The deep job's Gate peer pin (job `integration`); the CEG peer is
       # tests/contracts/ceg_revision.py, read below.
-      GATE_SUBJECT_SHA: 9e4d94313c5b715310e4bb0908fd7bce5eeeed91
+      GATE_SUBJECT_SHA: 1b599afb19e82d973463f85f999cd690e258bc79
     services:
       redis:
         image: redis:7-alpine
@@ -690,7 +690,7 @@ jobs:
     env:
       # Gate peer, pinned. The CEG peer is tests/contracts/ceg_revision.py,
       # read in the step below; the checkout verifies HEAD.
-      GATE_SUBJECT_SHA: 9e4d94313c5b715310e4bb0908fd7bce5eeeed91
+      GATE_SUBJECT_SHA: 1b599afb19e82d973463f85f999cd690e258bc79
     services:
       redis:
         image: redis:7-alpine
