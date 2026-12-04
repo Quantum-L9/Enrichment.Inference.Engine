@@ -696,7 +696,7 @@ class GraphReturnChannel:
         lineage = _seed_lineage.get()
         if lineage is not None:
             for r in records:
-                lineage.claimed[str(r.id)] = (r.field_name, r.finding_key)
+                lineage.claimed[str(r.id)] = (r.field_name, getattr(r, "finding_key", None))
         token = records[0].lease_owner if records else None
         return GraphReturnClaim(
             owner=token,
@@ -711,7 +711,7 @@ class GraphReturnChannel:
                     origin_inference_rule=r.rule,
                     created_at=r.created_at.timestamp(),
                     intake_id=str(r.id),
-                    finding_key=r.finding_key,
+                    finding_key=getattr(r, "finding_key", None),
                 )
                 for r in records
             ],

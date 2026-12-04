@@ -2,7 +2,8 @@
 
 Operator decision D15 v1 (2026-12-03 18:51 EST). CTO ASSIGN N17. Branch
 `agent/eie/n17-retraction-emitter` from `origin/main` `db2cf4bb`. Status:
-**SPEC for CTO approval; no code yet.**
+**SPEC approved by the CTO (Q1-Q3 answered, §7). W1-W4 answered by CEG M2-L3 (§2.1).
+Built as in §8.**
 
 Labels: **O** (observed in EIE at `db2cf4bb`), **I** (inferred), **U** (unknown, with what settles it).
 
@@ -32,6 +33,46 @@ Labels: **O** (observed in EIE at `db2cf4bb`), **I** (inferred), **U** (unknown,
 
 The build will not invent any of these names. Until W1-W4 are answered they
 stay U.
+
+### 2.1 Answers (CEG M2-L3, Cognitive.Engine.Graphs PR #660 at `146a9b59`, relayed by the CTO)
+
+Every name below is in `app/engines/retraction_wire.py` and nowhere else in
+`app/` (tier-2 pin `tests/contracts/tier2/test_n17_retraction_contract.py`).
+
+- **W1, Half A.**
+  - A retraction is an `inference_outputs` element
+    `{entity_id, field, rule, op: "retract", value: null, retracts_key, reason, confidence: 1.0, provenance: "inference"}`.
+  - `reason` is `premise_superseded` or `rule_revision_changed`.
+  - No `op` means assert, as before.
+  - EIE refuses a defective retraction defensively: a missing or empty field,
+    rule or key, or an unknown reason, is `malformed`. An unknown key is
+    recorded `no_match`.
+- **W2, Half B.**
+  - The row carries a row-level `withdrawn_fields`, a JSON list of bare field
+    names.
+  - Every name declares `<field>_provenance`.
+  - Only the enriched writer's row (`line_provenance: enriched`) on a
+    two-writer endpoint carries it.
+  - CEG removes only an enriched value and its `_confidence`, never an
+    observed value.
+- **W3, refusals and ack.**
+  - Whole-row refusals: `withdrawal_field_not_governed`,
+    `withdrawal_requires_enriched_row` and `stale_sync_version`.
+  - The ack carries `withdrawals: {withdrawn: [{id, field}], not_applicable_observed: [{id, field}]}`.
+  - An untouched observed field gets a `rows` entry with outcome
+    `not_applicable`, reason `withdrawal_not_applicable_observed`.
+- **W4, version (as corrected).**
+  - A withdrawal applies only when its `sync_version` is strictly greater
+    than CEG's stored one.
+  - An equal version is a no-op that CEG reports, `withdrawal_not_newer` (the
+    exact name is to be confirmed by the CTO).
+  - A lower version is `stale_sync_version`.
+  - EIE always sends a strictly greater version.
+
+**Still open (CTO-QUESTION).** W1 does not say where the key a later
+`retracts_key` names appears on an **assert** output. The build reads it at
+`retraction_wire.FINDING_KEY_PATH`, a one-line constant that is currently
+`("finding_key",)`.
 
 ## 3. What EIE has today (O)
 
@@ -194,3 +235,53 @@ M2-L3 is pinned.
 - **Q2:** The schema change is a migration plus two T4/C-13 files. Is that within
   N17's admission, or does it need a separate D-number?
 - **Q3:** W1-W4 from CEG M2-L3 (§2).
+
+## 8. As built (deltas from §4, all within the approved design)
+
+- **Discriminator (W1).** A retraction is `op: retract`, not the presence of
+  `retracts_key`, and `rule` and `reason` are required (§2.1).
+- **Seed lineage without touching the controller.**
+  - `graph_return_channel.SeedLineage` and `seed_lineage_scope` form a
+    task-scoped capture.
+  - A durable claim records each target's field and `finding_key`, and the
+    settle records which targets were `seeded`.
+  - `handlers` opens the scope around `run_convergence_loop` only when the
+    flag is on. `convergence_controller.py` is unchanged.
+- **`findings(F)`, stored as the keys every derivation needed.**
+  - A rule needs all of its inputs, so one derivation needs the union of its
+    inputs' findings.
+  - A field derived more than once, or seeded as well as derived, needs only
+    the intersection.
+  - Provider evidence, an observation, or an input of unknown origin needs
+    none.
+  - Only withdrawable fields are stored, so the §4.3 decision is exactly
+    `K in findings and not provider_evidence`.
+- **Consumed targets.** A retracted consumed target also becomes
+  `rejected(retracted)`, keeping its `outcome`, as the T2 oracle requires. A
+  later assert of the same fact is then new again.
+- **Q1 (flag off).**
+  - `finding_key` and `field_lineage` are ORM-deferred and left out of every
+    record and claim, so no flag-off statement names them.
+  - `retraction` intents are held by recovery while the flag is off.
+- **Never emitted (W2, W4).** A withdrawal naming an ungoverned field, on a
+  non-enriched or single-writer row, without a durable `sync_version`, or
+  with a malformed list is refused locally. Its version is the intent `seq`,
+  which is above the source intent's.
+- **Ack (W3).**
+  - `withdrawals` and `not_applicable` entries are parsed only while the flag
+    is on, and a malformed block never confirms.
+  - A row with no field withdrawn settles as `not_applicable:<reasons>`,
+    recorded and not a success.
+- **Write set.** As §5, plus the new `app/engines/retraction_wire.py`,
+  `migrations/versions/007_graph_retraction.py` and `CHANGELOG.md`.
+- **Tests:**
+  - `tests/unit/test_n17_retraction_emitter.py` (T1, T3, T7, T8, the W-negatives
+    and the ack);
+  - `tests/integration/test_n17_retraction_pg.py` (T2-T6, T8, T9, the Q1
+    NULL-column proof, and the Q2 migration up, down and up);
+  - `tests/contracts/tier2/test_n17_retraction_contract.py`.
+- **Residual risk.**
+  - A retraction that arrives while a converge holds the target `consuming`
+    rejects the row; that converge may still seed it. Its lineage then
+    names K, and no later retraction of K arrives to withdraw it.
+  - The in-process fallback withdraws nothing.

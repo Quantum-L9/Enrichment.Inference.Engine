@@ -139,6 +139,43 @@ retained/consuming ──attempts spent────────▶ expired (atte
 used it) ≠ improved: whether the converge's result changed is the converge's
 own evidence (`graph_seeded` per pass, the response's field evidence).
 
+## Retractions (lane N17, joint retraction v1, D15)
+
+Only while `L9_GRAPH_RETRACTION_ENABLED` is on (default off; off, every output
+is classified exactly as above and nothing below is read or written). Wire
+names: `app/engines/retraction_wire.py` (CEG M2-L3, W1-W4).
+
+- **A retraction** is an output with `op: retract`. It names `retracts_key`,
+  `entity_id`, `field`, `rule` and a `reason` (`premise_superseded` |
+  `rule_revision_changed`). Any of them missing or empty, or another reason, is
+  `malformed`; one naming another tenant is `cross_tenant` and changes nothing.
+  It is never a target and never counts in `targets_queued`.
+- **Finding key at intake.** An assert output's key
+  (`retraction_wire.FINDING_KEY_PATH`) is stored in
+  `graph_return_targets.finding_key` (migration 007, nullable).
+- **Recorded once** in `graph_retractions` per (tenant, producer key,
+  `retracts_key`), in the packet's own transaction under the tenant lock. A
+  replay records nothing more.
+- **Effect.** Every target of that tenant, entity, field, rule and finding key,
+  whether `retained`, `consuming` or `consumed`, becomes `rejected` (`reason`
+  `retracted`; a consumed one keeps its `outcome`). It is never seeded again.
+  When one had been consumed, the newest converge intent of the entity per
+  endpoint is read for its `field_lineage`. Each field it sent purely from that
+  finding is withdrawn by a `retraction` intent (`graph_sync_intents.md`
+  *Withdrawal*).
+- **Retraction states:**
+  - `withdrawal_queued`: at least one intent was recorded;
+  - `recorded`: targets matched, but nothing sent needed withdrawing;
+  - `no_match`: no target holds the key, so nothing changed.
+- **In-process fallback.** Without a store, a retraction drops the matching
+  queued targets only; nothing consumed can be withdrawn without durable
+  lineage, and this is logged.
+- **Seed lineage.** A converge run inside `seed_lineage_scope` records which
+  durable target seeded each field (`SeedLineage`). The flag-off converge
+  opens no scope.
+- **Operator view:** `pg_store.graph_retraction_status_counts`. Log:
+  `graph_retraction_recorded`.
+
 ## Operator view
 
 `pg_store.graph_return_status_counts(tenant_id=None)` returns the count per

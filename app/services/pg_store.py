@@ -2883,17 +2883,20 @@ def _withdrawal_fields(source: Mapping[str, Any], withdrawn: list[str]) -> dict[
 async def _reject_retracted_targets(
     session: AsyncSession, retraction: GraphRetractionIntake, at: datetime
 ) -> int:
-    """Reject the open targets that assert the retracted finding; returns how many."""
+    """Reject every target that asserts the retracted finding; returns how many.
+
+    Open targets are never seeded; a consumed one keeps its `outcome` and is
+    marked retracted too, so a later assert of the same fact is new again.
+    """
     target = GraphReturnTarget
     conditions = [
         target.tenant_id == retraction.tenant_id,
         target.finding_key == retraction.retracts_key,
         target.entity_id == retraction.entity_id,
         target.field_name == retraction.field_name,
-        target.state.in_(GRAPH_RETURN_OPEN_STATES),
+        target.state.in_((*GRAPH_RETURN_OPEN_STATES, GRAPH_RETURN_CONSUMED)),
     ]
-    if retraction.rule is not None:
-        conditions.append(target.rule == retraction.rule)
+    conditions.append(target.rule == retraction.rule)
     rows = (
         await session.execute(
             update(target)
@@ -2923,8 +2926,7 @@ async def _consumed_finding(session: AsyncSession, retraction: GraphRetractionIn
         target.field_name == retraction.field_name,
         target.state == GRAPH_RETURN_CONSUMED,
     ]
-    if retraction.rule is not None:
-        conditions.append(target.rule == retraction.rule)
+    conditions.append(target.rule == retraction.rule)
     found = await session.execute(select(target.id).where(*conditions).limit(1))
     return found.scalar_one_or_none() is not None
 
@@ -3013,7 +3015,7 @@ async def _apply_graph_retractions(
                     retracts_key=retraction.retracts_key[:256],
                     entity_id=retraction.entity_id[:256],
                     field_name=retraction.field_name[:128],
-                    rule=retraction.rule[:128] if retraction.rule else None,
+                    rule=retraction.rule[:128],
                     origin_packet_id=retraction.origin_packet_id[:128],
                     producer_key=retraction.producer_key[:256],
                     state=GRAPH_RETRACTION_RECORDED,
@@ -3028,8 +3030,8 @@ async def _apply_graph_retractions(
         if retraction_id is None:
             continue
         recorded += 1
-        rejected = await _reject_retracted_targets(session, retraction, at)
         consumed = await _consumed_finding(session, retraction)
+        rejected = await _reject_retracted_targets(session, retraction, at)
         withdrawals = (
             await _queue_withdrawals(session, retraction, retraction_id) if consumed else 0
         )

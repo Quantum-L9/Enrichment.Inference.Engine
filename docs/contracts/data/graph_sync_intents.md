@@ -868,6 +868,57 @@ bundle. This subsection, the tier-2 test
 `tests/contracts/tier2/test_empty_converge_contract.py` and the CHANGELOG
 entry change together with them.
 
+### Withdrawal (lane N17, joint retraction v1, D15)
+
+Only while `L9_GRAPH_RETRACTION_ENABLED` is on (default off). Wire names:
+`app/engines/retraction_wire.py`. With the flag off:
+
+- no row carries `withdrawn_fields`;
+- `field_lineage` is never written or read (the column is deferred, and left
+  out of every record and claim);
+- `retraction` intents are held by recovery, neither claimed nor resolved.
+
+- **`field_lineage`** (JSONB, migration 007, nullable).
+  - It is written in the result's transaction by a converge intent:
+    `{field: {"findings": [key, ...], "provider_evidence": false}}`.
+  - It lists only the sent values a retraction could withdraw. Each is
+    labelled `X_provenance: enriched` on an enriched writer's row, derived by a
+    rule, with no provider evidence and no observation.
+  - `findings` holds the CEG findings every derivation of the value needed
+    (`handlers.field_lineage`). An input of unknown origin needs none, so it is
+    never withdrawn.
+- **Withdrawal intent** (`origin: retraction`), recorded by the retraction in
+  its own transaction:
+  - It copies the source converge intent's endpoint, label, domain and pinned
+    contract.
+  - Its field set is `{withdrawn_fields: [names], line_provenance: enriched}`.
+    No value is carried, and never a null (G5).
+  - Its `seq` (sent as `sync_version`) is above the source's, so the version
+    is strictly greater (W4). It is claimed only after the source, like any
+    newer version.
+- **Never emitted** (refused locally, settled terminal, nothing sent):
+  - a name the row does not declare `<name>_provenance` for
+    (`withdrawal_field_not_governed`);
+  - a row that is not the enriched writer's on a two-writer endpoint
+    (`withdrawal_requires_enriched_row`);
+  - a row without a durable `sync_version` (`withdrawal_requires_sync_version`);
+  - a malformed list (`withdrawal_malformed`).
+- **Ack (W3).** With the flag on, the v1 ack may carry `withdrawals`
+  (`withdrawn` and `not_applicable_observed`, each a list of `{id, field}`).
+  - A malformed `withdrawals` block never confirms.
+  - `not_applicable` rows entries (`withdrawal_not_applicable_observed`, or
+    `withdrawal_not_newer` for an equal version) are parsed. A row with no
+    field withdrawn settles as `not_applicable:<reasons>`, recorded and never
+    taken for a success.
+  - `stale_sync_version` stays the stale path, and a whole-row refusal stays a
+    refusal.
+  - An acknowledged withdrawal keeps the ack, `withdrawals` included, in
+    `last_ack`.
+- **C-13 lockstep.** `handlers.py` (1.1.0) and `packet_router.py` (1.1.0) change
+  with this section. They are pinned by `tests/unit/test_n17_retraction_emitter.py`,
+  `tests/integration/test_n17_retraction_pg.py` and
+  `tests/contracts/tier2/test_n17_retraction_contract.py`.
+
 ## Operator view
 
 `pg_store.graph_intent_status_counts(tenant_id=None)` returns the count per
