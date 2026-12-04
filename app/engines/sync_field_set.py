@@ -269,16 +269,26 @@ def select(
             rejected.append(name)
         elif choice is not None:
             provenance[name], values[name] = choice
-        elif (
-            line_declared
-            and evidence_states
-            and name in evidence_states
-            and not _declares_marker(name, row_schema)
-        ):
-            # Lane N20: no value is sent, and the evidence says why (conflicting
-            # or unknown). A field whose value was chosen is known: no marker.
-            states[name] = evidence_states[name]
+        elif line_declared and (marker := _marker_state(name, evidence_states, row_schema)):
+            states[name] = marker
     return Selection(values=values, provenance=provenance, rejected=tuple(rejected), states=states)
+
+
+def _marker_state(
+    name: str,
+    evidence_states: Mapping[str, FieldState] | None,
+    row_schema: Mapping[str, Any],
+) -> FieldState | None:
+    """Lane N20: the marker of a full-mode field sent with no value, or None.
+
+    The evidence says why there is no value (conflicting or unknown). A field
+    whose value was chosen is known and never reaches here.
+    """
+    if not evidence_states or name not in evidence_states:
+        return None
+    if _declares_marker(name, row_schema):
+        return None
+    return evidence_states[name]
 
 
 def _declares_marker(name: str, row_schema: Mapping[str, Any]) -> bool:
@@ -376,24 +386,29 @@ def conflict_block(conflict: Any, *, field_name: str = "") -> dict[str, Any] | N
         reason = "candidate_count"
     else:
         for candidate in candidates:
-            if not isinstance(candidate, Mapping) or not _carrier_scalar(candidate.get("value")):
-                reason = "candidate_value"
+            wire, reason = _wire_candidate(candidate)
+            if wire is None:
                 break
-            source = _candidate_source(candidate)
-            confidence = as_confidence(candidate.get("confidence"))
-            if source is None:
-                reason = "candidate_source"
-                break
-            if confidence is None:
-                # Q1 (N20 SPEC): an observation states no confidence. Until the
-                # carrier says how to send one without it, the block is omitted.
-                reason = "candidate_confidence"
-                break
-            out.append({"value": candidate["value"], "source": source, "confidence": confidence})
+            out.append(wire)
     if reason is not None:
         logger.info("sync_conflict_block_omitted", field=field_name, reason=reason)
         return None
     return {"candidates": out}
+
+
+def _wire_candidate(candidate: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """One evidence candidate as a carrier candidate, or (None, why it cannot be one)."""
+    if not isinstance(candidate, Mapping) or not _carrier_scalar(candidate.get("value")):
+        return None, "candidate_value"
+    source = _candidate_source(candidate)
+    if source is None:
+        return None, "candidate_source"
+    confidence = as_confidence(candidate.get("confidence"))
+    if confidence is None:
+        # Q1 (N20 SPEC): an observation states no confidence. Until the carrier
+        # says how to send a candidate without one, the block is omitted.
+        return None, "candidate_confidence"
+    return {"value": candidate["value"], "source": source, "confidence": confidence}, None
 
 
 _REJECTED = ("rejected", None)

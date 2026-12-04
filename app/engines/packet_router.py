@@ -1626,16 +1626,18 @@ def project_graph_sync_row(
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}
     )
-    markers: dict[str, Any] = {}
+    # Lane N20: a conflict-carrier companion of a full-mode field is decided once
+    # the row's values are known (_keep_conflict_markers).
+    markers = {
+        key: value
+        for key, value in fields.items()
+        if key not in schema and key not in deferred and _marker_base(key, schema) is not None
+    }
+    deferred |= set(markers)
     for key, value in fields.items():
         if key in deferred:
             continue
         decl = schema.get(key)
-        if decl is None and _marker_base(key, schema) is not None:
-            # Lane N20: a conflict-carrier companion of a full-mode field; decided
-            # once the row's values are known (_keep_conflict_markers).
-            markers[key] = value
-            continue
         if key.endswith(CONFIDENCE_SUFFIX) and key[: -len(CONFIDENCE_SUFFIX)] in schema:
             # A companion of a declared value, declared itself or not: decided
             # once the row's values are known (A2 (b), lane L10-c).
