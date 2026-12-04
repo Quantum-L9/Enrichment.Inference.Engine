@@ -510,6 +510,10 @@ INVALID: dict[str, dict[str, Any]] = {
     "missing reason": _without(relwire.REASON),
     "reason on an assert": {**_assert_request(3), relwire.REASON: "partner_merged"},
     "string version on an assert": _assert_request("3"),  # type: ignore[arg-type]
+    "version above int64": _withdraw_request(2**63),
+    "list reason": _withdraw_request(reason=["partner_merged"]),
+    "object reason": _withdraw_request(reason={"code": "partner_merged"}),
+    "list op": {**_withdraw_request(), relwire.OP: ["withdraw"]},
     "unknown op": {**_withdraw_request(), relwire.OP: "delete"},
     "empty op": {**_withdraw_request(), relwire.OP: ""},
     "int op": {**_withdraw_request(), relwire.OP: 1},
@@ -553,8 +557,14 @@ def _assertion(**changes: Any) -> RelationshipAssertion:
 @pytest.mark.parametrize(
     ("changes", "defect"),
     [
-        ({"evidence_version": -1}, "evidence_version must be an integer >= 0"),
-        ({"evidence_version": True}, "evidence_version must be an integer >= 0"),
+        ({"evidence_version": -1}, "evidence_version must be an integer in [0, 2**63 - 1]"),
+        ({"evidence_version": True}, "evidence_version must be an integer in [0, 2**63 - 1]"),
+        ({"evidence_version": 2**63}, "evidence_version must be an integer in [0, 2**63 - 1]"),
+        ({"op": ["withdraw"]}, "op must be one of"),
+        (
+            {"op": relwire.OP_WITHDRAW, "evidence_version": 1, "withdraw_reason": ["a"]},
+            "withdraw_reason must be one of",
+        ),
         ({"op": "delete"}, "op must be one of"),
         (
             {"op": relwire.OP_WITHDRAW, "withdraw_reason": "partner_merged"},
@@ -871,3 +881,44 @@ async def test_an_assert_row_answered_withdrawn_falls_back_to_the_counts(
     gate = withdrawal_ack(ref, relwire.ACK_WITHDRAWN, op=relwire.OP_ASSERT, replayed_count=1)
     result, _ = await run(router, env, _assert_request(3), ledger, gate=gate)
     assert (result["outcome"], result["status"], result["replayed"]) == ("synced", "SYNCED", True)
+
+
+async def test_a_version_beyond_32_bits_is_carried_and_withdrawn(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    big = 2**31
+    ref = await _carried(router, env, ledger, version=big)
+    assert ledger.rows[(TENANT, ref)].evidence_version == big
+    top = relwire.EVIDENCE_VERSION_MAX
+    result, spy = await run(
+        router, env, _withdraw_request(top), ledger, gate=withdrawal_ack(ref, relwire.ACK_WITHDRAWN)
+    )
+    assert (result["status"], _sent_row(spy)[relwire.EVIDENCE_VERSION]) == ("WITHDRAWN", top)
+
+
+async def test_core_refuses_a_non_string_reason_without_raising(
+    router: PacketRouter,  # noqa: F811
+) -> None:
+    from app.services.crm.observed_association_core import (
+        CarrierRecord,
+        ProducerStatus,
+        withdraw_observed_association,
+    )
+
+    result = await withdraw_observed_association(
+        tenant_id=TENANT,
+        fact=_fact(),
+        reason=["partner_merged"],  # type: ignore[arg-type]
+        source_ref="odoo:x/1#a->b",
+        router=router,
+        correlation_id=None,
+        carrier=CarrierRecord(FakeLedger(), "odoo"),
+    )
+    assert result.status is ProducerStatus.INVALID_INPUT
+
+
+def test_the_pg_ledger_stores_versions_as_bigint() -> None:
+    column = ledger_module.RelationshipEvidenceRecord.__table__.c.evidence_version
+    assert column.type.compile(dialect=postgresql.dialect()) == "BIGINT"

@@ -49,6 +49,8 @@ from app.engines.packet_router import (
     PacketRouter,
     RelationshipAssertion,
     RelationshipSyncOutcome,
+    is_evidence_version,
+    is_withdraw_reason,
     relationship_assertion_defects,
 )
 
@@ -517,9 +519,9 @@ def withdrawal_input_defects(fact: ObservedAssociationFact, reason: Any) -> list
     )
     defects.extend(record_id_defects(fact.from_record_id, fact.to_record_id))
     version = fact.evidence_version
-    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
-        defects.append("a withdrawal requires evidence_version, an integer >= 0")
-    if reason not in relwire.WITHDRAW_REASONS:
+    if not is_evidence_version(version):
+        defects.append("a withdrawal requires evidence_version, an integer in [0, 2**63 - 1]")
+    if not is_withdraw_reason(reason):
         defects.append(f"reason must be one of {sorted(relwire.WITHDRAW_REASONS)}")
     return defects
 

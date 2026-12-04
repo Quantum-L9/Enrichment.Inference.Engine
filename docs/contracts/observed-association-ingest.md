@@ -201,7 +201,7 @@ they apply with CEG's `relationship_withdrawal_enabled` on.
 | Field | Rule |
 | --- | --- |
 | `op` | `"assert"` (the default when absent) or `"withdraw"`; anything else is refused. |
-| `evidence_version` | int >= 0, not bool (CEG's bound). Set by the source owner and carried unchanged; EIE never synthesizes one. Required for a withdrawal, optional on an assert. |
+| `evidence_version` | int in [0, 2^63 - 1], not bool (CEG's lower bound; the upper is the signed 64-bit range CEG's graph and EIE's BIGINT ledger store; a larger value is refused, never truncated). Set by the source owner and carried unchanged; EIE never synthesizes one. Required for a withdrawal, optional on an assert. |
 | `reason` | Required for a withdrawal, forbidden on an assert: `facility_deactivated`, `partner_merged`, `partner_archived`, `facility_flag_changed` or `source_invalidated`. |
 
 A withdrawal names the same `association` it asserted. It never names an

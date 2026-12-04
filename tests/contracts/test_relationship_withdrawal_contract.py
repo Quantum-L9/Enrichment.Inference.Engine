@@ -137,6 +137,7 @@ def test_migration_008_creates_exactly_the_ledger_table() -> None:
     assert created == set(RelationshipEvidenceRecord.__table__.columns.keys())
     assert 'op.drop_table("relationship_evidence_ledger")' in text
     assert "uq_relationship_evidence_ref" in text
+    assert 'sa.Column("evidence_version", sa.BigInteger(), nullable=True)' in text
 
 
 async def test_the_golden_withdraw_request_answers_in_the_golden_shape(

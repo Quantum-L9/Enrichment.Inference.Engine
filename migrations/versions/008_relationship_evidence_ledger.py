@@ -35,7 +35,7 @@ def upgrade() -> None:
         sa.Column("source_node", sa.String(128), nullable=False),
         sa.Column("relation_type", sa.String(128), nullable=False),
         sa.Column("entity_type", sa.String(128), nullable=False),
-        sa.Column("evidence_version", sa.Integer(), nullable=True),
+        sa.Column("evidence_version", sa.BigInteger(), nullable=True),
         sa.Column("state", sa.String(32), nullable=False),
         sa.Column("last_withdrawal_status", sa.String(64), nullable=True),
         sa.Column(

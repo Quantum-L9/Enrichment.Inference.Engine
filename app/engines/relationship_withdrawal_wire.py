@@ -29,6 +29,10 @@ OPS: Final = frozenset({OP_ASSERT, OP_WITHDRAW})
 #: The source owner's version of the evidence: an int >= 0, never a bool
 #: (CEG M2-L9 owns the bound). EIE carries it unchanged and never synthesizes one.
 EVIDENCE_VERSION: Final = "evidence_version"
+#: The largest version EIE accepts: a signed 64-bit integer, the range CEG's
+#: graph and EIE's ledger (BIGINT) store. A larger value is refused, never
+#: truncated.
+EVIDENCE_VERSION_MAX: Final = 2**63 - 1
 #: Why the source withdraws; any other value is refused.
 REASON: Final = "reason"
 WITHDRAW_REASONS: Final = frozenset(

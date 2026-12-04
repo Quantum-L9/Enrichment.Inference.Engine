@@ -1996,24 +1996,35 @@ def relationship_assertion_defects(assertion: RelationshipAssertion) -> list[str
     return defects
 
 
-def _is_evidence_version(value: Any) -> bool:
-    """CEG M2-L9: an int >= 0, never a bool."""
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+def is_evidence_version(value: Any) -> bool:
+    """CEG M2-L9: an int >= 0, never a bool, within ``relwire.EVIDENCE_VERSION_MAX``."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= relwire.EVIDENCE_VERSION_MAX
+    )
+
+
+def is_withdraw_reason(value: Any) -> bool:
+    """One of ``relwire.WITHDRAW_REASONS``; any non-string (a list, a dict) is not."""
+    return isinstance(value, str) and value in relwire.WITHDRAW_REASONS
 
 
 def _withdrawal_defects(assertion: RelationshipAssertion) -> list[str]:
     """Lane N21: the version, op and reason rules; empty for a plain assertion."""
     defects: list[str] = []
-    if assertion.evidence_version is not None and not _is_evidence_version(
+    if assertion.evidence_version is not None and not is_evidence_version(
         assertion.evidence_version
     ):
-        defects.append("evidence_version must be an integer >= 0 when present")
-    if assertion.op is not None and assertion.op not in relwire.OPS:
+        defects.append("evidence_version must be an integer in [0, 2**63 - 1] when present")
+    if assertion.op is not None and not (
+        isinstance(assertion.op, str) and assertion.op in relwire.OPS
+    ):
         defects.append(f"op must be one of {sorted(relwire.OPS)}")
     if assertion.withdraws:
         if assertion.evidence_version is None:
             defects.append("a withdrawal requires evidence_version")
-        if assertion.withdraw_reason not in relwire.WITHDRAW_REASONS:
+        if not is_withdraw_reason(assertion.withdraw_reason):
             defects.append(f"withdraw_reason must be one of {sorted(relwire.WITHDRAW_REASONS)}")
     elif assertion.withdraw_reason is not None:
         defects.append("withdraw_reason is sent only with a withdrawal")

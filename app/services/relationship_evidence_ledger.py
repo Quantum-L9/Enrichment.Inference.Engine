@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from sqlalchemy import DateTime, Integer, String, UniqueConstraint, func, select, update
+from sqlalchemy import BigInteger, DateTime, String, UniqueConstraint, func, select, update
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Mapped, mapped_column
@@ -58,7 +58,8 @@ class RelationshipEvidenceRecord(Base):
     source_node: Mapped[str] = mapped_column(String(128), nullable=False)
     relation_type: Mapped[str] = mapped_column(String(128), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(128), nullable=False)
-    evidence_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # BIGINT: a version is a signed 64-bit integer (relwire.EVIDENCE_VERSION_MAX).
+    evidence_version: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
     last_withdrawal_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
