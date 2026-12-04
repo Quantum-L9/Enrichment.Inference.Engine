@@ -3650,6 +3650,373 @@ def c_enrich_single(p: str) -> list[Result]:
     return [res1, res2, res3]
 
 
+# ── N22: conflict carrier v1 through Gate (D16; CEG M2-L5B #664, EIE N20 #544) ──
+# CEG's hand-off: docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L5B/EVIDENCE.md
+# "Rail hand-off". The global pin (tests/contracts/ceg_revision.py) stays where it is; this case
+# alone needs CEG M2-L5B, so it runs only on a rail whose graph image is this revision (CTO ANSWER).
+CONFLICT_MARKER_CEG_REVISION = "576b2df6922c8de96a3c843b6349dbbf7e81d998"
+CM_FIELD = "band"
+CM_OBSERVED = "B-obs"
+CM_OBSERVATIONS = (("B-x", 0.6), ("B-y", 0.4))
+CM_CARRIER_SOURCES = frozenset({"observation", "claim", "inference"})
+CM_SETTLE_S = 15.0
+CM_EIE_ENV = "GL_EIE_CONFLICT_MARKER"
+CM_NOT_OBSERVABLE = {
+    "CM-4": {
+        "status": "UNKNOWN",
+        "verdict": "NOT OBSERVABLE ON RAIL",
+        "expected": "F_state: unknown is stored as an annotation and never clears an observed value",
+        "reason": (
+            "EIE sends F_state: unknown only for a requested field no reply answered; the rail's "
+            "deterministic provider answers every target, and the only run that leaves fields unknown "
+            "(budget exhausted) is degraded and never synced. A stand-in writer signing as EIE would "
+            "prove nothing about EIE. CEG's M2-L5B L5B-4 integration test covers the storage"
+        ),
+    },
+}
+
+
+def running_ceg_revision() -> str:
+    """The revision label of the graph container's image ('' when it cannot be read)."""
+    r = sh(
+        [
+            "docker",
+            "inspect",
+            "l9e2e-ceg",
+            "--format",
+            '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+        ],
+        timeout=30,
+    )
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def cm_converge_payload(station: str, observations: tuple[tuple[str, float], ...] = ()) -> dict:
+    """A v2 converge of the Station's governed ``band``, with the consumer's observations."""
+    key = f"gl:cm:{station}:{uuid.uuid4().hex[:8]}"
+    payload: dict = {
+        "contract": "eie.converge.request/v2",
+        "cartridge": {"id": "synthneutral", "version": "0.1.0"},
+        "node": "Station",
+        "subject": {"type": "station"},
+        "targets": [{"field": CM_FIELD}],
+        "entity": {"id": station, "station_id": station, "title": f"Station {station}"},
+        "entity_id": station,
+        "objective": "TEST_ONLY gate_loop conflict carrier",
+        "max_variations": 2,
+        "consensus_threshold": 0.8,
+        "idempotency_key": key,
+    }
+    if observations:
+        payload["observations"] = [
+            {
+                "field": CM_FIELD,
+                "value": value,
+                "source_kind": "crm_record",
+                "source_ref": f"rail:cm:{station}:{i}",
+                "confidence": confidence,
+            }
+            for i, (value, confidence) in enumerate(observations)
+        ]
+    return {
+        "action": "converge",
+        "tenant": "synthneutral",
+        "key_id": "odoo-gl",
+        "idempotency_key": key,
+        "payload": payload,
+    }
+
+
+def cm_cell(cell: str) -> Any:
+    """One cypher-shell plain cell as a Python value (a quoted string is unescaped)."""
+    if cell == "NULL":
+        return None
+    try:
+        return json.loads(cell)
+    except ValueError:
+        return cell
+
+
+def cm_station(station: str) -> dict:
+    """The Station's governed field, its provenance and its conflict-carrier annotation."""
+    match = f"MATCH (s:Station {{station_id:'{station}'}}) "
+    rows = cypher(
+        "synthneutral",
+        match + f"RETURN s.{CM_FIELD}, s.{CM_FIELD}_provenance, s.{CM_FIELD}_state",
+    )
+    if not rows:
+        return {}
+    value, provenance, state = (rows[0] + ["NULL"] * 3)[:3]
+    # F_conflict is canonical JSON with ", " inside; cypher() splits on ", ", so it is read
+    # alone and its cells joined back.
+    stored = cypher("synthneutral", match + f"RETURN s.{CM_FIELD}_conflict")
+    raw = cm_cell(", ".join(stored[0])) if stored else None
+    try:
+        conflict = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        conflict = {"unparsed": raw}
+    return {
+        "value": cm_cell(value),
+        "provenance": cm_cell(provenance),
+        "state": cm_cell(state),
+        "conflict": conflict,
+    }
+
+
+def cm_conflict_carries(conflict: Any) -> bool:
+    """The stored candidates are the carrier's: 2-8, mapped sources, both observations present."""
+    candidates = conflict.get("candidates") if isinstance(conflict, dict) else None
+    if not isinstance(candidates, list) or not 2 <= len(candidates) <= 8:
+        return False
+    if not all(isinstance(c, dict) and c.get("source") in CM_CARRIER_SOURCES for c in candidates):
+        return False
+    observed = {c.get("value") for c in candidates if c.get("source") == "observation"}
+    return observed == {value for value, _ in CM_OBSERVATIONS}
+
+
+def cm_untouched(station: dict) -> bool:
+    """The observed value is the fixture's and no annotation is stored."""
+    return (
+        station.get("value") == CM_OBSERVED
+        and station.get("provenance") == "observed"
+        and station.get("state") is None
+        and station.get("conflict") is None
+    )
+
+
+def cm_match(ids: dict[str, str]) -> dict:
+    """Consumer match through Gate: the run's stations' order, scores and conflicting_evidence."""
+    r = drive(
+        "execute",
+        {
+            "action": "match",
+            "tenant": "synthneutral",
+            "payload": {
+                "query": {"kind_code": "K1"},
+                "match_direction": "request_to_station",
+                "top_n": M2_TOP_N,
+            },
+        },
+    )
+    pl = r.get("payload") or {}
+    role_of = {v: k for k, v in ids.items()}
+    order, scores, evidence = [], {}, {}
+    for c in pl.get("candidates") or []:
+        sid = (c.get("candidate") or {}).get("station_id")
+        if sid in role_of:
+            order.append(role_of[sid])
+            scores[role_of[sid]] = c.get("score")
+            evidence[role_of[sid]] = c.get("conflicting_evidence")
+    return {
+        "ok": r.get("ok") is True and pl.get("status") == "success",
+        "order": tuple(order),
+        "scores": scores,
+        "conflicting_evidence": evidence,
+        "error": r.get("error"),
+    }
+
+
+def cm_ranking_unchanged(before: dict, after: dict) -> bool:
+    return (
+        before.get("ok") is True
+        and after.get("ok") is True
+        and len(before.get("order") or ()) == 2
+        and before["order"] == after["order"]
+        and before["scores"] == after["scores"]
+    )
+
+
+def cm_lists_conflict(match: dict, role: str) -> bool:
+    entries = (match.get("conflicting_evidence") or {}).get(role) or []
+    return any(isinstance(e, dict) and e.get("field") == CM_FIELD for e in entries)
+
+
+def _eie_carrier_env() -> str:
+    r = sh(
+        ["docker", "exec", "l9e2e-eie", "printenv", "L9_GRAPH_CONFLICT_MARKER_ENABLED"], timeout=30
+    )
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _eie_routable(budget_s: float = 180.0) -> bool:
+    """EIE's container is healthy and Gate holds it healthy (registry), within the budget."""
+    deadline = time.monotonic() + budget_s
+    while time.monotonic() < deadline:
+        health = sh(
+            ["docker", "inspect", "l9e2e-eie", "--format", "{{.State.Health.Status}}"], timeout=30
+        ).stdout.strip()
+        entry = (registry_raw() or {}).get("enrichment-engine") or {}
+        if health == "healthy" and entry.get("healthy") is True:
+            return True
+        time.sleep(5.0)
+    return False
+
+
+def set_eie_conflict_marker(on: bool) -> dict:
+    """Recreate EIE with L9_GRAPH_CONFLICT_MARKER_ENABLED on or off, and prove it took.
+
+    Rail fixture only (compose: ``${GL_EIE_CONFLICT_MARKER:-false}``). ProbeError when the
+    recreate did not take; the caller turns a failed restore into StackUnusableError.
+    """
+    want = "true" if on else "false"
+    if _eie_carrier_env() == want:
+        return {"carrier": want, "recreated": False}
+    r = rail(
+        "compose",
+        "up",
+        "-d",
+        "--no-deps",
+        "--force-recreate",
+        "enrichment-engine",
+        extra_env={CM_EIE_ENV: want},
+    )
+    got = _eie_carrier_env()
+    routable = _eie_routable()
+    ready = wait_ready()
+    if r.returncode != 0 or got != want or not routable or not ready.get("ready"):
+        raise ProbeError(
+            f"EIE carrier flag not set to {want} (rc {r.returncode}, env {got!r}, "
+            f"routable {routable}, ready {ready})"
+        )
+    return {"carrier": want, "recreated": True, "ready": ready}
+
+
+def cm_requirements(step: str, **parts: bool) -> dict[str, bool]:
+    return {f"{step}: {k.replace('_', ' ')}": bool(v) for k, v in parts.items()}
+
+
+def _cm_converge(station: str, observations: tuple[tuple[str, float], ...]) -> tuple[dict, bool]:
+    """One v2 converge; whether EIE's graph leg for the Station synced (CEG's ack settled it)."""
+    since = stamp()
+    r = drive("execute", cm_converge_payload(station, observations))
+    return r, wait_leg_resolved(since, station, P22_WITNESS_S)
+
+
+def c_conflict_marker_v1(p: str) -> list[Result]:
+    """Conflict carrier v1 on the rail: EIE marks a contested governed field, CEG stores it.
+
+    Fixture: two fresh Stations with observed facts from the rail observed-writer fixture (stand-in
+    for Odoo). CM-NEG with EIE's carrier off, CM-1..3 with it on; EIE's flag is restored to off
+    at the end, and a failed restore stops the run. Runs only at CEG M2-L5B
+    (CONFLICT_MARKER_CEG_REVISION). CM-4 (unknown) is recorded as not observable.
+    """
+    ids_all = tuple(CASE_IDS["conflict_marker_v1"])
+    a = "conflict carrier v1 through Gate: marked, stored beside F, projected, cleared"
+    running = running_ceg_revision()
+    if running != CONFLICT_MARKER_CEG_REVISION:
+        why = (
+            f"the rail's graph image is {running[:12] or 'unreadable'}; this case runs only at CEG "
+            f"{CONFLICT_MARKER_CEG_REVISION[:12]} (M2-L5B, the conflict carrier's CEG side)"
+        )
+        return [not_run(rid, "N22", p, a, why) for rid in ids_all]
+    run = uuid.uuid4().hex[:6]
+    ids = {"contested": f"st-cm-{run}", "plain": f"st-cmp-{run}"}
+    sid = ids["contested"]
+    steps: dict[str, dict] = {}
+    req: dict[str, dict[str, bool]] = {}
+    toggles: list[dict] = []
+    try:
+        ack = m2_observed_sync(
+            m2_observed_row(sid, 1, title=f"Station {sid}", max_load=500.0, band=CM_OBSERVED),
+            m2_observed_row(ids["plain"], 1, title=f"Station {ids['plain']}", max_load=300.0),
+        )
+        before = cm_match(ids)
+        setup_ok = node_acked(ack, "synthneutral", "stations", 2)
+        toggles.append(set_eie_conflict_marker(False))
+
+        neg, _ = _cm_converge(sid, CM_OBSERVATIONS)
+        time.sleep(CM_SETTLE_S)
+        st_neg = cm_station(sid)
+        steps["CM-NEG"] = {"converge": {k: neg.get(k) for k in ("ok", "error")}, "station": st_neg}
+        req["CM-NEG"] = cm_requirements(
+            "CM-NEG",
+            fixture_acknowledged=setup_ok,
+            converge_completed=_converge_completed(neg),
+            graph_unchanged_no_marker=cm_untouched(st_neg),
+        )
+
+        toggles.append(set_eie_conflict_marker(True))
+        c1, leg1 = _cm_converge(sid, CM_OBSERVATIONS)
+        st1 = cm_station(sid)
+        steps["CM-1"] = {
+            "converge": {k: c1.get(k) for k in ("ok", "error")},
+            "graph_leg_synced": leg1,
+            "station": st1,
+        }
+        req["CM-1"] = cm_requirements(
+            "CM-1",
+            converge_completed=_converge_completed(c1),
+            row_acknowledged=leg1,
+            state_conflicting=st1.get("state") == "conflicting",
+            candidates_stored_as_sent=cm_conflict_carries(st1.get("conflict")),
+            observed_value_unchanged=(st1.get("value"), st1.get("provenance"))
+            == (CM_OBSERVED, "observed"),
+        )
+
+        after = cm_match(ids)
+        steps["CM-2"] = {"before": before, "after": after}
+        req["CM-2"] = cm_requirements(
+            "CM-2",
+            conflicting_evidence_lists_the_field=cm_lists_conflict(after, "contested"),
+            plain_station_lists_none=not cm_lists_conflict(after, "plain"),
+            ranking_unchanged=cm_ranking_unchanged(before, after),
+        )
+
+        c3, leg3 = _cm_converge(sid, ())
+        st3 = cm_station(sid)
+        steps["CM-3"] = {
+            "converge": {k: c3.get(k) for k in ("ok", "error")},
+            "graph_leg_synced": leg3,
+            "station": st3,
+        }
+        req["CM-3"] = cm_requirements(
+            "CM-3",
+            converge_completed=_converge_completed(c3),
+            newer_enriched_row_acknowledged=leg3,
+            marker_cleared_and_observed_value_kept=cm_untouched(st3),
+        )
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run(rid, "N22", p, a, str(exc), stations=ids, steps=steps) for rid in ids_all]
+    finally:
+        try:
+            set_eie_conflict_marker(False)
+        except ProbeError as exc:
+            raise StackUnusableError(f"EIE carrier flag not restored to off: {exc}") from exc
+    obs = {
+        "stations": ids,
+        "ceg_revision": running,
+        "observed_writer": f"{M2_OBSERVED_KEY}: rail observed-writer fixture (stand-in for Odoo)",
+        "eie_carrier_toggles": toggles,
+        "steps": steps,
+        "not_observable_on_rail": CM_NOT_OBSERVABLE,
+        "requirements": req,
+    }
+    out = []
+    for rid in ids_all:
+        parts = req[rid]
+        ok = all(parts.values())
+        out.append(
+            Result(
+                rid,
+                "N22",
+                p,
+                a,
+                verdict(ok, p, signed_claim=True),
+                observed=obs,
+                reason="every expectation of this step held"
+                if ok
+                else "not observed: " + "; ".join(k for k, v in parts.items() if not v),
+            )
+        )
+    return out
+
+
+def _converge_completed(r: dict) -> bool:
+    return r.get("ok") is True and (r.get("payload") or {}).get("state") == "completed"
+
+
 CASES: dict[str, Callable[[str], list[Result]]] = {
     "isolation": c_isolation,
     "policy": c_policy,
@@ -3670,6 +4037,7 @@ CASES: dict[str, Callable[[str], list[Result]]] = {
     "sweep_consumer": c_sweep_consumer,
     "m2_first_proof": c_m2_first_proof,
     "enrich_single": c_enrich_single,
+    "conflict_marker_v1": c_conflict_marker_v1,
 }
 
 # Ledger case ids each scenario produces; test_gate_loop.py derives its expectations from this map.
@@ -3693,6 +4061,7 @@ CASE_IDS: dict[str, tuple[str, ...]] = {
     "sweep_consumer": ("S03",),
     "m2_first_proof": ("M2-FP-1", "M2-FP-2", "M2-FP-3", "M2-FP-4", "M2-FP-5a"),
     "enrich_single": ("IV-R1-E1", "IV-R1-E2", "IV-R1-E3"),
+    "conflict_marker_v1": ("CM-NEG", "CM-1", "CM-2", "CM-3"),
 }
 
 

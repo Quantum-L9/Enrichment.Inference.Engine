@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rail  # noqa: E402
@@ -1764,3 +1765,278 @@ def test_audit_plain_enrich_that_writes_the_graph_does_not_pass(mp: pytest.Monke
         "IV-R1-E1 passed although Neo4j holds a Facility for the plain `enrich` entity: "
         "E1 must assert that `enrich` makes no graph write"
     )
+
+
+# ── N22: conflict carrier v1 rail case (D16) ──
+
+
+def test_cm_converge_payload_is_a_v2_request_with_the_consumers_observations() -> None:
+    sent = rail.cm_converge_payload("st-1", rail.CM_OBSERVATIONS)
+    body = sent["payload"]
+    assert (sent["action"], sent["key_id"], body["contract"]) == (
+        "converge",
+        "odoo-gl",
+        "eie.converge.request/v2",
+    )
+    assert body["targets"] == [{"field": "band"}]
+    assert [(o["value"], o["confidence"]) for o in body["observations"]] == list(
+        rail.CM_OBSERVATIONS
+    )
+    assert "observations" not in rail.cm_converge_payload("st-1")["payload"]
+
+
+def test_cm_is_not_run_on_any_other_ceg_revision(mp: pytest.MonkeyPatch) -> None:
+    mp.setattr(rail, "running_ceg_revision", lambda: "84bd422d45d01b86fc92034ccacf92307a766346")
+    results = rail.c_conflict_marker_v1("ed25519")
+    assert [r.id for r in results] == ["CM-NEG", "CM-1", "CM-2", "CM-3"]
+    assert {r.verdict for r in results} == {"NOT_RUN"}
+    assert "576b2df6922c" in results[0].reason
+
+
+def test_cm_station_reads_the_stored_conflict_json_split_by_cypher(
+    mp: pytest.MonkeyPatch,
+) -> None:
+    stored = {"candidates": [{"confidence": 0.6, "source": "observation", "value": "B-x"}]}
+    literal = json.dumps(json.dumps(stored, sort_keys=True))  # cypher-shell's quoted string
+    answers = iter(([['"B-obs"', '"observed"', '"conflicting"']], [literal.split(", ")]))
+    mp.setattr(rail, "cypher", lambda *a, **k: next(answers))
+    assert rail.cm_station("st-1") == {
+        "value": "B-obs",
+        "provenance": "observed",
+        "state": "conflicting",
+        "conflict": stored,
+    }
+
+
+def _candidates(*values: tuple[str, str]) -> dict:
+    return {"candidates": [{"value": v, "source": s, "confidence": 0.5} for v, s in values]}
+
+
+@pytest.mark.parametrize(
+    ("conflict", "carries"),
+    [
+        (_candidates(("B-x", "observation"), ("B-y", "observation")), True),
+        (_candidates(("B-x", "observation"), ("B-y", "observation"), ("det", "claim")), True),
+        (_candidates(("B-x", "observation")), False),
+        (_candidates(("B-x", "observation"), ("B-z", "observation")), False),
+        (_candidates(("B-x", "observation"), ("B-y", "vendor")), False),
+        (_candidates(*[(f"v{i}", "claim") for i in range(9)]), False),
+        (None, False),
+    ],
+)
+def test_cm_conflict_carries_the_carriers_candidates(conflict: object, carries: bool) -> None:
+    assert rail.cm_conflict_carries(conflict) is carries
+
+
+def test_cm_untouched_means_the_fixture_value_and_no_annotation() -> None:
+    clean = {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None}
+    assert rail.cm_untouched(clean)
+    assert not rail.cm_untouched({**clean, "state": "conflicting"})
+    assert not rail.cm_untouched({**clean, "conflict": {"candidates": []}})
+    assert not rail.cm_untouched({**clean, "provenance": "enriched"})
+
+
+def _cm_rail(mp: pytest.MonkeyPatch, **over: object) -> list[tuple[str, object]]:
+    """Fake every probe the conflict-marker case uses; return the recorded calls."""
+    calls: list[tuple[str, object]] = []
+    flag = {"on": False}
+    stations = iter(
+        over.get(
+            "stations",
+            (
+                {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                {
+                    "value": "B-obs",
+                    "provenance": "observed",
+                    "state": "conflicting",
+                    "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                },
+                {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+            ),
+        )
+    )
+    matches = iter(
+        over.get(
+            "matches",
+            (
+                {
+                    "ok": True,
+                    "order": ("contested", "plain"),
+                    "scores": {"contested": 0.8, "plain": 0.6},
+                    "conflicting_evidence": {"contested": [], "plain": []},
+                },
+                {
+                    "ok": True,
+                    "order": ("contested", "plain"),
+                    "scores": {"contested": 0.8, "plain": 0.6},
+                    "conflicting_evidence": {"contested": [{"field": "band"}], "plain": []},
+                },
+            ),
+        )
+    )
+
+    def set_flag(on: bool) -> dict:
+        calls.append(("flag", on))
+        if over.get("restore_fails") and not on and flag["on"]:
+            raise rail.ProbeError("recreate failed")
+        flag["on"] = on
+        return {"carrier": on}
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        calls.append(("drive", (args["action"], args.get("key_id"), flag["on"])))
+        return {"ok": True, "payload": {"state": "completed"}}
+
+    mp.setattr(rail, "running_ceg_revision", lambda: rail.CONFLICT_MARKER_CEG_REVISION)
+    mp.setattr(rail, "set_eie_conflict_marker", set_flag)
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "m2_observed_sync", lambda *rows: calls.append(("fixture", len(rows))) or {})
+    mp.setattr(rail, "node_acked", lambda *a: True)
+    mp.setattr(rail, "cm_match", lambda ids: next(matches))
+    mp.setattr(rail, "cm_station", lambda sid: next(stations))
+    mp.setattr(rail, "stamp", lambda: "t")
+    mp.setattr(rail, "wait_leg_resolved", lambda *a, **k: True)
+    mp.setattr(rail.time, "sleep", lambda s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    return calls
+
+
+def test_cm_passes_and_restores_eies_carrier_flag(mp: pytest.MonkeyPatch) -> None:
+    calls = _cm_rail(mp)
+    results = {r.id: r for r in rail.c_conflict_marker_v1("ed25519")}
+    assert {k: v.verdict for k, v in results.items()} == dict.fromkeys(
+        ("CM-NEG", "CM-1", "CM-2", "CM-3"), "PASS"
+    )
+    flags = [c[1] for c in calls if c[0] == "flag"]
+    assert flags == [False, True, False]  # off for CM-NEG, on for CM-1..3, restored off
+    converges = [c[1] for c in calls if c[0] == "drive"]
+    assert converges[0] == ("converge", "odoo-gl", False)
+    assert all(c == ("converge", "odoo-gl", True) for c in converges[1:])
+    assert "CM-4" in results["CM-1"].observed["not_observable_on_rail"]
+
+
+@pytest.mark.parametrize(
+    ("over", "case", "failed"),
+    [
+        (
+            {
+                "stations": (
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": None,
+                    },
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                    },
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                )
+            },
+            "CM-NEG",
+            "graph unchanged no marker",
+        ),
+        (
+            {
+                "stations": (
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                )
+                * 3
+            },
+            "CM-1",
+            "state conflicting",
+        ),
+        (
+            {
+                "stations": (
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                    {
+                        "value": "det",
+                        "provenance": "enriched",
+                        "state": "conflicting",
+                        "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                    },
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                )
+            },
+            "CM-1",
+            "observed value unchanged",
+        ),
+        (
+            {
+                "stations": (
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                    },
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": None,
+                    },
+                )
+            },
+            "CM-3",
+            "marker cleared and observed value kept",
+        ),
+        (
+            {
+                "matches": (
+                    {
+                        "ok": True,
+                        "order": ("contested", "plain"),
+                        "scores": {"contested": 0.8, "plain": 0.6},
+                        "conflicting_evidence": {},
+                    },
+                    {
+                        "ok": True,
+                        "order": ("plain", "contested"),
+                        "scores": {"contested": 0.5, "plain": 0.6},
+                        "conflicting_evidence": {"contested": [{"field": "band"}]},
+                    },
+                )
+            },
+            "CM-2",
+            "ranking unchanged",
+        ),
+    ],
+)
+def test_cm_fails_each_step_on_its_own_evidence(
+    mp: pytest.MonkeyPatch, over: dict, case: str, failed: str
+) -> None:
+    _cm_rail(mp, **over)
+    result = {r.id: r for r in rail.c_conflict_marker_v1("ed25519")}[case]
+    assert result.verdict == "FAIL"
+    assert failed in result.reason
+
+
+def test_cm_a_failed_restore_of_eies_flag_stops_the_run(mp: pytest.MonkeyPatch) -> None:
+    _cm_rail(mp, restore_fails=True)
+    with pytest.raises(rail.StackUnusableError, match="not restored to off"):
+        rail.c_conflict_marker_v1("ed25519")
+
+
+def test_cm_unknown_is_recorded_as_not_observable() -> None:
+    assert "CM-4" not in rail.CASE_IDS["conflict_marker_v1"]
+    item = rail.CM_NOT_OBSERVABLE["CM-4"]
+    assert (item["status"], item["verdict"]) == ("UNKNOWN", "NOT OBSERVABLE ON RAIL")
+
+
+def test_cm_rail_fixtures_flags_and_pii_declaration() -> None:
+    compose = (rail.HERE / "compose.gate_loop.yml").read_text()
+    for line in (
+        'SYNC_CONFLICT_MARKER_ENABLED: "true"',
+        'MATCH_CONSUMER_CONTRACT_ENABLED: "true"',
+        'MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED: "true"',
+        "L9_GRAPH_CONFLICT_MARKER_ENABLED: ${GL_EIE_CONFLICT_MARKER:-false}",
+    ):
+        assert line in compose
+    spec = yaml.safe_load((rail.HERE / "cartridges/synthneutral/spec.yaml").read_text())
+    assert spec["compliance"] == {"pii": {"fields": []}}
