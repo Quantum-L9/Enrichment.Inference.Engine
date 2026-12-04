@@ -15,7 +15,13 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from app.engines.inference.rule_loader import RuleDefinition, bound_node
-from app.engines.sourcemap import CONVERTERS, LINE_KEY_FIELDS, ON_EMPTY, SOURCEMAP_KEYS
+from app.engines.sourcemap import (
+    CONVERTERS,
+    LINE_KEY_FIELDS,
+    ON_EMPTY,
+    SOURCEMAP_KEYS,
+    childsync_fields,
+)
 from app.engines.spec_types import (
     TypeDeclarationError,
     describe,
@@ -327,7 +333,11 @@ def _check_sourcemap(
         _unique(_identifier(key, f"{context}.detect"), detect, "sourcemap detect key")
     if sourcemap.get("on_empty", "keep") not in ON_EMPTY:
         raise ValueError(f"{context}.on_empty must be one of {sorted(ON_EMPTY)}")
-    declared = {p["name"] for p in element["properties"]}
+    keys = _sourcemap_keys(sourcemap, {p["name"] for p in element["properties"]}, context)
+    _check_identity_keys(keys, child, context)
+
+
+def _sourcemap_keys(sourcemap: dict[str, Any], declared: set[str], context: str) -> dict[str, Any]:
     keys = _mapping(sourcemap.get("keys"), f"{context}.keys")
     if not keys:
         raise ValueError(f"{context}.keys must not be empty")
@@ -336,6 +346,11 @@ def _check_sourcemap(
         if key not in declared:
             raise ValueError(f"{context}.keys.{key} is not a declared item property")
         _check_line_key(_mapping(raw, f"{context}.keys.{key}"), f"{context}.keys.{key}")
+    return keys
+
+
+def _check_identity_keys(keys: dict[str, Any], child: dict[str, Any], context: str) -> None:
+    """The childsync targetid and edgeidentity must be mapped and required."""
     identities = {child["targetid"]}
     if isinstance(child.get("edgeidentity"), str):
         identities.add(child["edgeidentity"])
@@ -359,13 +374,7 @@ def _check_line_key(rule: dict[str, Any], context: str) -> None:
 
 def _sourcemap_placements(declarations: dict[str, dict[str, dict[str, Any]]], sync: object) -> None:
     """A sourcemap is valid only on the items of a synced childsync field."""
-    allowed: set[tuple[object, object]] = set()
-    if isinstance(sync, dict):
-        for endpoint in sync.get("endpoints", []) or []:
-            if isinstance(endpoint, dict):
-                for child in endpoint.get("childsync", []) or []:
-                    if isinstance(child, dict):
-                        allowed.add((endpoint.get("targetnode"), child.get("field")))
+    allowed = childsync_fields({"sync": sync})
     for label, props in declarations.items():
         for name, prop in props.items():
             if _carries_sourcemap(prop) and (label, name) not in allowed:

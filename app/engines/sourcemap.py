@@ -126,33 +126,45 @@ def shape_lines(value: object, sourcemap: Mapping[str, Any]) -> object:
     return lines
 
 
+def _mappings(value: object) -> list[Mapping[str, Any]]:
+    return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
+
+
+def _section(spec: Mapping[str, Any], key: str, member: str) -> list[Mapping[str, Any]]:
+    block = spec.get(key)
+    return _mappings(block.get(member)) if isinstance(block, Mapping) else []
+
+
+def childsync_fields(spec: Mapping[str, Any]) -> set[tuple[object, object]]:
+    """``(targetnode, field)`` of every childsync entry the spec's sync endpoints declare."""
+    return {
+        (endpoint.get("targetnode"), child.get("field"))
+        for endpoint in _section(spec, "sync", "endpoints")
+        for child in _mappings(endpoint.get("childsync"))
+    }
+
+
+def _item_sourcemap(prop: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    items = prop.get("items")
+    sourcemap = items.get("sourcemap") if isinstance(items, Mapping) else None
+    return sourcemap if isinstance(sourcemap, Mapping) else None
+
+
 def declared_sourcemaps(
     domain_spec: Mapping[str, Any] | None, node_label: str | None
 ) -> dict[str, Mapping[str, Any]]:
     """``{field: sourcemap}`` for the childsync fields of ``node_label``'s sync endpoints."""
     if not isinstance(domain_spec, Mapping) or not node_label:
         return {}
-    sync = domain_spec.get("sync")
-    endpoints = sync.get("endpoints", []) if isinstance(sync, Mapping) else []
-    fields = {
-        child.get("field")
-        for endpoint in endpoints
-        if isinstance(endpoint, Mapping) and endpoint.get("targetnode") == node_label
-        for child in endpoint.get("childsync", []) or []
-        if isinstance(child, Mapping)
-    }
-    ontology = domain_spec.get("ontology")
-    nodes = ontology.get("nodes", []) if isinstance(ontology, Mapping) else []
+    fields = {field for node, field in childsync_fields(domain_spec) if node == node_label}
     found: dict[str, Mapping[str, Any]] = {}
-    for node in nodes:
-        if not isinstance(node, Mapping) or node.get("label") != node_label:
+    for node in _section(domain_spec, "ontology", "nodes"):
+        if node.get("label") != node_label:
             continue
-        for prop in node.get("properties", []) or []:
-            if not isinstance(prop, Mapping) or prop.get("name") not in fields:
-                continue
-            items = prop.get("items")
-            if isinstance(items, Mapping) and isinstance(items.get("sourcemap"), Mapping):
-                found[prop["name"]] = items["sourcemap"]
+        for prop in _mappings(node.get("properties")):
+            sourcemap = _item_sourcemap(prop)
+            if sourcemap is not None and prop.get("name") in fields:
+                found[prop["name"]] = sourcemap
     return found
 
 
