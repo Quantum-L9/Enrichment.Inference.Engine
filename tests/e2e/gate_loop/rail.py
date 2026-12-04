@@ -3570,9 +3570,10 @@ def c_enrich_single(p: str) -> list[Result]:
     # The refusals are evidence only if the authorized caller's own call got through: Gate
     # routed odoo-gl's enrich to EIE and returned a response it signed. E1's other checks
     # (fields, provenance, the graph) do not bear on whether Gate refuses an unauthorized one.
-    control_ok = checks1["routed by Gate to enrichment-engine"] and checks1[
-        "response signed by Gate (gate-gl) and verified"
-    ]
+    control_ok = (
+        checks1["routed by Gate to enrichment-engine"]
+        and checks1["response signed by Gate (gate-gl) and verified"]
+    )
     if not control_ok:
         res2 = not_run(
             "IV-R1-E2",
