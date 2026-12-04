@@ -37,7 +37,7 @@ leaves none.
 | `endpoint` | VARCHAR(128) NULL | CEG sync endpoint (`entity_type`) resolved at commit, when one resolved. |
 | `contract_digest` | VARCHAR(64) NULL | SHA-256 of the endpoint contract (entity type, id property, target node, typed row schema) the fields were admitted against. NULL when no contract resolved at commit; such a row is refused at dispatch (`refused:unpinned`), never sent. |
 | `cartridge_revision` | VARCHAR(128) NULL | Reserved for the effective spec revision; not populated by A2. |
-| `origin` | VARCHAR(32) | Workflow the obligation belongs to: `enrich` or `converge`. Recovery holds `converge` rows while `CONVERGE_GRAPH_SYNC_ENABLED` is off. |
+| `origin` | VARCHAR(32) | Workflow the obligation belongs to: `enrich`, `converge`, or (lane N17) `retraction`, a withdrawal. Recovery holds `converge` and `retraction` rows while `CONVERGE_GRAPH_SYNC_ENABLED` is off, and `retraction` rows while `L9_GRAPH_RETRACTION_ENABLED` is off. |
 | `fields` | JSONB | Exactly the typed fields the leg sends (see *Field set and provenance*): in full mode each with its provenance property, in legacy mode the admitted values unlabelled; a `list<map>` stays a list of maps. |
 | `enrichment_result_id` | UUID NULL | The `enrichment_results` row this obligation follows. |
 | `state` | VARCHAR(32) | See *States*. |
@@ -46,6 +46,7 @@ leaves none.
 | `lease_owner` / `lease_expires_at` | VARCHAR(128) / TIMESTAMPTZ NULL | Fencing token of the current claim (`<owner>#<token>`, new on every claim) and its lease. |
 | `last_error` / `last_ack` | TEXT / JSONB NULL | Last failure reason; CEG's acknowledgment when acknowledged. An acknowledged or refused row whose transport retried inside its claim carries `retried_in_claim` here (rule 5). |
 | `created_at`, `updated_at`, `resolved_at` | TIMESTAMPTZ | Lifecycle timestamps; `resolved_at` set on a terminal state. |
+| `field_lineage` | JSONB NULL | Lane N17 (migration 007): per sent value, the CEG findings it needed. Written only while `L9_GRAPH_RETRACTION_ENABLED` is on; see *Withdrawal*. |
 
 Constraints: `uq_graph_sync_intents_tenant_key` UNIQUE (`tenant_id`, `effect_key`).
 Indexes: `ix_graph_sync_intents_due` (`state`, `next_attempt_at`),

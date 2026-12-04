@@ -50,7 +50,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -1501,6 +1501,18 @@ def _split_withdrawal(
     return rest, list(names), None
 
 
+def _with_withdrawal(
+    projection: GraphSyncRowProjection, withdrawal: list[str] | None
+) -> GraphSyncRowProjection:
+    """Lane N17: a row that withdraws fields carries content, even with no value (W2).
+
+    Without a withdrawal the projection is returned as it is.
+    """
+    if withdrawal is None or projection.row is None:
+        return projection
+    return replace(projection, identity_only=False)
+
+
 def project_graph_sync_row(
     *,
     entity_id: str,
@@ -2710,18 +2722,21 @@ class PacketRouter:
         supported = bool(
             extension_keys(fields, contract.row_schema or {}) or attested_line_extensions(fields)
         ) and await self._extensions_supported(tenant_id)
-        projection = project_graph_sync_row(
-            entity_id=entity_id,
-            fields=fields,
-            contract=contract,
-            extensions_supported=supported,
+        projection = _with_withdrawal(
+            project_graph_sync_row(
+                entity_id=entity_id,
+                fields=fields,
+                contract=contract,
+                extensions_supported=supported,
+            ),
+            withdrawal,
         )
         # Lane EMPTY-CONVERGE: a row of the identity alone is never sent, and no
         # probe precedes it. This is the one send of an entity row, so no path
         # reaches Gate with one (tests/contracts/tier2/
         # test_empty_converge_contract.py enumerates the sends). Checked on the
         # first projection (before the probe) and on the row actually sent.
-        if projection.identity_only and withdrawal is None:
+        if projection.identity_only:
             refuse_identity_only(contract.entity_type)
             return None
         # Lane L5-GUARD: a row that would be sent goes to an unproven tenant
@@ -2756,12 +2771,15 @@ class PacketRouter:
                     settle, tenant_id, entity_id, contract, "shared_fields_withheld", withheld
                 )
                 return None
-            projection = project_graph_sync_row(
-                entity_id=entity_id,
-                fields=fields,
-                contract=contract,
-                extensions_supported=supported,
-                withhold_shared=True,
+            projection = _with_withdrawal(
+                project_graph_sync_row(
+                    entity_id=entity_id,
+                    fields=fields,
+                    contract=contract,
+                    extensions_supported=supported,
+                    withhold_shared=True,
+                ),
+                withdrawal,
             )
         if projection.withheld:
             logger.info(
@@ -2813,12 +2831,12 @@ class PacketRouter:
                 "nothing was sent and nothing is recorded as synced",
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "row_type")
+        if projection.identity_only:
+            refuse_identity_only(contract.entity_type)
+            return None
         if withdrawal is not None:
             # Lane N17 (W2): the row-level list of withdrawn names, never a value.
             row = {**row, wire.WITHDRAWN_FIELDS: list(withdrawal)}
-        elif projection.identity_only:
-            refuse_identity_only(contract.entity_type)
-            return None
         batch = [row]
         epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:

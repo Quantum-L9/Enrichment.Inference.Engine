@@ -54,10 +54,12 @@ half-accepted and a retransmit is queued once.
 | `expires_at` | TIMESTAMPTZ | TTL: a target no converge reached by then expires. |
 | `consumed_by` | VARCHAR(512) NULL | The converge that settled it (`converge:<idempotency key>`, else `converge:<tenant>:<entity>`). |
 | `created_at`, `updated_at`, `resolved_at` | TIMESTAMPTZ | Lifecycle timestamps; `resolved_at` set on a terminal state. |
+| `finding_key` | VARCHAR(256) NULL | Lane N17 (migration 007): the finding the output asserts. Written only while `L9_GRAPH_RETRACTION_ENABLED` is on; see *Retractions*. |
 
 Constraints: `uq_graph_return_targets_tenant_intake` UNIQUE (`tenant_id`, `intake_key`).
 Indexes: `ix_graph_return_targets_entity` (`tenant_id`, `entity_id`, `state`, `seq`),
-`ix_graph_return_targets_fact` (`tenant_id`, `fact_key`).
+`ix_graph_return_targets_fact` (`tenant_id`, `fact_key`),
+`ix_graph_return_targets_finding` (`tenant_id`, `finding_key`; migration 007).
 
 ## States
 
