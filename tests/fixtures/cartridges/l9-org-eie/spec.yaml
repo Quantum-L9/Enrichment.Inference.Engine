@@ -1,0 +1,75 @@
+name: l9-org-eie
+version: "0.1.0"
+description: >
+  TEST-ONLY reference cartridge for campaign eie-domain-neutral-dogfood lane E1
+  (tests/contracts/test_l9_org_eie_cartridge.py). L9 organization domain: one
+  dependency between two repositories at two exact revisions. Not a tenant, not
+  under `domains/`, never published, no sync endpoint. The id is distinct from
+  CEG's `l9-org` design pack (OD-2); the meaning is shared (C6) and every term is
+  mapped in MAPPING.md beside this file. It states no expected conclusion about
+  any real repository pair (C2).
+
+ontology:
+  nodes:
+  # Keyed by (consumer, provider, consumer revision, provider revision): the
+  # composite key is declared below in `semantic_registry`, not by a surrogate id.
+  - label: RepositoryDependency
+    description: >
+      A consumer repository at one revision depending on a provider repository
+      at one revision. Every non-key field is a value a source states, except
+      `dependency_status`, which only inference may set.
+    properties:
+    - {name: consumer_repository_id, type: string, required: true}
+    - {name: provider_repository_id, type: string, required: true}
+    # Full 40-hex commit SHAs of the two endpoints of this dependency.
+    - {name: consumer_revision, type: string, required: true}
+    - {name: provider_revision, type: string, required: true}
+    # The provider revision or version the consumer's contract/registry declares
+    # (source_kind l9.declared.contract).
+    - {name: declared_ref, type: string}
+    # The provider revision the consumer's code or configuration pins
+    # (source_kind l9.implemented.code).
+    - {name: implemented_ref, type: string}
+    # The provider revision a completed, successful CI run on the consumer
+    # revision executed against (source_kind l9.executed.ci). CI configuration
+    # alone (l9.configured.ci) is never this field's evidence (C3).
+    - {name: ci_witness_revision, type: string}
+    # A deployed-runtime witness (source_kind l9.demonstrated.runtime). None is
+    # available offline; its absence is `unknown`, never inferred.
+    - {name: runtime_witness, type: string}
+    # Inferred only. There is deliberately no `absent` value: missing evidence
+    # is `unknown` (A7). `conflicting` is a simultaneous contradiction, never a
+    # temporally stale declaration (`stale`) (C3, A6, A6b).
+    - name: dependency_status
+      type: enum
+      values: [consistent, stale, conflicting, unknown]
+    enrichment_hints:
+      objective_template: "Establish the evidence for one repository dependency at two exact revisions"
+      priority_fields:
+      - declared_ref
+      - implemented_ref
+      - ci_witness_revision
+      - runtime_witness
+
+semantic_registry:
+  enabled: true
+  canonical_entities:
+  - entity_type: RepositoryDependency
+    resolution_strategy: exact
+    resolution_threshold: 1.0
+    key_fields:
+    - consumer_repository_id
+    - provider_repository_id
+    - consumer_revision
+    - provider_revision
+
+# No inference rule derives `dependency_status` yet, on purpose. A rule may only
+# derive it from qualified premises, and the existing rule schema cannot state
+# one: a condition compares a single body field with a literal, so it can name
+# neither an observation's `source_kind`/`source_ref` nor another field (for
+# example `declared_ref` against `provider_revision`), and it has no absence
+# test. Any rule written today would either embed a repository-specific
+# revision (C2) or treat bare presence as qualification (a workaround, C4).
+# The cartridge therefore abstains on every input. MAPPING.md "Open for E3"
+# records the exact gaps; OD-4 is deferred.
+inference_rules: []
