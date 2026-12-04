@@ -1955,6 +1955,7 @@ def get_handler_map() -> dict[str, Any]:
     # PREVIEW-01: `simulate` is not an action. The demo fixture that served it
     # (app/services/simulation_bridge.py, handle_simulate) was retired after N14.
     # The sweep handlers import this module lazily, so this import stays local.
+    from .observed_association_ingest import handle_observed_association_ingest
     from .sweep_handlers import handle_enrichment_sweep, handle_enrichment_sweep_results
 
     return {
@@ -1965,4 +1966,5 @@ def get_handler_map() -> dict[str, Any]:
         "writeback": handle_writeback,
         "enrichment-sweep": handle_enrichment_sweep,
         "enrichment-sweep-results": handle_enrichment_sweep_results,
+        "observed-association-ingest": handle_observed_association_ingest,
     }

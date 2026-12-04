@@ -15,12 +15,16 @@ Integration fix applied (PR#21 merge pass):
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 
+import structlog
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .sonar_clamp import SONAR_CONTEXT_SIZES, SONAR_MODEL_IDS, validate_clamp_value
+
+_logger = structlog.get_logger("config")
 
 ENRICHMENT_PROVIDERS: frozenset[str] = frozenset(
     {"perplexity", "openai", "anthropic", "deepseek_pro", "deepseek_flash", "deterministic"}
@@ -217,6 +221,19 @@ class Settings(BaseSettings):
     l9_sweep_result_ttl_hours: float = Field(default=72.0, gt=0)
     l9_sweep_results_page_size: int = Field(default=50, gt=0)
 
+    # Observed-association ingest (docs/contracts/observed-association-ingest.md).
+    # Off by default: with the flag off the action is not advertised to Gate and
+    # a direct call answers `refused/DISABLED`. It is a separate advertise flag
+    # (not the sweep's): turn it on only where Gate owns the action
+    # (GATE-OWN-01). The action also requires observed_association_send_enabled.
+    # C-09: L9_ names.
+    l9_observed_association_ingest_enabled: bool = False
+    # Provider -> the Gate-attested source nodes allowed to claim it, as JSON,
+    # e.g. {"odoo": ["odoo"]}. Empty by default: no provider is bound and every
+    # call answers `refused/PROVIDER_NOT_BOUND`. Read through
+    # `observed_association_ingest_sources`; anything malformed reads as {}.
+    l9_observed_association_ingest_sources_json: str = ""
+
     cb_failure_threshold: int = 5
     cb_cooldown_seconds: int = 60
 
@@ -324,6 +341,36 @@ class Settings(BaseSettings):
                 )
                 raise ValueError(msg)
         return self
+
+    @property
+    def observed_association_ingest_sources(self) -> dict[str, list[str]]:
+        """``L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON`` parsed; malformed reads as {}.
+
+        The only accepted shape is an object mapping a non-blank provider to a
+        list of non-blank source node names. Anything else binds no provider and
+        is logged as an error, so a typo fails closed instead of refusing startup.
+        """
+        raw = self.l9_observed_association_ingest_sources_json.strip()
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and all(
+            isinstance(provider, str)
+            and provider.strip()
+            and isinstance(nodes, list)
+            and all(isinstance(node, str) and node.strip() for node in nodes)
+            for provider, nodes in parsed.items()
+        ):
+            return {provider: list(nodes) for provider, nodes in parsed.items()}
+        _logger.error(
+            "observed_association_ingest_sources_malformed",
+            setting="L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON",
+            fix='a JSON object of provider -> list of source node names, e.g. {"odoo": ["odoo"]}',
+        )
+        return {}
 
     @model_validator(mode="after")
     def align_legacy_token_budget(self) -> Settings:

@@ -23,6 +23,7 @@ from app.engines.handlers import (
     handle_writeback,
     init_handlers,
 )
+from app.engines.observed_association_ingest import handle_observed_association_ingest
 from app.engines.sweep_handlers import (
     handle_enrichment_sweep,
     handle_enrichment_sweep_results,
@@ -54,6 +55,9 @@ def register(kb, idem_store=None, domain_reader=None) -> None:
     register_handler("enrich-and-sync", _make_enrich_and_sync_handler(kb, idem_store))
     register_handler("enrichment-sweep", handle_enrichment_sweep)
     register_handler("enrichment-sweep-results", handle_enrichment_sweep_results)
+    # Registered unconditionally like the sweep; the handler answers
+    # refused/DISABLED and app.main withholds the advertisement while its flag is off.
+    register_handler("observed-association-ingest", handle_observed_association_ingest)
 
     logger.info(
         "orchestration.registered",
@@ -66,6 +70,7 @@ def register(kb, idem_store=None, domain_reader=None) -> None:
             "enrich-and-sync",
             "enrichment-sweep",
             "enrichment-sweep-results",
+            "observed-association-ingest",
         ],
         gate_url=settings.gate_url,
     )
