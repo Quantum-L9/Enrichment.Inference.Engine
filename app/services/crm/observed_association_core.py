@@ -21,6 +21,12 @@ Mirror, not approval: a ``SYNCED`` result whose row carried the association is
 ``MAPPING_VERIFIED_BY_CEG``; every other result after resolution is
 ``MAPPING_UNVERIFIED_MIRROR`` (D-9). ``confidence=1.0`` states certainty that
 the association is present in the source, never relevance.
+
+Withdrawal (lane N21, D19 A; only while the caller passes a ledger, which the
+ingest handler does only with ``L9_RELATIONSHIP_WITHDRAWAL_ENABLED`` on): an
+acknowledged assert is recorded in the ``RelationshipEvidenceLedger``, and
+``withdraw_observed_association`` withdraws only evidence that ledger shows this
+provider and source carried, at a version strictly above the recorded one.
 """
 
 from __future__ import annotations
@@ -29,10 +35,11 @@ import hashlib
 import json
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from app.engines import relationship_withdrawal_wire as relwire
 from app.engines.observed_association_contract import (
     MAPPING_VERIFIED_BY_CEG,
     ObservedRelationshipContract,
@@ -44,6 +51,12 @@ from app.engines.packet_router import (
     RelationshipSyncOutcome,
     relationship_assertion_defects,
 )
+
+if TYPE_CHECKING:
+    from app.services.relationship_evidence_ledger import (
+        CarriedEvidence,
+        RelationshipEvidenceLedger,
+    )
 
 logger = structlog.get_logger("observed_association_core")
 
@@ -62,6 +75,27 @@ class ProducerStatus(StrEnum):
     # D-9: CEG refused the provider association this mirror mapped, because CEG's
     # own tenant spec does not declare it -- the mirror has drifted from CEG.
     MAPPING_REJECTED_BY_CEG = "MAPPING_REJECTED_BY_CEG"
+    # Lane N21 (D19 A): withdrawal answers. WITHDRAWN is the only success.
+    WITHDRAWN = "WITHDRAWN"
+    WITHDRAWAL_NOT_NEWER = "WITHDRAWAL_NOT_NEWER"
+    STALE_EVIDENCE_VERSION = "STALE_EVIDENCE_VERSION"
+    WITHDRAWAL_EVIDENCE_NOT_FOUND = "WITHDRAWAL_EVIDENCE_NOT_FOUND"
+    WITHDRAWAL_NOT_OWNER = "WITHDRAWAL_NOT_OWNER"
+    # Refused locally: EIE recorded no version for this evidence, so it cannot
+    # tell whether the withdrawal is newer, and does not guess (CTO ruling Q4).
+    EVIDENCE_VERSION_NOT_RECORDED = "EVIDENCE_VERSION_NOT_RECORDED"
+    # The ledger could not be read or written; retry.
+    LEDGER_UNAVAILABLE = "LEDGER_UNAVAILABLE"
+
+
+#: CEG's withdrawal statuses, as the result statuses that report them.
+WITHDRAWAL_STATUS_BY_ACK: dict[str, ProducerStatus] = {
+    relwire.ACK_WITHDRAWN: ProducerStatus.WITHDRAWN,
+    relwire.ACK_NOT_NEWER: ProducerStatus.WITHDRAWAL_NOT_NEWER,
+    relwire.ACK_STALE: ProducerStatus.STALE_EVIDENCE_VERSION,
+    relwire.ACK_NOT_FOUND: ProducerStatus.WITHDRAWAL_EVIDENCE_NOT_FOUND,
+    relwire.ACK_NOT_OWNER: ProducerStatus.WITHDRAWAL_NOT_OWNER,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +127,17 @@ class ObservedAssociationFact:
     to_record_id: str
     category: str
     type_id: int
+    # Lane N21: the source owner's version, carried unchanged; None unless the
+    # caller supplied one with L9_RELATIONSHIP_WITHDRAWAL_ENABLED on.
+    evidence_version: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CarrierRecord:
+    """Who carried an assertion, for the withdrawal ledger (lane N21)."""
+
+    ledger: RelationshipEvidenceLedger
+    source_node: str
 
 
 def association_key_defects(
@@ -225,8 +270,14 @@ async def assert_resolved_association(
     router: PacketRouter,
     correlation_id: str | None,
     send_observed_association: bool,
+    carrier: CarrierRecord | None = None,
 ) -> ObservedRelationshipResult:
-    """Build the assertion for a resolved mapping, propose it, and type the answer."""
+    """Build the assertion for a resolved mapping, propose it, and type the answer.
+
+    With a ``carrier`` (lane N21), an acknowledged row is recorded in its ledger
+    before the answer is ``SYNCED``; a ledger failure answers NOT_ACKNOWLEDGED,
+    so the caller's retry replays in CEG and records it.
+    """
     evidence_ref = observed_evidence_ref(tenant_id, contract, fact)
     assertion = RelationshipAssertion(
         subject_label=contract.sync.from_label,
@@ -250,6 +301,7 @@ async def assert_resolved_association(
             if send_observed_association
             else None
         ),
+        evidence_version=fact.evidence_version,
     )
     assertion_defects = relationship_assertion_defects(assertion)
     if assertion_defects:
@@ -265,6 +317,17 @@ async def assert_resolved_association(
     # spec; that second resolution must agree (defence in depth).
     sync = await router.notify_relationship_sync(tenant_id, assertion, correlation_id)
     if sync.outcome is RelationshipSyncOutcome.ACKNOWLEDGED and sync.ack is not None:
+        if carrier is not None and not await _record_carried(
+            carrier, tenant_id, contract, fact, evidence_ref
+        ):
+            return resolved_result(
+                contract,
+                ProducerStatus.NOT_ACKNOWLEDGED,
+                "CEG acknowledged the row but EIE could not record that it carried it; "
+                "resend: CEG replays it",
+                evidence_ref,
+                source_ref,
+            )
         # D-9: CEG refuses a row whose association its own observedfrom does not
         # declare, so its acknowledgment of a row carrying one is a cross-check.
         return resolved_result(
@@ -323,6 +386,7 @@ async def assert_observed_association(
     router: PacketRouter,
     correlation_id: str | None,
     send_observed_association: bool,
+    carrier: CarrierRecord | None = None,
 ) -> ObservedRelationshipResult:
     """Check, resolve, assert and propose one association a caller already holds.
 
@@ -358,4 +422,230 @@ async def assert_observed_association(
         router=router,
         correlation_id=correlation_id,
         send_observed_association=send_observed_association,
+        carrier=carrier,
+    )
+
+
+# ── Lane N21 (D19 A): relationship-evidence withdrawal ──
+
+
+async def _record_carried(
+    carrier: CarrierRecord,
+    tenant_id: str,
+    contract: ObservedRelationshipContract,
+    fact: ObservedAssociationFact,
+    evidence_ref: str,
+) -> bool:
+    from app.services.relationship_evidence_ledger import STATE_CARRIED, CarriedEvidence
+
+    try:
+        await carrier.ledger.record_carried(
+            CarriedEvidence(
+                tenant_id=tenant_id,
+                evidence_ref=evidence_ref,
+                provider=fact.provider,
+                source_node=carrier.source_node,
+                relation_type=contract.sync.relation_type,
+                entity_type=contract.sync.entity_type,
+                evidence_version=fact.evidence_version,
+                state=STATE_CARRIED,
+            )
+        )
+    except Exception as exc:  # any store failure: the row is not recorded
+        logger.error(
+            "relationship_evidence_record_failed",
+            tenant_id=tenant_id,
+            evidence_ref=evidence_ref,
+            error=str(exc),
+        )
+        return False
+    return True
+
+
+def _local_withdrawal_refusal(
+    carried: CarriedEvidence | None,
+    *,
+    provider: str,
+    source_node: str,
+    evidence_version: int,
+) -> tuple[ProducerStatus, str] | None:
+    """Why EIE refuses this withdrawal without sending it, else None (CTO ruling Q3/Q4)."""
+    if carried is None:
+        return (
+            ProducerStatus.WITHDRAWAL_EVIDENCE_NOT_FOUND,
+            "EIE has no record of carrying this evidence",
+        )
+    if carried.provider != provider or carried.source_node != source_node:
+        return (
+            ProducerStatus.WITHDRAWAL_NOT_OWNER,
+            "this evidence was carried for another provider or source",
+        )
+    if carried.evidence_version is None:
+        return (
+            ProducerStatus.EVIDENCE_VERSION_NOT_RECORDED,
+            "EIE recorded no evidence_version for this evidence; a withdrawal cannot "
+            "be ordered against it",
+        )
+    if evidence_version == carried.evidence_version:
+        return (
+            ProducerStatus.WITHDRAWAL_NOT_NEWER,
+            f"evidence_version {evidence_version} is the recorded version",
+        )
+    if evidence_version < carried.evidence_version:
+        return (
+            ProducerStatus.STALE_EVIDENCE_VERSION,
+            f"evidence_version {evidence_version} is below the recorded {carried.evidence_version}",
+        )
+    return None
+
+
+def withdrawal_input_defects(fact: ObservedAssociationFact, reason: Any) -> list[str]:
+    defects = association_key_defects(
+        fact.from_object_type, fact.to_object_type, fact.category, fact.type_id
+    )
+    defects.extend(record_id_defects(fact.from_record_id, fact.to_record_id))
+    version = fact.evidence_version
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        defects.append("a withdrawal requires evidence_version, an integer >= 1")
+    if reason not in relwire.WITHDRAW_REASONS:
+        defects.append(f"reason must be one of {sorted(relwire.WITHDRAW_REASONS)}")
+    return defects
+
+
+async def withdraw_resolved_association(
+    *,
+    tenant_id: str,
+    contract: ObservedRelationshipContract,
+    fact: ObservedAssociationFact,
+    reason: str,
+    source_ref: str,
+    router: PacketRouter,
+    correlation_id: str | None,
+    carrier: CarrierRecord,
+) -> ObservedRelationshipResult:
+    """Withdraw one association EIE carried, after the ledger's local checks.
+
+    Sends nothing unless the ledger shows this provider and source carried the
+    evidence at a lower recorded version. CEG's answer is recorded whatever it
+    is; only ``withdrawn`` answers ``WITHDRAWN``.
+    """
+    evidence_ref = observed_evidence_ref(tenant_id, contract, fact)
+    version = fact.evidence_version
+    if version is None:  # withdrawal_input_defects ran first; kept for the type checker
+        return resolved_result(
+            contract, ProducerStatus.INVALID_INPUT, "evidence_version missing", evidence_ref
+        )
+    try:
+        carried = await carrier.ledger.get(tenant_id, evidence_ref)
+    except Exception as exc:  # any store failure: nothing is sent
+        logger.error(
+            "relationship_evidence_read_failed",
+            tenant_id=tenant_id,
+            evidence_ref=evidence_ref,
+            error=str(exc),
+        )
+        return resolved_result(
+            contract,
+            ProducerStatus.LEDGER_UNAVAILABLE,
+            "EIE could not read the evidence it carried; retry",
+            evidence_ref,
+            source_ref,
+        )
+    refusal = _local_withdrawal_refusal(
+        carried, provider=fact.provider, source_node=carrier.source_node, evidence_version=version
+    )
+    if refusal is not None:
+        logger.info(
+            "relationship_withdrawal_refused_locally",
+            tenant_id=tenant_id,
+            evidence_ref=evidence_ref,
+            status=refusal[0].value,
+        )
+        return resolved_result(contract, refusal[0], refusal[1], evidence_ref, source_ref)
+
+    withdrawal = RelationshipAssertion(
+        subject_label=contract.sync.from_label,
+        subject_id=f"{contract.subject_ref_namespace}:{fact.from_record_id}",
+        relation_type=contract.sync.relation_type,
+        object_label=contract.sync.to_label,
+        object_id=f"{contract.object_ref_namespace}:{fact.to_record_id}",
+        evidence_ref=evidence_ref,
+        source_ref=source_ref,
+        confidence=OBSERVED_MEMBERSHIP_CONFIDENCE,
+        assertion_status="observed",
+        polarity="positive",
+        evidence_version=version,
+        op=relwire.OP_WITHDRAW,
+        withdraw_reason=reason,
+    )
+    sync = await router.notify_relationship_sync(tenant_id, withdrawal, correlation_id)
+    if sync.outcome is RelationshipSyncOutcome.TRANSPORT_UNAVAILABLE:
+        return resolved_result(
+            contract,
+            ProducerStatus.TRANSPORT_UNAVAILABLE,
+            f"Gate could not carry the withdrawal after retries: {sync.detail}",
+            evidence_ref,
+            source_ref,
+        )
+    status = WITHDRAWAL_STATUS_BY_ACK.get(sync.withdrawal_status or "")
+    if sync.outcome is not RelationshipSyncOutcome.ACKNOWLEDGED or status is None:
+        return resolved_result(
+            contract,
+            ProducerStatus.NOT_ACKNOWLEDGED,
+            f"CEG did not answer the withdrawal: {sync.detail}",
+            evidence_ref,
+            source_ref,
+        )
+    try:
+        await carrier.ledger.record_withdrawal_answer(
+            tenant_id, evidence_ref, version, sync.withdrawal_status or ""
+        )
+    except Exception as exc:  # CEG's answer stands; the ledger lags and is logged
+        logger.error(
+            "relationship_withdrawal_record_failed",
+            tenant_id=tenant_id,
+            evidence_ref=evidence_ref,
+            withdrawal_status=sync.withdrawal_status,
+            error=str(exc),
+        )
+    return resolved_result(contract, status, sync.detail, evidence_ref, source_ref, sync.ack)
+
+
+async def withdraw_observed_association(
+    *,
+    tenant_id: str,
+    fact: ObservedAssociationFact,
+    reason: str,
+    source_ref: str,
+    router: PacketRouter,
+    correlation_id: str | None,
+    carrier: CarrierRecord,
+) -> ObservedRelationshipResult:
+    """Check, resolve and withdraw one association. Never raises for a refusal."""
+    defects = withdrawal_input_defects(fact, reason)
+    defects.extend(tenant_defects(tenant_id))
+    if not isinstance(fact.provider, str) or not fact.provider.strip():
+        defects.append("provider missing")
+    if defects:
+        return ObservedRelationshipResult(ProducerStatus.INVALID_INPUT, "; ".join(defects))
+    resolved = resolve_observed_contract(
+        tenant_id=tenant_id,
+        provider=fact.provider,
+        from_object_type=fact.from_object_type,
+        to_object_type=fact.to_object_type,
+        association_category=fact.category,
+        association_type_id=fact.type_id,
+        router=router,
+    )
+    if isinstance(resolved, ObservedRelationshipResult):
+        return resolved
+    return await withdraw_resolved_association(
+        tenant_id=tenant_id,
+        contract=resolved,
+        fact=fact,
+        reason=reason,
+        source_ref=source_ref,
+        router=router,
+        correlation_id=correlation_id,
+        carrier=carrier,
     )

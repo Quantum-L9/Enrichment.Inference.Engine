@@ -1,0 +1,754 @@
+"""Lane N21 (D19 A): relationship-evidence withdrawal through observed-association ingest.
+
+docs/contracts/observed-association-ingest.md §7. Reuses the W3 handler's
+synthetic tenants, router and Gate spy
+(tests/unit/test_observed_association_ingest_handler.py); the relationship
+evidence ledger is an in-memory fake, and the PostgreSQL ledger's statements
+are checked without a database at the end. No CRM, Gate, CEG or database is
+contacted.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from dataclasses import replace
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from constellation_node_sdk.gate import GateConnectionError
+from constellation_node_sdk.transport import create_transport_packet
+from sqlalchemy.dialects import postgresql
+
+from app.engines import observed_association_ingest as ingest_module
+from app.engines import relationship_withdrawal_wire as relwire
+from app.engines.packet_router import (
+    PacketRouter,
+    RelationshipAssertion,
+    relationship_assertion_defects,
+    relationship_withdrawal_status,
+)
+from app.services import relationship_evidence_ledger as ledger_module
+from app.services.relationship_evidence_ledger import (
+    STATE_CARRIED,
+    STATE_WITHDRAWN,
+    CarriedEvidence,
+    PgRelationshipEvidenceLedger,
+)
+from tests.unit.test_observed_association_ingest_handler import (
+    TENANT,
+    VOCABULARIES,
+    call,
+    env,  # noqa: F401  (fixture)
+    golden_request,
+    router,  # noqa: F401  (fixture)
+)
+
+pytestmark = pytest.mark.unit
+
+WITHDRAWAL_ON = {"L9_RELATIONSHIP_WITHDRAWAL_ENABLED": "true"}
+ENTITY_TYPE = VOCABULARIES[TENANT][3]
+RELATION = VOCABULARIES[TENANT][1]
+
+
+class FakeLedger:
+    """In-memory RelationshipEvidenceLedger, with switchable failures."""
+
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str], CarriedEvidence] = {}
+        self.answers: list[tuple[str, str, int, str]] = []
+        self.reads = 0
+        self.fail_get = self.fail_record = self.fail_answer = False
+
+    async def get(self, tenant_id: str, evidence_ref: str) -> CarriedEvidence | None:
+        self.reads += 1
+        if self.fail_get:
+            raise RuntimeError("store down")
+        return self.rows.get((tenant_id, evidence_ref))
+
+    async def record_carried(self, evidence: CarriedEvidence) -> None:
+        if self.fail_record:
+            raise RuntimeError("store down")
+        key = (evidence.tenant_id, evidence.evidence_ref)
+        prior = self.rows.get(key)
+        if prior is not None:
+            versions = [v for v in (prior.evidence_version, evidence.evidence_version) if v]
+            evidence = replace(prior, evidence_version=max(versions, default=None))
+        self.rows[key] = replace(evidence, state=STATE_CARRIED)
+
+    async def record_withdrawal_answer(
+        self, tenant_id: str, evidence_ref: str, evidence_version: int, status: str
+    ) -> None:
+        if self.fail_answer:
+            raise RuntimeError("store down")
+        self.answers.append((tenant_id, evidence_ref, evidence_version, status))
+        key = (tenant_id, evidence_ref)
+        if status == relwire.ACK_WITHDRAWN and key in self.rows:
+            self.rows[key] = replace(
+                self.rows[key], state=STATE_WITHDRAWN, evidence_version=evidence_version
+            )
+
+
+class _NoLedger:
+    def __getattr__(self, name: str) -> Any:
+        raise AssertionError(f"the ledger must not be used with the flag off ({name})")
+
+
+def _assert_request(version: int | None = None) -> dict[str, Any]:
+    request = golden_request()
+    if version is not None:
+        request[relwire.EVIDENCE_VERSION] = version
+    return request
+
+
+def _withdraw_request(version: Any = 4, reason: Any = "partner_merged") -> dict[str, Any]:
+    request = golden_request()
+    request[relwire.OP] = relwire.OP_WITHDRAW
+    request[relwire.EVIDENCE_VERSION] = version
+    request[relwire.REASON] = reason
+    return request
+
+
+def withdrawal_ack(evidence_ref: str, status: str, **overrides: Any) -> Any:
+    payload: dict[str, Any] = {
+        "status": "success",
+        "entity_type": ENTITY_TYPE,
+        relwire.ACK_WITHDRAWALS: [
+            {relwire.ACK_EVIDENCE_REF: evidence_ref, relwire.ACK_STATUS: status}
+        ],
+    }
+    payload.update(overrides)
+    return create_transport_packet(
+        action="sync",
+        payload=payload,
+        tenant=TENANT,
+        source_node="gate",
+        destination_node="enrichment-engine",
+        reply_to="gate",
+    )
+
+
+async def run(
+    gate_router: PacketRouter,
+    base_env: dict[str, str],
+    payload: Any,
+    ledger: Any,
+    *,
+    withdrawal: bool = True,
+    **kwargs: Any,
+) -> tuple[dict[str, Any], Any]:
+    merged = {**base_env, **(WITHDRAWAL_ON if withdrawal else {})}
+    with patch.object(ingest_module, "_ledger", lambda: ledger):
+        return await call(gate_router, merged, payload, **kwargs)
+
+
+def _sent_row(spy: Any) -> dict[str, Any]:
+    payload = spy.execute.await_args.kwargs.get("payload") or spy.execute.await_args.args[1]
+    (row,) = payload["batch"]
+    return dict(row)
+
+
+def _idempotency_key(spy: Any) -> str:
+    return str(spy.execute.await_args.kwargs["idempotency_key"])
+
+
+async def _carried(
+    gate_router: PacketRouter,
+    base_env: dict[str, str],
+    ledger: FakeLedger,
+    version: int | None = 3,
+) -> str:
+    result, _ = await run(gate_router, base_env, _assert_request(version), ledger)
+    assert result["status"] == "SYNCED", result
+    return str(result["evidence_ref"])
+
+
+# ── Flag off: byte-identical to W3 ───────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {relwire.OP: relwire.OP_WITHDRAW},
+        {relwire.OP: relwire.OP_ASSERT},
+        {relwire.EVIDENCE_VERSION: 3},
+        {relwire.REASON: "partner_merged"},
+    ],
+)
+async def test_flag_off_refuses_every_withdrawal_key_as_unknown(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+    extra: dict[str, Any],
+) -> None:
+    result, spy = await run(
+        router, env, {**golden_request(), **extra}, _NoLedger(), withdrawal=False
+    )
+    (key,) = extra
+    assert (result["outcome"], result["status"]) == ("refused", "INVALID_INPUT")
+    assert f"request.{key}: unknown key" in result["detail"]
+    assert spy.sends == 0
+
+
+async def test_flag_off_assert_row_and_key_are_byte_identical(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    off, off_spy = await run(router, env, golden_request(), _NoLedger(), withdrawal=False)
+    on, on_spy = await run(router, env, golden_request(), FakeLedger())
+    assert off == on
+    assert relwire.EVIDENCE_VERSION not in _sent_row(off_spy)
+    assert json.dumps(_sent_row(off_spy), sort_keys=True) == json.dumps(
+        _sent_row(on_spy), sort_keys=True
+    )
+    assert _idempotency_key(off_spy) == _idempotency_key(on_spy)
+
+
+# ── Assert with the flag on ──────────────────────────────────────────────────
+
+
+async def test_assert_carries_the_version_unchanged_and_records_the_evidence(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    plain, plain_spy = await run(router, env, golden_request(), FakeLedger())
+    result, spy = await run(router, env, _assert_request(7), ledger)
+    assert (result["outcome"], result["status"]) == ("synced", "SYNCED")
+    assert result["evidence_ref"] == plain["evidence_ref"]  # the version is not hashed in
+    row = _sent_row(spy)
+    assert row[relwire.EVIDENCE_VERSION] == 7
+    assert {k: v for k, v in row.items() if k != relwire.EVIDENCE_VERSION} == _sent_row(plain_spy)
+    assert _idempotency_key(spy) != _idempotency_key(plain_spy)
+    (carried,) = ledger.rows.values()
+    assert (carried.provider, carried.source_node, carried.evidence_version) == ("odoo", "odoo", 7)
+    assert (carried.relation_type, carried.entity_type, carried.state) == (
+        RELATION,
+        ENTITY_TYPE,
+        STATE_CARRIED,
+    )
+
+
+async def test_assert_without_a_version_records_none(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    await _carried(router, env, ledger, version=None)
+    (carried,) = ledger.rows.values()
+    assert carried.evidence_version is None
+
+
+async def test_a_ledger_write_failure_after_an_ack_is_retryable(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ledger.fail_record = True
+    result, spy = await run(router, env, _assert_request(3), ledger)
+    assert (result["outcome"], result["status"]) == ("retryable", "NOT_ACKNOWLEDGED")
+    assert spy.sends == 1
+
+
+# ── Withdraw: the row and the success ────────────────────────────────────────
+
+
+async def test_withdraw_sends_the_v1_row_and_records_withdrawn(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    result, spy = await run(
+        router, env, _withdraw_request(4), ledger, gate=withdrawal_ack(ref, relwire.ACK_WITHDRAWN)
+    )
+    assert (result["outcome"], result["status"]) == ("synced", "WITHDRAWN")
+    assert (result["evidence_ref"], result["created"], result["replayed"]) == (ref, False, False)
+    row = _sent_row(spy)
+    assert list(row) == list(relwire.WITHDRAW_ROW_KEYS)
+    assert row == {
+        relwire.RELATIONSHIP_TYPE: RELATION,
+        "evidence_ref": ref,
+        "from_id": "res.partner:101",
+        "to_id": "res.partner:202",
+        relwire.EVIDENCE_VERSION: 4,
+        relwire.OP: relwire.OP_WITHDRAW,
+        relwire.REASON: "partner_merged",
+    }
+    assert _idempotency_key(spy).startswith(f"eie:relwithdraw:{TENANT}:{ref}:")
+    assert ledger.answers == [(TENANT, ref, 4, relwire.ACK_WITHDRAWN)]
+    assert ledger.rows[(TENANT, ref)].state == STATE_WITHDRAWN
+
+
+async def test_a_retried_withdrawal_reuses_its_idempotency_key(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    gate = withdrawal_ack(ref, relwire.ACK_NOT_OWNER)
+    _, first = await run(router, env, _withdraw_request(5), ledger, gate=gate)
+    _, second = await run(router, env, _withdraw_request(5), ledger, gate=gate)
+    assert _idempotency_key(first) == _idempotency_key(second)
+
+
+# ── Withdraw: refused locally, nothing sent ──────────────────────────────────
+
+
+async def test_unknown_evidence_is_refused_locally(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    result, spy = await run(router, env, _withdraw_request(4), FakeLedger())
+    assert (result["outcome"], result["status"]) == ("refused", "WITHDRAWAL_EVIDENCE_NOT_FOUND")
+    assert spy.sends == 0
+
+
+@pytest.mark.parametrize("field", ["provider", "source_node"])
+async def test_evidence_carried_for_another_provider_or_source_is_refused_locally(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+    field: str,
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger)
+    prior = ledger.rows[(TENANT, ref)]
+    ledger.rows[(TENANT, ref)] = (
+        replace(prior, provider="elsewhere")
+        if field == "provider"
+        else replace(prior, source_node="elsewhere")
+    )
+    result, spy = await run(router, env, _withdraw_request(4), ledger)
+    assert (result["outcome"], result["status"]) == ("refused", "WITHDRAWAL_NOT_OWNER")
+    assert spy.sends == 0
+
+
+@pytest.mark.parametrize(
+    ("recorded", "incoming", "status"),
+    [
+        (None, 4, "EVIDENCE_VERSION_NOT_RECORDED"),
+        (4, 4, "WITHDRAWAL_NOT_NEWER"),
+        (5, 4, "STALE_EVIDENCE_VERSION"),
+    ],
+)
+async def test_a_version_not_strictly_greater_is_refused_locally(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+    recorded: int | None,
+    incoming: int,
+    status: str,
+) -> None:
+    ledger = FakeLedger()
+    await _carried(router, env, ledger, version=recorded)
+    result, spy = await run(router, env, _withdraw_request(incoming), ledger)
+    assert (result["outcome"], result["status"]) == ("refused", status)
+    assert spy.sends == 0
+
+
+async def test_an_unreadable_ledger_sends_nothing_and_is_retryable(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ledger.fail_get = True
+    result, spy = await run(router, env, _withdraw_request(4), ledger)
+    assert (result["outcome"], result["status"]) == ("retryable", "LEDGER_UNAVAILABLE")
+    assert spy.sends == 0
+
+
+async def test_a_withdrawal_from_an_unbound_caller_never_reads_the_ledger(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    result, spy = await run(router, env, _withdraw_request(4), ledger, attested="hubspot")
+    assert (result["outcome"], result["status"]) == ("refused", "PROVIDER_NOT_BOUND")
+    assert (spy.sends, ledger.reads) == (0, 0)
+
+
+# ── Withdraw: CEG's answer ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("ack_status", "status"),
+    [
+        (relwire.ACK_NOT_NEWER, "WITHDRAWAL_NOT_NEWER"),
+        (relwire.ACK_STALE, "STALE_EVIDENCE_VERSION"),
+        (relwire.ACK_NOT_FOUND, "WITHDRAWAL_EVIDENCE_NOT_FOUND"),
+        (relwire.ACK_NOT_OWNER, "WITHDRAWAL_NOT_OWNER"),
+    ],
+)
+async def test_every_ceg_refusal_is_recorded_and_never_synced(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+    ack_status: str,
+    status: str,
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    result, spy = await run(
+        router, env, _withdraw_request(4), ledger, gate=withdrawal_ack(ref, ack_status)
+    )
+    assert (result["outcome"], result["status"]) == ("refused", status)
+    assert spy.sends == 1
+    assert ledger.answers == [(TENANT, ref, 4, ack_status)]
+    assert ledger.rows[(TENANT, ref)].state == STATE_CARRIED
+
+
+def _malformed_acks(ref: str) -> list[Any]:
+    entry = {relwire.ACK_EVIDENCE_REF: ref, relwire.ACK_STATUS: relwire.ACK_WITHDRAWN}
+    return [
+        withdrawal_ack(ref, relwire.ACK_WITHDRAWN, **{relwire.ACK_WITHDRAWALS: []}),
+        withdrawal_ack(ref, relwire.ACK_WITHDRAWN, **{relwire.ACK_WITHDRAWALS: [entry, entry]}),
+        withdrawal_ack("evidence:odoo:association:" + "0" * 24, relwire.ACK_WITHDRAWN),
+        withdrawal_ack(ref, "deleted"),
+        withdrawal_ack(ref, relwire.ACK_WITHDRAWN, entity_type="nodes"),
+        withdrawal_ack(ref, relwire.ACK_WITHDRAWN, **{relwire.ACK_WITHDRAWALS: "withdrawn"}),
+    ]
+
+
+@pytest.mark.parametrize("case", range(6))
+async def test_an_ack_without_exactly_one_recognised_answer_is_retryable(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+    case: int,
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    result, _ = await run(
+        router, env, _withdraw_request(4), ledger, gate=_malformed_acks(ref)[case]
+    )
+    assert (result["outcome"], result["status"]) == ("retryable", "NOT_ACKNOWLEDGED")
+    assert ledger.answers == []
+
+
+async def test_a_gate_outage_on_withdrawal_is_retryable(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    await _carried(router, env, ledger, version=3)
+    result, _ = await run(
+        router, env, _withdraw_request(4), ledger, gate=GateConnectionError("gate down")
+    )
+    assert (result["outcome"], result["status"]) == ("retryable", "TRANSPORT_UNAVAILABLE")
+
+
+async def test_ceg_withdrawn_stands_when_the_answer_cannot_be_recorded(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    ledger.fail_answer = True
+    result, _ = await run(
+        router, env, _withdraw_request(4), ledger, gate=withdrawal_ack(ref, relwire.ACK_WITHDRAWN)
+    )
+    assert (result["outcome"], result["status"]) == ("synced", "WITHDRAWN")
+
+
+# ── Input negatives (flag on) ────────────────────────────────────────────────
+
+
+def _without(key: str) -> dict[str, Any]:
+    request = _withdraw_request()
+    del request[key]
+    return request
+
+
+INVALID: dict[str, dict[str, Any]] = {
+    "missing version": _without(relwire.EVIDENCE_VERSION),
+    "bool version": _withdraw_request(True),
+    "float version": _withdraw_request(1.0),
+    "string version": _withdraw_request("2"),
+    "zero version": _withdraw_request(0),
+    "negative version": _withdraw_request(-1),
+    "unknown reason": _withdraw_request(reason="no_longer_liked"),
+    "missing reason": _without(relwire.REASON),
+    "reason on an assert": {**_assert_request(3), relwire.REASON: "partner_merged"},
+    "string version on an assert": _assert_request("3"),  # type: ignore[arg-type]
+    "unknown op": {**_withdraw_request(), relwire.OP: "delete"},
+    "empty op": {**_withdraw_request(), relwire.OP: ""},
+    "int op": {**_withdraw_request(), relwire.OP: 1},
+    "null op": {**_withdraw_request(), relwire.OP: None},
+    "caller-chosen evidence_ref": {**_withdraw_request(), "evidence_ref": "evidence:x"},
+    "expiry on a withdrawal": {**_withdraw_request(), "expires_at": "2027-01-01T00:00:00Z"},
+}
+
+
+@pytest.mark.parametrize("case", sorted(INVALID))
+async def test_malformed_withdrawal_input_is_refused_before_anything_runs(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+    case: str,
+) -> None:
+    ledger = FakeLedger()
+    result, spy = await run(router, env, copy.deepcopy(INVALID[case]), ledger)
+    assert (result["outcome"], result["status"]) == ("refused", "INVALID_INPUT")
+    assert (spy.sends, ledger.reads) == (0, 0)
+
+
+# ── Router-level rules ───────────────────────────────────────────────────────
+
+
+def _assertion(**changes: Any) -> RelationshipAssertion:
+    base = RelationshipAssertion(
+        subject_label="A",
+        subject_id="a:1",
+        relation_type="R",
+        object_label="B",
+        object_id="b:2",
+        evidence_ref="evidence:x",
+        source_ref="odoo:x/1#a->b",
+        confidence=1.0,
+        assertion_status="observed",
+        polarity="positive",
+    )
+    return replace(base, **changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "defect"),
+    [
+        ({"evidence_version": 0}, "evidence_version must be an integer >= 1"),
+        ({"evidence_version": True}, "evidence_version must be an integer >= 1"),
+        ({"op": "delete"}, "op must be one of"),
+        (
+            {"op": relwire.OP_WITHDRAW, "withdraw_reason": "partner_merged"},
+            "requires evidence_version",
+        ),
+        ({"op": relwire.OP_WITHDRAW, "evidence_version": 2}, "withdraw_reason must be one of"),
+        ({"withdraw_reason": "partner_merged"}, "only with a withdrawal"),
+    ],
+)
+def test_assertion_defects_cover_the_withdrawal_rules(changes: dict[str, Any], defect: str) -> None:
+    assert any(defect in d for d in relationship_assertion_defects(_assertion(**changes)))
+
+
+def test_a_complete_withdrawal_and_a_plain_assertion_have_no_defects() -> None:
+    assert relationship_assertion_defects(_assertion()) == []
+    withdrawal = _assertion(
+        op=relwire.OP_WITHDRAW, evidence_version=2, withdraw_reason="source_invalidated"
+    )
+    assert relationship_assertion_defects(withdrawal) == []
+
+
+def test_withdrawal_status_reads_only_this_endpoint_and_evidence() -> None:
+    entry = {relwire.ACK_EVIDENCE_REF: "e1", relwire.ACK_STATUS: relwire.ACK_STALE}
+    ack = {"entity_type": "t", relwire.ACK_WITHDRAWALS: [entry, "noise"]}
+    assert (
+        relationship_withdrawal_status(ack, entity_type="t", evidence_ref="e1") == relwire.ACK_STALE
+    )
+    assert relationship_withdrawal_status(ack, entity_type="u", evidence_ref="e1") is None
+    assert relationship_withdrawal_status(ack, entity_type="t", evidence_ref="e2") is None
+    assert (
+        relationship_withdrawal_status(["not", "a", "dict"], entity_type="t", evidence_ref="e1")
+        is None
+    )
+
+
+# ── PostgreSQL ledger statements (no database) ───────────────────────────────
+
+
+class _Result:
+    def __init__(self, value: Any) -> None:
+        self._value = value
+
+    def scalar_one_or_none(self) -> Any:
+        return self._value
+
+
+class _Session:
+    def __init__(self, value: Any = None) -> None:
+        self.value = value
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: Any) -> _Result:
+        self.statements.append(statement)
+        return _Result(self.value)
+
+
+def _session_factory(session: _Session) -> Any:
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def get_session() -> Any:
+        yield session
+
+    return get_session
+
+
+def _sql(statement: Any) -> str:
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+EVIDENCE = CarriedEvidence(
+    tenant_id=TENANT,
+    evidence_ref="evidence:odoo:association:" + "a" * 24,
+    provider="odoo",
+    source_node="odoo",
+    relation_type=RELATION,
+    entity_type=ENTITY_TYPE,
+    evidence_version=3,
+    state=STATE_CARRIED,
+)
+
+
+async def test_pg_record_carried_upserts_and_only_raises_the_version() -> None:
+    session = _Session()
+    with patch.object(ledger_module.pg_store, "get_session", _session_factory(session)):
+        await PgRelationshipEvidenceLedger().record_carried(EVIDENCE)
+    sql = _sql(session.statements[0])
+    assert "INSERT INTO relationship_evidence_ledger" in sql
+    assert "ON CONFLICT (tenant_id, evidence_ref) DO UPDATE" in sql
+    assert (
+        "greatest(relationship_evidence_ledger.evidence_version, excluded.evidence_version)" in sql
+    )
+    assert "provider" not in sql.split("DO UPDATE", 1)[1]  # the first carrier is kept
+
+
+async def test_pg_get_maps_a_row_and_a_miss() -> None:
+    row = ledger_module.RelationshipEvidenceRecord(
+        tenant_id=TENANT,
+        evidence_ref=EVIDENCE.evidence_ref,
+        provider="odoo",
+        source_node="odoo",
+        relation_type=RELATION,
+        entity_type=ENTITY_TYPE,
+        evidence_version=3,
+        state=STATE_CARRIED,
+        last_withdrawal_status=None,
+    )
+    for value, expected in ((row, EVIDENCE), (None, None)):
+        session = _Session(value)
+        with patch.object(ledger_module.pg_store, "get_session", _session_factory(session)):
+            got = await PgRelationshipEvidenceLedger().get(TENANT, EVIDENCE.evidence_ref)
+        assert got == expected
+        assert "WHERE relationship_evidence_ledger.tenant_id" in _sql(session.statements[0])
+
+
+@pytest.mark.parametrize(
+    ("status", "withdrawn"),
+    [(relwire.ACK_WITHDRAWN, True), (relwire.ACK_NOT_OWNER, False)],
+)
+async def test_pg_answer_moves_state_only_on_withdrawn(status: str, withdrawn: bool) -> None:
+    session = _Session()
+    with patch.object(ledger_module.pg_store, "get_session", _session_factory(session)):
+        await PgRelationshipEvidenceLedger().record_withdrawal_answer(
+            TENANT, EVIDENCE.evidence_ref, 4, status
+        )
+    sql = _sql(session.statements[0])
+    assert "last_withdrawal_status" in sql
+    assert ("state=" in sql and "evidence_version=" in sql) is withdrawn
+
+
+# ── The core's own guards (the adapter normally refuses first) ───────────────
+
+
+def _fact(**changes: Any) -> Any:
+    from app.services.crm.observed_association_core import ObservedAssociationFact
+
+    base = ObservedAssociationFact(
+        provider="odoo",
+        from_object_type="res_partner",
+        from_record_id="101",
+        to_object_type="res_partner",
+        to_record_id="202",
+        category="PLASTICOS_LOAD",
+        type_id=1,
+        evidence_version=4,
+    )
+    return replace(base, **changes)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"evidence_version": None}, {"evidence_version": True}, {"provider": " "}],
+)
+async def test_core_withdraw_refuses_malformed_facts(
+    router: PacketRouter,  # noqa: F811
+    changes: dict[str, Any],
+) -> None:
+    from app.services.crm.observed_association_core import (
+        CarrierRecord,
+        ProducerStatus,
+        withdraw_observed_association,
+    )
+
+    ledger = FakeLedger()
+    result = await withdraw_observed_association(
+        tenant_id=TENANT,
+        fact=_fact(**changes),
+        reason="partner_merged",
+        source_ref="odoo:x/1#a->b",
+        router=router,
+        correlation_id=None,
+        carrier=CarrierRecord(ledger, "odoo"),
+    )
+    assert result.status is ProducerStatus.INVALID_INPUT
+    assert ledger.reads == 0
+
+
+async def test_core_withdraw_refuses_an_unknown_reason_and_an_undeclared_mapping(
+    router: PacketRouter,  # noqa: F811
+) -> None:
+    from app.services.crm.observed_association_core import (
+        CarrierRecord,
+        ProducerStatus,
+        withdraw_observed_association,
+    )
+
+    carrier = CarrierRecord(FakeLedger(), "odoo")
+    common: dict[str, Any] = {
+        "tenant_id": TENANT,
+        "source_ref": "odoo:x/1#a->b",
+        "router": router,
+        "correlation_id": None,
+        "carrier": carrier,
+    }
+    bad_reason = await withdraw_observed_association(fact=_fact(), reason="whim", **common)
+    assert bad_reason.status is ProducerStatus.INVALID_INPUT
+    undeclared = await withdraw_observed_association(
+        fact=_fact(category="OTHER_MODEL"), reason="partner_merged", **common
+    )
+    assert undeclared.status is ProducerStatus.CONTRACT_NOT_DECLARED
+
+
+async def test_core_resolved_withdraw_refuses_a_missing_version(
+    router: PacketRouter,  # noqa: F811
+) -> None:
+    from app.services.crm.observed_association_core import (
+        CarrierRecord,
+        ObservedRelationshipResult,
+        ProducerStatus,
+        resolve_observed_contract,
+        withdraw_resolved_association,
+    )
+
+    contract = resolve_observed_contract(
+        tenant_id=TENANT,
+        provider="odoo",
+        from_object_type="res_partner",
+        to_object_type="res_partner",
+        association_category="PLASTICOS_LOAD",
+        association_type_id=1,
+        router=router,
+    )
+    assert not isinstance(contract, ObservedRelationshipResult)
+    ledger = FakeLedger()
+    result = await withdraw_resolved_association(
+        tenant_id=TENANT,
+        contract=contract,
+        fact=_fact(evidence_version=None),
+        reason="partner_merged",
+        source_ref="odoo:x/1#a->b",
+        router=router,
+        correlation_id=None,
+        carrier=CarrierRecord(ledger, "odoo"),
+    )
+    assert result.status is ProducerStatus.INVALID_INPUT
+    assert ledger.reads == 0
+
+
+def test_the_handler_ledger_is_the_postgresql_ledger() -> None:
+    assert isinstance(ingest_module._ledger(), PgRelationshipEvidenceLedger)

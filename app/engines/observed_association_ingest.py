@@ -32,6 +32,14 @@ Order, each step refusing before the next runs:
    answer. The tenant is the packet's (the ``tenant`` argument), never the
    payload's.
 
+Withdrawal (lane N21, D19 A), only with ``l9_relationship_withdrawal_enabled``
+on: a request may carry ``op: withdraw``, ``evidence_version`` and ``reason``.
+An acknowledged assert is recorded in the relationship evidence ledger; a
+withdrawal is sent only for evidence that ledger shows this provider and
+attested source carried, above the recorded version. With the flag off those
+keys are refused as unknown, nothing is recorded, and the answers are
+byte-identical to before.
+
 Every answer is the result contract ``l9.observed_association_ingest.result/v1``;
 refusals are answers, not failure packets, so the caller can act on ``outcome``.
 """
@@ -47,6 +55,7 @@ from .observed_association_contract import MAPPING_UNVERIFIED_MIRROR, MAPPING_VE
 
 if TYPE_CHECKING:
     from ..services.crm.observed_association_core import ObservedRelationshipResult
+    from ..services.relationship_evidence_ledger import RelationshipEvidenceLedger
     from .packet_router import PacketRouter
 
 logger = structlog.get_logger("observed_association_ingest")
@@ -64,6 +73,16 @@ MAPPING_REJECTED_BY_CEG = "MAPPING_REJECTED_BY_CEG"
 TRANSPORT_UNAVAILABLE = "TRANSPORT_UNAVAILABLE"
 NOT_ACKNOWLEDGED = "NOT_ACKNOWLEDGED"
 SYNCED = "SYNCED"
+# Lane N21: withdrawal answers. WITHDRAWN is the only success.
+WITHDRAWN = "WITHDRAWN"
+LEDGER_UNAVAILABLE = "LEDGER_UNAVAILABLE"
+_WITHDRAWAL_REFUSALS = (
+    "WITHDRAWAL_NOT_NEWER",
+    "STALE_EVIDENCE_VERSION",
+    "WITHDRAWAL_EVIDENCE_NOT_FOUND",
+    "WITHDRAWAL_NOT_OWNER",
+    "EVIDENCE_VERSION_NOT_RECORDED",
+)
 
 SYNCED_OUTCOME = "synced"
 REFUSED_OUTCOME = "refused"
@@ -77,6 +96,9 @@ _OUTCOME_BY_STATUS: dict[str, str] = {
     MAPPING_REJECTED_BY_CEG: REFUSED_OUTCOME,
     TRANSPORT_UNAVAILABLE: RETRYABLE_OUTCOME,
     NOT_ACKNOWLEDGED: RETRYABLE_OUTCOME,
+    LEDGER_UNAVAILABLE: RETRYABLE_OUTCOME,
+    WITHDRAWN: SYNCED_OUTCOME,
+    **dict.fromkeys(_WITHDRAWAL_REFUSALS, REFUSED_OUTCOME),
 }
 
 # The result contract names the verification by its symbol, not its log value.
@@ -100,6 +122,13 @@ def _router() -> PacketRouter:
     from .packet_router import get_router
 
     return get_router(get_settings())
+
+
+def _ledger() -> RelationshipEvidenceLedger:
+    """The process's relationship evidence ledger; tests replace this function."""
+    from ..services.relationship_evidence_ledger import PgRelationshipEvidenceLedger
+
+    return PgRelationshipEvidenceLedger()
 
 
 def _result(
@@ -140,6 +169,8 @@ def _from_core(core: ObservedRelationshipResult, source_ref: str) -> dict[str, A
         "source_ref": core.source_ref or source_ref,
         "mapping_verification": verification,
     }
+    if core.status.value == WITHDRAWN:
+        return _result(WITHDRAWN, "", outcome=SYNCED_OUTCOME, **common)
     if core.status.value != SYNCED:
         return _result(core.status.value, core.detail, **common)
     created = _count(core.ceg_ack, "created_count") == 1
@@ -184,7 +215,7 @@ def _claimed_provider(payload: Any) -> str:
     return provider
 
 
-def _require_bound(provider: str, packet: Any) -> None:
+def _require_bound(provider: str, packet: Any) -> str:
     provenance = getattr(packet, "provenance", None) if packet is not None else None
     attested = getattr(provenance, "original_source_node", None)
     allowed = get_settings().observed_association_ingest_sources.get(provider, [])
@@ -198,6 +229,7 @@ def _require_bound(provider: str, packet: Any) -> None:
             PROVIDER_NOT_BOUND,
             f"provider {provider!r} is not bound to the attested caller {attested!r}",
         )
+    return attested
 
 
 def _correlation_id(packet: Any) -> str | None:
@@ -214,29 +246,49 @@ async def handle_observed_association_ingest(
     """Ingest one observed association pushed through Gate. Never raises for a refusal."""
     # Lazy: loading the node must not load the CRM package (it holds the
     # disabled writeback clients); only a call to this action does.
-    from ..services.crm.observed_association_core import assert_observed_association
-    from ..services.crm.odoo_ingress import OdooIngressRefusedError, translate
+    from ..services.crm.observed_association_core import (
+        CarrierRecord,
+        assert_observed_association,
+        withdraw_observed_association,
+    )
+    from ..services.crm.odoo_ingress import OdooIngressRefusedError, translate_request
+    from .relationship_withdrawal_wire import OP_WITHDRAW
 
+    withdrawal_enabled = get_settings().l9_relationship_withdrawal_enabled
     try:
         _require_enabled()
         provider = _claimed_provider(payload)
-        _require_bound(provider, packet)
+        attested = _require_bound(provider, packet)
         try:
-            fact, source_ref = translate(payload)
+            request = translate_request(payload, withdrawal_enabled=withdrawal_enabled)
         except OdooIngressRefusedError as exc:
             raise ObservedAssociationIngestRefusedError(exc.code, exc.detail) from exc
     except ObservedAssociationIngestRefusedError as refused:
         logger.info("observed_association_ingest_refused", tenant=tenant, status=refused.code)
         return _result(refused.code, refused.detail)
 
-    core = await assert_observed_association(
-        tenant_id=tenant,
-        fact=fact,
-        source_ref=source_ref,
-        router=_router(),
-        correlation_id=_correlation_id(packet),
-        send_observed_association=True,
-    )
+    carrier = CarrierRecord(_ledger(), attested) if withdrawal_enabled else None
+    if carrier is not None and request.op == OP_WITHDRAW:
+        core = await withdraw_observed_association(
+            tenant_id=tenant,
+            fact=request.fact,
+            reason=request.reason or "",
+            source_ref=request.source_ref,
+            router=_router(),
+            correlation_id=_correlation_id(packet),
+            carrier=carrier,
+        )
+    else:
+        core = await assert_observed_association(
+            tenant_id=tenant,
+            fact=request.fact,
+            source_ref=request.source_ref,
+            router=_router(),
+            correlation_id=_correlation_id(packet),
+            send_observed_association=True,
+            carrier=carrier,
+        )
+    source_ref = request.source_ref
     answer = _from_core(core, source_ref)
     logger.info(
         "observed_association_ingest_answered",

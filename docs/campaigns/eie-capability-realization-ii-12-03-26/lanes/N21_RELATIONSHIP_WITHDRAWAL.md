@@ -242,3 +242,41 @@ these strings, and a guard test greps for them.
 ## 9. Questions
 
 The questions are carried in the CTO-QUESTION that accompanies this file.
+
+## 10. CTO rulings (CTO ANSWER N21 Q1-Q4) and as-built
+
+These supersede §1-§8 where they differ.
+
+| Q | Ruling | As built |
+|---|---|---|
+| Q1 | Build against the v1 names, held in one constants module. Publish only after they are confirmed against CEG M2-L9's PR head. | `app/engines/relationship_withdrawal_wire.py` is the only spelling. `withdrawal_not_newer` reuses N17's `retraction_wire.REASON_NOT_NEWER`. A contract test fails any other `app/` module that spells a withdrawal-only string. **Not published** until the names are confirmed. |
+| Q2 | Use the existing `observed-association-ingest` route and `notify_relationship_sync`: no new Gate action and no new egress. | A withdraw is a `RelationshipAssertion` with `op="withdraw"`, built into the v1 row by `_relationship_sync_row` and sent by the same `notify_relationship_sync`, with the ack classified by `relationship_withdrawal_status`. |
+| Q3 | EIE withdraws only evidence it carried, checked against what it previously sent for the same tenant, provider and attested source. Unknown evidence is refused locally. CEG's `withdrawal_not_owner` stays as the second check. | **New ledger** `relationship_evidence_ledger` (migration 008, `app/services/relationship_evidence_ledger.py`). An acknowledged assert records tenant, `evidence_ref`, provider, attested source node, endpoint, and the highest version seen (the first carrier is kept). Withdraw checks, all local and with nothing sent: unknown gives `WITHDRAWAL_EVIDENCE_NOT_FOUND`; another provider or source gives `WITHDRAWAL_NOT_OWNER`. |
+| Q4 | `evidence_version` is an int >= 1 (bool refused). A withdrawal needs a version strictly greater than the last recorded one; with none recorded, refuse locally. | Equal gives `WITHDRAWAL_NOT_NEWER`; lower gives `STALE_EVIDENCE_VERSION`; none recorded gives `EVIDENCE_VERSION_NOT_RECORDED` (refused). CEG's ordering answers are still mapped. |
+
+**Added statuses.**
+- `EVIDENCE_VERSION_NOT_RECORDED` (refused).
+- `LEDGER_UNAVAILABLE` (retryable): the ledger cannot be read, and nothing is sent.
+
+**Ledger failure handling.**
+- If an acknowledged assert cannot be recorded, the answer is `retryable/NOT_ACKNOWLEDGED`. The resend replays in CEG and records the evidence.
+- If CEG's answer to a withdrawal cannot be recorded, CEG's answer still stands and the failure is logged.
+
+**Files as built:**
+- new: `app/engines/relationship_withdrawal_wire.py`;
+- new: `app/services/relationship_evidence_ledger.py`;
+- new: `migrations/versions/008_relationship_evidence_ledger.py`;
+- edited: `app/core/config.py`;
+- edited: `app/engines/packet_router.py`;
+- edited: `app/services/crm/odoo_ingress.py`;
+- edited: `app/services/crm/observed_association_core.py`;
+- edited: `app/engines/observed_association_ingest.py`;
+- edited: `docs/contracts/observed-association-ingest.md` (§3 table, §5, §6, new §7);
+- edited: `docs/contracts/dependencies/constellation-gate.yaml`;
+- edited: `docs/contracts/config/env-contract.yaml`;
+- edited: `CHANGELOG.md`;
+- new: `tests/unit/test_relationship_withdrawal.py`;
+- new: `tests/contracts/test_relationship_withdrawal_contract.py`;
+- new: two golden fixtures (`*.withdraw.request|result.example.json`).
+
+The W3 and N17 tests are unedited and green.

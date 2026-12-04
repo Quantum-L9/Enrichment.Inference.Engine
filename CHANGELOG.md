@@ -10,6 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Relationship-evidence withdrawal v1 (2026-12-04, lane N21, operator decision
+  D19 A; joint with CEG M2-L9), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`
+  (default off: byte-identical).**
+  - The observed-association ingest accepts `op` (`assert`/`withdraw`),
+    `evidence_version` (int >= 1, set by the source owner and carried
+    unchanged) and `reason` (one of five).
+  - An acknowledged assert is recorded in the new `relationship_evidence_ledger`
+    (migration 008).
+  - A withdrawal is sent only for evidence that ledger shows this tenant,
+    provider and attested source carried, at a version strictly above the
+    recorded one; anything else is refused locally.
+  - It travels on the same `notify_relationship_sync` route as the v1 row
+    `{relationship_type, evidence_ref, from_id, to_id, evidence_version,
+    op: "withdraw", reason}`. CEG's per-row answer is recorded, and only
+    `withdrawn` succeeds.
+  - Wire names live in `app/engines/relationship_withdrawal_wire.py` and are
+    provisional until CEG M2-L9's head is confirmed.
+
+  Contract: `docs/contracts/observed-association-ingest.md` §7.
 - **Declared line shaping: `items.sourcemap` on a childsync list<map> field
   (2026-12-04, lane N15 (a), operator decision D14).** A cartridge declares how
   a source record list becomes wire lines:
