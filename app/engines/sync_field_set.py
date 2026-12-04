@@ -252,7 +252,7 @@ def select(
     values: dict[str, Any] = {}
     provenance: dict[str, str] = {}
     rejected: list[str] = []
-    states: dict[str, FieldState] = {}
+    unvalued: list[str] = []
     for name, value in admitted.items():
         if name in meta or full_mode(name, row_schema):
             continue
@@ -269,9 +269,24 @@ def select(
             rejected.append(name)
         elif choice is not None:
             provenance[name], values[name] = choice
-        elif line_declared and (marker := _marker_state(name, evidence_states, row_schema)):
-            states[name] = marker
+        else:
+            unvalued.append(name)
+    states = _marker_states(unvalued, evidence_states, row_schema) if line_declared else {}
     return Selection(values=values, provenance=provenance, rejected=tuple(rejected), states=states)
+
+
+def _marker_states(
+    unvalued: Iterable[str],
+    evidence_states: Mapping[str, FieldState] | None,
+    row_schema: Mapping[str, Any],
+) -> dict[str, FieldState]:
+    """Lane N20: the marker of each full-mode field the selection sends no value for."""
+    states: dict[str, FieldState] = {}
+    for name in unvalued:
+        marker = _marker_state(name, evidence_states, row_schema)
+        if marker is not None:
+            states[name] = marker
+    return states
 
 
 def _marker_state(
