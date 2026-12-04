@@ -2,9 +2,10 @@
   "schema": "eie.ceg-spec-snapshot/v1",
   "source_repository": "Quantum-L9/Cognitive.Engine.Graphs",
   "source_path": "tests/fixtures/design_packs/plasticos/spec.yaml",
-  "source_commit": "1ebf9467d6e2ba75adf398409fdef6daf322d7e5",
+  "source_commit": "f356d574e0d0fb433f0ea8459457823e9a1d7d72",
   "source_sha256": "94f6f11db73f3e092a24472bb05153d57c64cf2a508fcc7134b57045e8c0341f",
-  "snapshot_sha256": "be7cf9d847e444612803a998dc3cd11b9e3ebe63c41f4f714e805231aaa69119",
+  "snapshot_sha256": "603b18bf1a7e559a483b9d81afd13c921023a581b929a9dfd286af8a316fecee",
   "overlay": [],
-  "refresh_required": "replace with the pinned CEG revision's bytes whenever CEG_REVISION moves (tests/contracts/ceg_revision.py)"
+  "refresh_required": "replace with the pinned CEG revision's bytes whenever CEG_REVISION moves (tests/contracts/ceg_revision.py)",
+  "source_provenance": "CEG #662 frozen head, audited PASS, unmerged"
 }
