@@ -110,3 +110,15 @@ The 15 existing tests the N18 census named are extended only; none is weakened.
   - `tests/unit/test_n20_conflict_marker.py`: 30 tests covering T1-T14, plus the wiring through `handlers.converge_graph_fields` on the TEST_ONLY synthneutral cartridge.
   - `tests/contracts/tier2/test_n20_conflict_marker_contract.py`: 11 tests covering the flag declaration, the wire names and bounds, and the wire validator.
   - The existing tests that cover these modules (644 in the run) pass unedited.
+
+## CTO ANSWER (2026-12-04) and residuals
+
+The CTO ratified the conservative side of the build:
+- **Q1.** A candidate without a confidence means state only, with no `F_conflict`. A confidence is never invented.
+- **Q2.** Fail closed: candidates ship only for a field the cartridge declares non-PII. Unknown PII status means state only.
+- **Endpoints.** Markers only on endpoints that declare `line_provenance`; accepted.
+- **CEG readiness.** No CEG engine accepts `F_state` or `F_conflict` until CEG M2-L5B merges, so the flag stays off on every rail that reaches CEG.
+
+**Residuals (Q3 and Q4, the builder's choice under the CTO's rule).** The rule is to keep flag-off byte identity and never send a value or candidate without established evidence.
+- **Q3: a marker-only row is sent.** The row carries no value and no candidate beyond what the evidence states, so nothing unestablished is sent. Suppressing it would hide a conflict that arises without a value change. With the flag off no marker exists, so byte identity holds. Unchanged markers are not resent (echo guard).
+- **Q4: `F_state: known` is never sent.** An absent key means known, and that is the contract's own default. A field that becomes known sends its value instead, and the echo guard sees the marker disappear. Sending `known` would add a key with no evidence behind it beyond the value itself. Confirming that an absent `F_state` beside F clears a stored conflict is CEG's side (M2-L5B).
