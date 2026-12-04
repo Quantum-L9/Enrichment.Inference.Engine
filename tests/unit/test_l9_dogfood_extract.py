@@ -487,3 +487,133 @@ def test_extract_refuses_a_nonempty_output_directory(built: Built, tmp_path: Pat
         ex.write_output(ex.extract(manifest, built.clones), out)
     assert {p.name: p.read_bytes() for p in out.iterdir()} == before
     assert ex.verify_output(out, built.clones) == 6
+
+
+# ==============================================================================
+# AUDITOR BLOCK — independent audit of PR #553 at 8812ad37 (campaign eie-dn-dogfood).
+# Findings delivered as failing tests (operating_protocol one_pr_per_lane). The builder
+# repairs the extractor or its fixtures and never edits this block. Everything above
+# this marker is the builder's file, byte-identical to 8812ad37.
+# ==============================================================================
+
+
+def _without_configured_ci(manifest: dict[str, Any]) -> dict[str, Any]:
+    """The manifest minus the configured-CI entry, so each finding below is isolated
+    from the C3 finding and fails only for its own reason."""
+    manifest = copy.deepcopy(manifest)
+    manifest["sources"] = [s for s in manifest["sources"] if s["source_kind"] != "l9.configured.ci"]
+    return manifest
+
+
+# ---------------------------------------------------------------- C3 / A12
+
+
+def test_audit_c3_configured_ci_never_states_the_ci_witness_field(built: Built) -> None:
+    """C3: CI configuration is never execution evidence.
+
+    `ci_witness_revision` is "the provider revision a completed, successful CI run
+    on the consumer revision executed against" (E1 spec.yaml, MAPPING.md: "CI
+    configuration (`l9.configured.ci`) is never its evidence"). An observation
+    `{field: ci_witness_revision, source_kind: l9.configured.ci}` puts a configured
+    pin into the execution-witness field, so the extractor must refuse it. The
+    fixture manifest currently emits exactly that observation. Either a refusal or
+    a corrected manifest satisfies this test; the next test pins the refusal.
+    """
+    try:
+        files = ex.extract(built.manifest, built.clones)
+    except ex.ExtractionError:
+        return
+    misfiled = [
+        o["source_ref"]
+        for o in _observations(files)
+        if o["field"] == "ci_witness_revision" and o["source_kind"] != "l9.executed.ci"
+    ]
+    assert misfiled == []
+
+
+def test_audit_c3_extractor_refuses_ci_witness_from_any_non_executed_class(built: Built) -> None:
+    """Same rule, independent of the fixture manifest: only `l9.executed.ci` states it."""
+    for kind in ("l9.declared.contract", "l9.implemented.code", "l9.configured.ci"):
+        manifest = _without_configured_ci(built.manifest)
+        entry = _entry(manifest, "l9.declared.contract")
+        entry["field"] = "ci_witness_revision"
+        entry["source_kind"] = kind
+        with pytest.raises(ex.ExtractionError):
+            ex.extract(manifest, built.clones)
+
+
+# ------------------------------------------------------------------- A7
+
+
+def test_audit_a7_runtime_witness_is_never_stated_by_another_class(built: Built) -> None:
+    """A7 / C1: runtime has no offline witness, so `runtime_witness` is never emitted.
+
+    `l9.demonstrated.runtime` is refused, but the field table still lets any other
+    class (a contract, code, CI configuration) state `runtime_witness`, which would
+    turn a declaration into a runtime witness instead of leaving the class `unknown`.
+    """
+    manifest = _without_configured_ci(built.manifest)
+    _entry(manifest, "l9.declared.contract")["field"] = "runtime_witness"
+    with pytest.raises(ex.ExtractionError):
+        ex.extract(manifest, built.clones)
+
+
+# ------------------------------------------------------- topology record_id
+
+
+def test_audit_topology_record_id_must_be_a_whole_record_id(built: Built) -> None:
+    """A3: `record_id` is checked as a substring of the cited bytes.
+
+    `rec-000` is a prefix of `rec-0001`, and `0001` is a suffix of it: neither names
+    the cited record, yet both pass the `in cited` check and land in the source_ref
+    as `record_id=...`, citing a record that does not exist.
+    """
+    for wrong in ("rec-000", "0001", "rec"):
+        manifest = _without_configured_ci(built.manifest)
+        _entry(manifest, "l9.observed.topology")["record_id"] = wrong
+        with pytest.raises(ex.ExtractionError, match="record_id"):
+            ex.extract(manifest, built.clones)
+
+
+# ------------------------------------------------------------------- A5
+
+
+def test_audit_a5_one_source_cannot_count_twice_through_an_overlapping_span(
+    built: Built,
+) -> None:
+    """A5: "one source cannot count as two" (E2 README).
+
+    Duplicate detection keys on the rendered source_ref, so citing the same blob
+    at the same revision for the same subject and field with an overlapping line
+    span (L4-L5 and L5-L5 both state `v1.4.0`) yields two observations from one
+    source, inflating the source count EIE qualification sees.
+    """
+    manifest = _without_configured_ci(built.manifest)
+    twin = copy.deepcopy(_entry(manifest, "l9.declared.contract"))
+    twin["lines"] = [5, 5]
+    manifest["sources"].append(twin)
+    with pytest.raises(ex.ExtractionError):
+        ex.extract(manifest, built.clones)
+
+
+# --------------------------------------------------------------- C1 / A11
+
+
+_REF_TOKEN = re.compile(r"^\S+$")
+
+
+def test_audit_c1_ref_fields_hold_the_stated_ref_not_a_source_line(built: Built) -> None:
+    """C1 / A11: an observation's value is the value the source states for the field.
+
+    `implemented_ref` is "the provider revision the consumer's code pins". The
+    fixture's `{"text": true}` entry emits the whole import line
+    (`from ... import GammaClient  # pinned: v0.9.2`) as the ref, which no source
+    states as a ref and which can never agree with a declared ref.
+    """
+    observations = _observations(ex.extract(_without_configured_ci(built.manifest), built.clones))
+    bad = [
+        (o["field"], o["value"])
+        for o in observations
+        if o["field"] in ex.FIELDS and not _REF_TOKEN.match(o["value"])
+    ]
+    assert bad == []
