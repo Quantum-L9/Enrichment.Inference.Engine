@@ -264,3 +264,82 @@ edit it; see Q4.
 ## 6. Questions
 
 The questions are carried in the CTO-QUESTION that accompanies this file.
+
+## 7. Approved scope (CTO ANSWER, N15 SPEC, 2026-12-04)
+
+This section supersedes §2–§4 where they differ.
+
+**Three PRs, each from main after its predecessor merges:**
+
+| PR | Content |
+|---|---|
+| (a) | The line-shaping grammar in the domain-spec schema, its loader validation, and the engine evaluating it. No cartridge change. |
+| (b) | PlasticOS 0.6.4 publication declaring the sourcemap of §7.1. Held until the operator names a human reviewer (Q1); `domains/plasticos` stays untouched until then. |
+| (c) | Delete `polymer_capability.py` and the fallback, remove both guard allowlist entries, and make the KB/health fields generic. |
+
+Auditor-authored tests that call `polymer_capability` are not edited by this
+lane. They are listed in a CTO-QUESTION at (c), and agent-5 retargets them
+(Q4).
+
+**Health (Q3, PR (c)).** `kb_polymers` and `kb_grades` keep being read for
+one release:
+- each read emits a structured deprecation warning and increments a counter;
+- when a generic field and its deprecated field are both present, the generic
+  field wins.
+
+Their removal is a later PR.
+
+**fragment_ids (Q5, PR (c)).** The domain spec loader has no fragment-id
+convention. Today the KB resolver emits `grade:<id>`. The new form is
+`<domain>:<fragment>`, where `<domain>` is the cartridge's domain id.
+
+### 7.1 Grammar as built in (a)
+
+The parity oracle against today's `polymer_capability` corrected two points of
+§2.1:
+
+1. **Detection is "any", not "every".** A list is a source list when **any**
+   member is a mapping carrying a `detect` key. A mixed list is shaped: its
+   wire-shaped members carry no required source key, so they are dropped,
+   exactly as today.
+2. **Converters are a closed set of three.** The default, `trimmed`, returns a
+   non-empty string, stripped. `text` returns a non-empty string, verbatim
+   (today `direction` and `form` are not stripped). `decimal_id` follows the
+   `_line_id` semantics. Converters apply per `from` path; the first non-`None`
+   value wins.
+
+The PlasticOS declaration that (b) publishes:
+
+```yaml
+sourcemap:
+  detect: [polymer, polymer_id]
+  keys:
+    code:      {from: [polymer, polymer_id.code]}
+    line_id:   {from: [id], as: decimal_id}
+    direction: {from: [direction], as: text, optional: true}
+    form:      {from: [form], as: text, optional: true}
+  on_empty: omit
+```
+
+**Where the rules live:**
+- `app/engines/sourcemap.py` is the shaper. It has no domain literal and needs
+  no allowlist entry.
+- `app/engines/domain_spec_schema.py` holds `_check_sourcemap`,
+  `_check_line_key` and `_sourcemap_placements`.
+- The binding is at `handlers.py` (`bind_shaper(domain_spec, node_label,
+  fallback=polymer_capability.shape_graph_fields)`). The fallback is used only
+  while the effective spec declares no sourcemap for the endpoint node, so
+  PlasticOS 0.6.3 behaviour is unchanged in (a).
+
+**Validation.** Besides §2.2:
+- a `targetid` key, like an `edgeidentity` key, must be mapped and required;
+- `from` paths are dot-separated identifiers;
+- a `sourcemap` on the list itself, or below its items, is refused.
+
+**Tests:** `tests/unit/test_n15_sourcemap.py`.
+- The parity oracle runs 29 inputs, byte-compared with `json.dumps`.
+- The neutral cartridge is `Plant`/`parts`.
+- There are 24 refusal cases.
+- The `eie-ceg-sync/v2` verdict is checked as equal with and without the
+  sourcemap.
+- The fallback cases are covered.
