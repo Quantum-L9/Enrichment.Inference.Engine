@@ -1779,6 +1779,7 @@ def test_cm_converge_payload_is_a_v2_request_with_the_consumers_observations() -
         "eie.converge.request/v2",
     )
     assert body["targets"] == [{"field": "band"}]
+    assert body["object_type"] == "synthneutral"  # a v1 member v2 still carries (EnrichRequest)
     assert [(o["value"], o["confidence"]) for o in body["observations"]] == list(
         rail.CM_OBSERVATIONS
     )

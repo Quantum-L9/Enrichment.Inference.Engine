@@ -3702,6 +3702,7 @@ def cm_converge_payload(station: str, observations: tuple[tuple[str, float], ...
         "targets": [{"field": CM_FIELD}],
         "entity": {"id": station, "station_id": station, "title": f"Station {station}"},
         "entity_id": station,
+        "object_type": "synthneutral",
         "objective": "TEST_ONLY gate_loop conflict carrier",
         "max_variations": 2,
         "consensus_threshold": 0.8,
