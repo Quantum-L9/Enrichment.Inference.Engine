@@ -75,12 +75,14 @@ NOT_ACKNOWLEDGED = "NOT_ACKNOWLEDGED"
 SYNCED = "SYNCED"
 # Lane N21: withdrawal answers. WITHDRAWN is the only success.
 WITHDRAWN = "WITHDRAWN"
+REINSTATED = "REINSTATED"
 LEDGER_UNAVAILABLE = "LEDGER_UNAVAILABLE"
 _WITHDRAWAL_REFUSALS = (
     "WITHDRAWAL_NOT_NEWER",
     "STALE_EVIDENCE_VERSION",
     "WITHDRAWAL_EVIDENCE_NOT_FOUND",
     "WITHDRAWAL_NOT_OWNER",
+    "WITHDRAWAL_ROW_INVALID",
     "EVIDENCE_VERSION_NOT_RECORDED",
 )
 
@@ -98,6 +100,7 @@ _OUTCOME_BY_STATUS: dict[str, str] = {
     NOT_ACKNOWLEDGED: RETRYABLE_OUTCOME,
     LEDGER_UNAVAILABLE: RETRYABLE_OUTCOME,
     WITHDRAWN: SYNCED_OUTCOME,
+    REINSTATED: SYNCED_OUTCOME,
     **dict.fromkeys(_WITHDRAWAL_REFUSALS, REFUSED_OUTCOME),
 }
 
@@ -169,8 +172,8 @@ def _from_core(core: ObservedRelationshipResult, source_ref: str) -> dict[str, A
         "source_ref": core.source_ref or source_ref,
         "mapping_verification": verification,
     }
-    if core.status.value == WITHDRAWN:
-        return _result(WITHDRAWN, "", outcome=SYNCED_OUTCOME, **common)
+    if core.status.value in (WITHDRAWN, REINSTATED):
+        return _result(core.status.value, "", outcome=SYNCED_OUTCOME, **common)
     if core.status.value != SYNCED:
         return _result(core.status.value, core.detail, **common)
     created = _count(core.ceg_ack, "created_count") == 1

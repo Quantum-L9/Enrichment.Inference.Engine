@@ -81,6 +81,9 @@ class ProducerStatus(StrEnum):
     STALE_EVIDENCE_VERSION = "STALE_EVIDENCE_VERSION"
     WITHDRAWAL_EVIDENCE_NOT_FOUND = "WITHDRAWAL_EVIDENCE_NOT_FOUND"
     WITHDRAWAL_NOT_OWNER = "WITHDRAWAL_NOT_OWNER"
+    WITHDRAWAL_ROW_INVALID = "WITHDRAWAL_ROW_INVALID"
+    # A re-assert of evidence CEG had withdrawn: a success.
+    REINSTATED = "REINSTATED"
     # Refused locally: EIE recorded no version for this evidence, so it cannot
     # tell whether the withdrawal is newer, and does not guess (CTO ruling Q4).
     EVIDENCE_VERSION_NOT_RECORDED = "EVIDENCE_VERSION_NOT_RECORDED"
@@ -95,6 +98,8 @@ WITHDRAWAL_STATUS_BY_ACK: dict[str, ProducerStatus] = {
     relwire.ACK_STALE: ProducerStatus.STALE_EVIDENCE_VERSION,
     relwire.ACK_NOT_FOUND: ProducerStatus.WITHDRAWAL_EVIDENCE_NOT_FOUND,
     relwire.ACK_NOT_OWNER: ProducerStatus.WITHDRAWAL_NOT_OWNER,
+    relwire.ACK_ROW_INVALID: ProducerStatus.WITHDRAWAL_ROW_INVALID,
+    relwire.ACK_REINSTATED: ProducerStatus.REINSTATED,
 }
 
 
@@ -302,6 +307,9 @@ async def assert_resolved_association(
             else None
         ),
         evidence_version=fact.evidence_version,
+        # With the flag on (a carrier) the row names its op, so CEG answers it
+        # per row (relwire.ACK_ROWS); with it off no op is sent, as before.
+        op=relwire.OP_ASSERT if carrier is not None else None,
     )
     assertion_defects = relationship_assertion_defects(assertion)
     if assertion_defects:
@@ -330,9 +338,10 @@ async def assert_resolved_association(
             )
         # D-9: CEG refuses a row whose association its own observedfrom does not
         # declare, so its acknowledgment of a row carrying one is a cross-check.
+        reinstated = sync.row_outcome == relwire.ACK_REINSTATED
         return resolved_result(
             contract,
-            ProducerStatus.SYNCED,
+            ProducerStatus.REINSTATED if reinstated else ProducerStatus.SYNCED,
             "acknowledged by CEG",
             evidence_ref,
             source_ref,
@@ -341,6 +350,9 @@ async def assert_resolved_association(
                 MAPPING_VERIFIED_BY_CEG if assertion.observed_association is not None else None
             ),
         )
+    refused = WITHDRAWAL_STATUS_BY_ACK.get(sync.row_outcome or "")
+    if refused is not None:  # a recognised CEG refusal of a versioned assert row
+        return resolved_result(contract, refused, sync.detail, evidence_ref, source_ref)
     if sync.outcome is RelationshipSyncOutcome.TRANSPORT_UNAVAILABLE:
         return resolved_result(
             contract,
@@ -505,8 +517,8 @@ def withdrawal_input_defects(fact: ObservedAssociationFact, reason: Any) -> list
     )
     defects.extend(record_id_defects(fact.from_record_id, fact.to_record_id))
     version = fact.evidence_version
-    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        defects.append("a withdrawal requires evidence_version, an integer >= 1")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+        defects.append("a withdrawal requires evidence_version, an integer >= 0")
     if reason not in relwire.WITHDRAW_REASONS:
         defects.append(f"reason must be one of {sorted(relwire.WITHDRAW_REASONS)}")
     return defects
@@ -587,7 +599,7 @@ async def withdraw_resolved_association(
             evidence_ref,
             source_ref,
         )
-    status = WITHDRAWAL_STATUS_BY_ACK.get(sync.withdrawal_status or "")
+    status = WITHDRAWAL_STATUS_BY_ACK.get(sync.row_outcome or "")
     if sync.outcome is not RelationshipSyncOutcome.ACKNOWLEDGED or status is None:
         return resolved_result(
             contract,
@@ -598,14 +610,14 @@ async def withdraw_resolved_association(
         )
     try:
         await carrier.ledger.record_withdrawal_answer(
-            tenant_id, evidence_ref, version, sync.withdrawal_status or ""
+            tenant_id, evidence_ref, version, sync.row_outcome or ""
         )
     except Exception as exc:  # CEG's answer stands; the ledger lags and is logged
         logger.error(
             "relationship_withdrawal_record_failed",
             tenant_id=tenant_id,
             evidence_ref=evidence_ref,
-            withdrawal_status=sync.withdrawal_status,
+            outcome=sync.row_outcome,
             error=str(exc),
         )
     return resolved_result(contract, status, sync.detail, evidence_ref, source_ref, sync.ack)

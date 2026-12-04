@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   D19 A; joint with CEG M2-L9), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`
   (default off: byte-identical).**
   - The observed-association ingest accepts `op` (`assert`/`withdraw`),
-    `evidence_version` (int >= 1, set by the source owner and carried
+    `evidence_version` (int >= 0, set by the source owner and carried
     unchanged) and `reason` (one of five).
   - An acknowledged assert is recorded in the new `relationship_evidence_ledger`
     (migration 008).
@@ -23,10 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     recorded one; anything else is refused locally.
   - It travels on the same `notify_relationship_sync` route as the v1 row
     `{relationship_type, evidence_ref, from_id, to_id, evidence_version,
-    op: "withdraw", reason}`. CEG's per-row answer is recorded, and only
-    `withdrawn` succeeds.
-  - Wire names live in `app/engines/relationship_withdrawal_wire.py` and are
-    provisional until CEG M2-L9's head is confirmed.
+    op: "withdraw", reason}`. Flag-on assert rows carry `op: "assert"`.
+    CEG's per-row outcome (`relationship_rows`) is recorded; only `withdrawn`,
+    and `reinstated` for a re-assert, succeed.
+  - Wire names live in `app/engines/relationship_withdrawal_wire.py`, pinned to
+    CEG M2-L9 (Cognitive.Engine.Graphs PR #666, head `054b37f`).
 
   Contract: `docs/contracts/observed-association-ingest.md` §7.
 - **Declared line shaping: `items.sourcemap` on a childsync list<map> field

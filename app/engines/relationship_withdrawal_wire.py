@@ -1,12 +1,16 @@
 """Relationship-evidence withdrawal v1 wire names (lane N21; operator decision D19 A).
 
 Every name EIE reads or writes for a relationship-evidence withdrawal is defined
-here and nowhere else; code and tests import these constants. Source: the CTO's
-v1 contract (CTO ASSIGN N21). **Provisional** until CEG's M2-L9 PR head is
-relayed and checked against them; nothing is published before that.
+here and nowhere else; code and tests import these constants. Source: CEG M2-L9,
+Cognitive.Engine.Graphs PR #666 (branch m2b/l9-relationship-withdrawal), pinned
+at head 054b37f28da10ab52219b5abb8697f5d0318ca14,
+docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L9/EVIDENCE.md
+"Hand-off to EIE (row contract)", relayed by the CTO. They apply with CEG's
+``relationship_withdrawal_enabled`` on.
 
 None of them is read or written while ``L9_RELATIONSHIP_WITHDRAWAL_ENABLED`` is
-off: the ingress refuses them as unknown keys and no row carries them.
+off: the ingress refuses them as unknown keys, no row carries ``op``,
+``evidence_version`` or ``relationship_type``, and no ack row is read.
 """
 
 from __future__ import annotations
@@ -22,8 +26,8 @@ OP: Final = "op"
 OP_ASSERT: Final = "assert"
 OP_WITHDRAW: Final = "withdraw"
 OPS: Final = frozenset({OP_ASSERT, OP_WITHDRAW})
-#: The source owner's version of the evidence: an int >= 1, never a bool. EIE
-#: carries it unchanged and never synthesizes one.
+#: The source owner's version of the evidence: an int >= 0, never a bool
+#: (CEG M2-L9 owns the bound). EIE carries it unchanged and never synthesizes one.
 EVIDENCE_VERSION: Final = "evidence_version"
 #: Why the source withdraws; any other value is refused.
 REASON: Final = "reason"
@@ -40,6 +44,8 @@ WITHDRAW_REASONS: Final = frozenset(
 # ── The withdraw row (EIE -> CEG), on the relationship sync endpoint ──
 
 #: Row member carrying the relationship type (the endpoint's ``targetedge``).
+#: Required on a withdraw row; CEG accepts it optionally on an assert row (it must
+#: equal the endpoint's type and is not stored), and EIE does not send it there.
 RELATIONSHIP_TYPE: Final = "relationship_type"
 #: The row members, in the order EIE writes them; ``op`` and ``reason`` reuse
 #: the ingress names above.
@@ -53,15 +59,26 @@ WITHDRAW_ROW_KEYS: Final = (
     REASON,
 )
 
-# ── The ack (CEG -> EIE): one status per withdraw row ──
+# ── The ack (CEG -> EIE): one outcome per row, in batch order ──
 
-#: Top-level ack member listing each withdraw row's answer.
-ACK_WITHDRAWALS: Final = "relationship_withdrawals"
-#: Members of one entry of that list.
+#: Top-level ack member naming the row-answer schema, and its only accepted value.
+ACK_SCHEMA_KEY: Final = "relationship_ack_schema"
+ACK_SCHEMA: Final = "ceg.relationship_withdrawal_ack.v1"
+#: Top-level ack member listing each row's answer, in batch order.
+ACK_ROWS: Final = "relationship_rows"
+#: Members of one ``relationship_rows`` entry; ``detail`` only on a row CEG
+#: found invalid.
+ACK_INDEX: Final = "index"
 ACK_EVIDENCE_REF: Final = "evidence_ref"
-ACK_STATUS: Final = "status"
-#: The only success.
+ACK_OP: Final = "op"
+ACK_OUTCOME: Final = "outcome"
+ACK_STORED_VERSION: Final = "stored_version"
+ACK_INCOMING_VERSION: Final = "incoming_version"
+ACK_DETAIL: Final = "detail"
+#: Outcomes. Only ``withdrawn`` (a withdraw row) and ``reinstated`` (a re-assert
+#: of withdrawn evidence) are successes; every other outcome is recorded.
 ACK_WITHDRAWN: Final = "withdrawn"
+ACK_REINSTATED: Final = "reinstated"
 #: An equal version: a no-op. The same reason N17's node-sync withdrawal uses,
 #: so it is defined once, in retraction_wire.
 ACK_NOT_NEWER: Final = retraction_wire.REASON_NOT_NEWER
@@ -69,6 +86,15 @@ ACK_NOT_NEWER: Final = retraction_wire.REASON_NOT_NEWER
 ACK_STALE: Final = "stale_evidence_version"
 ACK_NOT_FOUND: Final = "withdrawal_evidence_not_found"
 ACK_NOT_OWNER: Final = "withdrawal_not_owner"
-ACK_STATUSES: Final = frozenset(
-    {ACK_WITHDRAWN, ACK_NOT_NEWER, ACK_STALE, ACK_NOT_FOUND, ACK_NOT_OWNER}
+ACK_ROW_INVALID: Final = "withdrawal_row_invalid"
+ACK_OUTCOMES: Final = frozenset(
+    {
+        ACK_WITHDRAWN,
+        ACK_REINSTATED,
+        ACK_NOT_NEWER,
+        ACK_STALE,
+        ACK_NOT_FOUND,
+        ACK_NOT_OWNER,
+        ACK_ROW_INVALID,
+    }
 )

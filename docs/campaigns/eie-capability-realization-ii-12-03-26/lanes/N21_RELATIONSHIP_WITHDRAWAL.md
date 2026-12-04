@@ -280,3 +280,43 @@ These supersede §1-§8 where they differ.
 - new: two golden fixtures (`*.withdraw.request|result.example.json`).
 
 The W3 and N17 tests are unedited and green.
+
+## 11. Pinned to CEG M2-L9 (CTO RELAY, CEG PR #666 head `054b37f`)
+
+This supersedes §1-§10 where they differ. The source is CEG
+`docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L9/EVIDENCE.md`,
+section "Hand-off to EIE (row contract)".
+
+**Version bound.** `evidence_version` is an int >= 0, never a bool. CEG owns the
+bound; this corrects the Q4 ruling. It applies to the ingress, the router
+defects and the core checks. Version 0 is carried and ordered like any other.
+
+**Assert row (flag on).**
+- The row carries `op: "assert"`, and `evidence_version` when the request
+  supplied one.
+- EIE does not send the optional `relationship_type`.
+- With the flag off, no `op`, `evidence_version` or `relationship_type` is
+  sent, and no ack row is read. A test proves this.
+
+**Withdraw row.** Unchanged: `{relationship_type, evidence_ref, from_id, to_id,
+evidence_version, op: "withdraw", reason}`. Its `from_id` and `to_id` are the
+association's recorded endpoints.
+
+**Ack.** CEG sends `relationship_ack_schema = "ceg.relationship_withdrawal_ack.v1"`
+and `relationship_rows`, in batch order. Each entry is `{index, evidence_ref, op,
+outcome, stored_version, incoming_version}`, plus `detail` on
+`withdrawal_row_invalid`. `relationship_row_outcome` reads exactly the index-0
+entry whose `evidence_ref` and `op` match the row sent.
+
+| Outcome | Result |
+|---|---|
+| `withdrawn` | `synced/WITHDRAWN` (withdraw row) |
+| `reinstated` | `synced/REINSTATED` (a re-assert of withdrawn evidence; the ledger marks it carried again) |
+| `withdrawal_not_newer`, `stale_evidence_version`, `withdrawal_evidence_not_found`, `withdrawal_not_owner`, `withdrawal_row_invalid` | the matching `refused` status, recorded |
+
+A versioned assert that CEG refuses is `refused` and is not recorded as
+carried. A withdraw row answered `reinstated`, or an ack with no schema or no
+matching entry, is `retryable/NOT_ACKNOWLEDGED`.
+
+**Status of CEG #666.** Core-green, but not yet audited or merged. The CTO will
+relay any audit change.

@@ -106,6 +106,8 @@ Keys: `contract`, `outcome`, `status`, `evidence_ref`, `source_ref`, `mapping_ve
 | `refused` | `STALE_EVIDENCE_VERSION` | Withdrawal only. Permanent. |
 | `refused` | `WITHDRAWAL_EVIDENCE_NOT_FOUND` | Withdrawal only. Permanent: EIE (or CEG) holds no such evidence. |
 | `refused` | `WITHDRAWAL_NOT_OWNER` | Withdrawal only. Permanent: another provider or source carried it. |
+| `refused` | `WITHDRAWAL_ROW_INVALID` | Withdrawal only (or a versioned assert CEG refused). Permanent: CEG found the row invalid. |
+| `synced` | `REINSTATED` | Flag on only: an assert of evidence CEG had withdrawn. Mark sent. |
 | `refused` | `EVIDENCE_VERSION_NOT_RECORDED` | Withdrawal only. Permanent: EIE recorded no version for this evidence and does not guess. |
 | `retryable` | `LEDGER_UNAVAILABLE` | Withdrawal only. Retry: EIE could not read the evidence it carried. |
 
@@ -190,22 +192,28 @@ Only while `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` is on; with it off the keys
 below are unknown and refused as `INVALID_INPUT`, no row carries
 `evidence_version`, nothing is recorded, and every answer is byte-identical
 to §2-§4. Wire names: `app/engines/relationship_withdrawal_wire.py` (the only
-module that spells them; provisional until CEG M2-L9's head is confirmed).
+module that spells them), pinned to CEG M2-L9 (Cognitive.Engine.Graphs PR #666,
+head `054b37f`, `lanes/M2-L9/EVIDENCE.md` "Hand-off to EIE (row contract)");
+they apply with CEG's `relationship_withdrawal_enabled` on.
 
 **Request additions** (top level, beside `association`):
 
 | Field | Rule |
 | --- | --- |
 | `op` | `"assert"` (the default when absent) or `"withdraw"`; anything else is refused. |
-| `evidence_version` | int >= 1, not bool. Set by the source owner and carried unchanged; EIE never synthesizes one. Required for a withdrawal, optional on an assert. |
+| `evidence_version` | int >= 0, not bool (CEG's bound). Set by the source owner and carried unchanged; EIE never synthesizes one. Required for a withdrawal, optional on an assert. |
 | `reason` | Required for a withdrawal, forbidden on an assert: `facility_deactivated`, `partner_merged`, `partner_archived`, `facility_flag_changed` or `source_invalidated`. |
 
 A withdrawal names the same `association` it asserted. It never names an
 `evidence_ref`: EIE recomputes it with the function that built the asserted row
 (tenant, provider, endpoints, category, type id, namespaces; not the version).
 
-**Assert.** The row carries `evidence_version` when the request did. Once CEG
-acknowledges it, EIE records the evidence in `relationship_evidence_ledger`
+**Assert.** The row carries `op: "assert"`, and `evidence_version` when the
+request did (CEG stores it on the edge; EIE does not send the optional
+`relationship_type`). A row outcome of `reinstated` (withdrawn evidence asserted
+again) answers `synced/REINSTATED`; a recognised refusal
+(`stale_evidence_version`, `withdrawal_row_invalid`, ...) answers the matching
+`refused` status. Once CEG acknowledges it, EIE records the evidence in `relationship_evidence_ledger`
 (migration 008): tenant, `evidence_ref`, the provider and attested source node
 that first carried it, the endpoint, and the highest version seen. A ledger
 write failure answers `retryable/NOT_ACKNOWLEDGED`; the resend replays in CEG
@@ -228,14 +236,19 @@ Otherwise one row goes through the same `PacketRouter.notify_relationship_sync`
 ```
 
 with its own idempotency key (`eie:relwithdraw:<tenant>:<evidence_ref>:<digest>`).
-CEG answers each withdraw row in the ack member `relationship_withdrawals`,
-one entry `{evidence_ref, status}`; the status is `withdrawn`,
-`withdrawal_not_newer`, `stale_evidence_version`,
-`withdrawal_evidence_not_found` or `withdrawal_not_owner`, mapped onto the §3
-statuses. EIE records each answer in the ledger; only `withdrawn` moves the
+`from_id` and `to_id` are the endpoints the evidence was recorded on (the same
+association, so the same ids). CEG answers with `relationship_ack_schema`
+equal to `"ceg.relationship_withdrawal_ack.v1"` and `relationship_rows`, in batch order,
+each `{index, evidence_ref, op, outcome, stored_version, incoming_version}`
+(`detail` added on `withdrawal_row_invalid`). EIE reads exactly the entry with
+`index` 0 whose `evidence_ref` and `op` are the row's; its outcome is
+`withdrawn`, `reinstated`, `withdrawal_not_newer`, `stale_evidence_version`,
+`withdrawal_evidence_not_found`, `withdrawal_not_owner` or
+`withdrawal_row_invalid`, mapped onto the §3 statuses. EIE records each answer in the ledger; only `withdrawn` moves the
 evidence to `withdrawn` at that version and answers `synced/WITHDRAWN`. An ack
-without exactly one recognised entry for this `evidence_ref` on this endpoint
-is `retryable/NOT_ACKNOWLEDGED`. CEG's own `withdrawal_not_owner` stays as the
+without the schema, or without exactly one recognised index-0 entry for this
+row on this endpoint (or answering a withdraw row `reinstated`), is
+`retryable/NOT_ACKNOWLEDGED`. CEG's own `withdrawal_not_owner` stays as the
 second ownership check.
 
 `expires_at` is unchanged and is not a withdrawal mechanism.

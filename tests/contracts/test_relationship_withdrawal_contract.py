@@ -50,7 +50,11 @@ MIGRATION = ROOT / "migrations/versions/008_relationship_evidence_ledger.py"
 WITHDRAWAL_ONLY = (
     relwire.EVIDENCE_VERSION,
     relwire.RELATIONSHIP_TYPE,
-    relwire.ACK_WITHDRAWALS,
+    relwire.ACK_SCHEMA_KEY,
+    relwire.ACK_SCHEMA,
+    relwire.ACK_ROWS,
+    relwire.ACK_REINSTATED,
+    relwire.ACK_ROW_INVALID,
     relwire.ACK_NOT_NEWER,
     relwire.ACK_STALE,
     relwire.ACK_NOT_FOUND,
@@ -68,13 +72,36 @@ def test_the_doc_names_every_wire_name() -> None:
     section = _section()
     for reason in relwire.WITHDRAW_REASONS:
         assert f"`{reason}`" in section, reason
-    for status in relwire.ACK_STATUSES:
-        assert f"`{status}`" in section, status
-    for name in (relwire.OP, relwire.EVIDENCE_VERSION, relwire.REASON, relwire.ACK_WITHDRAWALS):
+    for outcome in relwire.ACK_OUTCOMES:
+        assert f"`{outcome}`" in section, outcome
+    for name in (
+        relwire.OP,
+        relwire.EVIDENCE_VERSION,
+        relwire.REASON,
+        relwire.ACK_SCHEMA_KEY,
+        relwire.ACK_ROWS,
+    ):
         assert f"`{name}`" in section, name
     row = "{" + ", ".join(relwire.WITHDRAW_ROW_KEYS) + "}"
     assert row.replace("op, reason", 'op: "withdraw", reason') in section
     assert "L9_RELATIONSHIP_WITHDRAWAL_ENABLED" in section
+    assert f'"{relwire.ACK_SCHEMA}"' in section
+    entry = (
+        "{"
+        + ", ".join(
+            (
+                relwire.ACK_INDEX,
+                relwire.ACK_EVIDENCE_REF,
+                relwire.ACK_OP,
+                relwire.ACK_OUTCOME,
+                relwire.ACK_STORED_VERSION,
+                relwire.ACK_INCOMING_VERSION,
+            )
+        )
+        + "}"
+    )
+    assert entry in section
+    assert "054b37f" in section and "#666" in section
 
 
 def test_no_other_app_module_spells_a_withdrawal_wire_string() -> None:

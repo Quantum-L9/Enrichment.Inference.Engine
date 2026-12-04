@@ -113,8 +113,10 @@ def _withdrawal_defects(payload: dict[str, Any]) -> list[str]:
     if not isinstance(op, str) or op not in relwire.OPS:
         defects.append(f"request.{relwire.OP} must be one of {sorted(relwire.OPS)}")
     version = payload.get(relwire.EVIDENCE_VERSION)
-    if relwire.EVIDENCE_VERSION in payload and not _is_record_id(version):
-        defects.append(f"request.{relwire.EVIDENCE_VERSION} must be an integer >= 1")
+    if relwire.EVIDENCE_VERSION in payload and not (
+        isinstance(version, int) and not isinstance(version, bool) and version >= 0
+    ):
+        defects.append(f"request.{relwire.EVIDENCE_VERSION} must be an integer >= 0")
     withdraws = op == relwire.OP_WITHDRAW
     if withdraws and relwire.EVIDENCE_VERSION not in payload:
         defects.append(f"a withdrawal requires request.{relwire.EVIDENCE_VERSION}")
