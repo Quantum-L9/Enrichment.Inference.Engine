@@ -73,6 +73,40 @@ CONFIDENCE_SUFFIX = "_confidence"
 #: lower snake case name, so never a declared value nor an A2 extension key; the
 #: row projection drops it, so it never reaches the wire.
 COMPANION_STATE = "eie:companion_state"
+#: Joint conflict carrier v1 (operator ruling D16 A, lane N20): beside a
+#: provenance-governed (full-mode) field F the row may carry ``F_state``
+#: (``conflicting`` | ``unknown``; absent means ``known``) and ``F_conflict``
+#: (the candidates). Emitted only with ``L9_GRAPH_CONFLICT_MARKER_ENABLED``.
+STATE_SUFFIX = "_state"
+CONFLICT_SUFFIX = "_conflict"
+STATE_CONFLICTING = "conflicting"
+STATE_UNKNOWN = "unknown"
+MARKER_STATES = frozenset({STATE_CONFLICTING, STATE_UNKNOWN})
+CONFLICT_MIN_CANDIDATES = 2
+CONFLICT_MAX_CANDIDATES = 8
+CONFLICT_MAX_VALUE_CHARS = 256
+#: field_evidence ``sources[].source_type`` -> the carrier's candidate ``source``.
+_CANDIDATE_SOURCES = {
+    "request_entity": "observation",
+    "request_observation": "observation",
+    "provider": "claim",
+    "graph": "inference",
+}
+#: Lane N20: the marker state a guarded field set records for each marker field
+#: it carries (``{F: {F_state: ..., F_conflict: ...}}``), so an acknowledged
+#: intent settles it for the echo guard (``pg_store.settled_graph_fields``).
+#: Not a lower snake case name; the row projection drops it.
+MARKER_STATE = "eie:marker_state"
+
+
+def state_property(name: str) -> str:
+    """The conflict-carrier state companion of field ``name`` (lane N20)."""
+    return f"{name}{STATE_SUFFIX}"
+
+
+def conflict_property(name: str) -> str:
+    """The conflict-carrier candidates companion of field ``name`` (lane N20)."""
+    return f"{name}{CONFLICT_SUFFIX}"
 
 
 def confidence_property(name: str) -> str:
@@ -164,6 +198,18 @@ def full_mode(name: str, row_schema: Mapping[str, Any]) -> bool:
 
 
 @dataclass(frozen=True)
+class FieldState:
+    """One field's conflict-carrier state (lane N20): ``conflicting`` or ``unknown``.
+
+    ``conflict`` is the wire block (``{"candidates": [...]}``) or None when the
+    state travels alone.
+    """
+
+    state: str
+    conflict: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
 class Selection:
     """Selected values and, for full-mode fields only, their provenance."""
 
@@ -171,6 +217,8 @@ class Selection:
     provenance: dict[str, str] = field(default_factory=dict)
     rejected: tuple[str, ...] = ()
     """Full-mode fields whose observed value did not match its declaration: not sent."""
+    states: dict[str, FieldState] = field(default_factory=dict)
+    """Lane N20: full-mode fields sent with no value whose evidence is conflicting or unknown."""
 
 
 def select(
@@ -181,6 +229,7 @@ def select(
     conflicting: Iterable[str] = (),
     row_schema: Mapping[str, Any] | None,
     id_property: str | None = None,
+    evidence_states: Mapping[str, FieldState] | None = None,
 ) -> Selection:
     """Choose each field's value and provenance (G1, G2, G5); legacy is unchanged.
 
@@ -203,6 +252,7 @@ def select(
     values: dict[str, Any] = {}
     provenance: dict[str, str] = {}
     rejected: list[str] = []
+    states: dict[str, FieldState] = {}
     for name, value in admitted.items():
         if name in meta or full_mode(name, row_schema):
             continue
@@ -219,7 +269,131 @@ def select(
             rejected.append(name)
         elif choice is not None:
             provenance[name], values[name] = choice
-    return Selection(values=values, provenance=provenance, rejected=tuple(rejected))
+        elif (
+            line_declared
+            and evidence_states
+            and name in evidence_states
+            and not _declares_marker(name, row_schema)
+        ):
+            # Lane N20: no value is sent, and the evidence says why (conflicting
+            # or unknown). A field whose value was chosen is known: no marker.
+            states[name] = evidence_states[name]
+    return Selection(values=values, provenance=provenance, rejected=tuple(rejected), states=states)
+
+
+def _declares_marker(name: str, row_schema: Mapping[str, Any]) -> bool:
+    """The row schema declares ``F_state`` or ``F_conflict`` itself: a declared value
+    is never overwritten by a marker, so F gets none (lane N20, T14)."""
+    collides = state_property(name) in row_schema or conflict_property(name) in row_schema
+    if collides:
+        logger.warning(
+            "sync_conflict_marker_skipped",
+            field=name,
+            reason="the row schema declares a property of the marker's name; no marker is sent",
+        )
+    return collides
+
+
+def evidence_state(
+    entry: Mapping[str, Any], *, conflict_allowed: bool, field_name: str = ""
+) -> FieldState | None:
+    """The conflict-carrier state of one ``field_evidence`` entry, or None when it is known.
+
+    ``conflicting`` carries its candidates (:func:`conflict_block`) only when
+    ``conflict_allowed`` (the field is known not to be PII-class); otherwise, or
+    when the block would break the carrier's bounds, the state travels alone.
+    ``unknown`` never carries candidates. Any other state is known: no marker.
+    """
+    state = entry.get("state") if isinstance(entry, Mapping) else None
+    if state == STATE_UNKNOWN:
+        return FieldState(STATE_UNKNOWN)
+    if state != STATE_CONFLICTING:
+        return None
+    block = None
+    if conflict_allowed:
+        block = conflict_block(entry.get("conflict"), field_name=field_name)
+    return FieldState(STATE_CONFLICTING, block)
+
+
+def _candidate_source(candidate: Mapping[str, Any]) -> str | None:
+    if candidate.get("derivation"):
+        return "inference"
+    kinds = {
+        _CANDIDATE_SOURCES.get(str(source.get("source_type")))
+        for source in candidate.get("sources") or []
+        if isinstance(source, Mapping)
+    }
+    kinds.discard(None)
+    return kinds.pop() if len(kinds) == 1 else None
+
+
+def _carrier_scalar(value: Any) -> bool:
+    if isinstance(value, bool | int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return isinstance(value, str) and len(value) <= CONFLICT_MAX_VALUE_CHARS
+
+
+_CARRIER_SOURCES = frozenset(_CANDIDATE_SOURCES.values())
+
+
+def valid_conflict_block(block: Any) -> bool:
+    """Whether ``block`` is a wire ``F_conflict`` of joint conflict carrier v1 (lane N20)."""
+    if not isinstance(block, Mapping) or set(block) - {"candidates", "evidence_ref"}:
+        return False
+    if "evidence_ref" in block and not isinstance(block["evidence_ref"], str):
+        return False
+    candidates = block.get("candidates")
+    if not isinstance(candidates, list) or not (
+        CONFLICT_MIN_CANDIDATES <= len(candidates) <= CONFLICT_MAX_CANDIDATES
+    ):
+        return False
+    return all(
+        isinstance(c, Mapping)
+        and set(c) == {"value", "source", "confidence"}
+        and _carrier_scalar(c["value"])
+        and c["source"] in _CARRIER_SOURCES
+        and as_confidence(c["confidence"]) is not None
+        for c in candidates
+    )
+
+
+def conflict_block(conflict: Any, *, field_name: str = "") -> dict[str, Any] | None:
+    """``{"candidates": [...]}`` for the wire, or None: the state then travels alone.
+
+    Joint conflict carrier v1: 2 to 8 candidates, each a scalar value (a string
+    of at most 256 characters), a ``source`` (observation, claim or inference)
+    and a ``confidence`` in [0, 1]. A block outside those bounds is never sent
+    in part: it is omitted whole and logged (fail closed to state only).
+    """
+    candidates = conflict.get("candidates") if isinstance(conflict, Mapping) else None
+    reason = None
+    out: list[dict[str, Any]] = []
+    if not isinstance(candidates, list) or not (
+        CONFLICT_MIN_CANDIDATES <= len(candidates) <= CONFLICT_MAX_CANDIDATES
+    ):
+        reason = "candidate_count"
+    else:
+        for candidate in candidates:
+            if not isinstance(candidate, Mapping) or not _carrier_scalar(candidate.get("value")):
+                reason = "candidate_value"
+                break
+            source = _candidate_source(candidate)
+            confidence = as_confidence(candidate.get("confidence"))
+            if source is None:
+                reason = "candidate_source"
+                break
+            if confidence is None:
+                # Q1 (N20 SPEC): an observation states no confidence. Until the
+                # carrier says how to send one without it, the block is omitted.
+                reason = "candidate_confidence"
+                break
+            out.append({"value": candidate["value"], "source": source, "confidence": confidence})
+    if reason is not None:
+        logger.info("sync_conflict_block_omitted", field=field_name, reason=reason)
+        return None
+    return {"candidates": out}
 
 
 _REJECTED = ("rejected", None)
@@ -314,6 +488,7 @@ def label(
     provenance: Mapping[str, str],
     row_schema: Mapping[str, Any] | None,
     confidences: Mapping[str, Any] | None = None,
+    states: Mapping[str, FieldState] | None = None,
 ) -> dict[str, Any]:
     """Attach each full-mode field's provenance by the declared convention (G1).
 
@@ -358,6 +533,15 @@ def label(
         # sees the row CEG would receive, and a row left with only
         # ``line_provenance`` is recognised as empty.
         fields = {k: v for k, v in fields.items() if k in row_schema and k != LINE_PROVENANCE}
+        # Lane N20: each marker field's state (and candidates) rides the row
+        # under the same line_provenance: enriched as a value would. The value
+        # itself is not in the row: the field had none to send.
+        for name, marker in (states or {}).items():
+            if name in fields:
+                continue
+            fields[state_property(name)] = marker.state
+            if marker.conflict is not None:
+                fields[conflict_property(name)] = marker.conflict
         if any(key != SYNC_VERSION for key in fields):
             fields[LINE_PROVENANCE] = ENRICHED
     # A companion travels only with its value: one whose value did not survive
@@ -373,10 +557,17 @@ def _carries_companion(value: Any) -> bool:
     return not isinstance(value, Mapping | list)
 
 
+def _marker_values(fields: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """The conflict-carrier companions ``fields`` carries for field ``name`` (lane N20)."""
+    keys = (state_property(name), conflict_property(name))
+    return {key: fields[key] for key in keys if key in fields}
+
+
 def apply_echo_guard(
     fields: Mapping[str, Any],
     provenance: Mapping[str, str],
     settled: Mapping[str, Mapping[str, Any]],
+    states: Mapping[str, FieldState] | None = None,
 ) -> dict[str, Any]:
     """Drop full-mode fields the graph provably holds already (G4).
 
@@ -397,6 +588,15 @@ def apply_echo_guard(
     """
     kept = dict(fields)
     kept.pop(COMPANION_STATE, None)  # record_companion_state is this record's only source
+    kept.pop(MARKER_STATE, None)
+    for name in states or {}:
+        # Lane N20: a marker the graph provably holds already (the same state and
+        # candidates, settled by an acknowledged intent) is not sent again. A
+        # changed marker, or one the graph does not hold, is sent.
+        markers = _marker_values(kept, name)
+        if markers and name not in kept and dict(settled.get(name) or {}) == markers:
+            for key in markers:
+                kept.pop(key, None)
     for name in provenance:
         known = settled.get(name)
         if known is None or name not in kept:
@@ -429,7 +629,7 @@ def apply_echo_guard(
     # nothing is sent. The loop above never removes ``line_provenance``; a row
     # the guard suppressed nothing from is returned as it came.
     if (
-        len(kept) < len(fields) - (COMPANION_STATE in fields)
+        len(kept) < len(fields) - (COMPANION_STATE in fields) - (MARKER_STATE in fields)
         and set(kept) == {LINE_PROVENANCE}
         and kept[LINE_PROVENANCE] == ENRICHED
     ):
@@ -438,7 +638,9 @@ def apply_echo_guard(
 
 
 def record_companion_state(
-    fields: Mapping[str, Any], provenance: Mapping[str, str]
+    fields: Mapping[str, Any],
+    provenance: Mapping[str, str],
+    states: Mapping[str, FieldState] | None = None,
 ) -> dict[str, Any]:
     """``fields`` with the companion state of each enriched scalar it carries (L10-c4).
 
@@ -449,7 +651,16 @@ def record_companion_state(
     (``pg_store.settled_graph_fields``). A field set with no such field is
     returned unchanged; the row projection never sends the record.
     """
-    recorded = {k: v for k, v in fields.items() if k != COMPANION_STATE}
+    recorded = {k: v for k, v in fields.items() if k not in (COMPANION_STATE, MARKER_STATE)}
+    # Lane N20: the markers each marker field is sent with, so an acknowledged
+    # intent settles them for the echo guard (pg_store.settled_graph_fields).
+    markers = {
+        name: _marker_values(recorded, name)
+        for name in (states or {})
+        if name not in recorded and _marker_values(recorded, name)
+    }
+    if markers:
+        recorded[MARKER_STATE] = markers
     state = {
         name: recorded.get(confidence_property(name))
         for name, source in provenance.items()

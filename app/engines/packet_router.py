@@ -76,14 +76,21 @@ from app.engines.spec_types import (
 from app.engines.sync_field_set import (
     COMPANION_STATE,
     CONFIDENCE_SUFFIX,
+    CONFLICT_SUFFIX,
     ENRICHED,
     LINE_PROVENANCE,
+    MARKER_STATE,
+    MARKER_STATES,
     ROW_PROVENANCE_SUFFIX,
+    STATE_SUFFIX,
     SYNC_VERSION,
     as_confidence,
+    conflict_property,
     full_mode,
     provenance_properties,
     provenance_property,
+    state_property,
+    valid_conflict_block,
 )
 
 if TYPE_CHECKING:
@@ -678,6 +685,13 @@ def _optional_version(value: Any) -> bool:
     return value is None or _is_int(value)
 
 
+def conflict_marker_enabled() -> bool:
+    """Whether joint conflict carrier v1 is on (``L9_GRAPH_CONFLICT_MARKER_ENABLED``), per call."""
+    from app.core.config import get_settings
+
+    return bool(getattr(get_settings(), "l9_graph_conflict_marker_enabled", False))
+
+
 def retraction_enabled() -> bool:
     """Whether joint retraction v1 is on (``L9_GRAPH_RETRACTION_ENABLED``), read per call."""
     from app.core.config import get_settings
@@ -1071,7 +1085,15 @@ def _shared_values_withheld(
     no shared value (only ``line_provenance``, or nothing shared): such a row
     loses no shared field and is still sent.
     """
-    if not set(fields) & _shared_fields_of(contract):
+    shared = _shared_fields_of(contract)
+    # Lane N20: a marker of a shared field is shared too (it says the field has
+    # no value to send and why), so a marker-only row is withheld like a value.
+    markers = (
+        {state_property(n) for n in shared} | {conflict_property(n) for n in shared}
+        if conflict_marker_enabled()
+        else set()
+    )
+    if not set(fields) & (shared | markers):
         return ()
     _, withheld = _withhold_shared(fields, contract)
     return withheld
@@ -1117,6 +1139,10 @@ def _withhold_shared(
         | {name + CONFIDENCE_SUFFIX for name in shared}
         | {LINE_PROVENANCE}
     )
+    if conflict_marker_enabled():
+        # Lane N20: a shared field's conflict-carrier markers go with it.
+        held |= {state_property(name) for name in shared}
+        held |= {conflict_property(name) for name in shared}
     kept = {k: v for k, v in fields.items() if k not in held}
     return kept, tuple(sorted(k for k in fields if k in held))
 
@@ -1149,6 +1175,10 @@ EXTENSION_MAX_VALUE_BYTES = 4096
 #: narrowest form any CEG property name takes; anything else is logged, not sent.
 _EXTENSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _EXTENSION_RESERVED_SUFFIXES = (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
+#: Lane N20: ``_state`` and ``_conflict`` are the conflict carrier's companions;
+#: while the carrier is on, an extension key of such a name could spoof one, so
+#: none is sent. Off, extension names are judged exactly as before.
+_EXTENSION_MARKER_SUFFIXES = (STATE_SUFFIX, CONFLICT_SUFFIX)
 _EXTENSION_RESERVED_NAMES = frozenset({SYNC_VERSION, LINE_PROVENANCE})
 #: CEG's storage prefix for a captured key: never a name EIE sends.
 EXTENSION_CAPTURE_PREFIX = "xenr_"
@@ -1167,6 +1197,7 @@ def extension_key_defect(name: str, value: Any) -> str | None:
         not _EXTENSION_NAME.fullmatch(name)
         or name.startswith(EXTENSION_CAPTURE_PREFIX)
         or name.endswith(_EXTENSION_RESERVED_SUFFIXES)
+        or (name.endswith(_EXTENSION_MARKER_SUFFIXES) and conflict_marker_enabled())
         or name in _EXTENSION_RESERVED_NAMES
     ):
         return "bad_name"
@@ -1216,6 +1247,7 @@ _ROW_METADATA = frozenset(
         LINE_PROVENANCE,
         SYNC_VERSION,
         COMPANION_STATE,
+        MARKER_STATE,
         EXTENSION_ATTESTATION,
         LINE_EXTENSION_ATTESTATION,
         LINE_EXTENSION_HELD,
@@ -1588,15 +1620,22 @@ def project_graph_sync_row(
             LINE_EXTENSION_SETTLED,
             EXTENSION_HELD,
             COMPANION_STATE,
+            MARKER_STATE,
         }
         | set(extensions)
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}
     )
+    markers: dict[str, Any] = {}
     for key, value in fields.items():
         if key in deferred:
             continue
         decl = schema.get(key)
+        if decl is None and _marker_base(key, schema) is not None:
+            # Lane N20: a conflict-carrier companion of a full-mode field; decided
+            # once the row's values are known (_keep_conflict_markers).
+            markers[key] = value
+            continue
         if key.endswith(CONFIDENCE_SUFFIX) and key[: -len(CONFIDENCE_SUFFIX)] in schema:
             # A companion of a declared value, declared itself or not: decided
             # once the row's values are known (A2 (b), lane L10-c).
@@ -1621,6 +1660,7 @@ def project_graph_sync_row(
     )
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
     _keep_confidence_companions(row, fields, companions, dropped, schema)
+    _keep_conflict_markers(row, markers, dropped)
     sent, pending, overflow, rejected = _keep_extension_keys(
         row, fields, extensions, schema, supported=extensions_supported
     )
@@ -1703,6 +1743,52 @@ def _keep_extension_keys(
         budget -= cost
         sent.append(name)
     return tuple(sent), (), tuple(overflow), tuple(rejected)
+
+
+def _marker_base(key: str, schema: Mapping[str, Any]) -> str | None:
+    """The full-mode field a conflict-carrier companion names, or None (lane N20).
+
+    None whenever the carrier is off: such a key is then an undeclared key, as before.
+    """
+    if not conflict_marker_enabled():
+        return None
+    for suffix in (STATE_SUFFIX, CONFLICT_SUFFIX):
+        if key.endswith(suffix):
+            base = key[: -len(suffix)]
+            if base and full_mode(base, schema):
+                return base
+    return None
+
+
+def _keep_conflict_markers(
+    row: dict[str, Any], markers: Mapping[str, Any], dropped: list[str]
+) -> None:
+    """Keep ``F_state`` / ``F_conflict`` in ``row`` only as joint conflict carrier v1 allows.
+
+    Lane N20 (D16 A). Kept only on an enriched row (``line_provenance:
+    enriched``) that does not carry F itself (a marker stands for a value EIE
+    has not got), with ``F_state`` one of ``conflicting`` / ``unknown`` and
+    ``F_conflict`` beside ``F_state: conflicting`` only, in the carrier's bounds
+    (:func:`sync_field_set.valid_conflict_block`). Anything else is dropped; a
+    bad ``F_conflict`` leaves the state to travel alone.
+    """
+    enriched = row.get(LINE_PROVENANCE) == ENRICHED
+    for key, value in markers.items():
+        if not key.endswith(STATE_SUFFIX):
+            continue
+        base = key[: -len(STATE_SUFFIX)]
+        if not enriched or base in row or value not in MARKER_STATES:
+            dropped.append(key)
+            continue
+        row[key] = value
+    for key, value in markers.items():
+        if not key.endswith(CONFLICT_SUFFIX):
+            continue
+        base = key[: -len(CONFLICT_SUFFIX)]
+        if row.get(state_property(base)) == "conflicting" and valid_conflict_block(value):
+            row[key] = value
+        else:
+            dropped.append(key)
 
 
 def _keep_confidence_companions(

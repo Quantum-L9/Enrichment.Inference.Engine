@@ -329,6 +329,50 @@ def observed_values(
     return observed, frozenset(conflicting)
 
 
+def _pii_fields(domain_spec: Mapping[str, Any] | None) -> frozenset[str] | None:
+    """The fields the cartridge declares PII-class (``compliance.pii.fields``), or None.
+
+    None means EIE cannot tell: joint conflict carrier v1 then sends a field's
+    state alone, never its candidates (lane N20, Q2).
+    """
+    compliance = (domain_spec or {}).get("compliance")
+    pii = compliance.get("pii") if isinstance(compliance, Mapping) else None
+    declared = pii.get("fields") if isinstance(pii, Mapping) else None
+    if not isinstance(declared, list):
+        return None
+    return frozenset(str(name) for name in declared)
+
+
+def field_states(
+    result: Mapping[str, Any], domain_spec: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Each field's conflict-carrier state from the converge's ``field_evidence`` (lane N20).
+
+    Only with ``L9_GRAPH_CONFLICT_MARKER_ENABLED``; otherwise empty, so nothing
+    downstream changes. ``conflicting`` and ``unknown`` entries yield a state
+    (:func:`sync_field_set.evidence_state`); every other entry is known. The
+    candidates travel only for a field the cartridge declares non-PII.
+    """
+    from app.engines import sync_field_set
+
+    if not getattr(get_settings(), "l9_graph_conflict_marker_enabled", False):
+        return {}
+    evidence = result.get("field_evidence")
+    if not isinstance(evidence, Mapping):
+        return {}
+    pii = _pii_fields(domain_spec)
+    states: dict[str, Any] = {}
+    for name, entry in evidence.items():
+        if not isinstance(entry, Mapping):
+            continue
+        state = sync_field_set.evidence_state(
+            entry, conflict_allowed=pii is not None and name not in pii, field_name=str(name)
+        )
+        if state is not None:
+            states[str(name)] = state
+    return states
+
+
 def graph_origin_fields(result: Mapping[str, Any]) -> frozenset[str]:
     """Fields whose final value was last written by a graph-inference-result seed.
 
@@ -499,6 +543,7 @@ async def converge_graph_fields(
         conflicting=conflicting,
         row_schema=row_schema,
         id_property=contract.id_property if contract is not None else None,
+        evidence_states=field_states(result, domain_spec),
     )
     if selection.rejected:
         logger.warning(
@@ -524,12 +569,17 @@ async def converge_graph_fields(
         selection.provenance,
         row_schema,
         label_confidences,
+        states=selection.states,
     )
     unguarded = fields
-    guarded = bool(selection.provenance and entity_id and contract is not None)
+    guarded = bool(
+        (selection.provenance or selection.states) and entity_id and contract is not None
+    )
     if guarded and contract is not None and entity_id:
         settled = await _settled_graph_fields(tenant, entity_id, contract.entity_type)
-        fields = sync_field_set.apply_echo_guard(fields, selection.provenance, settled)
+        fields = sync_field_set.apply_echo_guard(
+            fields, selection.provenance, settled, states=selection.states
+        )
     if include_graph_only and contract is not None and row_schema:
         fields = await _with_extension_keys(
             fields,
@@ -551,7 +601,9 @@ async def converge_graph_fields(
         # L10-c4 (M-L10C4-C): the intent records each enriched value's companion
         # state, so an acknowledged write settles it for the next guard. Recorded
         # on the final field set: the extension step may restore the unguarded one.
-        fields = sync_field_set.record_companion_state(fields, selection.provenance)
+        fields = sync_field_set.record_companion_state(
+            fields, selection.provenance, selection.states
+        )
     return fields
 
 
