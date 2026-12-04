@@ -79,10 +79,19 @@ ACK_OUTCOME: Final = "outcome"
 ACK_STORED_VERSION: Final = "stored_version"
 ACK_INCOMING_VERSION: Final = "incoming_version"
 ACK_DETAIL: Final = "detail"
-#: Outcomes. Only ``withdrawn`` (a withdraw row) and ``reinstated`` (a re-assert
-#: of withdrawn evidence) are successes; every other outcome is recorded.
+#: Outcomes of a withdraw row. Only ``withdrawn`` is a success; every other
+#: outcome is recorded.
 ACK_WITHDRAWN: Final = "withdrawn"
+#: Outcomes of a versioned assert row (CEG #666 engine/handlers.py). ``created``,
+#: ``replayed``, ``version_advanced`` (a strictly newer assert of live evidence:
+#: both counts 0, the edge's version moved) and ``reinstated`` (an assert of
+#: withdrawn evidence) are successes; ``assertion_not_newer`` (an equal-or-lower
+#: assert of withdrawn evidence) changes nothing and is a refusal.
+ACK_CREATED: Final = "created"
+ACK_REPLAYED: Final = "replayed"
+ACK_VERSION_ADVANCED: Final = "version_advanced"
 ACK_REINSTATED: Final = "reinstated"
+ACK_ASSERTION_NOT_NEWER: Final = "assertion_not_newer"
 #: An equal version: a no-op. The same reason N17's node-sync withdrawal uses,
 #: so it is defined once, in retraction_wire.
 ACK_NOT_NEWER: Final = retraction_wire.REASON_NOT_NEWER
@@ -91,14 +100,16 @@ ACK_STALE: Final = "stale_evidence_version"
 ACK_NOT_FOUND: Final = "withdrawal_evidence_not_found"
 ACK_NOT_OWNER: Final = "withdrawal_not_owner"
 ACK_ROW_INVALID: Final = "withdrawal_row_invalid"
-ACK_OUTCOMES: Final = frozenset(
-    {
-        ACK_WITHDRAWN,
-        ACK_REINSTATED,
-        ACK_NOT_NEWER,
-        ACK_STALE,
-        ACK_NOT_FOUND,
-        ACK_NOT_OWNER,
-        ACK_ROW_INVALID,
-    }
+#: The outcomes CEG may give a withdraw row.
+WITHDRAW_OUTCOMES: Final = frozenset(
+    {ACK_WITHDRAWN, ACK_NOT_NEWER, ACK_STALE, ACK_NOT_FOUND, ACK_NOT_OWNER, ACK_ROW_INVALID}
 )
+#: The successful outcomes of a versioned assert row.
+ASSERT_SUCCESS_OUTCOMES: Final = frozenset(
+    {ACK_CREATED, ACK_REPLAYED, ACK_VERSION_ADVANCED, ACK_REINSTATED}
+)
+#: The outcomes CEG may give a versioned assert row.
+ASSERT_OUTCOMES: Final = ASSERT_SUCCESS_OUTCOMES | frozenset(
+    {ACK_ASSERTION_NOT_NEWER, ACK_STALE, ACK_ROW_INVALID}
+)
+ACK_OUTCOMES: Final = WITHDRAW_OUTCOMES | ASSERT_OUTCOMES

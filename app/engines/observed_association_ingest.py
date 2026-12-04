@@ -76,6 +76,7 @@ SYNCED = "SYNCED"
 # Lane N21: withdrawal answers. WITHDRAWN is the only success.
 WITHDRAWN = "WITHDRAWN"
 REINSTATED = "REINSTATED"
+VERSION_ADVANCED = "VERSION_ADVANCED"
 LEDGER_UNAVAILABLE = "LEDGER_UNAVAILABLE"
 _WITHDRAWAL_REFUSALS = (
     "WITHDRAWAL_NOT_NEWER",
@@ -83,6 +84,7 @@ _WITHDRAWAL_REFUSALS = (
     "WITHDRAWAL_EVIDENCE_NOT_FOUND",
     "WITHDRAWAL_NOT_OWNER",
     "WITHDRAWAL_ROW_INVALID",
+    "ASSERTION_NOT_NEWER",
     "EVIDENCE_VERSION_NOT_RECORDED",
 )
 
@@ -101,6 +103,7 @@ _OUTCOME_BY_STATUS: dict[str, str] = {
     LEDGER_UNAVAILABLE: RETRYABLE_OUTCOME,
     WITHDRAWN: SYNCED_OUTCOME,
     REINSTATED: SYNCED_OUTCOME,
+    VERSION_ADVANCED: SYNCED_OUTCOME,
     **dict.fromkeys(_WITHDRAWAL_REFUSALS, REFUSED_OUTCOME),
 }
 
@@ -172,7 +175,7 @@ def _from_core(core: ObservedRelationshipResult, source_ref: str) -> dict[str, A
         "source_ref": core.source_ref or source_ref,
         "mapping_verification": verification,
     }
-    if core.status.value in (WITHDRAWN, REINSTATED):
+    if core.status.value in (WITHDRAWN, REINSTATED, VERSION_ADVANCED):
         return _result(core.status.value, "", outcome=SYNCED_OUTCOME, **common)
     if core.status.value != SYNCED:
         return _result(core.status.value, core.detail, **common)

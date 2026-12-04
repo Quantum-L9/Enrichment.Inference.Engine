@@ -108,6 +108,8 @@ Keys: `contract`, `outcome`, `status`, `evidence_ref`, `source_ref`, `mapping_ve
 | `refused` | `WITHDRAWAL_NOT_OWNER` | Withdrawal only. Permanent: another provider or source carried it. |
 | `refused` | `WITHDRAWAL_ROW_INVALID` | Withdrawal only (or a versioned assert CEG refused). Permanent: CEG found the row invalid. |
 | `synced` | `REINSTATED` | Flag on only: an assert of evidence CEG had withdrawn. Mark sent. |
+| `synced` | `VERSION_ADVANCED` | Flag on only: a strictly newer assert of live evidence; the edge's version moved. Mark sent. |
+| `refused` | `ASSERTION_NOT_NEWER` | Flag on only: an equal-or-lower assert of withdrawn evidence; nothing changed. Permanent. |
 | `refused` | `EVIDENCE_VERSION_NOT_RECORDED` | Withdrawal only. Permanent: EIE recorded no version for this evidence and does not guess. |
 | `retryable` | `LEDGER_UNAVAILABLE` | Withdrawal only. Retry: EIE could not read the evidence it carried. |
 
@@ -210,10 +212,14 @@ A withdrawal names the same `association` it asserted. It never names an
 
 **Assert.** The row carries `op: "assert"`, and `evidence_version` when the
 request did (CEG stores it on the edge; EIE does not send the optional
-`relationship_type`). A row outcome of `reinstated` (withdrawn evidence asserted
-again) answers `synced/REINSTATED`; a recognised refusal
-(`stale_evidence_version`, `withdrawal_row_invalid`, ...) answers the matching
-`refused` status. Once CEG acknowledges it, EIE records the evidence in `relationship_evidence_ledger`
+`relationship_type`). CEG answers a versioned assert row `created`, `replayed`,
+`version_advanced`, `reinstated` or `assertion_not_newer` (and may answer
+`stale_evidence_version` or `withdrawal_row_invalid`). `created` and `replayed`
+are decided by the counts as before; `version_advanced` (a strictly newer assert
+of live evidence, both counts 0) answers `synced/VERSION_ADVANCED` and
+`reinstated` (withdrawn evidence asserted again) `synced/REINSTATED`, and both
+are recorded as carried at the new version; `assertion_not_newer` and the
+other refusals answer the matching `refused` status and are not recorded. Once CEG acknowledges it, EIE records the evidence in `relationship_evidence_ledger`
 (migration 008): tenant, `evidence_ref`, the provider and attested source node
 that first carried it, the endpoint, and the highest version seen. A ledger
 write failure answers `retryable/NOT_ACKNOWLEDGED`; the resend replays in CEG

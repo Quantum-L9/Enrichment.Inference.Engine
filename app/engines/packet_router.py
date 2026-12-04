@@ -2292,7 +2292,7 @@ def _withdrawal_result(
         reason=assertion.withdraw_reason,
         outcome=outcome,
     )
-    if outcome is None or outcome == relwire.ACK_REINSTATED:
+    if outcome is None or outcome not in relwire.WITHDRAW_OUTCOMES:
         return RelationshipSyncResult(
             RelationshipSyncOutcome.NOT_ACKNOWLEDGED,
             f"answer does not report this withdrawal on endpoint {contract.entity_type!r}",
@@ -2307,21 +2307,25 @@ def _versioned_assert_result(
 ) -> RelationshipSyncResult | None:
     """Lane N21: an assert row carrying ``op`` -- CEG's row outcome, when it names one.
 
-    ``reinstated`` (withdrawn evidence asserted again) is a success even when the
-    created/replayed counts do not show one; a recognised refusal is reported
-    with its outcome. None leaves the classification to the counts, as before.
+    ``version_advanced`` (a newer assert of live evidence) and ``reinstated``
+    (withdrawn evidence asserted again) are successes the created/replayed counts
+    do not show; ``created`` and ``replayed`` are left to those counts; a
+    recognised refusal (``assertion_not_newer``, ``stale_evidence_version``,
+    ``withdrawal_row_invalid``) is reported with its outcome. None leaves the
+    classification to the counts, as before.
     """
     outcome = relationship_row_outcome(
         ack, entity_type=contract.entity_type, row=_relationship_sync_row(assertion)
     )
-    if outcome is None:
+    if outcome not in relwire.ASSERT_OUTCOMES or outcome in (
+        relwire.ACK_CREATED,
+        relwire.ACK_REPLAYED,
+    ):
         return None
-    if outcome == relwire.ACK_REINSTATED:
+    if outcome in relwire.ASSERT_SUCCESS_OUTCOMES:
         return RelationshipSyncResult(
-            RelationshipSyncOutcome.ACKNOWLEDGED, "reinstated by CEG", ack, outcome
+            RelationshipSyncOutcome.ACKNOWLEDGED, f"CEG answered {outcome}", ack, outcome
         )
-    if outcome == relwire.ACK_WITHDRAWN:
-        return None
     logger.warning(
         "relationship_assert_refused", evidence_ref=assertion.evidence_ref, outcome=outcome
     )

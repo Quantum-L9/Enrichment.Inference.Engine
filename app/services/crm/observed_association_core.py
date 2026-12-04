@@ -87,6 +87,10 @@ class ProducerStatus(StrEnum):
     WITHDRAWAL_ROW_INVALID = "WITHDRAWAL_ROW_INVALID"
     # A re-assert of evidence CEG had withdrawn: a success.
     REINSTATED = "REINSTATED"
+    # A strictly newer assert of live evidence: a success (the edge's version moved).
+    VERSION_ADVANCED = "VERSION_ADVANCED"
+    # An equal-or-lower assert of withdrawn evidence: nothing changed; a refusal.
+    ASSERTION_NOT_NEWER = "ASSERTION_NOT_NEWER"
     # Refused locally: EIE recorded no version for this evidence, so it cannot
     # tell whether the withdrawal is newer, and does not guess (CTO ruling Q4).
     EVIDENCE_VERSION_NOT_RECORDED = "EVIDENCE_VERSION_NOT_RECORDED"
@@ -103,6 +107,8 @@ WITHDRAWAL_STATUS_BY_ACK: dict[str, ProducerStatus] = {
     relwire.ACK_NOT_OWNER: ProducerStatus.WITHDRAWAL_NOT_OWNER,
     relwire.ACK_ROW_INVALID: ProducerStatus.WITHDRAWAL_ROW_INVALID,
     relwire.ACK_REINSTATED: ProducerStatus.REINSTATED,
+    relwire.ACK_VERSION_ADVANCED: ProducerStatus.VERSION_ADVANCED,
+    relwire.ACK_ASSERTION_NOT_NEWER: ProducerStatus.ASSERTION_NOT_NEWER,
 }
 
 
@@ -395,10 +401,15 @@ async def _acknowledged_result(
         )
     # D-9: CEG refuses a row whose association its own observedfrom does not
     # declare, so its acknowledgment of a row carrying one is a cross-check.
-    reinstated = sync.row_outcome == relwire.ACK_REINSTATED
+    # reinstated / version_advanced are named; created, replayed or no row
+    # outcome are SYNCED, decided by the counts as before.
+    status = {
+        relwire.ACK_REINSTATED: ProducerStatus.REINSTATED,
+        relwire.ACK_VERSION_ADVANCED: ProducerStatus.VERSION_ADVANCED,
+    }.get(sync.row_outcome or "", ProducerStatus.SYNCED)
     return resolved_result(
         contract,
-        ProducerStatus.REINSTATED if reinstated else ProducerStatus.SYNCED,
+        status,
         "acknowledged by CEG",
         evidence_ref,
         source_ref,

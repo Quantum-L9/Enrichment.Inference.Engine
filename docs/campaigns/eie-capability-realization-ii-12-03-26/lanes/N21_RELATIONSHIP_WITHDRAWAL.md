@@ -320,3 +320,20 @@ matching entry, is `retryable/NOT_ACKNOWLEDGED`.
 
 **Status of CEG #666.** Core-green, but not yet audited or merged. The CTO will
 relay any audit change.
+
+## 12. Audit finding (#548, b11a88a): versioned-assert outcomes
+
+The auditor showed that CEG #666 (engine/handlers.py) answers a versioned
+assert row with one of five outcomes; §11 did not handle all of them.
+
+| Outcome | EIE result | Recorded as carried |
+|---|---|---|
+| `created`, `replayed` | decided by the counts, as before | yes |
+| `version_advanced` (a strictly newer assert of live evidence; both counts 0) | `synced/VERSION_ADVANCED` | yes, at the new version |
+| `reinstated` | `synced/REINSTATED` | yes |
+| `assertion_not_newer` | `refused/ASSERTION_NOT_NEWER` | no |
+
+The wire now keeps separate outcome sets for each op: `WITHDRAW_OUTCOMES`,
+`ASSERT_OUTCOMES` and `ASSERT_SUCCESS_OUTCOMES`. A withdraw row answered with
+an assert-only outcome is `retryable/NOT_ACKNOWLEDGED`. The auditor's tests are
+unedited.

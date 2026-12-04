@@ -961,3 +961,46 @@ async def test_audit_an_equal_version_assert_of_withdrawn_evidence_is_refused(
     result, _ = await run(router, env, _assert_request(4), ledger, gate=gate)
     assert result["outcome"] == "refused", result
     assert ledger.rows[(TENANT, ref)].state == STATE_WITHDRAWN
+
+
+# ── Builder follow-up to the auditor findings: the outcome sets stay per op ──
+
+
+@pytest.mark.parametrize(
+    "outcome", [relwire.ACK_CREATED, relwire.ACK_VERSION_ADVANCED, relwire.ACK_ASSERTION_NOT_NEWER]
+)
+async def test_a_withdraw_row_answered_with_an_assert_outcome_is_retryable(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+    outcome: str,
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    result, _ = await run(
+        router, env, _withdraw_request(4), ledger, gate=withdrawal_ack(ref, outcome)
+    )
+    assert (result["outcome"], result["status"]) == ("retryable", "NOT_ACKNOWLEDGED")
+    assert ledger.answers == []
+
+
+async def test_an_assert_row_answered_created_is_decided_by_the_counts(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=None)
+    gate = withdrawal_ack(ref, relwire.ACK_CREATED, op=relwire.OP_ASSERT, created_count=1)
+    result, _ = await run(router, env, _assert_request(1), ledger, gate=gate)
+    assert (result["outcome"], result["status"], result["created"]) == ("synced", "SYNCED", True)
+    assert ledger.rows[(TENANT, ref)].evidence_version == 1
+
+
+async def test_a_version_advanced_assert_answers_its_own_status(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    gate = withdrawal_ack(ref, relwire.ACK_VERSION_ADVANCED, op=relwire.OP_ASSERT)
+    result, _ = await run(router, env, _assert_request(9), ledger, gate=gate)
+    assert (result["outcome"], result["status"]) == ("synced", "VERSION_ADVANCED")
