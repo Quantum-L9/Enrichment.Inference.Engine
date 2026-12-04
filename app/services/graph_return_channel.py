@@ -211,6 +211,14 @@ def is_retraction_output(output: Any) -> bool:
     return isinstance(output, Mapping) and output.get(OP) == OP_RETRACT
 
 
+def _unknown_op(output: Mapping[str, Any]) -> bool:
+    """Whether ``output`` names an ``op`` that is neither an assert nor ``retract`` (W1)."""
+    from app.engines.retraction_wire import OP, OP_RETRACT
+
+    op = output.get(OP)
+    return op is not None and op != OP_RETRACT
+
+
 def _classify_retraction(
     index: int, output: Mapping[str, Any], tenant_id: str, packet_id: str
 ) -> tuple[GraphReturnRetraction | None, GraphReturnRejection | None]:
@@ -340,6 +348,19 @@ def classify_packet(
     for index, output in enumerate(packet.payload.get("inference_outputs", [])):
         if retracting and is_retraction_output(output):
             continue  # a Half A retraction: classify_retractions owns it
+        if retracting and isinstance(output, Mapping) and _unknown_op(output):
+            # W1 defines two operations: no `op` (assert) and `op: retract`. Any
+            # other `op` is neither: malformed, like any unbindable output, so it
+            # is refused and never bound, recorded or seeded.
+            rejections.append(
+                GraphReturnRejection(
+                    index,
+                    REJECT_MALFORMED,
+                    _identity(output.get("entity_id")),
+                    _identity(output.get("field")),
+                )
+            )
+            continue
         bound, rejection = _classify_output(index, output, tenant_id)
         if retracting and bound is not None and isinstance(output, Mapping):
             bound["finding_key"] = _finding_key(output)

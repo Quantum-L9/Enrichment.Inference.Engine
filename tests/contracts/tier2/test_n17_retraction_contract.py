@@ -30,7 +30,8 @@ NAMES = (
     wire.ACK_NOT_APPLICABLE_OBSERVED,
     wire.REASON_NOT_APPLICABLE_OBSERVED,
     wire.REASON_NOT_NEWER,
-    *wire.RETRACTION_REASONS,
+    # sorted: a frozenset's order depends on the hash seed (xdist collection).
+    *sorted(wire.RETRACTION_REASONS),
 )
 
 

@@ -152,6 +152,10 @@ names: `app/engines/retraction_wire.py` (CEG M2-L3, W1-W4).
   `rule_revision_changed`). Any of them missing or empty, or another reason, is
   `malformed`; one naming another tenant is `cross_tenant` and changes nothing.
   It is never a target and never counts in `targets_queued`.
+- **Any other `op`.** With the flag on, an output whose `op` is present and is
+  not `retract` (for example `Retract` or `withdraw`) is `malformed`. Like any
+  unbindable output it is never recorded or seeded. No `op` is an assert, as
+  before.
 - **Finding key at intake.** An assert output's key
   (`retraction_wire.FINDING_KEY_PATH`) is stored in
   `graph_return_targets.finding_key` (migration 007, nullable).
