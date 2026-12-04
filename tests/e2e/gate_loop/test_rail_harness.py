@@ -1623,19 +1623,46 @@ def test_enrich_judge_passes_the_recorded_shape() -> None:
 @pytest.mark.parametrize(
     ("mutate", "failed"),
     [
-        (lambda r: r.update(gate_signature_valid=False), "response signed by Gate (gate-gl) and verified"),
-        (lambda r: r["response"].update(signing_key_id="eie-gl"), "response signed by Gate (gate-gl) and verified"),
-        (lambda r: r["response"].update(source_node="graph"), "routed by Gate to enrichment-engine"),
-        (lambda r: r["response"]["provenance"].update(original_source_node="operator"), "packet provenance names the consumer origin"),
+        (
+            lambda r: r.update(gate_signature_valid=False),
+            "response signed by Gate (gate-gl) and verified",
+        ),
+        (
+            lambda r: r["response"].update(signing_key_id="eie-gl"),
+            "response signed by Gate (gate-gl) and verified",
+        ),
+        (
+            lambda r: r["response"].update(source_node="graph"),
+            "routed by Gate to enrichment-engine",
+        ),
+        (
+            lambda r: r["response"]["provenance"].update(original_source_node="operator"),
+            "packet provenance names the consumer origin",
+        ),
         (lambda r: r["payload"].update(state="failed"), "state completed"),
         (
             lambda r: r["payload"]["fields"].pop("tier"),
-            ("every requested field returned", "each provider-produced field is the value returned"),
+            (
+                "every requested field returned",
+                "each provider-produced field is the value returned",
+            ),
         ),
-        (lambda r: r["payload"]["feature_vector"]["per_field_confidence"].pop("tier"), "feature_vector lists each requested field as enriched, with a confidence"),
-        (lambda r: r["payload"]["enrichment_payload"]["raw"][0].update(provider="perplexity"), "enrichment_payload names the deterministic provider"),
-        (lambda r: r["payload"]["fields"].update(capacity_tons_month=1.0), "each provider-produced field is the value returned"),
-        (lambda r: r["payload"]["fields"].update(name="renamed"), "each field not produced is the request's own value"),
+        (
+            lambda r: r["payload"]["feature_vector"]["per_field_confidence"].pop("tier"),
+            "feature_vector lists each requested field as enriched, with a confidence",
+        ),
+        (
+            lambda r: r["payload"]["enrichment_payload"]["raw"][0].update(provider="perplexity"),
+            "enrichment_payload names the deterministic provider",
+        ),
+        (
+            lambda r: r["payload"]["fields"].update(capacity_tons_month=1.0),
+            "each provider-produced field is the value returned",
+        ),
+        (
+            lambda r: r["payload"]["fields"].update(name="renamed"),
+            "each field not produced is the request's own value",
+        ),
     ],
 )
 def test_enrich_judge_fails_exactly_the_broken_checks(mutate, failed) -> None:  # type: ignore[no-untyped-def]
@@ -1659,7 +1686,10 @@ def test_refusal_judge_needs_status_code_and_no_dispatch() -> None:
     wrong_code = {**refused, "body": {"detail": {"code": "invalid_transport_packet"}}}
     assert rail.judge_refusal(wrong_code, expected, []) is False
     assert rail.judge_refusal({**refused, "http_status": 400}, expected, []) is False
-    assert rail.judge_refusal({"http_status": 200, "payload": {"state": "completed"}}, expected, []) is False
+    assert (
+        rail.judge_refusal({"http_status": 200, "payload": {"state": "completed"}}, expected, [])
+        is False
+    )
     rogue = {"http_status": 400, "body": {"detail": {"code": "invalid_transport_packet"}}}
     assert rail.judge_refusal(rogue, rail.ENRICH_REFUSALS["rogue-gl"], []) is True
 

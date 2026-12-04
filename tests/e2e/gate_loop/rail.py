@@ -3534,16 +3534,23 @@ def c_enrich_single(p: str) -> list[Result]:
         neg = f"gl-enr-neg-{uuid.uuid4().hex[:6]}"
         cell = drive(
             "post_signed",
-            {"action": "enrich", "tenant": "plasticos", "key_id": key_id,
-             "payload": enrich_payload(neg)},
+            {
+                "action": "enrich",
+                "tenant": "plasticos",
+                "key_id": key_id,
+                "payload": enrich_payload(neg),
+            },
         )
         pid = str(cell.get("request_packet_id") or "")
         events = gate_events_for(since, pid) if pid else []
         try:
             reached = psql(f"select count(*) from enrichment_results where entity_id='{neg}'")
         except ProbeError as exc:
-            return [res1, not_run("IV-R1-E2", "IV-R1", p, a2, str(exc), cells=cells),
-                    not_run("IV-R1-E3", "IV-R1", p, a3, "E2 probe failed")]
+            return [
+                res1,
+                not_run("IV-R1-E2", "IV-R1", p, a2, str(exc), cells=cells),
+                not_run("IV-R1-E3", "IV-R1", p, a3, "E2 probe failed"),
+            ]
         cells[key_id] = {**cell, "entity_id": neg, "gate_events": events, "eie_rows": reached}
         checks2[f"{key_id} refused {expected[0]} {expected[1]}, not dispatched"] = judge_refusal(
             cell, expected, events
@@ -3552,13 +3559,21 @@ def c_enrich_single(p: str) -> list[Result]:
     failed2 = [k for k, v in checks2.items() if not v]
     if failed1:
         res2 = not_run(
-            "IV-R1-E2", "IV-R1", p, a2,
+            "IV-R1-E2",
+            "IV-R1",
+            p,
+            a2,
             "positive control failed: enrich from odoo-gl did not succeed, so the refusals are "
-            "not evidence", checks=checks2, cells=cells,
+            "not evidence",
+            checks=checks2,
+            cells=cells,
         )
     else:
         res2 = Result(
-            "IV-R1-E2", "IV-R1", p, a2,
+            "IV-R1-E2",
+            "IV-R1",
+            p,
+            a2,
             verdict(not failed2, p, signed_claim=True),
             reason="failed: " + "; ".join(failed2) if failed2 else "",
             observed={"checks": checks2, "cells": cells},
@@ -3568,16 +3583,21 @@ def c_enrich_single(p: str) -> list[Result]:
     since3 = stamp()
     s = drive(
         "post_signed",
-        {"action": "enrich-and-sync", "tenant": "plasticos", "key_id": "odoo-gl",
-         "payload": enrich_payload(sid, "enrich-and-sync")},
+        {
+            "action": "enrich-and-sync",
+            "tenant": "plasticos",
+            "key_id": "odoo-gl",
+            "payload": enrich_payload(sid, "enrich-and-sync"),
+        },
     )
     body = (s.get("body") or {}) if isinstance(s.get("body"), dict) else {}
     obs3: dict = {"entity_id": sid, "post": s}
     if s.get("http_status") == 403 and (body.get("detail") or {}).get("code") == (
         "action_not_permitted"
     ):
-        res3 = Result("IV-R1-E3", "IV-R1", p, a3, "BLOCKED", reason=ENRICH_AND_SYNC_POLICY_GAP,
-                      observed=obs3)
+        res3 = Result(
+            "IV-R1-E3", "IV-R1", p, a3, "BLOCKED", reason=ENRICH_AND_SYNC_POLICY_GAP, observed=obs3
+        )
         return [res1, res2, res3]
     time.sleep(8)
     try:
@@ -3602,7 +3622,10 @@ def c_enrich_single(p: str) -> list[Result]:
     failed3 = [k for k, v in checks3.items() if not v]
     obs3.update(checks=checks3, graph=g, eie_log=eie3[-20:])
     res3 = Result(
-        "IV-R1-E3", "IV-R1", p, a3,
+        "IV-R1-E3",
+        "IV-R1",
+        p,
+        a3,
         verdict(not failed3, p, signed_claim=True),
         reason="failed: " + "; ".join(failed3) if failed3 else "",
         observed=obs3,
