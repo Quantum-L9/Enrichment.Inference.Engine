@@ -3477,7 +3477,8 @@ def c_enrich_single(p: str) -> list[Result]:
         "consumer odoo-gl calls enrich on plasticos through Gate: Gate routes it to "
         "enrichment-engine and returns a response it signed; the response carries every requested "
         "field and its provenance (Gate origin, per-field enrichment and confidence, provider and "
-        "the fields it produced); EIE persisted the result"
+        "the fields it produced); EIE persisted the result; plain enrich made no graph write "
+        "(no Facility in Neo4j for the entity)"
     )
     a2 = (
         "unauthorized callers are refused by Gate before dispatch: op-gl (a consumer whose policy "
@@ -3497,6 +3498,11 @@ def c_enrich_single(p: str) -> list[Result]:
     checks1 = judge_enrich(r, request)
     try:
         persisted = psql(f"select count(*) from enrichment_results where entity_id='{eid}'")
+        # Plain `enrich` must not write the graph (two-writer Facility row: only converge
+        # writes it). The graph leg runs detached after the answer, so read Neo4j after the
+        # same window E3 allows it.
+        time.sleep(8)
+        graph1 = facility("plasticos", eid)
     except ProbeError as exc:
         return [
             not_run("IV-R1-E1", "IV-R1", p, a1, str(exc), entity_id=eid),
@@ -3504,6 +3510,9 @@ def c_enrich_single(p: str) -> list[Result]:
             not_run("IV-R1-E3", "IV-R1", p, a3, "positive control not read back", entity_id=eid),
         ]
     checks1["EIE persisted the result (enrichment_results)"] = persisted == ["1"]
+    checks1["plain enrich made no graph write (no Facility in Neo4j)"] = (
+        graph1["facility_count"] == 0
+    )
     root = (r.get("response") or {}).get("root_id")
     e1_events = gate_events_for(since, str(root)) if root else []
     checks1["Gate recorded the dispatch as completed"] = any(
@@ -3524,6 +3533,7 @@ def c_enrich_single(p: str) -> list[Result]:
             "response": r.get("response"),
             "payload": r.get("payload"),
             "eie_persisted_rows": persisted,
+            "graph": graph1,
             "gate_events": e1_events,
         },
     )
@@ -3557,14 +3567,20 @@ def c_enrich_single(p: str) -> list[Result]:
         )
         checks2[f"{key_id} request never reached EIE"] = reached == ["0"]
     failed2 = [k for k, v in checks2.items() if not v]
-    if failed1:
+    # The refusals are evidence only if the authorized caller's own call got through: Gate
+    # routed odoo-gl's enrich to EIE and returned a response it signed. E1's other checks
+    # (fields, provenance, the graph) do not bear on whether Gate refuses an unauthorized one.
+    control_ok = checks1["routed by Gate to enrichment-engine"] and checks1[
+        "response signed by Gate (gate-gl) and verified"
+    ]
+    if not control_ok:
         res2 = not_run(
             "IV-R1-E2",
             "IV-R1",
             p,
             a2,
-            "positive control failed: enrich from odoo-gl did not succeed, so the refusals are "
-            "not evidence",
+            "positive control failed: enrich from odoo-gl was not routed and signed by Gate, so "
+            "the refusals are not evidence",
             checks=checks2,
             cells=cells,
         )
