@@ -1697,3 +1697,70 @@ def test_refusal_judge_needs_status_code_and_no_dispatch() -> None:
 def test_enrich_single_is_registered_with_its_ids() -> None:
     assert rail.CASES["enrich_single"] is rail.c_enrich_single
     assert rail.CASE_IDS["enrich_single"] == ("IV-R1-E1", "IV-R1-E2", "IV-R1-E3")
+
+
+# ── Auditor finding for #546 (IV-R1E): plain `enrich` must make no graph write ──
+#
+# IV-R1-E1 never reads Neo4j for its own entity; only E3 reads Neo4j, for the
+# enrich-and-sync entity. So a plain `enrich` that wrote a Facility would still
+# PASS E1. The case below drives c_enrich_single with every rail probe faked:
+# everything passes except that Neo4j holds a Facility for the `enrich` entity.
+# E1 must then not PASS.
+
+
+def _enrich_single_rail(mp: pytest.MonkeyPatch) -> dict[str, str]:
+    enrich_ids: list[str] = []
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        payload = args["payload"]
+        eid = payload["entity_id"]
+        if scenario == "execute":
+            enrich_ids.append(eid)
+            result, _ = _enrich_result(eid)
+            return result
+        if args["key_id"] in rail.ENRICH_REFUSALS:
+            status, code = rail.ENRICH_REFUSALS[args["key_id"]]
+            return {
+                "http_status": status,
+                "body": {"detail": {"code": code}},
+                "request_packet_id": f"p-{eid}",
+            }
+        return {
+            "http_status": 200,
+            "gate_signature_valid": True,
+            "response": {"signing_key_id": "gate-gl", "source_node": "enrichment-engine"},
+            "payload": {"state": "completed"},
+        }
+
+    def psql(sql: str) -> list[str]:
+        return ["1"] if any(f"'{e}'" in sql for e in enrich_ids) else ["0"]
+
+    def facility(db: str, fid: str, timeout: float = 120) -> dict:
+        # The plain `enrich` entity got a Facility (a graph write); enrich-and-sync did not.
+        return {"facility_count": 1 if fid in enrich_ids else 0}
+
+    def gate_events_for(since: str, packet_id: str) -> list[dict]:
+        return [{"event": "gate.completed"}] if packet_id == "r-1" else []
+
+    def logs(container: str, since: str, needles: tuple, limit: object = None) -> list[str]:
+        return [f"{needles[0]} side_effects graph_write_requires_converge"]
+
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "psql", psql)
+    mp.setattr(rail, "facility", facility)
+    mp.setattr(rail, "gate_events_for", gate_events_for)
+    mp.setattr(rail, "logs", logs)
+    mp.setattr(rail, "stamp", lambda: "2026-12-04T00:00:00Z")
+    mp.setattr(rail.time, "sleep", lambda _s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    return {r.id: r.verdict for r in rail.c_enrich_single("ed25519")}
+
+
+def test_audit_plain_enrich_that_writes_the_graph_does_not_pass(mp: pytest.MonkeyPatch) -> None:
+    verdicts = _enrich_single_rail(mp)
+    assert verdicts["IV-R1-E2"] == "PASS" and verdicts["IV-R1-E3"] == "PASS", verdicts
+    assert verdicts["IV-R1-E1"] != "PASS", (
+        "IV-R1-E1 passed although Neo4j holds a Facility for the plain `enrich` entity: "
+        "E1 must assert that `enrich` makes no graph write"
+    )
