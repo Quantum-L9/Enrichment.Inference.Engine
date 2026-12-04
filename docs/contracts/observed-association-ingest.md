@@ -252,4 +252,3 @@ row on this endpoint (or answering a withdraw row `reinstated`), is
 second ownership check.
 
 `expires_at` is unchanged and is not a withdrawal mechanism.
-
