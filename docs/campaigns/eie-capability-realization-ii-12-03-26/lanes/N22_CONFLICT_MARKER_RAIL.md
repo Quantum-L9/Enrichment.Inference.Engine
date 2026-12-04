@@ -48,7 +48,26 @@ EIE's `field_evidence` makes `band` `conflicting`. It is not admitted, so EIE se
 - the requirement tables per step;
 - the readback parser for `band_conflict` (CEG stores canonical JSON).
 
-## CTO-QUESTION
+## Rail evidence (2026-12-04)
+
+Run `20261204T053930Z-ed25519`, `--cases conflict_marker_v1`. The rail was a test-only checkout per the case pin. Images: CEG `576b2df6`, EIE `856901f8` (main, N20 included) plus this branch's rail files, Gate `9e4d943`. Leak check clean. Result: **CM-NEG, CM-1, CM-2, CM-3 PASS.**
+
+- **Stations.** `st-cm-96bf6b` was contested and `st-cmp-96bf6b` was plain.
+- **CM-NEG.** Carrier off. The converge completed, and the Station reads `band` `"B-obs"` / `observed`, with no state and no conflict.
+- **CM-1.** Carrier on. The graph leg synced. The Station reads `band_state` `conflicting`, and `band_conflict` holds these candidates:
+  - `B-x` 0.6 `observation`;
+  - `B-y` 0.4 `observation`;
+  - the provider's `det:band:…` 0.95 `claim`;
+  - `evidence_ref` null.
+
+  `band` stays `"B-obs"` / `observed`.
+- **CM-2.** Matching `kind_code K1` gives the same order before and after, contested then plain. The scores are also the same: 0.4499 and 0.4130. The contested row's `conflicting_evidence` lists `band` with the same three candidates, and the plain row lists none.
+- **CM-3.** A converge with no observations ran. The graph leg synced, the state and conflict are gone, and `band` stays `"B-obs"` / `observed`.
+- **Restore.** After the case, the EIE container's `L9_GRAPH_CONFLICT_MARKER_ENABLED` reads `false`.
+
+Run 1 (`20261204T053118Z`) failed every step on a defect in the case: the v2 payload left out `object_type`, a v1 member that v2 still carries. EIE refused the payload, so no converge completed. Fixed in `2f19c7f2`. No product change.
+
+## CTO-QUESTION (open; the case is built on the proposed defaults)
 
 - **Q-A (step 4, `unknown`).** EIE emits `F_state: unknown` only from a `field_evidence` entry with state `unknown`. That needs a requested field no reply answered. The rail's deterministic provider answers every target, and the only run that leaves fields unknown is a budget-exhausted, degraded converge, which EIE never syncs. So EIE cannot send `unknown` on this rail without a stand-in writer signing as EIE, which would prove nothing about EIE. EIE proposes NOT OBSERVABLE ON RAIL, UNKNOWN, with CEG's L5B-4 integration test covering storage. The alternative is a rail provider mode that withholds a named field; that is product-adjacent and not in this lane's paths. Which do you want?
 - **Q-B (fixtures).** EIE reads the brief's "flags on the rail only" as approval of the three CEG env entries and the one EIE env entry above, in the protected rail compose file, with no other edit. Please confirm.
