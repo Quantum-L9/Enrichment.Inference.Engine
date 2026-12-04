@@ -3765,14 +3765,32 @@ def cm_station(station: str) -> dict:
 
 
 def cm_conflict_carries(conflict: Any) -> bool:
-    """The stored candidates are the carrier's: 2-8, mapped sources, both observations present."""
+    """The stored candidates are the carrier's, as sent.
+
+    2-8 well-formed candidates (a scalar value, a mapped source, a confidence in [0, 1]); the
+    observation candidates are exactly the consumer's (value, confidence) pairs, so a dropped or
+    altered confidence fails.
+    """
     candidates = conflict.get("candidates") if isinstance(conflict, dict) else None
     if not isinstance(candidates, list) or not 2 <= len(candidates) <= 8:
         return False
-    if not all(isinstance(c, dict) and c.get("source") in CM_CARRIER_SOURCES for c in candidates):
+    if not all(_cm_candidate_well_formed(c) for c in candidates):
         return False
-    observed = {c.get("value") for c in candidates if c.get("source") == "observation"}
-    return observed == {value for value, _ in CM_OBSERVATIONS}
+    observed = sorted(
+        (c["value"], round(float(c["confidence"]), 6))
+        for c in candidates
+        if c["source"] == "observation"
+    )
+    return observed == sorted((value, round(conf, 6)) for value, conf in CM_OBSERVATIONS)
+
+
+def _cm_candidate_well_formed(c: Any) -> bool:
+    if not isinstance(c, dict) or c.get("source") not in CM_CARRIER_SOURCES:
+        return False
+    value, conf = c.get("value"), c.get("confidence")
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return False
+    return isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0.0 <= conf <= 1.0
 
 
 def cm_untouched(station: dict) -> bool:

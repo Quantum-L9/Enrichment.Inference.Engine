@@ -1809,14 +1809,48 @@ def test_cm_station_reads_the_stored_conflict_json_split_by_cypher(
     }
 
 
+_SENT = dict(rail.CM_OBSERVATIONS)  # value -> the consumer's confidence
+
+
 def _candidates(*values: tuple[str, str]) -> dict:
-    return {"candidates": [{"value": v, "source": s, "confidence": 0.5} for v, s in values]}
+    """Candidates as the carrier stores them; an observation keeps the confidence it was sent."""
+    return {
+        "candidates": [
+            {
+                "value": v,
+                "source": s,
+                "confidence": _SENT.get(v, 0.5) if s == "observation" else 0.5,
+            }
+            for v, s in values
+        ]
+    }
+
+
+def _with(conflict: dict, i: int, **change: object) -> dict:
+    """``conflict`` with candidate ``i`` changed; a None value drops the key."""
+    out = json.loads(json.dumps(conflict))
+    for k, v in change.items():
+        if v is None:
+            out["candidates"][i].pop(k, None)
+        else:
+            out["candidates"][i][k] = v
+    return out
+
+
+_SENT_PAIR = _candidates(("B-x", "observation"), ("B-y", "observation"), ("det", "claim"))
 
 
 @pytest.mark.parametrize(
     ("conflict", "carries"),
     [
         (_candidates(("B-x", "observation"), ("B-y", "observation")), True),
+        # Codex #549: confidences must be the ones sent, and every candidate well formed.
+        (_with(_SENT_PAIR, 0, confidence=None), False),  # dropped
+        (_with(_with(_SENT_PAIR, 0, confidence=0.4), 1, confidence=0.6), False),  # swapped
+        (_with(_SENT_PAIR, 2, confidence=1.5), False),  # out of range
+        (_with(_SENT_PAIR, 2, confidence=True), False),  # not a number
+        (_with(_SENT_PAIR, 2, value=None), False),  # no value
+        (_with(_SENT_PAIR, 2, value=["a"]), False),  # not a scalar
         (_candidates(("B-x", "observation"), ("B-y", "observation"), ("det", "claim")), True),
         (_candidates(("B-x", "observation")), False),
         (_candidates(("B-x", "observation"), ("B-z", "observation")), False),
