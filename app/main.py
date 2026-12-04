@@ -363,8 +363,8 @@ async def stop_reregistration_loop() -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
-# PREVIEW-01: `simulate` is not a runtime action. app/services/simulation_bridge.py
-# is a demo/test fixture whose output is synthetic; the SDK runtime refuses a
+# PREVIEW-01: `simulate` is not a runtime action. Its demo fixture
+# (app/services/simulation_bridge.py) was retired after N14; the SDK runtime refuses a
 # `simulate` packet (TransportAuthorizationError) because it is absent here, and
 # Gate holds no route for it (Gate PR #29).
 RUNTIME_ALLOWED_ACTIONS: tuple[str, ...] = (

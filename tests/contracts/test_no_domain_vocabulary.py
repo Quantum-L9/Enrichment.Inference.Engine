@@ -74,10 +74,6 @@ ALLOWLIST: dict[str, str] = {
         "deprecates the domain-named ones under a versioned contract note. "
         "CTO ANSWER N14-Q2 (2026-12-03)."
     ),
-    "app/services/simulation_bridge.py": (
-        "temporary: deleted by the simulation-demo retirement PR (follow-up to #531, "
-        "CTO ruling 2026-12-03 22:35Z)"
-    ),
 }
 
 

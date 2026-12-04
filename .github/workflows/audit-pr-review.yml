@@ -89,7 +89,6 @@ jobs:
               "app/score/score_explainer.py|flatcase_field|likely flatcase field 'recommendations'",
               "app/score/score_models.py|flatcase_field|likely flatcase field 'recommendation'",
               "app/agents/deal_risk.py|flatcase_field|likely flatcase field 'recommendations'",
-              "app/services/simulation_bridge.py|f_string_sql|f-string sql query -- injection risk",
               "app/services/crm/salesforce_client.py|f_string_sql|f-string sql query -- injection risk",
               "app/middleware/rate_limiter.py|fastapi_import_engine|fastapi import in engine module -- chassis isolation violation",
               "app/core/auth.py|fastapi_import_engine|fastapi import in engine module -- chassis isolation violation",

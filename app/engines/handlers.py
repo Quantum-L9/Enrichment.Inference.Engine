@@ -77,12 +77,6 @@ from ..services.request_deadline import (
     packet_timeout_ms,
 )
 from ..services.side_effect_coordinator import PersistenceRequiredError, SideEffectReport
-from ..services.simulation_bridge import (
-    analyze_leverage,
-    brief_to_dict,
-    generate_executive_brief,
-    simulate,
-)
 
 logger = structlog.get_logger("handlers")
 
@@ -1928,66 +1922,6 @@ async def handle_discover(tenant: str, payload: dict[str, Any]) -> dict[str, Any
     }
 
 
-async def handle_simulate(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Demo-only driver for the simulation fixture (PREVIEW-01).
-
-    `simulate` is not a runtime action: it is absent from
-    app.main.RUNTIME_ALLOWED_ACTIONS and from get_handler_map(), so the SDK
-    runtime refuses a `simulate` packet before any handler runs, and Gate holds
-    no route for it. This function remains importable for in-process demo and
-    test drivers only. Its output is synthetic and is labelled as such by
-    simulation_bridge.brief_to_dict.
-
-    EIE-SEC-01: `customer_name` is a display label the caller supplies
-    explicitly; it never defaults to the tenant id.
-    """
-    settings = get_settings()
-    crm_field_names: list[str] = payload.get("crm_field_names", [])
-    domain_id = payload.get("domain_id")
-    customer_name = payload.get("customer_name")
-    query_profile: dict[str, Any] | None = payload.get("query_profile")
-    entity_count: int = int(payload.get("entity_count", 20))
-    seed: int = int(payload.get("seed", 42))
-    use_sonar: bool = bool(payload.get("use_sonar", True))
-    company_names: list[str] | None = payload.get("company_names")
-
-    if not crm_field_names:
-        raise ValueError("simulate: crm_field_names is required and must be non-empty")
-    if not isinstance(customer_name, str) or not customer_name.strip():
-        raise ValueError("simulate: customer_name is required; it does not default to the tenant")
-    if not isinstance(domain_id, str) or not domain_id:
-        raise ValueError("simulate: domain_id is required; no cartridge is assumed")
-
-    domain_spec: dict[str, Any] = {}
-    if _domain_reader:
-        try:
-            config = _domain_reader.load(domain_id)
-            domain_spec = config.raw_spec if hasattr(config, "raw_spec") else {}
-        except (FileNotFoundError, ValueError, OSError) as exc:
-            logger.warning("simulate_domain_spec_load_failed", domain_id=domain_id, error=str(exc))
-
-    seed_stats, enriched_stats, _seed_ents, _enr_ents = simulate(
-        crm_field_names=crm_field_names,
-        domain_spec=domain_spec,
-        query_profile=query_profile,
-        entity_count=entity_count,
-        seed=seed,
-        use_sonar=use_sonar,
-        sonar_api_key=settings.perplexity_api_key,
-        company_names=company_names,
-    )
-
-    leverage_points = analyze_leverage(seed_stats, enriched_stats)
-    brief = generate_executive_brief(
-        customer_name=customer_name,
-        domain_id=domain_id,
-        seed_stats=seed_stats,
-        enriched_stats=enriched_stats,
-        leverage_points=leverage_points,
-    )
-    return brief_to_dict(brief)
-
-
 async def handle_writeback(
     tenant: str,
     payload: dict[str, Any],
@@ -2018,8 +1952,8 @@ async def handle_writeback(
 
 
 def get_handler_map() -> dict[str, Any]:
-    # PREVIEW-01: `simulate` is deliberately absent — it is a demo fixture, not
-    # a runtime action (see handle_simulate and app.main.RUNTIME_ALLOWED_ACTIONS).
+    # PREVIEW-01: `simulate` is not an action. The demo fixture that served it
+    # (app/services/simulation_bridge.py, handle_simulate) was retired after N14.
     # The sweep handlers import this module lazily, so this import stays local.
     from .sweep_handlers import handle_enrichment_sweep, handle_enrichment_sweep_results
 

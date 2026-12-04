@@ -118,3 +118,21 @@ This closes the audit's bypass finding: constant `+`, implicit concatenation, f-
 | `make check` (ruff, T20, format, mypy strict, ratchet) | PASS |
 | `make test-fast` | PASS: tests=4914, passed=4911, skipped=3 |
 | Full suite (`make test`) | NOT RUN (chat gate); CI runs it |
+
+## 7. Follow-up: simulation-demo retirement (after #531)
+
+Per the CTO ruling of 2026-12-03 22:35Z, step 5, this follow-up PR from `main` (after #531 at `7a17210` and P1 #532 at `6b1e480`) deletes:
+- `app/services/simulation_bridge.py`;
+- `handlers.handle_simulate` and its import;
+- `scripts/run_simulation_demo.py`;
+- the demo's own test module;
+- the `.coveragerc` omit, the `.pre-commit-config.yaml` list entry and the `audit-pr-review.yml` legacy-baseline entry;
+- the guard allowlist entry;
+- the cartridge-resolution contract's `simulate` case;
+- the clamp contract's simulation egress pin.
+
+The clamp contract's "unclamped egress keeps the caller's own model" case now calls `query_perplexity` directly, and the demo leaves its `query_perplexity` caller set.
+
+Comments naming the demo are updated in `handlers.py`, `orchestration_layer.py`, `main.py`, `prompt_builder.py`, the prompt-envelope contract docstring, `TODO.md` and the N14 unit-module docstring. `AGENTS.md` gets an append-only follow-up correction.
+
+PREVIEW-01 is unchanged: `simulate` is not a runtime action. X05 applies, so no metric changes. The guard allowlist now holds only the two N15 entries.

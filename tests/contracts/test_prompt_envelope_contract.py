@@ -10,10 +10,10 @@ treats the envelope as field values merges the two wrapper keys instead of the
 requested data, and any completeness-style quality score counts both wrapper
 keys as populated and reports a perfect result over an empty payload.
 
-Two consumers exist, both stripping the envelope —
-`validation_engine.validate_response` and `simulation_bridge`, both on live
-request paths — and both are asserted here so a refactor cannot quietly drop
-the behaviour. Every provider's reply in the active owner, Perplexity and the
+One consumer remains, stripping the envelope —
+`validation_engine.validate_response`, on the live request path — and it is
+asserted here so a refactor cannot quietly drop the behaviour (the demo
+`simulation_bridge`, the other inline unwrap, was retired after N14). Every provider's reply in the active owner, Perplexity and the
 P1 providers alike, passes through `validate_response`. The former consumers
 `perplexity_adapter` and the `waterfall_engine` consensus path were retired in
 P1 (lanes/P1_MULTI_PROVIDER.md).

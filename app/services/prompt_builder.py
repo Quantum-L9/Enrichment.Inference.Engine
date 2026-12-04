@@ -162,9 +162,8 @@ def unwrap_envelope(raw: dict[str, Any]) -> dict[str, Any]:
 
     This lives beside ``build_prompt`` deliberately: the module that defines
     the envelope owns reading it, so a new consumer does not have to
-    rediscover the shape. ``validation_engine.validate_response`` and
-    ``simulation_bridge`` predate this helper and each implement the same
-    unwrap inline.
+    rediscover the shape. ``validation_engine.validate_response`` predates
+    this helper and implements the same unwrap inline.
     """
     fields = raw.get("fields")
     return fields if isinstance(fields, dict) else raw

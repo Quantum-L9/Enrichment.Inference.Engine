@@ -457,3 +457,13 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > retired `app/agents/data_hygiene.py` (`DataHygieneAgent`) and
 > `tests/test_agents.py::TestDataHygiene`. The MCP tool named `data_hygiene` is
 > a different symbol and is unchanged.
+
+> **2026-12-03 correction (additive; append-only), N14 follow-up:** the
+> PREVIEW-01 simulation demo is retired (CTO ruling 2026-12-03 22:35Z). Deleted:
+> `app/services/simulation_bridge.py`, `handlers.handle_simulate`,
+> `scripts/run_simulation_demo.py`, and the demo's own test module, together
+> with the `.coveragerc` omit and the `audit-pr-review.yml` legacy-baseline
+> entry. `simulate` stays absent from `RUNTIME_ALLOWED_ACTIONS`, the handler map
+> and the registry. The domain-vocabulary guard's allowlist no longer names the
+> demo; the N14 block above that keeps it "until its retirement PR" is
+> superseded.
