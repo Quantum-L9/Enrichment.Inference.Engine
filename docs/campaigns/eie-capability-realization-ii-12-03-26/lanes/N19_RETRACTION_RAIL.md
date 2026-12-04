@@ -27,7 +27,7 @@ enriched row with a higher `sync_version` and `withdrawn_fields`, and CEG's ack 
   - `GRAPH_INFERENCE_RETRACTION_ENABLED` and `SYNC_ENRICHED_WITHDRAWAL_ENABLED`.
   - `SYNC_PROVENANCE_PRECEDENCE_ENABLED` and `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` are already on.
 - `compose.gate_loop.yml`, EIE: `L9_GRAPH_RETRACTION_ENABLED=true`.
-- `tests/contracts/ceg_revision.py`: re-pin to `baf8c42693ecc224e5bf081b30d6e75270dfc627` and refresh
+- `tests/contracts/ceg_revision.py`: re-pin to `baf8c42` and refresh
   the specimen bytes (L5-C/N8 procedure).
 
 ## 3. Blockers found while specifying (O)
