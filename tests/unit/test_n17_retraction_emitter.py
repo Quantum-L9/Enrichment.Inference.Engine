@@ -95,17 +95,15 @@ def in_process(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     GraphReturnChannel.reset_instance()
 
 
-def _assert(field: str = "region", value: Any = "north", key: str | None = K) -> dict[str, Any]:
-    out: dict[str, Any] = {
+def _assert(field: str = "region", value: Any = "north") -> dict[str, Any]:
+    """An assert output. Its finding key is its packet's idempotency key (N17b)."""
+    return {
         "entity_id": "d-1",
         "field": field,
         "value": value,
         "confidence": 0.9,
         "rule": "r1",
     }
-    if key is not None:
-        out[wire.FINDING_KEY_PATH[0]] = key
-    return out
 
 
 def _retract(**over: Any) -> dict[str, Any]:
@@ -167,11 +165,13 @@ async def test_t1_flag_off_answer_is_unchanged(flag_off: None) -> None:
 
 
 def test_flag_on_a_retraction_is_not_a_target(flag_on: None) -> None:
-    packet = _packet([_assert(), _retract()])
+    packet = _packet([_assert(), _retract()], key=K)
     targets, _, _ = classify_packet(packet)
     retractions, refused = classify_retractions(packet)
     assert [t.field_name for t in targets] == ["region"]
-    assert targets[0].finding_key == K
+    # N17b: the finding is CEG's wire key (the packet's idempotency key) plus
+    # the output's entity, field and rule.
+    assert targets[0].finding_key == grc.finding_identity(K, "d-1", "region", "r1")
     assert [(r.retracts_key, r.entity_id, r.field_name, r.rule) for r in retractions] == [
         (K, "d-1", "region", "r1")
     ]
@@ -207,7 +207,8 @@ def test_t8_a_retraction_naming_another_tenant_is_cross_tenant(flag_on: None) ->
 @pytest.mark.asyncio
 async def test_t9_in_process_a_queued_target_is_dropped_by_its_retraction(flag_on: None) -> None:
     channel = GraphReturnChannel.get_instance()
-    await channel.submit(_packet([_assert(), _assert("capacity", 3.0, key=K2)], key="a"))
+    await channel.submit(_packet([_assert()], key=K))
+    await channel.submit(_packet([_assert("capacity", 3.0)], key=K2))
     await channel.submit(_packet([_retract()], key="b"))
     taken = channel.take_for_entity(TENANT, "d-1")
     assert [t.field_name for t in taken] == ["capacity"]
@@ -595,3 +596,37 @@ def test_audit_the_contract_collects_in_the_same_order_under_any_hash_seed() -> 
     first, second = _collected_ids("1"), _collected_ids("2")
     assert first, "nothing collected"
     assert first == second, "test ids depend on the hash seed (xdist collection mismatch)"
+
+
+# ── N17b: retracts_key is the asserting packet's idempotency key ─────────────
+
+
+@pytest.mark.asyncio
+async def test_n17b_a_retraction_naming_the_asserts_packet_key_matches(flag_on: None) -> None:
+    channel = GraphReturnChannel.get_instance()
+    await channel.submit(_packet([_assert()], key="ceg-wire-key-1"))
+    await channel.submit(_packet([_retract(**{wire.RETRACTS_KEY: "ceg-wire-key-1"})], key="r"))
+    assert channel.take_for_entity(TENANT, "d-1") == []
+
+
+@pytest.mark.asyncio
+async def test_n17b_an_output_finding_key_member_is_not_the_finding(flag_on: None) -> None:
+    """A key carried only as an output member (CEG sends none) never matches a retraction."""
+    channel = GraphReturnChannel.get_instance()
+    output = {**_assert(), "finding_key": "member-key"}
+    await channel.submit(_packet([output], key="ceg-wire-key-2"))
+    (target,) = classify_packet(_packet([output], key="ceg-wire-key-2"))[0]
+    assert target.finding_key == grc.finding_identity("ceg-wire-key-2", "d-1", "region", "r1")
+    await channel.submit(_packet([_retract(**{wire.RETRACTS_KEY: "member-key"})], key="r"))
+    assert [t.field_name for t in channel.take_for_entity(TENANT, "d-1")] == ["region"]
+
+
+@pytest.mark.asyncio
+async def test_n17b_a_retraction_reaches_only_its_own_output_of_a_shared_packet(
+    flag_on: None,
+) -> None:
+    """Codex P1 on #545: two outputs share one wire key; retracting one leaves the other."""
+    channel = GraphReturnChannel.get_instance()
+    await channel.submit(_packet([_assert(), _assert("capacity", 3.0)], key="ceg-wire-key-3"))
+    await channel.submit(_packet([_retract(**{wire.RETRACTS_KEY: "ceg-wire-key-3"})], key="r"))
+    assert [t.field_name for t in channel.take_for_entity(TENANT, "d-1")] == ["capacity"]

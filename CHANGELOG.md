@@ -169,6 +169,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Migration 007 is additive and reversible.
   - Contracts: `graph_return_intake.md` *Retractions*, `graph_sync_intents.md`
     *Withdrawal*.
+- **Joint conflict carrier v1, EIE half (2026-12-04, lane N20, decision D16 A),
+  behind `L9_GRAPH_CONFLICT_MARKER_ENABLED` (default off; off is byte-identical).**
+  - Beside a provenance-governed field a converge sends with no value, the node
+    sync row of a `line_provenance` endpoint carries `F_state` (`conflicting`
+    or `unknown`; absent means known), read from the converge's `field_evidence`.
+  - For a field the cartridge declares non-PII, `F_conflict` carries 2-8 scalar
+    candidates with source and confidence; otherwise the state travels alone.
+  - The echo guard settles markers like companions, an extension key may not
+    end in `_state` or `_conflict`, and L5-GUARD withholds a shared field's
+    markers with it.
 
 ### Fixed
 - **An empty converge writes nothing to the graph (2026-12-02, lane
