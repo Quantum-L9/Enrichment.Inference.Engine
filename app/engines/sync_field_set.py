@@ -252,7 +252,6 @@ def select(
     values: dict[str, Any] = {}
     provenance: dict[str, str] = {}
     rejected: list[str] = []
-    unvalued: list[str] = []
     for name, value in admitted.items():
         if name in meta or full_mode(name, row_schema):
             continue
@@ -269,20 +268,33 @@ def select(
             rejected.append(name)
         elif choice is not None:
             provenance[name], values[name] = choice
-        else:
-            unvalued.append(name)
-    states = _marker_states(unvalued, evidence_states, row_schema) if line_declared else {}
+    states = _marker_states(
+        row_schema, meta, id_property, evidence_states, sent=set(provenance) | set(rejected)
+    )
     return Selection(values=values, provenance=provenance, rejected=tuple(rejected), states=states)
 
 
 def _marker_states(
-    unvalued: Iterable[str],
-    evidence_states: Mapping[str, FieldState] | None,
     row_schema: Mapping[str, Any],
+    meta: Iterable[str],
+    id_property: str | None,
+    evidence_states: Mapping[str, FieldState] | None,
+    *,
+    sent: set[str],
 ) -> dict[str, FieldState]:
-    """Lane N20: the marker of each full-mode field the selection sends no value for."""
+    """Lane N20: the marker of each full-mode field the selection sends no value for.
+
+    Only on an endpoint that declares ``line_provenance`` (the carrier rides
+    ``line_provenance: enriched``); a field with a chosen or rejected value is
+    not a marker field.
+    """
+    if not evidence_states or not declares_line_provenance(row_schema):
+        return {}
+    skip = set(meta) | {id_property, SYNC_VERSION} | sent
     states: dict[str, FieldState] = {}
-    for name in unvalued:
+    for name in row_schema:
+        if name in skip or not full_mode(name, row_schema):
+            continue
         marker = _marker_state(name, evidence_states, row_schema)
         if marker is not None:
             states[name] = marker
