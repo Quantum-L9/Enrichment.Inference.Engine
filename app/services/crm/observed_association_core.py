@@ -49,6 +49,7 @@ from app.engines.packet_router import (
     PacketRouter,
     RelationshipAssertion,
     RelationshipSyncOutcome,
+    RelationshipSyncResult,
     is_evidence_version,
     is_withdraw_reason,
     relationship_assertion_defects,
@@ -327,30 +328,8 @@ async def assert_resolved_association(
     # spec; that second resolution must agree (defence in depth).
     sync = await router.notify_relationship_sync(tenant_id, assertion, correlation_id)
     if sync.outcome is RelationshipSyncOutcome.ACKNOWLEDGED and sync.ack is not None:
-        if carrier is not None and not await _record_carried(
-            carrier, tenant_id, contract, fact, evidence_ref
-        ):
-            return resolved_result(
-                contract,
-                ProducerStatus.NOT_ACKNOWLEDGED,
-                "CEG acknowledged the row but EIE could not record that it carried it; "
-                "resend: CEG replays it",
-                evidence_ref,
-                source_ref,
-            )
-        # D-9: CEG refuses a row whose association its own observedfrom does not
-        # declare, so its acknowledgment of a row carrying one is a cross-check.
-        reinstated = sync.row_outcome == relwire.ACK_REINSTATED
-        return resolved_result(
-            contract,
-            ProducerStatus.REINSTATED if reinstated else ProducerStatus.SYNCED,
-            "acknowledged by CEG",
-            evidence_ref,
-            source_ref,
-            sync.ack,
-            mapping_verification=(
-                MAPPING_VERIFIED_BY_CEG if assertion.observed_association is not None else None
-            ),
+        return await _acknowledged_result(
+            sync, assertion, contract, fact, tenant_id, source_ref, carrier
         )
     refused = WITHDRAWAL_STATUS_BY_ACK.get(sync.row_outcome or "")
     if refused is not None:  # a recognised CEG refusal of a versioned assert row
@@ -389,6 +368,44 @@ async def assert_resolved_association(
         f"CEG did not acknowledge the relationship: {sync.detail}",
         evidence_ref,
         source_ref,
+    )
+
+
+async def _acknowledged_result(
+    sync: RelationshipSyncResult,
+    assertion: RelationshipAssertion,
+    contract: ObservedRelationshipContract,
+    fact: ObservedAssociationFact,
+    tenant_id: str,
+    source_ref: str,
+    carrier: CarrierRecord | None,
+) -> ObservedRelationshipResult:
+    """An acknowledged assert: recorded as carried when withdrawal is on, then typed."""
+    evidence_ref = assertion.evidence_ref
+    if carrier is not None and not await _record_carried(
+        carrier, tenant_id, contract, fact, evidence_ref
+    ):
+        return resolved_result(
+            contract,
+            ProducerStatus.NOT_ACKNOWLEDGED,
+            "CEG acknowledged the row but EIE could not record that it carried it; "
+            "resend: CEG replays it",
+            evidence_ref,
+            source_ref,
+        )
+    # D-9: CEG refuses a row whose association its own observedfrom does not
+    # declare, so its acknowledgment of a row carrying one is a cross-check.
+    reinstated = sync.row_outcome == relwire.ACK_REINSTATED
+    return resolved_result(
+        contract,
+        ProducerStatus.REINSTATED if reinstated else ProducerStatus.SYNCED,
+        "acknowledged by CEG",
+        evidence_ref,
+        source_ref,
+        sync.ack,
+        mapping_verification=(
+            MAPPING_VERIFIED_BY_CEG if assertion.observed_association is not None else None
+        ),
     )
 
 

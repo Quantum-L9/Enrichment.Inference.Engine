@@ -130,15 +130,18 @@ def _withdrawal_defects(payload: dict[str, Any]) -> list[str]:
     return defects
 
 
+def _request_key_defects(payload: dict[str, Any], *, withdrawal_enabled: bool) -> list[str]:
+    """Top-level key defects; the withdrawal members are known only with the flag on."""
+    if not withdrawal_enabled:
+        return _key_defects("request", payload, _REQUEST_KEYS)
+    core = {k: v for k, v in payload.items() if k not in _WITHDRAWAL_KEYS}
+    return [*_key_defects("request", core, _REQUEST_KEYS), *_withdrawal_defects(payload)]
+
+
 def _shape_defects(payload: Any, *, withdrawal_enabled: bool = False) -> list[str]:
     if not isinstance(payload, dict):
         return ["the request must be an object"]
-    if withdrawal_enabled:
-        core = {k: v for k, v in payload.items() if k not in _WITHDRAWAL_KEYS}
-        defects = _key_defects("request", core, _REQUEST_KEYS)
-        defects.extend(_withdrawal_defects(payload))
-    else:
-        defects = _key_defects("request", payload, _REQUEST_KEYS)
+    defects = _request_key_defects(payload, withdrawal_enabled=withdrawal_enabled)
     if "contract" in payload and payload["contract"] != REQUEST_CONTRACT:
         defects.append(f"request.contract must be {REQUEST_CONTRACT!r}")
     provider = payload.get("provider")
