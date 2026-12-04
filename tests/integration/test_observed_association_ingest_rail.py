@@ -837,9 +837,7 @@ def case_rl06(rail: Rail, evidence: Any) -> None:
         "MATCH (f:Facility {facility_id: $ref}) RETURN count(f) AS n", ref=f"{NAMESPACE}:303"
     )
     assert missing == [{"n": 0}], f"CEG created the missing endpoint: {missing}"
-    evidence.record(
-        "RL-06", direction="odoo->Gate->EIE->Gate->CEG", status="PASS", answer=answer
-    )
+    evidence.record("RL-06", direction="odoo->Gate->EIE->Gate->CEG", status="PASS", answer=answer)
 
 
 def case_rl07(rail: Rail, evidence: Any) -> None:
