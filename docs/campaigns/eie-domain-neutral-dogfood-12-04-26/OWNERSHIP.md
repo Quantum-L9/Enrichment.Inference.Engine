@@ -19,7 +19,7 @@ Sources: CEG `docs/evolution/SUCCESSOR-DOMAIN-NEUTRAL.md:60`; CEG campaign `SUCC
 | Odoo integration: `app/services/crm/*`, observed-association-ingest, W5-S rail | EIE #542 (merged) / #543; CEG #662 | Read only. Commercial counter-case only, through existing fixtures. |
 | `tests/contracts/ceg_revision.py`, CI `GATE_SUBJECT_SHA` | Owners of #547 / #549 / #543 | **Never edit.** This campaign's proofs read the pins and never move them. |
 | #535 III/IV pack | Unadmitted operator pack | Not admitted, not edited |
-| CEG S1 pack `tests/fixtures/design_packs/l9-org/` (#670) | CEG S1 | Vocabulary reused read-only (Repository, Contract, Capability, `source_class`, `record_ref`). Never modified. |
+| CEG S1 pack `tests/fixtures/design_packs/l9-org/` (#670, merged `fe9d86d`); S2 lowering `s2-snapshot/` (CEG #671, open) | CEG S1 / S2 | Vocabulary reused read-only (Repository, Contract, Capability, `source_class`, `record_ref`). Never modified. |
 | CEG S2 inputs and extract, `lanes/S2/**`, `tests/unit/test_s2c_*` | CEG S2c / AUDIT | Read only; cited by `record_id` and `record_sha256` |
 | CEG `FIRST-PROOF.md`, `lanes/VERIFY/**` | CEG VERIFY (frozen by #668) | **Not read for key items.** Not cited as evidence. |
 | CEG, Gate, Meta, Topology, Memory, CI repositories | their owners | No change |
@@ -28,7 +28,7 @@ Sources: CEG `docs/evolution/SUCCESSOR-DOMAIN-NEUTRAL.md:60`; CEG campaign `SUCC
 
 | Lane | Files (new unless stated) | Collision check |
 |---|---|---|
-| E1 | `tests/fixtures/cartridges/l9-org-eie/spec.yaml` (fixture only; never under `domains/`, never published) | The name is distinct from CEG's `l9-org` design pack (OD-2) |
+| E1 | `tests/fixtures/cartridges/l9-org-eie/spec.yaml` (fixture only; never under `domains/`, never published) plus `MAPPING.md` beside it | The id is distinct (OD-2), the meaning is shared (C6). Every node, field and relation maps to a CEG `l9-org` term at `fe9d86d`, or is listed as a proposed shared extension for the CEG CTO. |
 | E2 | `docs/campaigns/eie-domain-neutral-dogfood-12-04-26/lanes/E2/extract.py` plus a frozen output `*.jsonl` and `SHA256SUMS`; `tests/unit/test_l9_dogfood_extract.py` | No `app/` change |
 | E3 | Only if OD-4 admits it: one bounded change in `app/engines/convergence/` or `app/engines/inference_bridge_adapter.py`, behind a default-off flag in `app/core/config.py` | Must not touch `packet_router.py`, `graph_return_channel.py`, `sync_field_set.py`, the retraction or conflict code, or migrations |
 | E4 | `tests/unit/test_l9_dogfood_*`, `tests/integration/test_l9_dogfood_*` | — |

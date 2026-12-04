@@ -20,7 +20,7 @@ Head: EIE `856901f`. Paths are repo-relative. `#535:` means `docs/campaigns/eie-
 | #502 | `dffc51ae` | CI fast-test coverage | CI |
 | #488 | `948dbcc9` | auth hash helper | — |
 
-**Pin drift.** CEG #662 moved to `b43c7640`, but #547 pins CI to `f356d574` (`tests/contracts/ceg_revision.py:14`).
+**No pin drift.** CEG #662's head is `f356d574`, which equals the pin in #547 (`tests/contracts/ceg_revision.py:14`). Phase 0 misread `b43c7640` as the head; it is GitHub's test-merge commit. Corrected 2026-12-04.
 
 ### Residual classification
 

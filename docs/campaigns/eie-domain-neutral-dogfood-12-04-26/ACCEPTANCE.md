@@ -12,11 +12,14 @@ A row without evidence is `NOT RUN`, never PASS. A required check that did not r
 | A3 | Every observation's `source_ref` resolves at its pinned revision, and the cited lines hash to the recorded sha256. | Unit test reading the pinned clones |
 | A4 | Zero provider calls and zero spend on the L9 path. | The test fails on any provider transport instantiation and asserts the spend ledger is empty |
 | A5 | No confidence inflation. The same value in N sources yields one `observed` entry with N sources. Confidence is null unless stated. No derived confidence exceeds its weakest premise. | Unit test |
-| A6 | A conflict is preserved. The stale v2.2.0 declaration against the Gate `1b599afb` implementation and CI pin is emitted as `conflicting` with both candidates and `resolution: null`. | Unit test |
+| A6 | A temporally stale declaration is classified as stale against the later revision it describes, by EIE qualification or inference, not by the extractor. The verifier's classification of the frozen EIE `856901f8` Gate dependency declaration must match. | Unit test plus the verifier |
+| A6b | A simultaneous contradiction (same subject, same effective revision, disagreeing values) stays `conflicting` with both candidates and `resolution: null`, and is never reported as staleness. Tested with constructed observations from two frozen sources. | Unit test |
 | A7 | Abstention. Runtime class → `unknown`. Q-E2 classes with no evidence → `unknown`, never `absent`. | Unit test |
-| A8 | Lineage. Every derived `dependency_status` names its rule id and version and its premise `source_ref`s. If OD-4 is declined and the existing path cannot record premises, the result is A8 = `unknown` and is reported as such, not faked. | Unit test |
+| A8 | Lineage. Every derived `dependency_status` names its rule id and version and its premise `source_ref`s. If the existing path cannot do this, A8 is `NOT MET`, together with E3's report naming the exact missing capability and the smallest generic repair (C4). It is never faked or weakened, and nothing is repaired before OD-4. | Unit test or E3 report |
 | A9 | No unauthorized effect: no Gate dispatch, no graph write, no flag default changed, no migration. | Grep test plus diff review |
 | A10 | No commercial regression. `plasticos` and `freight-carriers` run through the same harness, and the existing unit and contract suites stay green. | Targeted pytest. The full suite is CI's job. |
+| A11 | Contributions are separated (C1). The extractor's output holds only source-stated values: no classification, staleness or dependency-status field. Acquisition, qualification and inference are each scored against the [FIRST-PROOF.md](FIRST-PROOF.md) benchmark. A grep test fails if the extractor or harness contains expected conclusions. | Unit test plus receipt |
+| A12 | CI configuration is never counted as execution (C3). Every `l9.executed.ci` observation carries a frozen run record (run id, conclusion `success`, head SHA = the frozen revision, record sha256). | Unit test |
 
 ## Dogfood witness (E5)
 
@@ -29,6 +32,8 @@ A row without evidence is `NOT RUN`, never PASS. A required check that did not r
 | V5 | The finding is routed to the CEG CTO as a Track D seam request, with no edit to CEG. | Operator relay record |
 
 ## Independent verification protocol
+
+Pre-registered in [lanes/VERIFY/PREREG.md](lanes/VERIFY/PREREG.md), which governs where it and this summary differ.
 
 1. **Verifier identity.** The verifier is a separate agent session that did not author E1–E5. It is not the CEG VERIFY lane, which stays blind to EIE.
 2. **Inputs.** The verifier gets only:

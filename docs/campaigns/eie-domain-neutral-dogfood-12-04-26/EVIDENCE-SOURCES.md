@@ -39,6 +39,8 @@ Consequences:
 
 ### `source_ref` coordinate convention (proposed; E2 freezes it)
 
+An observation states only what a source says (C1): a field and a value as it appears at the cited bytes. Classification, staleness and dependency status are never precomputed by the extractor; they belong to EIE's qualification and inference.
+
 `<repo>@<40-hex sha>:<path>#L<start>-L<end>;sha256=<hex of the cited lines>`
 
 `source_kind` takes one of the authority classes below.
@@ -47,8 +49,9 @@ Consequences:
 |---|---|
 | `l9.declared.contract` | Versioned contract or registry declaration |
 | `l9.implemented.code` | Import, call site, or configuration in source at a pinned revision |
-| `l9.demonstrated.ci` | CI workflow pin plus test that runs against the peer at that revision |
-| `l9.demonstrated.runtime` | Deployed-runtime witness. **None is available offline.** Its absence is reported as UNKNOWN and never inferred. |
+| `l9.configured.ci` | CI workflow pin or peer checkout. Configuration only, never execution (C3). |
+| `l9.executed.ci` | Completed, successful check run on the frozen head SHA, cited by run id, conclusion and the sha256 of the frozen run record |
+| `l9.demonstrated.runtime` | Deployed-runtime witness. **None is available offline.** Its absence is reported as `unknown` and never inferred. |
 | `l9.observed.topology` | Topology or Meta compiled record (S2c extract), cited by `record_id` and `record_sha256` |
 
 ## Gaps that remain routed, not built

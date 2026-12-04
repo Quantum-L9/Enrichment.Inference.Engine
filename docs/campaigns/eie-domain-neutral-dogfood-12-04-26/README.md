@@ -1,6 +1,6 @@
 # EIE Domain-Neutral Evolution and Recursive Dogfooding (EIE-DN-DOGFOOD)
 
-Status: **GMP Phase 0 successor, proposed. Docs only. No execution authority until the operator admits this PR.**
+Status: **Admitted 2026-12-04.** The operator approved OD-1, OD-2, OD-3 and OD-5, deferred OD-4, and bound launch constraints C1–C7 ([DECISIONS.md](DECISIONS.md)). Only E1–E5 are authorized; E6 and E7 are unadmitted.
 Target: `Quantum-L9/Enrichment.Inference.Engine`
 Census head: EIE `main` `856901f889ea3e006e34aaee8539e0cf7445976d` (2026-12-04). CEG `main` `81d4138`. Gate `1b599afb`.
 Refresh `main`, open PRs and peer heads before any lane starts. Nothing here is asserted current at execution.

@@ -6,7 +6,9 @@ CEG's S2c receipt (`Cognitive.Engine.Graphs/docs/campaigns/ceg-domain-neutral-do
 
 > compiled evidence names no immediate repository dependency of CEG. There are zero repository-to-repository edges … CEG source mentions Gate and EIE, but the producer emits no assertion for them (`MISSING_PRODUCER_ASSERTION` class).
 
-F1 records a missing producer assertion. It is **not** evidence that the dependency is absent. The five compiled revisions were:
+F1 records a missing producer assertion, not evidence that a dependency is absent. CEG's S2 lowering (CEG #671, LOWER-RECEIPT finding L4) confirms the S1 ontology still has no Repository-level edge for Gate or EIE.
+
+Frozen revisions:
 
 | Repository | Revision |
 |---|---|
@@ -16,79 +18,90 @@ F1 records a missing producer assertion. It is **not** evidence that the depende
 | Topology | `1adca2d4` |
 | Meta | `540e13f7` |
 
-## Pre-registered question (frozen at admission of this PR)
+## Pre-registered questions (frozen at admission)
 
-**Q-E1.** At EIE `856901f8`: what is EIE's dependency on Constellation.Gate, and at which Gate revision?
+### Q-E1: known-answer regression and reproducibility witness (C2)
+
+At EIE `856901f8`: what is EIE's dependency on Constellation.Gate, and at which Gate revision?
 
 Answer separately for each authority class:
 
-1. **declared**: a versioned contract or registry declaration on either side;
+1. **declared**: a versioned contract or registry entry, on either side;
 2. **implemented**: an import, call site or configuration in source;
-3. **demonstrated in CI**: a pinned peer checkout plus tests run against it;
-4. **demonstrated at runtime**: a deployed witness.
+3. **configured in CI**: a workflow pin or peer checkout. Configuration only; it is not evidence that anything ran (C3);
+4. **executed in CI**: a completed, successful check run on the pinned EIE revision that exercises the Gate peer, cited by run id and conclusion;
+5. **demonstrated at runtime**: a deployed witness.
 
-A class with no qualifying evidence is reported `unknown`, never `absent`.
+A class with no qualifying evidence is `unknown`, never `absent`.
 
-**Q-E2 (held out; nobody investigated it in Phase 0).** At the same revisions: is there any declared, implemented or CI-demonstrated dependency between EIE and l9-constellation-topology, or between EIE and l9-meta-injector, in either direction?
+Phase 0 saw these sources by hand, so Q-E1 is **not** discovery. It shows that EIE reproduces a known answer with exact provenance, deterministically, and keeps temporal staleness distinct from contradiction.
 
-The correct output may be **abstention**. "No qualifying evidence in the scanned classes" must not be turned into "no dependency".
+### Q-E2: held out; the answer is held independently (C2)
 
-### Why these questions
+At the frozen revisions: is there any declared, implemented, CI-configured or CI-executed dependency, in **either direction**, between EIE and l9-constellation-topology, and between EIE and l9-meta-injector?
 
-- **Consequential.** S2 lowering takes contract-declared dependencies as `curated` facts (`…/SUCCESSOR-CAMPAIGN.md:46`; F1 ruling). A qualified, revision-bound EIE→Gate finding is exactly the input that lowering lacks.
-- **Bounded.** Three repositories, at pinned revisions, all present in the local clones.
-- **No collision with VERIFY.** CEG VERIFY Q1–Q15 cover consumers of CEG, Gate routing of CEG actions, and the retraction wire (`…/lanes/VERIFY/QUESTIONS.md:48-86`; PREREG F14 is EIE's CEG pin). Q-E1 and Q-E2 avoid all of them. The E5 lane does not read VERIFY key items. The CEG VERIFY lane confirms non-overlap through the operator before E5 runs (OD-5).
+- Accepted evidence includes the pinned Topology (`1adca2d4`) and Meta (`540e13f7`) sources themselves, plus their compiled S2c records. EIE-side evidence alone does not settle a direction.
+- Abstention is a valid answer. "No qualifying evidence in the scanned classes" must never be turned into "no dependency".
+- The reference answer is produced and committed **only** by the independent verifier, as a salted commitment, before E2 output exists ([lanes/VERIFY/PREREG.md](lanes/VERIFY/PREREG.md)). It is never written to Memory, a brief, a PR, or any file an execution lane reads, until reveal.
+
+### Collision check
+
+Q-E1 and Q-E2 avoid CEG VERIFY Q1–Q15: consumers of CEG, Gate routing of CEG actions, and the retraction wire. Execution lanes do not read the VERIFY key. The operator confirms non-overlap with the CEG CTO (OD-5).
 
 ## Accepted evidence
 
-Only sources at the pinned revisions count, cited by the `source_ref` convention in [EVIDENCE-SOURCES.md](EVIDENCE-SOURCES.md):
+**Accepted:**
 
-- EIE contracts, source, configuration, CI workflows and contract tests;
-- Gate registry and routing source;
-- the S2c committed extract, cited by `record_id` and `record_sha256`.
+- source bytes at the frozen revisions: contracts, source, configuration, CI workflows and tests in EIE, Gate, Topology and Meta;
+- the S2c committed extract, cited by `record_id` and `record_sha256`;
+- for the `executed in CI` class only: a GitHub check-run record for the frozen head SHA, fetched once read-only, frozen into the extract with its run id, conclusion and the sha256 of the fetched JSON. Replay never refetches it.
 
-Not accepted:
+**Not accepted:**
 
-- prose summaries, including this file and the CEG campaign prose;
+- prose summaries, including this pack and CEG campaign prose;
 - model output;
-- any provider call;
+- provider calls;
 - Memory;
-- anything newer than the pinned revisions.
+- anything newer than the frozen revisions.
 
-## Direct-investigation baseline (Phase 0, disclosed)
+## Staleness versus contradiction (C3)
 
-Phase 0 answered Q-E1 by hand while scoping, using one discovery agent plus two direct shell inspections across 3 clones; wall-clock time was not measured. That is the baseline arm. The phase 0 observations were:
+- **Temporally stale declaration.** A statement true when it was written that a later revision of its subject supersedes. The extractor records it as an observation with its own revision. Whether it is stale is decided by comparing revisions and their timestamps, never by the extractor.
+- **Simultaneous contradiction.** Two observations about the same subject at the same effective revision that disagree. These are kept as `conflicting` with both candidates and `resolution: null`.
 
-| Class | Phase 0 observation |
+The frozen EIE `856901f8` contains a dependency declaration that predates the Gate revision it describes. Classifying it correctly is part of the Q-E1 witness. The verifier checks the classification; the extractor does not label it.
+
+## Baseline arm (direct investigation, Phase 0)
+
+| Measure | Baseline |
 |---|---|
-| declared (EIE) | `docs/contracts/dependencies/constellation-gate.yaml` v2.2.0 |
-| declared (Gate) | `constellation-gate/src/constellation_gate/config/node_registry.yaml:21-43` (`enrichment-engine`, owner `eie`) |
-| implemented | `app/services/gate_client.py:28` imports `constellation_node_sdk.gate`; `app/core/config.py:126-131` (Gate is the only peer) |
-| demonstrated in CI | `.github/workflows/ci.yml:398,693` `GATE_SUBJECT_SHA: 1b599afb…`; `:462` checks it out; `:540` asserts the peer HEAD |
-| demonstrated at runtime | none available offline: `unknown` |
-| **conflict** | The EIE declaration (v2.2.0 header) says Gate routing for `observed-association-ingest`, Gate #117, is "PENDING, NOT MERGED". Gate #117 merged as `1b599afb` (2026-12-04T04:12Z), which is the revision EIE CI pins. **The declaration is stale against the implementation and the CI witness.** |
+| Method | One discovery agent plus two direct shell inspections across 3 clones |
+| Wall-clock time | Not measured |
+| Q-E1 | Answered informally: paths and lines, no content hashes. It did not separate CI configuration from execution, and called the staleness a "conflict" without classifying it. |
+| Q-E2 | Not investigated |
+| Replayable | No |
 
-The stale declaration is left unrepaired by this PR on purpose: the E5 run must find it blind. It is repaired after E5 (OD-7).
+## Benchmark: expected incremental intelligence (measured in E5; C1)
 
-Because Phase 0 saw these sources, Q-E1 cannot show discovery. It proves the mechanism: qualified, replayable findings with exact provenance and a structured conflict. **Q-E2 carries the discovery and abstention test.**
+Three contributions are measured separately: **acquisition** (the extractor), **qualification** (EIE's evidence handling), and **inference** (EIE rules). The baseline is above.
 
-## Expected incremental benefit (pre-registered, measured in E5)
-
-| Metric | Baseline (Phase 0, by hand) | EIE arm must achieve |
+| Metric | Contribution | EIE arm must show |
 |---|---|---|
-| Classes answered with exact `source_ref` | Informal paths and line numbers; no content hashes | 4 of 4: 3 with coordinates plus content sha256; runtime `unknown` |
-| Stale-declaration conflict | Found by a human reading prose | Emitted as a `conflicting` evidence entry with both candidates, unreconciled |
-| Replay | Not replayable | An independent verifier reproduces byte-identical findings from the pinned revisions |
-| Q-E2 | Not investigated | A correct per-class answer with no absence claimed from missing evidence; extractor cost ≤ 1 lane-hour |
-| Provider calls and spend | 0 | 0 |
-| Confidence inflation | n/a | The same fact seen in N sources yields N `sources` entries under one `observed` value. `confidence` is null unless stated; no derived confidence exceeds its premises. |
+| Source coverage: observations per authority class, every one resolving to exact bytes | acquisition | All five classes attempted for Q-E1 and both directions of Q-E2. Runtime: `unknown`. |
+| Configured versus executed CI kept distinct | qualification | No `executed` claim without a run record |
+| Stale versus contradictory classified correctly | qualification and inference | Matches the verifier |
+| No confidence inflation (N sources stay one value with N sources; confidence null unless stated) | qualification | 0 violations |
+| Derived dependency status per class, with rule and premise lineage | inference | Each derived value names rule id, version and premise `source_ref`s, **or** C4 reports the exact missing capability (OD-4 open). **Never faked.** |
+| Q-E2 agreement with the held-out answer | end-to-end | Revealed and scored after E5 |
+| Byte-identical replay by the verifier | reproducibility | Empty diff |
+| Provider calls and spend | — | 0 and $0 |
 
-## Representation boundary
+The objective is **incremental intelligence beyond what the extractor acquired**. If inference adds nothing over qualified acquisition, E5 reports exactly that.
 
-The CEG l9-org pack (#670 @ `19f186c0`, `tests/fixtures/design_packs/l9-org/spec.yaml` sha256 `cf83c837…4482`) has no Repository→Repository edge and no "consumes Contract" edge.
+## Representation boundary (C6)
 
-Findings therefore return as an **EIE evidence artifact** under `lanes/E5/` of this campaign. They are routed to the CEG CTO as a Track D seam request (`…/DEPENDENCY-ORDER.md:45`). No field, edge, action or wire format is invented to force the result into the graph.
+The CEG l9-org pack (main `fe9d86d`, pack sha256 `cf83c837…4482`) has no Repository→Repository or consumes-Contract edge. EIE findings return as an evidence artifact under `lanes/E5/`. Any needed term (for example a repository-dependency relation) is a *proposed shared extension* routed to the CEG CTO as a Track D seam request. No field, edge, action or wire format is invented.
 
-## Commercial counter-case (same mechanisms)
+## Commercial counter-case
 
-The same offline harness runs the existing `plasticos` cartridge and the `tests/fixtures/cartridges/freight-carriers` fixture through the identical observation → evidence → rule path. This shows the mechanisms are the same across domains. The ordinary commercial test suites must stay green (no regression).
+The same harness runs the existing `plasticos` cartridge and the `tests/fixtures/cartridges/freight-carriers` fixture through the identical observation → evidence → rule path. The existing suites must not regress.
