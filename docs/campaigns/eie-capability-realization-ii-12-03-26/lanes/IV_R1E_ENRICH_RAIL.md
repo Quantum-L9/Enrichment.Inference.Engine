@@ -48,4 +48,16 @@ instead (CTO-QUESTION IV-R1E). The positive graph write stays proven by the conv
 
 ## Runs
 
-Recorded in the PR: run id, image revisions, and per-case verdicts.
+Full rail run `20261204T042812Z-ed25519` (`rail.py run --profile ed25519`: every case, the
+new one included; key-leak check clean). Images: Gate `1b599af`, EIE `33b8e67d`, CEG
+`90a4ba5c`, each at its repository's `main`.
+
+- `IV-R1-E1`, `IV-R1-E2`, `IV-R1-E3`: PASS.
+- Every existing case: PASS, except these unchanged environment verdicts:
+  - P09 and P12: NOT_RUN (inconclusive in this environment).
+  - P11-owner-collision: NOT_RUN (registration is static here).
+  - F-A1-05: MITIGATED.
+  - F-A1-11: WITNESSED.
+
+An earlier run on day-old Gate and CEG images failed P05, P22, P23, P27, P30 and M2-FP-1..5a. All
+of them pass once the images match the integrated heads.
