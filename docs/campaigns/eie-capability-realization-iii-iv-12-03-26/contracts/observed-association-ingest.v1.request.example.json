@@ -2,17 +2,17 @@
   "contract": "l9.observed_association_ingest/v1",
   "provider": "odoo",
   "association": {
-    "source_model": "plasticos.match.exclusion",
+    "source_model": "plasticos.load",
     "source_record_id": 42,
     "from": {
       "model": "res.partner",
       "record_id": 101,
-      "field": "supplier_partner_id"
+      "field": "pickup_partner_id"
     },
     "to": {
       "model": "res.partner",
       "record_id": 202,
-      "field": "buyer_partner_id"
+      "field": "delivery_partner_id"
     }
   }
 }

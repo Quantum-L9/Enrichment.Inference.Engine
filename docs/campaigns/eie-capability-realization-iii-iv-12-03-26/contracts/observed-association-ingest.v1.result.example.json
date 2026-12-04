@@ -3,7 +3,7 @@
   "outcome": "synced",
   "status": "SYNCED",
   "evidence_ref": "evidence:odoo:association:0123456789abcdef01234567",
-  "source_ref": "odoo:plasticos.match.exclusion/42#supplier_partner_id->buyer_partner_id",
+  "source_ref": "odoo:plasticos.load/42#pickup_partner_id->delivery_partner_id",
   "mapping_verification": "MAPPING_VERIFIED_BY_CEG",
   "created": true,
   "replayed": false,

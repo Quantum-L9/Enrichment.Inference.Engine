@@ -1,11 +1,12 @@
 # W3: EIE reusable Odoo CRM ingress adapter; first capability: observed associations
 
 Brief-Kind: builder. Contract id: `cr3-w3-eie-odoo-ingress`. Repository: `Quantum-L9/Enrichment.Inference.Engine`,
-base `main` at the G1 SHA. Branch: `agent/eie/w3-odoo-ingress-adapter`. If G1(c) found a textual conflict in
-`app/core/config.py` (with #532) or `tools/l9_enrichment_manifest.yaml` (with #534), stack on that PR's exact head with
-`PR_STACK=auto`. Otherwise base on `main`.
+base `main` at the G1 SHA (`db2cf4bb` or later; #531, #532, #534 and #537 are merged into it). Branch:
+`agent/eie/w3-odoo-ingress-adapter`. If G1(c) finds a textual conflict with a then-open PR, stack on that PR's exact
+head with `PR_STACK=auto`. Otherwise base on `main`.
 
-**Do not start before G0 (UP-3, UP-4, UP-5, UP-6) and G2-EIE.**
+**Do not start before G0 and G2-EIE (W3)** (EXECUTION §1a). UP-3 … UP-6 are resolved by OD-3, OD-8, OD-9 and OD-14 §2;
+no G0 question is needed for them. The adapter is fixture-agnostic and does not wait for G3.
 
 ## OBJECTIVE
 Add the reusable Odoo CRM ingress adapter and the provider-neutral observed-association core. Expose them as the
@@ -19,9 +20,9 @@ Odoo business logic (OD-1, OD-3). Build no other ingestion capability (OD-14 §2
 - `app/engines/observed_association_ingest.py` (new).
 - `app/services/crm/observed_relationship_producer.py`: delegate to the core. Behaviour is unchanged.
 - `app/core/config.py`: two settings (CONTRACTS §5).
-- `app/main.py`: action constant, `ADVERTISED_ACTIONS` flag gating like `SWEEP_ACTIONS` (:225-249), and `RUNTIME_ALLOWED_ACTIONS` (:370-382).
-- `app/engines/orchestration_layer.py`: import (:26-30), `register_handler` (:55-56), log list (:60-69).
-- `app/engines/handlers.py`: `get_handler_map` (:2020-2034) entry with a lazy import, like :2024.
+- `app/main.py`: action constant, `ADVERTISED_ACTIONS` gating by a **separate default-off advertise flag**, exactly as `SWEEP_ACTIONS` is gated (:225-249), and the runtime-allowed set (near :366-382; moved by #537).
+- `app/engines/orchestration_layer.py`: import, `register_handler` (calls from :49), and the log list. Anchors moved; re-verify at G1.
+- `app/engines/handlers.py`: `get_handler_map` (:1954, moved) entry with a lazy import, like the existing lazy entries.
 - `tools/l9_enrichment_manifest.yaml`: `contract_version` bumps for `main`, `handlers` and `orchestration_layer` **only**.
 - `docs/contracts/observed-association-ingest.md` (new).
 - `docs/contracts/dependencies/constellation-gate.yaml`: add the action.
@@ -67,13 +68,13 @@ reading `provider` safely: a missing or non-string `provider` is `INVALID_INPUT`
 
 **Settings.** `l9_observed_association_ingest_enabled: bool = False`. `observed_association_ingest_sources` is parsed
 from `L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON`; anything malformed parses to `{}` and logs an error. Follow the
-existing C-09 naming used by `l9_enrichment_sweep_enabled`.
+existing C-09 naming used by `l9_enrichment_sweep_enabled` (`config.py:214`). Do not reuse the sweep flag.
 
 **Contract doc.** Record:
 - the request and result contracts (copy CONTRACTS §2-§4);
 - the trust chain (ARCHITECTURE §5);
 - that `confidence=1.0` means association membership only (R09);
-- no retraction (UP-8);
+- no withdrawal path in v1; production waits on the OD-16 lifecycle (BLOCKERS P-7);
 - that the action exists for Odoo push ingress, and that HubSpot and Salesforce pull paths are unchanged.
 
 ## Registration
@@ -82,7 +83,6 @@ an assertion.
 - `tests/unit/test_sweep_activation.py:65`, :108-137 (especially :134-135), :402.
 - `tests/unit/test_enrichment_sweep.py:652-662`.
 - `tests/services/test_gate_registration.py:106-132`: advertised must stay a strict subset of allowed, and every advertised action must be implemented.
-- `tests/test_simulation_bridge.py:246-293`.
 - `tests/compliance/test_architecture.py:92`.
 
 ## Tests to add
@@ -106,8 +106,8 @@ Run `make validate`, `make check`, `make test` (71 % coverage floor) and `make a
 W5's.
 
 ## Mapping (W3-M, after G3 only)
-Stack a PR on W3 that adds to `domains/plasticos/spec.yaml` the exact G3 text: the Facility `refnamespace`, the
-`EXCLUDED_FROM` endpoint and the `observedfrom` key. Use the same bytes as W4-M's CEG pack edit.
+Stack a PR on W3 that adds to `domains/plasticos/spec.yaml` the exact G3 text (UP-9): the Facility `refnamespace`, the
+`TRANSACTED_WITH` endpoint and the `observedfrom` key. Use the same bytes as W4-M's CEG pack edit.
 `tests/contracts/test_observed_association_mirror_contract.py` must pass against W4-M's head.
 
 ## STOP AND ASK

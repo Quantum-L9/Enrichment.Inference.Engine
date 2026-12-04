@@ -28,13 +28,13 @@ All inter-node traffic is Gate-mediated (OD-5, OD-14 §6). Nobody calls EIE or C
 
 | Node | Owns in this capability | Must not do |
 |---|---|---|
-| **Odoo** | Which stored associations exist; extraction; company isolation; private-partner visibility; record identity; direction (which side is `from`); whether the exclusion is active and unexpired; publishing through `plasticos_gate`. | Send business meaning that EIE would interpret. Publish with superuser visibility and no access filter (OD-6). |
+| **Odoo** | Which associations exist (for UP-9: which facility pairs have a closed load); extraction; resolving each endpoint to one facility; company isolation; private-partner visibility; record identity; direction (which side is `from`); deciding when a contribution is invalid (OD-16); publishing through `plasticos_gate`. | Send business meaning that EIE would interpret. Publish with superuser visibility and no access filter (OD-6). |
 | **Gate** | Signature, caller policy, tenant binding, one action registration, routing, re-authoring and re-signing. | Inspect the payload (Gate treats payloads as opaque, ADR-GATE-003). |
-| **EIE** | A **reusable Odoo CRM ingress adapter**: structural translation of Odoo record references and association descriptors into provider-neutral facts. The **provider-neutral core**: binding the provider to the attested caller, resolving the tenant mapping, building the `RelationshipAssertion`, sending it, interpreting the ack. | Hold any Odoo business word or rule (`exclusion`, `facility`, `supplier`, `buyer`, `plasticos` never appear in EIE code). Hold an ontology. Hold credentials. Call Odoo. |
-| **CEG** | Graph identity, relationship type and direction (tenant spec), mapping verification (`observedfrom`), persistence, replay identity, scoring and the `exclusion_check` gate. | Accept a row its own tenant spec does not declare. |
+| **EIE** | A **reusable Odoo CRM ingress adapter**: structural translation of Odoo record references and association descriptors into provider-neutral facts. The **provider-neutral core**: binding the provider to the attested caller, resolving the tenant mapping, building the `RelationshipAssertion`, sending it, interpreting the ack. | Hold any Odoo business word or rule (`exclusion`, `facility`, `supplier`, `buyer`, `plasticos` never appear in EIE code). Hold a list of Odoo models. Hold an ontology. Hold credentials. Call Odoo. |
+| **CEG** | Graph identity, relationship type and direction (tenant spec), mapping verification (`observedfrom`), persistence, replay identity, reconciliation of withdrawn evidence (OD-16), Louvain communities and scoring. | Accept a row its own tenant spec does not declare. |
 
-Domain meaning, i.e. what an Odoo exclusion *is* in the graph, comes only from the governed tenant specification. The
-domain owner declares it there (UP-2, gate G3); no node infers it.
+Domain meaning, i.e. what a closed-load facility pair *is* in the graph, comes only from the governed tenant
+specification. The domain owner declares it there (UP-9, gate G3); no node infers it.
 
 ## 3. EIE module layout (UP-3, UP-4, UP-6; finalized at G0)
 
@@ -62,10 +62,11 @@ logic has to live outside the producer.
 | Need | Existing contract consumed | Owner | Change |
 |---|---|---|---|
 | Relationship row to CEG | CEG relationship `sync` row, built by EIE `RelationshipAssertion` | CEG (IC-1) | None |
-| Type, direction, labels | Tenant spec `sync.endpoints[]`, `observedfrom`, `refnamespace` | Domain owner via CEG (IC-2) | Declaration only, at G3 (UP-2) |
-| Edge meaning | `EXCLUDED_FROM` ontology edge, plasticos pack | Domain owner (IC-6) | None |
+| Type, direction, labels | Tenant spec `sync.endpoints[]`, `observedfrom`, `refnamespace` | Domain owner via CEG (IC-2) | Declaration only, at G3 (UP-9) |
+| Edge meaning | `TRANSACTED_WITH` ontology edge, plasticos pack (provisional, OD-15) | Domain owner (IC-6) | None. G3 confirms the meaning is compatible. |
 | Association key | 5-field key, grammar IC-3 | CEG, mirrored by EIE | None |
-| Expiry | `expires_at` (IC-5) | CEG | None. Use it only if G3 confirms the meaning (UP-5). |
+| Expiry | `expires_at` (IC-5) | CEG | None. Honoured by scoring only, never gates or GDS; not a withdrawal mechanism (BLOCKERS P-7). |
+| Withdrawal | None exists for relationship evidence. Assess CEG D3 (scalar and inferred) with the CEG CTO first (OD-16). | CEG CTO | Production blocker; no mechanism is added in this campaign's development units. |
 | Transport | `TransportPacket`, Gate consumer action, Gate `sync` seam | Gate / Gate_SDK | One new action registration (W2) |
 | Ingress payload Odoo → EIE | **New, but a transport payload, not a semantic contract**: `l9.observed_association_ingest/v1` ([CONTRACTS.md](CONTRACTS.md)) | EIE (action owner) | New. It carries Odoo structural references only, and every semantic field maps one-to-one onto the existing key and row. |
 
@@ -122,4 +123,5 @@ The cost of Route 1 is §5 step 5. It is accepted, not reopened.
 - No change to HubSpot or Salesforce behaviour. No use of the Odoo XML-RPC writeback client.
 - No n-ary inference, no hierarchical synthesis, no Campaign IV scope.
 - No production flag, key, deployment config, Neo4j upgrade or paid call.
-- No relationship retraction (UP-8).
+- No relationship withdrawal mechanism in the development units. Withdrawal is a production blocker with a set
+  direction (OD-16, BLOCKERS P-7), designed with the CEG CTO.

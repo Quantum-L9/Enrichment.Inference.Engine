@@ -1,6 +1,9 @@
 # Contracts: the one new transport payload, and the existing contracts it maps onto
 
-Freeze these at **G0**, together with UP-3, UP-4, UP-5 and UP-6 ([OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md) §D).
+Freeze §1-§3 and §5 at **G0**. UP-3, UP-4, UP-5 and UP-6 are resolved by existing OP entries (OD-18;
+[OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md) §D), so G0 asks no question about them. The fixture **values**
+(`plasticos.load`, `PLASTICOS_LOAD`, the endpoint fields) are UP-9 and are admitted only at G3; the transport shape does
+not depend on them.
 After G0, W1 (Odoo) and W3 (EIE) build against these bytes in parallel. Any change after G0 needs a CTO-QUESTION and a
 new G0 answer, because it changes both sides at once.
 
@@ -32,7 +35,7 @@ One association per packet: CEG acknowledges exactly one row (IC-10), and Gate m
 | `contract` | Exactly `"l9.observed_association_ingest/v1"`. | EIE |
 | `provider` | Provider token (IC-3 grammar). Must be bound to the attested caller (UP-6). | EIE binding config |
 | `association.source_model` | Odoo model name, `^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`, ≤ 63 characters. It becomes the category (UP-4). | Odoo |
-| `association.source_record_id` | int ≥ 1, not bool. Used for audit (`source_ref`) and the idempotency header; **not** part of `evidence_ref`. | Odoo |
+| `association.source_record_id` | int ≥ 1, not bool. Used for audit (`source_ref`) and the idempotency header; **not** part of `evidence_ref`. Odoo chooses a record that stays stable for the association: for the UP-9 load pair, the lowest id among the pair's closed loads (closed is terminal and an evidenced load cannot be deleted), so `source_ref` and the header are pair-level and deterministic. | Odoo |
 | `association.from` / `association.to` | Objects with exactly the keys `model` (same grammar), `record_id` (int ≥ 1, not bool) and `field` (`^[a-z][a-z0-9_]{0,63}$`). `from` and `to` are not the same record. | Odoo (direction is Odoo's extraction) |
 
 **Refused, with nothing sent:**
@@ -49,12 +52,13 @@ One association per packet: CEG acknowledges exactly one row (IC-10), and Gate m
 | `provider` | `payload.provider` |
 | `from_object_type` / `to_object_type` | `model.replace(".", "_")` (`res.partner` → `res_partner`), then checked against the IC-3 grammar |
 | `from_record_id` / `to_record_id` | `str(record_id)` |
-| `category` | `source_model.replace(".", "_").upper()` (`plasticos.match.exclusion` → `PLASTICOS_MATCH_EXCLUSION`), then checked against the IC-3 grammar |
+| `category` | `source_model.replace(".", "_").upper()` (`plasticos.load` → `PLASTICOS_LOAD`), then checked against the IC-3 grammar |
 | `type_id` | `1` |
 | `source_ref` | `odoo:{source_model}/{source_record_id}#{from.field}->{to.field}` |
 
 The adapter checks every output against the IC-3 grammar, and refuses with `INVALID_INPUT` rather than truncate or
-rewrite anything.
+rewrite anything. The dot-to-underscore rule applies to the association-key object types only; the graph ref namespace
+stays `res.partner` (§4, IC-4). The adapter holds no model list: `plasticos.load` reaches it as data.
 
 ## 3. Result `l9.observed_association_ingest.result/v1` (EIE → Odoo)
 
@@ -79,12 +83,15 @@ The core builds a `RelationshipAssertion` exactly as the producer does today
 
 - `subject_label` / `relation_type` / `object_label` come from the resolved tenant contract.
 - `subject_id = f"{subject_ref_namespace}:{from_record_id}"`, so `res.partner:101` when the Facility `refnamespace` is
-  `res.partner` (UP-2). That is the same id Odoo's facility sync already sends (IC-8).
+  `res.partner` (UP-9 (b)). That is the same id Odoo's facility sync already sends (IC-8).
 - `confidence = OBSERVED_MEMBERSHIP_CONFIDENCE` (1.0), `assertion_status = "observed"`, `polarity = "positive"`. These
   are the existing values, not new defaults.
 - `evidence_ref = evidence:odoo:association:{sha256[:24]}` over tenant, provider, ordered from/to `[type, id]`,
-  category, type id and both ref namespaces. It is identical on every re-send, so CEG replays and creates nothing new.
-- `source_revision = None` and `expires_at = None` (UP-5).
+  category, type id and both ref namespaces. It does not include `source_record_id`, so it is **one per facility pair**:
+  every later closed load for the same pair re-sends an identical row, and CEG replays and creates nothing new.
+  Parallel per-load edges cannot arise.
+- `source_revision = None` and `expires_at = None` (UP-5). `expires_at` would be honoured only by CEG scoring, never by
+  gates or GDS, so it is not a withdrawal mechanism (BLOCKERS P-7).
 - `observed_association` = the 5-field key. Always present, because the handler requires
   `observed_association_send_enabled` (UP-6).
 - `idempotency_key = eie:relsync:{tenant}:{evidence_ref}:{sha16}` (`packet_router.py:1850-1872`).
@@ -97,5 +104,7 @@ The core builds a `RelationshipAssertion` exactly as the producer does today
 | `observed_association_ingest_sources` | `L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON` | `{}` | Provider → allowed Gate-attested source nodes, e.g. `{"odoo": ["odoo"]}`. |
 | `observed_association_send_enabled` (existing) | existing | `False` | Must be on, or the action refuses `DISABLED`. |
 
-Before writing the settings code, W3 confirms the env naming against the existing `l9_enrichment_sweep_enabled`
-precedent (`config.py:174-182`, contract C-09).
+`l9_observed_association_ingest_enabled` is a **separate, default-off advertise flag**: it gates the action in
+`ADVERTISED_ACTIONS` exactly as `l9_enrichment_sweep_enabled` gates `SWEEP_ACTIONS` (`app/main.py:225-249`), and does
+not reuse the sweep flag. Before writing the settings code, W3 confirms the env naming against that precedent
+(`config.py:214`, contract C-09). Turn it on only where W2's Gate registration is live (GATE-OWN-01, AUDIT F-14).

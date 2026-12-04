@@ -12,19 +12,25 @@ self-contained: it carries no source packs and needs none (OD-13).
   - Route (fixed): Odoo pushes through Constellation.Gate to EIE, which translates the structural fact into the
     existing CEG relationship contract and sends it back through Gate `sync` to CEG.
   - CEG keeps graph meaning, persistence and scoring.
-  - The first fixture is a stored Odoo association whose meaning the domain owner has already declared:
-    `plasticos.match.exclusion` → CEG `EXCLUDED_FROM`. This is conditional on the operator's mapping admission at G3.
-- **Campaign IV.** Residual capability closure, independent of III. It starts by honestly reconciling the open
-  Campaign II PRs (#531, #532, #534) and the ledger ids they cite.
+  - The first fixture is **provisional** (UP-9): a facility-pair aggregate of closed Odoo `plasticos.load` rows on the
+    existing CEG `TRANSACTED_WITH` edge. It needs the operator's mapping admission at G3, after the CEG Louvain findings
+    (BLOCKERS P-11, P-12) are verified with the CEG CTO. The earlier `plasticos.match.exclusion` → `EXCLUDED_FROM`
+    fixture is rejected (OD-15).
+  - Development (W2, W3, W4-S, W5-S) does not depend on the fixture and proceeds on the synthetic tenant pattern.
+    Relationship-evidence withdrawal is a production blocker (OD-16, BLOCKERS P-7).
+- **Campaign IV.** Residual capability closure, independent of III. Campaign II's PRs (#531, #532, #534) are merged;
+  IV reconciles the ledger ids they cite, reuses the evidence that remains valid, and closes the remaining rows.
 
 ## Reading order
 
-1. [OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md): what binds, by provenance class. Explicit operator decisions,
-   approved recommendations, implementation constraints, and unapproved proposals are kept apart.
+1. [OPERATOR_DECISIONS.md](OPERATOR_DECISIONS.md): what binds, by provenance class. Admitted operator decisions
+   (OD-1 … OD-20), approved recommendations, implementation constraints, and provisional proposals (UP) are kept
+   apart; each UP shows whether it is open, resolved, rejected or superseded.
 2. [AUDIT.md](AUDIT.md): findings, verified facts, the 35-row census, and the Campaign III write set against open PRs.
 3. [ARCHITECTURE.md](ARCHITECTURE.md): route, responsibilities, module layout, contracts consumed, trust chain, Route A.
 4. [CONTRACTS.md](CONTRACTS.md) and [contracts/](contracts/): the one new transport payload and its golden fixtures.
-5. [EXECUTION.md](EXECUTION.md): gates G0-G4, work units, dependency graph, CTO runbook, stop conditions.
+5. [EXECUTION.md](EXECUTION.md): gates G0-G4, the G2 write requests, work units, dependency graph, CTO runbook, stop
+   conditions.
 6. [ACCEPTANCE.md](ACCEPTANCE.md): every proof row.
 7. [BLOCKERS.md](BLOCKERS.md): development versus production-release blockers.
 8. [PHASE0_REBIND.md](PHASE0_REBIND.md): pinned SHAs, open PRs, ledger findings, and the anchors G1 must re-verify.

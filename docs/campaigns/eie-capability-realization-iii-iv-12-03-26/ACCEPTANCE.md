@@ -22,9 +22,9 @@ campaign (OD-12).
 | P01 | The Odoo, HubSpot and Salesforce CRM registry entries are listed, showing which are runtime-reachable and which only importable (`app/services/crm/__init__.py:37-39`). The list is unchanged after W3. | G1, W3 |
 | P02 | `OdooClient` is reachable only from the disabled writeback path; no ingress module imports it. | W3 |
 | P03 | The full Gate action-owner census, including manifest-derived actions, shows `observed-association-ingest` is new and unowned before W2. | G1, W2 |
-| P04 | The fixture association is a stored Odoo model (`plasticos.match.exclusion`) and the edge meaning is domain-owner-declared (`EXCLUDED_FROM`). UP-1 and UP-2 are answered at G0 and G3. | G0, G3 |
+| P04 | The fixture is the closed-load facility pair (`plasticos.load` → existing `TRANSACTED_WITH`, UP-9), admitted at G3 after the CEG CTO answers P-11 and P-12. The rejected exclusion fixture (OD-15) appears nowhere in W1-W5 code or fixtures. | G3 |
 | P05 | The route is fixed (OD-2). Route A is documented and not built (ARCHITECTURE §6). | — |
-| P06 | The G1(c) `merge-tree` result for each shared file against the live heads of #531, #532 and #534 is recorded, with the stacking decision. | G1 |
+| P06 | The G1(c) `merge-tree` result for each shared file against the live head of every then-open EIE PR is recorded, with the stacking decision. (At `db2cf4bb`, #531, #532, #534 and #537 are merged and no open PR shares a W3 path.) | G1 |
 
 ## O. Odoo publisher (W1)
 
@@ -36,7 +36,9 @@ campaign (OD-12).
 | O04 | Identity separation: the new send uses the consumer identity `odoo`. The sync identity cannot send it, and the consumer still cannot send `sync`. |
 | O05 | The request built for the fixture equals the golden request byte-for-byte (key order and formatting per CONTRACTS §2), and its checksum matches SHA256SUMS. |
 | O06 | Record identity is per database and model. Two records with equal ids in different models never share a `source_ref` or idempotency header. |
-| O07 | Only the stored association is published: a missing, inactive or expired exclusion, or one whose partner is not a facility, publishes nothing and records the reason. No pair is derived. |
+| O07 | Only closed loads publish. A pair with no load in state `closed`, or whose endpoint does not resolve to exactly one facility (`is_facility`; the partner itself, else its single site child), publishes nothing and records the reason. No pair is derived from anything else. |
+| O11 | Pair identity: two closed loads for the same facility pair give one outbox row and byte-identical requests (`source_record_id` = the lowest closed load id). A third load closing later re-sends the same request. |
+| O12 | Terminal state only: a load in `delivered`, `exception` or any earlier state publishes nothing, including after `exception` → `draft`. Only the transition to `closed` enqueues. |
 | O08 | Publishing writes nothing to `res.partner`, `crm.lead` or company records, and changes no schema outside the new outbox. |
 | O09 | The existing `converge`, `match`, `sync` and sweep suites pass unchanged (W1 §Regression). |
 | O10 | No new XML-RPC credential, Gate client or direct socket is added. |
@@ -45,8 +47,8 @@ campaign (OD-12).
 
 | Id | Proof |
 |---|---|
-| I01 | An exclusion whose two partners belong to different companies, or to a company outside the configured allow-list, is not published. |
-| I02 | An exclusion whose partner is `is_private = True` (where `plasticos_security_base` is installed) is not published, even though the cron runs with elevated rights. |
+| I01 | A load whose company is not the configured company, or whose endpoints belong to another company, is not published. |
+| I02 | A pair whose endpoint, or the endpoint's commercial partner, is `is_private = True` (where `plasticos_security_base` is installed) is not published, even though the cron runs with elevated rights. |
 | I03 | Without `plasticos_security_base` installed, the guard `"is_private" in Partner._fields` holds and the publisher still runs. |
 | I04 | An empty company allow-list publishes nothing (fail closed). |
 | I05 | Running as superuser does not widen the set: the result equals the explicit domain's result. |
@@ -74,10 +76,10 @@ campaign (OD-12).
 | E06 | The tenant comes only from the packet: a payload with the same structure under another tenant cannot select another tenant's mapping. |
 | E07 | An unresolvable or ambiguous mapping returns `CONTRACT_NOT_DECLARED` before any send. |
 | E08 | Outcome mapping: transport failure gives `retryable/TRANSPORT_UNAVAILABLE`; a 4xx, failure packet or unconfirming ack gives `retryable/NOT_ACKNOWLEDGED`; CEG `ObservedAssociationRejectedError` gives `refused/MAPPING_REJECTED_BY_CEG`. Only a full ack plus `MAPPING_VERIFIED_BY_CEG` gives `synced`. |
-| E09 | No `source_revision`, `observed_at` or `expires_at` is set on the row in v1 (UP-5). |
+| E09 | No `source_revision`, `observed_at` or `expires_at` is set on the row in v1 (UP-5). `expires_at` would be honoured by CEG scoring only, never gates or GDS, and is not a withdrawal path (BLOCKERS P-7). |
 | E10 | Neutrality: the new modules contain none of `exclusion`, `facility`, `supplier`, `buyer`, `plasticos` or `partner`. The core also contains neither `odoo` nor `hubspot` (asserted on source text, like the producer test at :909). |
-| E11 | The registration set tests (`test_sweep_activation.py`, `test_gate_registration.py`, `test_enrichment_sweep.py:652-662`, `tests/test_simulation_bridge.py:246-293`, `tests/compliance/test_architecture.py:92`) are extended to name the new action without weakening any equality. |
-| E12 | The golden request and result fixtures are byte-identical to the pack's ([SHA256SUMS](SHA256SUMS)). The adapter translates the golden request to exactly `(odoo, res_partner, res_partner, PLASTICOS_MATCH_EXCLUSION, 1)` and source ref `odoo:plasticos.match.exclusion/42#supplier_partner_id->buyer_partner_id`. |
+| E11 | The registration set tests (`test_sweep_activation.py`, `test_gate_registration.py`, `test_enrichment_sweep.py:652-662`, `tests/compliance/test_architecture.py:92`; anchors re-verified at G1) are extended to name the new action without weakening any equality. (`tests/test_simulation_bridge.py` was deleted by #537.) |
+| E12 | The golden request and result fixtures are byte-identical to the pack's ([SHA256SUMS](SHA256SUMS)). The adapter translates the golden request to exactly `(odoo, res_partner, res_partner, PLASTICOS_LOAD, 1)` and source ref `odoo:plasticos.load/42#pickup_partner_id->delivery_partner_id`. The graph ids stay `res.partner:101` and `res.partner:202`. |
 
 ## C. CEG (W4)
 
@@ -123,9 +125,11 @@ are created first through the existing `sync` action, using the Odoo row shape.
 | R07 | Gate timeout, Gate 4xx and binding failure stay distinct outcomes. An unknown commit stays `retryable`, never `synced`. |
 | R08 | A mirror-only resolution is never reported as CEG-verified (E08). |
 | R09 | `confidence=1.0` means association membership only. No interest, readiness or suitability is implied; this is a documentation assertion in the W3 contract doc. |
-| R10 | Lifecycle: deactivation or deletion in Odoo is **not** propagated (UP-8). This is documented in the W1 ADR and the W3 contract doc, and stays open as BLOCKERS P-7. |
-| R11 | Consumer witness: after RL-01, a graph read finds the edge. (W5-P only, after G3) CEG `match` for the supplier no longer returns the excluded buyer, compared with a baseline run before the edge existed. |
-| R12 | Without a reviewed or production spec stage and `evidencerelevance`, the edge does not change any score (CEG `tenant_mapping.py`). |
+| R10 | Lifecycle: no withdrawal path exists in v1. The W1 ADR and the W3 contract doc say so and cite OD-16; production stays blocked on BLOCKERS P-7. No development unit claims withdrawal. |
+| R11 | Consumer witness: after RL-01, a graph read finds the edge. (W5-P only, after G3) after CEG's Louvain job runs on the rail, the two endpoint facilities' `community_id` values are read back and recorded, against a baseline run before the edge existed. |
+| R12 | Tenant isolation of `community_id` (BLOCKERS P-11): two tenants in one database, each with its own `TRANSACTED_WITH` edges; after Louvain, tenant A's `community_id` values are unaffected by tenant B's edges. Observed, not assumed. Until the CEG CTO answers P-11 this row is expected BLOCKED, never PASS by argument. |
+| R13 | Community score delta (BLOCKERS P-12): `community_match` for a facility with no `TRANSACTED_WITH` edge is measured before and after Louvain runs with one published edge elsewhere in the tenant. The observed values are recorded at G3; no expected number is asserted in advance. |
+| R14 | Pair identity end to end: two closed loads for the same pair produce one edge and one `evidence_ref`; the second delivery is `replayed`. |
 
 ## X. Deferral and regression
 
@@ -161,14 +165,14 @@ are created first through the existing `sync` action, using the Odoo row shape.
 | IV-17 | Lead routing and handoff make no autonomous mutation. |
 | IV-18 | Domain-specific rules stay with their owner. |
 | IV-19 | Legacy public callers stay compatible. |
-| IV-20 | Deferred modules are unchanged. |
-| IV-21 | Combined regression and independent review. |
+| IV-20 | Deferred modules are unchanged from `db2cf4bb`. (Merged #531 changed `nary_inference_engine.py`: AUDIT F-23, a finding for its owner.) |
+| IV-21 | Combined regression and independent review. **Re-proof for rows 2, 6, 7 and 10 (IV-1): PASS**, deterministic rail run `20261204T001317Z-ed25519` (2026-12-04; ed25519; Gate_SDK 1.3.4; `L9_ENRICHMENT_PROVIDER=deterministic`; no provider keys, no paid calls) at EIE `6911eabc`, Gate `142dec4`, CEG `e1504b9c`: P05, P07, P14, P18, P22, P23, P27, P30 PASS with Neo4j graph readback. It is the first rail run on a post-#531/#532/#534 image. #537 (`db2cf4bb`) landed after it and only removes the unrouted `handle_simulate` / simulation bridge, so the converge paths the run proved are unchanged by it (I, inferred from the diff; not re-run). EIE's `tests/contracts/ceg_revision.py` pin is still `1ebf9467`. Rows 5, 14, 15 stay valid on their own receipts. |
 | IV-22 | Every row is disposed of or explicitly blocked. |
 
 ## Measures (recorded at G4; no uplift is forecast)
 
-- Minimum: at least 1 stored Odoo association accepted through Gate and persisted as the declared, directed CEG edge
-  with a full ack and a graph read.
+- Minimum: at least 1 Odoo closed-load facility pair accepted through Gate and persisted as the declared, directed CEG
+  edge with a full ack and a graph read.
 - Zero tolerances, each a count that must be 0:
   - direct EIE or CEG calls;
   - unauthorized CRM mutations;
