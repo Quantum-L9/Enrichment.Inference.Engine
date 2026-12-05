@@ -14,7 +14,7 @@ Sources: CEG `docs/evolution/SUCCESSOR-DOMAIN-NEUTRAL.md:60`; CEG campaign `SUCC
 
 | Resource | Owner, PR/lane | This campaign may |
 |---|---|---|
-| Relationship withdrawal: EIE `relationship_withdrawal_wire.py`, `relationship_evidence_ledger.py`, migration 008, `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` | EIE #548 plus CEG #666 (joint, D19 A) | Read only |
+| Relationship withdrawal: EIE `relationship_withdrawal_wire.py`, `relationship_evidence_ledger.py`, migration 008, `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` | EIE #548 plus CEG #666. Contract v1 is **not** jointly admitted: no D19 ruling exists (operator, 2026-12-04). The operator approved the direction only (2026-12-04, campaign ledger; not a pack OD), and formal admission waits for the joint #548/#666 contract reconciliation. | Read only |
 | Conflict-carrier proofs: `tests/gate_loop` N22 case, CEG pin `576b2df6` | EIE #549; CEG #664 merged | Read only |
 | Odoo integration: `app/services/crm/*`, observed-association-ingest, W5-S rail | EIE #542 (merged) / #543; CEG #662 | Read only. Commercial counter-case only, through existing fixtures. |
 | `tests/contracts/ceg_revision.py`, CI `GATE_SUBJECT_SHA` | Owners of #547 / #549 / #543 | **Never edit.** This campaign's proofs read the pins and never move them. |
