@@ -212,3 +212,49 @@ def test_a_premise_must_state_the_declared_unit(unit: str | None, is_premise: bo
 def test_no_declared_unit_takes_only_unitless_observations() -> None:
     assert qualify([_obs(5, "r1")], None).premises() == {"f": 5}
     assert qualify([_obs(5, "r1", unit="x")], None).premises() == {}
+
+
+# ── A5 lineage: a stated premise is never re-read as an unstated derivation ──
+
+
+@pytest.mark.parametrize(
+    ("premise_x", "derived_y"),
+    [("a_x", "z_y"), ("z_x", "a_y")],
+    ids=["x-sorts-first", "y-sorts-first"],
+)
+def test_a_stated_premise_stays_stated_whatever_the_name_order(
+    premise_x: str, derived_y: str
+) -> None:
+    """X is a stated premise and also derived from an unstated premise P in this run.
+
+    Rule Y reads X. The premise branch is exclusive, so Y rests on X's stated
+    confidence: `stated_premises`, whichever of X and Y sorts first.
+    """
+    from types import SimpleNamespace
+
+    from app.engines.convergence.confidence_tracker import ConfidenceTracker
+    from app.engines.convergence_controller import _record_input_sources
+
+    q = qualify(
+        [
+            _obs("v", "rp", field="p"),  # unstated
+            _obs("x", "rx", field=premise_x, confidence=0.7),  # stated
+        ],
+        None,
+    )
+    provenance = {
+        premise_x: {"rule_id": "rx-rule", "inputs": {"p": "v"}, "cascade_level": 0},
+        derived_y: {"rule_id": "ry-rule", "inputs": {premise_x: "x"}, "cascade_level": 0},
+    }
+    result = SimpleNamespace(provenance=provenance, confidence_map={})
+    _record_input_sources(
+        result,
+        {"p": "v", premise_x: "x"},
+        q,
+        {},
+        ConfidenceTracker(confidence_threshold=0.7),
+    )
+    assert provenance[derived_y]["confidence_basis"] == "stated_premises"
+    assert provenance[derived_y]["input_sources"] == {premise_x: ["rx"]}
+    assert premise_x not in (provenance[derived_y].get("input_confidence") or {})
+    assert provenance[premise_x]["confidence_basis"] == "unstated_premise"

@@ -1222,7 +1222,8 @@ def _record_input_sources(
         nulls = [
             name
             for name in inputs
-            if (name in premise_inputs and name not in stated) or name in unstated_derived
+            if (name in premise_inputs and name not in stated)
+            or (name not in premise_inputs and name in unstated_derived)
         ]
         for name in nulls:
             record.setdefault("input_confidence", {})[name] = None
