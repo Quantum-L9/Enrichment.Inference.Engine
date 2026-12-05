@@ -347,7 +347,14 @@ async def run_convergence_loop(
     planner = MetaPromptPlanner(
         domain_spec=domain_spec,
         rule_registry=rule_registry,
-        unlock_index=build_unlock_index(rule_registry) if rule_registry is not None else None,
+        unlock_index=(
+            build_unlock_index(
+                rule_registry,
+                bool(getattr(settings, "l9_rule_field_references_enabled", False)),
+            )
+            if rule_registry is not None
+            else None
+        ),
         confidence_threshold=config.confidence_threshold,
         # Lane L10-e: excluded graph-only names never reach the planner, so they
         # cannot take places in its ten-target list (hints, gaps, required).
