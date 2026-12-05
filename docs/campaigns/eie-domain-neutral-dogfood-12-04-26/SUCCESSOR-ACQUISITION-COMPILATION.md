@@ -91,7 +91,16 @@ evaluator.
 
 ## 6. First positive L9 inference proof (after E5b is independently verified)
 
-1. Resolve the shared dependency vocabulary with CEG, which was asked on 2026-12-05.
+1. Resolve the shared dependency vocabulary. CEG's answer at `main` `2326d928`: CEG defines no
+   dependency vocabulary in `engine/`, because vocabulary is declared per pack. Its L9 design pack
+   `tests/fixtures/design_packs/l9-org-r/spec.yaml` has `Repository`, `Capability` and `Contract`
+   with edges `PROVIDES`, `DECLARES`, `GOVERNED_BY` and Capability→Capability `DEPENDS_ON`. It has
+   **no** repository→repository dependency edge, **no** declared, implemented or witness
+   relations, and **no** provider-revision property. CEG's S2 compile lowered none of Topology's 61
+   `DEPENDS_ON` records, because they target packages and work refs. R1's vocabulary is therefore
+   new shared meaning. It must be declared once, in the authoritative SemanticSpec (§10), and
+   reuse `Repository` and `DEPENDS_ON` where the meanings match. No engine may invent it alone.
+   The CEG S4-R frozen inputs (`l9-org-r`, `lanes/S2*`, `lanes/VERIFY/*`) stay untouched.
 2. Create a **successor** L9 cartridge with declared `evidence_classes`. `l9-org-eie` stays
    frozen.
 3. Bind the successor cartridge to exact source and engine revisions.
@@ -114,8 +123,8 @@ resolved. Resolution is an acquisition step (Meta, Topology or E2), not an EIE i
 | Item | Disposition under the two-derivative decision |
 |---|---|
 | compiler #16 C1–C8 | C1 stays as the CEG target. A sibling EIE cartridge target is added, from the same SemanticSpec. C2–C7 stay and apply to both targets. C8 (PlasticOS equivalence) stays. Final disposition comes from the Compiler CTO's frontier report. |
-| CEG #400 WS-A, WS-B, WS-E, WS-G | Valid. WS-B (exported schema and admission validator) is a prerequisite for compiling either target. |
-| CEG #400 WS-F F3, and "same bytes" acceptance | Superseded. Equality becomes the same SemanticSpec revision and digest in both receipts, with each engine serving its own derivative. |
+| CEG #400 WS-A, WS-B, WS-E, WS-G | Valid; the CEG CTO agrees. At CEG `main` `2326d928`, B1 is done (`docs/contracts/data/models/domain-spec.schema.json`) and A5/A7 are done (packs moved to `tests/fixtures/design_packs/`). A1–A3 touch protected Docker files and need explicit approval. The remaining items are unverified, so treat them as open. The issue's checkboxes are stale. |
+| CEG #400 WS-F F3, and "same bytes" acceptance | Superseded on the EIE side. Equality becomes the same SemanticSpec revision and digest in both receipts, with each engine serving its own derivative. The CEG CTO treats this as reasonable but CEG-owned, and records it only on CEG's operator's word. Until then #400 stands as written (§10). |
 | EIE #280 E1–E3 (CRM evidence as semantic input) | Valid. Drafts are SemanticSpec, never DomainSpec. |
 | EIE #280 E4–E7 (serve the delivered spec, digest check, reload, expose digest) | Valid, re-scoped. EIE serves its own cartridge derivative and verifies it against its receipt. |
 | EIE #280 E8–E9 (retire divergent paths) | Valid and unchanged. |
@@ -157,11 +166,17 @@ behaviour, and which receipt mechanism replaces it.
 - **R2:** readiness criteria, and their owner.
 - **Owner of tenant-specific semantic declarations** versus global Semantic Foundation
   (`.github`).
+- **CEG adoption of the two-derivative decision.** The CEG CTO has not received the directive.
+  CEG's operator must confirm it before #400 F3 and its acceptance are re-scoped.
+- **Owner of the R1 dependency vocabulary** (repository→repository dependency, declared,
+  implemented and witness relations, provider revision). It is new shared meaning, and no engine
+  holds it today.
 
 ## 11. Blockers and unknowns
 
 - **E5b:** not started. It waits for #559.
-- **Compiler frontier and CEG vocabulary:** requested, not yet received.
+- **Compiler frontier:** requested, not yet received.
+- **CEG capacity:** none committed. The CEG CTO's operator keeps CEG on its own campaign.
 - **`.github` Semantic Foundation owner:** no CTO session is identified.
 - **Executed-CI and runtime witnesses:** none are acquired for L9, so R2 abstains everywhere today.
 
