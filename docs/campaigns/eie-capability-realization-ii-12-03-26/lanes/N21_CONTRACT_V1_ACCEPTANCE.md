@@ -3,10 +3,11 @@
 **Decision: ACCEPT-WITH-CHANGES.** Recorded 2026-12-05 by the EIE CTO. This is the EIE side's
 explicit decision on the joint CEG/EIE contract. It is not inferred from implementation.
 
-**Authority.** The operator gave the EIE CTO ownership of the Enrichment.Inference.Engine lane
-(2026-12-05), and that ownership includes EIE's half of this contract. The operator's ruling D17=B
-named EIE as the owner of this acceptance. That ruling reached the EIE CTO through the CEG CTO; the
-operator's own ownership statement is what this record relies on.
+**Authority.** An operator chat instruction to the EIE CTO on 2026-12-05 gave the EIE CTO
+ownership of the Enrichment.Inference.Engine lane, including EIE's half of this contract. The
+instruction is unrecorded in either repository; this record is its first written form. No D17
+ruling is recorded in EIE or CEG. A CEG reconciliation, `DECISION-RECONCILIATION-D15-D19.md`, lists
+EIE D17 as unresolved. This record relies on the ownership instruction alone.
 
 ## Exact revisions decided on
 
