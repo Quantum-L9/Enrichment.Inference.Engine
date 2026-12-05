@@ -119,6 +119,18 @@ def _produced(
             "inputs": sorted(provenance.get("inputs") or {}),
             "kb_fragment_ids": [],
         }
+        # A8 lineage (L9_OBSERVATION_PREMISES_ENABLED on): where each input came
+        # from. Recorded by the loop only when the flag is on; absent otherwise.
+        if "input_sources" in provenance:
+            entry["derivation"]["input_sources"] = {
+                name: list(refs) for name, refs in sorted(provenance["input_sources"].items())
+            }
+        # A5 (flag on, premises only): an unstated premise confidence is null,
+        # so the derived confidence is null, never the rule's own.
+        if "confidence_basis" in provenance:
+            entry["derivation"]["confidence_basis"] = provenance["confidence_basis"]
+            if provenance["confidence_basis"] == "unstated_premise":
+                entry["confidence"] = None
         return entry
     if source == CONSENSUS_SOURCE:
         origin = _source("provider", f"{pass_ref}/consensus", "provider_consensus")
@@ -236,6 +248,8 @@ def merge_observation_evidence(
         # but 1 and True do not, as a raw `==` would have them.
         if _value_key(run.get("value")) == _value_key(obs.get("value")):
             merged[name] = {**run, "sources": [*run["sources"], *obs["sources"]]}
+            if "superseded" in obs:  # only present with L9_OBSERVATION_PREMISES_ENABLED on
+                merged[name]["superseded"] = obs["superseded"]
         else:
             merged[name] = _conflicting(run, [_candidate(run), _candidate(obs)])
     return merged

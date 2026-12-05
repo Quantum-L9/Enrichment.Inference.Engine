@@ -201,6 +201,14 @@ class Settings(BaseSettings):
     # Off: no marker key is built or sent; behaviour is byte-identical to before.
     # Env L9_GRAPH_CONFLICT_MARKER_ENABLED.
     l9_graph_conflict_marker_enabled: bool = False
+    # Campaign eie-domain-neutral-dogfood E5 (OD-4): request v2.1 observations
+    # are qualified (per-field `evidence_classes` admissibility; a value every
+    # other value precedes in `observed_at` supersedes them, anything else stays
+    # conflicting) and become inference premises; each derivation names every
+    # input's source (A8), and an observation-bearing request runs one inference
+    # pass with no provider pass. Off: byte-identical to before.
+    # Env L9_OBSERVATION_PREMISES_ENABLED.
+    l9_observation_premises_enabled: bool = False
     graph_sync_entity_type: str = ""
     graph_sync_id_property: str = ""
     # Lane L5-GUARD bounds (values only; the guard itself has no switch). While

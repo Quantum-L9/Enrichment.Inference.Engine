@@ -137,8 +137,23 @@ def _properties(value: object, context: str) -> dict[str, dict[str, Any]]:
         # a CRM-mapped field. Read through spec_types.graph_only_properties.
         if "graphonly" in prop and type(prop["graphonly"]) is not bool:
             raise ValueError(f"{context}.{name}.graphonly must be boolean")
+        if "evidence_classes" in prop:
+            _evidence_classes(prop["evidence_classes"], f"{context}.{name}")
         declared[name] = prop
     return declared
+
+
+def _evidence_classes(classes: object, context: str) -> None:
+    """Observation admissibility (L9_OBSERVATION_PREMISES_ENABLED): the source kinds
+    that may evidence a property. Opaque names; none are named here, and the
+    runtime reads them only with the flag on."""
+    if (
+        not isinstance(classes, list)
+        or not classes
+        or any(not isinstance(c, str) or not c.strip() for c in classes)
+        or len(set(classes)) != len(classes)
+    ):
+        raise ValueError(f"{context}.evidence_classes must be a nonempty list of distinct names")
 
 
 def _hints(value: object, fields: set[str]) -> None:
