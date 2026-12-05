@@ -169,6 +169,14 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_OBSERVATION_PREMISES_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Observation premises (EIE domain-neutral dogfood E5, OD-4): qualified request v2.1 observations become inference premises with per-input source lineage; per-field evidence_classes admissibility; observed_at supersession kept distinct from conflict; an observation-bearing request plans no provider pass. Off: byte-identical to before."
+    sensitive: false
+    source: env
+
   - name: L9_LOOKUP_ASSERTED_CONFIDENCE
     type: float
     required: false

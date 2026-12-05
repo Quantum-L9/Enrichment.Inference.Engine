@@ -99,3 +99,33 @@ def observation_evidence(
         entry.update(derivation=None, unknown_reason=None, identity=dict(identity))
         evidence[name] = entry
     return evidence
+
+
+def qualified_observation_evidence(
+    qualification: Any, identity: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Evidence entries for qualified observations (L9_OBSERVATION_PREMISES_ENABLED on).
+
+    `qualification` is an `observation_premises.Qualification`. An observed or
+    conflicting field is stated exactly as `observation_evidence` states it,
+    over its admissible observations. A superseded field is `observed` with its
+    current value, and carries `superseded`: the older values with their sources,
+    and the basis they were told apart on. A superseded value is never a
+    conflict. A field with no admissible observation gets no entry here.
+    """
+    evidence = observation_evidence(qualification.admissible, identity)
+    for name, qualified in qualification.fields.items():
+        if qualified.state != "superseded":
+            continue
+        entry = observation_evidence(qualified.current, identity)[name]
+        entry["superseded"] = {
+            "candidates": [_valued(list(group)) for group in qualified.superseded],
+            "basis": "observed_at",
+        }
+        evidence[name] = entry
+    return evidence
+
+
+def inadmissible_sources(observations: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The sources of observations their field does not admit, stated, never counted."""
+    return [{**_source(o), "admissible": False, "value": o["value"]} for o in observations]
