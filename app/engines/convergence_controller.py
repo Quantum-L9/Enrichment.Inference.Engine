@@ -297,6 +297,8 @@ async def run_convergence_loop(
         domain_spec=domain_spec,
         node=node_label,
         admit=_admission(declarations),
+        # E5b (proposed): a rule condition may compare two fields (`value_from`).
+        field_references=bool(getattr(settings, "l9_rule_field_references_enabled", False)),
     )
     # OD-4 (L9_OBSERVATION_PREMISES_ENABLED, default off): qualified request
     # observations become inference premises, never facts of the answer. Off,

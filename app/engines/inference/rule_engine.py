@@ -164,15 +164,46 @@ def condition_holds(condition: RuleCondition, value: Any) -> bool:
     return _evaluate_condition(condition, value)
 
 
+def reference_holds(condition: RuleCondition, left: Any, right: Any) -> bool:
+    """A field-reference condition (`value_from`) over two present operands.
+
+    Both operands must be present: a missing one never holds, so the result
+    stays unknown. A bool equals only a bool, never a number. The ordering
+    operators compare finite numbers only (`_eval_numeric`). Text compares as
+    `EQUALS` does for a literal. Any other operator never holds; the model
+    refuses it at load.
+    """
+    if left is None or right is None:
+        return False
+    op = condition.operator
+    if op is Operator.EQUALS:
+        if isinstance(left, bool) != isinstance(right, bool):
+            return False
+        return bool(_normalise(left) == _normalise(right))
+    if op in {Operator.GT, Operator.LT, Operator.GTE, Operator.LTE}:
+        return _eval_numeric(op, left, right)
+    return False
+
+
 def _normalise(v: Any) -> Any:
     if isinstance(v, str):
         return v.strip().lower()
     return v
 
 
-def _try_fire(rule: RuleDefinition, entity: dict[str, Any]) -> dict[str, Any] | None:
+def _try_fire(
+    rule: RuleDefinition, entity: dict[str, Any], field_references: bool = False
+) -> dict[str, Any] | None:
     conditions_met: list[str] = []
     for cond in rule.conditions:
+        if cond.value_from is not None:
+            # L9_RULE_FIELD_REFERENCES_ENABLED off: a reference never holds.
+            if not field_references or not reference_holds(
+                cond, entity.get(cond.field), entity.get(cond.value_from)
+            ):
+                return None
+            conditions_met.extend(cond.operand_fields)
+            continue
         field_val = entity.get(cond.field)
         if cond.operator is not Operator.EXISTS and field_val is None:
             return None
@@ -200,6 +231,7 @@ def _fire_cascade_candidate(
     derivation_chains: dict[str, list[str]],
     new_fields: dict[str, Any],
     admit: Admit | None = None,
+    field_references: bool = False,
 ) -> RuleFired | None | bool:
     """Fire one rule candidate; update output tracking.
 
@@ -208,7 +240,7 @@ def _fire_cascade_candidate(
     never claims its field and never enters `working`, so it can neither feed
     a later rule nor suppress a lower-priority output that is admitted.
     """
-    result = _try_fire(rule, working)
+    result = _try_fire(rule, working, field_references)
     if result is None:
         return None
     if admit is not None:
@@ -252,6 +284,7 @@ def _run_cascade_pass(
     derivation_chains: dict[str, list[str]],
     fired_ids: set[str],
     admit: Admit | None = None,
+    field_references: bool = False,
 ) -> tuple[list[RuleFired], int, int, int]:
     """Run one cascade pass; return (fired_records, evaluated, skipped, new_field_count).
 
@@ -274,7 +307,14 @@ def _run_cascade_pass(
             continue
         evaluated += 1
         record = _fire_cascade_candidate(
-            rule, working, cascade, best_output, derivation_chains, new_fields, admit
+            rule,
+            working,
+            cascade,
+            best_output,
+            derivation_chains,
+            new_fields,
+            admit,
+            field_references,
         )
         if isinstance(record, RuleFired):
             fired.append(record)
@@ -286,8 +326,18 @@ def _run_cascade_pass(
 
 
 def infer(
-    entity_fields: dict[str, Any], registry: RuleRegistry, admit: Admit | None = None
+    entity_fields: dict[str, Any],
+    registry: RuleRegistry,
+    admit: Admit | None = None,
+    *,
+    field_references: bool = False,
 ) -> InferenceResult:
+    """Run the registry's rules to a fixed point over `entity_fields`.
+
+    `field_references` (L9_RULE_FIELD_REFERENCES_ENABLED) lets a condition
+    compare two fields (`value_from`). Off, such a condition never holds and a
+    rule set without one behaves exactly as before.
+    """
     working = dict(entity_fields)
     all_fired: list[RuleFired] = []
     derivation_chains: dict[str, list[str]] = {}
@@ -298,7 +348,14 @@ def infer(
 
     for cascade in range(MAX_CASCADE_DEPTH + 1):
         fired, evaluated, skipped, new_field_count = _run_cascade_pass(
-            cascade, working, registry, best_output, derivation_chains, fired_ids, admit
+            cascade,
+            working,
+            registry,
+            best_output,
+            derivation_chains,
+            fired_ids,
+            admit,
+            field_references,
         )
         all_fired.extend(fired)
         total_evaluated += evaluated

@@ -193,9 +193,10 @@ def _collect_inference_fields(domain_spec: dict[str, Any]) -> tuple[set[str], se
     outputs: set[str] = set()
     for rule in domain_spec.get("inference_rules", []):
         for cond in rule.get("conditions", []):
-            f = cond.get("field")
-            if f:
-                inputs.add(f)
+            # A field-reference operand (`value_from`) is an inference input too.
+            for f in (cond.get("field"), cond.get("value_from")):
+                if f:
+                    inputs.add(f)
         for out in rule.get("outputs", []):
             f = out.get("field")
             if f:
