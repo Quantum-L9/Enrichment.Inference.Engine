@@ -209,6 +209,14 @@ class Settings(BaseSettings):
     # pass with no provider pass. Off: byte-identical to before.
     # Env L9_OBSERVATION_PREMISES_ENABLED.
     l9_observation_premises_enabled: bool = False
+    # Campaign eie-domain-neutral-dogfood E5b (proposed, not yet a contract): a
+    # rule condition may compare two fields of the same entity (`value_from`)
+    # with EQUALS, GT, LT, GTE or LTE. Its own flag, not the observation one:
+    # the comparator is generic, works with or without observations, and is
+    # verified and rolled out on its own. Off: a `value_from` condition never
+    # holds, and a literal-only rule set is byte-identical.
+    # Env L9_RULE_FIELD_REFERENCES_ENABLED.
+    l9_rule_field_references_enabled: bool = False
     graph_sync_entity_type: str = ""
     graph_sync_id_property: str = ""
     # Lane L5-GUARD bounds (values only; the guard itself has no switch). While

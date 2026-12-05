@@ -185,6 +185,14 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_RULE_FIELD_REFERENCES_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Rule field references (EIE domain-neutral dogfood E5b, proposed): a rule condition may compare two declared fields of the same node (value_from) with EQUALS, GT, LT, GTE or LTE; both operands must be present, same type and unit; both count in triggers, unlock targeting and provenance. Off: a value_from condition never holds; literal rules byte-identical."
+    sensitive: false
+    source: env
+
   - name: L9_LOOKUP_ASSERTED_CONFIDENCE
     type: float
     required: false

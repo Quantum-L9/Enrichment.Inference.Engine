@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import structlog
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.engines.native_yaml import parse_native_yaml
 
@@ -83,12 +83,45 @@ class Operator(StrEnum):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+# Operators a field-reference operand (`value_from`) may use. Each compares two
+# scalars of one declared type; membership, containment and truth tests do not
+# take a second field and are refused with one.
+FIELD_REFERENCE_OPERATORS = frozenset(
+    {Operator.EQUALS, Operator.GT, Operator.LT, Operator.GTE, Operator.LTE}
+)
+
+
 class RuleCondition(BaseModel):
-    """Single condition in an inference rule."""
+    """Single condition in an inference rule.
+
+    The right operand is either a literal (`value`) or, proposed and behind
+    L9_RULE_FIELD_REFERENCES_ENABLED, another field of the same entity
+    (`value_from`). The two are never mixed in one condition.
+    """
 
     field: str
     operator: Operator
     value: Any | None = None
+    value_from: str | None = None
+
+    @model_validator(mode="after")
+    def _one_right_operand(self) -> RuleCondition:
+        if self.value_from is None:
+            return self
+        if not self.value_from or self.value_from == self.field:
+            raise ValueError(f"{self.field}: value_from must name another field")
+        if self.value is not None:
+            raise ValueError(f"{self.field}: a condition takes value or value_from, not both")
+        if self.operator not in FIELD_REFERENCE_OPERATORS:
+            raise ValueError(
+                f"{self.field}: operator {self.operator.value} does not take value_from"
+            )
+        return self
+
+    @property
+    def operand_fields(self) -> tuple[str, ...]:
+        """Every field this condition reads: its own, then its reference."""
+        return (self.field,) if self.value_from is None else (self.field, self.value_from)
 
 
 class RuleOutput(BaseModel):
@@ -141,7 +174,7 @@ class RuleDefinition(BaseModel):
     @property
     def trigger_fields(self) -> set[str]:
         """Set of field names that must exist for this rule to potentially fire."""
-        return {cond.field for cond in self.conditions}
+        return {name for cond in self.conditions for name in cond.operand_fields}
 
     @field_validator("conditions")
     @classmethod
@@ -181,6 +214,9 @@ class RuleRegistry:
         self.rule_index[rule.rule_id] = rule
         for condition in rule.conditions:
             self.trigger_index[condition.field].append(rule.rule_id)
+            # A field reference is a trigger too (missing-field targeting).
+            if condition.value_from is not None:
+                self.trigger_index[condition.value_from].append(rule.rule_id)
 
     def get(self, rule_id: str) -> RuleDefinition | None:
         """Get rule by ID."""
@@ -351,6 +387,10 @@ def build_unlock_index(registry: RuleRegistry) -> dict[str, list[str]]:
         for condition in rule.conditions:
             if condition.field not in index[condition.field]:
                 index[condition.field].append(rule.rule_id)
+            # A field reference unlocks the rule exactly like its left operand.
+            reference = condition.value_from
+            if reference is not None and rule.rule_id not in index[reference]:
+                index[reference].append(rule.rule_id)
     return dict(index)
 
 
