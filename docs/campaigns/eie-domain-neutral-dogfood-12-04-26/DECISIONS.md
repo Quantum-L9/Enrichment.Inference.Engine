@@ -33,3 +33,49 @@ Answered 2026-12-04 in operator chat. They are recorded in the governed CTO ledg
 | OD-8 | E6 prerequisites: require full mode with `F_provenance` for the L9 tenant, or abstain from sync. The CEG CTO decides on premise lineage for EIE-derived findings. #548 and CEG #666 are settled first. | Before any E6 admission. |
 | OD-9 | #535 III/IV pack: admit, amend or close. | Untouched by this campaign. |
 | OD-10 | Retirement candidates IV rows 22, 26, 27, 28; IV row 9 delivery semantics. | From #535. Unchanged here. |
+
+## Decisions after launch (2026-12-04 to 2026-12-05)
+
+These are transcribed from the governed CTO ledger. The full machine-readable copy is
+[decisions.json](decisions.json).
+
+**ID note:** ledger `OD-6` (relationship-withdrawal direction) is a different decision from this
+file's `OD-6` (ledger hygiene) above. The ledger reused the number. Cite ledger entries by the IDs
+below.
+
+### Operator decisions
+
+| Ledger ID | Decision | Answer |
+|---|---|---|
+| OD-6 (ledger) | Relationship-withdrawal contract v1 (EIE #548 / CEG #666) | **APPROVE-DIRECTION.** Formal admission waits on the joint reconciliation. |
+| OD-MEM | Memory for this campaign | **OFF.** No Memory reads or writes. Local records only. |
+| OD-MERGE | E1/E2 merge rule | **APPROVE** on independent audit PASS with green required checks at the exact head. |
+| OD-S2C | VERIFY S2c publication revision | **APPROVE.** The S2c artifact is CEG `81d4138b`; its subject is `0c0a3d92`. |
+| OD-E3 | E3 start | **APPROVE.** Measure before proposing engine changes. |
+| OD-DOCS | Campaign docs corrections | **APPROVE.** Delivered in #554. |
+| OD-SCOPE | Campaign repository scope | **EIE only.** Other repositories are read only at frozen pins. |
+| OD-MERGE2 | Merge rule (2026-12-05) | **APPROVE.** Merge when the independent audit passes at the exact head and the PR is green and mergeable. |
+| OD-OWN | EIE lane ownership (2026-12-05) | **The EIE CTO owns** everything in this repository. It coordinates the work and does not build it. |
+| OD-4R | OD-4 re-ruled (2026-12-05) | **APPROVE.** The E5 engine repair lane was admitted after E3 and E4 evidence. |
+| OD-CV1 | Contract v1, EIE side | **ACCEPT-WITH-CHANGES**, recorded in [N21_CONTRACT_V1_ACCEPTANCE.md](../eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md) (#558). D-2/D-3/D-4 landed in #548. |
+| OD-SUCC | Successor directive "L9 Intelligence Acquisition and Domain Compilation" | **ADOPTED.** One SemanticSpec feeds two native derivatives. See [SUCCESSOR-ACQUISITION-COMPILATION.md](SUCCESSOR-ACQUISITION-COMPILATION.md). |
+
+### CTO rulings
+
+| Ledger ID | Ruling |
+|---|---|
+| R-A5 | A derived confidence with any unstated premise is `null`, with `confidence_basis: unstated_premise`. When all premises state a confidence, it is min(rule, premises). (#559) |
+| R-CFGCI | Configured CI pins stay on `implemented_ref`, per E1 `MAPPING.md:32` ("code or configuration pins"). `source_kind` keeps C3's distinction. |
+| R-SUBJ | A provider commit subject has no E1 field, so it stays unrepresented. It is recorded as E2 run gap 4. |
+| R-COLLAPSE | The stacked #553/#556/#557 were collapsed into #557 and squash-merged. #553 and #556 were closed as landed through #557. |
+
+### Open, awaiting the operator
+
+| Ledger ID | Question |
+|---|---|
+| Q-R1VOCAB | Who owns the R1 dependency vocabulary? It covers repo-to-repo dependency, the declared/implemented/witness relations, and provider revision. This blocks the R1 positive proof. |
+| Q-SECTRIAGE | Assign a builder to triage EIE's 14 open gitleaks alerts and fix the 3 broad `except` handlers (ADV-DIGEST D26)? |
+| Q-COMPILER | Will the compiler operator allocate capacity for the six missing compiler items (SUCCESSOR §9)? |
+| Q-CEG2D | Will the CEG operator adopt the two-derivatives decision, which re-scopes CEG #400 F3? |
+| Q-D1D2 | CEG #400 D2: who declares the tenant SemanticSpec? D1: is delivery by Gate action or mounted volume? |
+| Q-CRITERIA | Who owns the R1 compatibility criteria and the R2 readiness criteria? |
