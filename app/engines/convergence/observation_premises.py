@@ -174,6 +174,41 @@ def _current_group(
     return None
 
 
+def _qualify_field(
+    name: str,
+    observed: list[Mapping[str, Any]],
+    declarations: Mapping[str, Iterable[Mapping[str, Any]]] | None,
+) -> FieldQualification:
+    admits = evidence_classes(declarations, name)
+    admissible = [o for o in observed if admits is None or o["source_kind"] in admits]
+    inadmissible = tuple(o for o in observed if not any(o is a for a in admissible))
+    groups: dict[Any, list[Mapping[str, Any]]] = {}
+    for observation in admissible:
+        groups.setdefault(_value_key(observation), []).append(observation)
+    values = [tuple(group) for group in groups.values()]
+    if not values:
+        return FieldQualification(name, INADMISSIBLE, inadmissible=inadmissible)
+    if len(values) == 1:
+        qualified = FieldQualification(name, OBSERVED, current=values[0], inadmissible=inadmissible)
+    else:
+        current = _current_group(values)
+        if current is None:
+            return FieldQualification(name, CONFLICTING, inadmissible=inadmissible)
+        qualified = FieldQualification(
+            name,
+            SUPERSEDED,
+            current=current,
+            superseded=tuple(group for group in values if group is not current),
+            inadmissible=inadmissible,
+        )
+    # A premise is read on the property's own scale: its stated unit must be
+    # the declared one (both absent counts as equal). No unit is converted.
+    expected = declared_unit(declarations, name)
+    if any(o.get("unit") != expected for o in qualified.current):
+        return replace(qualified, unit_mismatch=True)
+    return qualified
+
+
 def qualify(
     observations: Iterable[Mapping[str, Any]],
     declarations: Mapping[str, Iterable[Mapping[str, Any]]] | None,
@@ -183,41 +218,8 @@ def qualify(
     by_field: dict[str, list[Mapping[str, Any]]] = {}
     for observation in ordered:
         by_field.setdefault(observation["field"], []).append(observation)
-
-    qualified: dict[str, FieldQualification] = {}
-    for name, observed in by_field.items():
-        admits = evidence_classes(declarations, name)
-        admissible = [o for o in observed if admits is None or o["source_kind"] in admits]
-        inadmissible = tuple(o for o in observed if not any(o is a for a in admissible))
-        groups: dict[Any, list[Mapping[str, Any]]] = {}
-        for observation in admissible:
-            groups.setdefault(_value_key(observation), []).append(observation)
-        values = [tuple(group) for group in groups.values()]
-        if not values:
-            qualified[name] = FieldQualification(name, INADMISSIBLE, inadmissible=inadmissible)
-        elif len(values) == 1:
-            qualified[name] = FieldQualification(
-                name, OBSERVED, current=values[0], inadmissible=inadmissible
-            )
-        else:
-            current = _current_group(values)
-            if current is None:
-                qualified[name] = FieldQualification(name, CONFLICTING, inadmissible=inadmissible)
-            else:
-                qualified[name] = FieldQualification(
-                    name,
-                    SUPERSEDED,
-                    current=current,
-                    superseded=tuple(group for group in values if group is not current),
-                    inadmissible=inadmissible,
-                )
-    for name, qualified_field in list(qualified.items()):
-        if not qualified_field.current:
-            continue
-        # A premise is read on the property's own scale: its stated unit must be
-        # the declared one (both absent counts as equal). No unit is converted.
-        expected = declared_unit(declarations, name)
-        if any(o.get("unit") != expected for o in qualified_field.current):
-            qualified[name] = replace(qualified_field, unit_mismatch=True)
+    qualified = {
+        name: _qualify_field(name, observed, declarations) for name, observed in by_field.items()
+    }
     refused = {id(o) for q in qualified.values() for o in q.inadmissible}
     return Qualification(qualified, tuple(o for o in ordered if id(o) not in refused))

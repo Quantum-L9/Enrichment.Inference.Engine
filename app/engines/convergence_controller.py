@@ -189,6 +189,9 @@ class ConvergenceState:
     """Accumulated state across all passes."""
 
     known_fields: dict[str, Any] = field(default_factory=dict)
+    # L9_OBSERVATION_PREMISES_ENABLED on: the request's qualified observations.
+    # None with the flag off; the answer then states observations unqualified.
+    observation_qualification: Qualification | None = None
     confidence_map: dict[str, float] = field(default_factory=dict)
     inferred_fields: dict[str, Any] = field(default_factory=dict)
     pass_results: list[PassResult] = field(default_factory=list)
@@ -302,6 +305,7 @@ async def run_convergence_loop(
     premises: dict[str, Any] = {}
     if observations and getattr(settings, "l9_observation_premises_enabled", False):
         qualification = qualify(observations, declarations)
+        state.observation_qualification = qualification
         premises = _typed_entries(
             qualification.premises(), declarations, origin="observation", pass_num=0
         )
@@ -786,7 +790,6 @@ async def run_convergence_loop(
         entity_id=entity_id,
         observations=observations,
         graph_only_capture=graph_only_capture,
-        qualification=qualification,
     )
     # Lanes L10-c2 (v1) and L10-c3 (v2): each admitted field's consensus field
     # score, for the graph leg only (M-XCONF).
@@ -1334,7 +1337,6 @@ def _assemble_convergence_response(
     observations: tuple[Mapping[str, Any], ...] = (),
     graph_only_targets: bool = False,
     graph_only_capture: dict[str, Any] | None = None,
-    qualification: Qualification | None = None,
 ) -> EnrichResponse:
     """Build the final EnrichResponse from accumulated convergence state."""
     enriched_or_inferred: set[str] = set()
@@ -1456,7 +1458,7 @@ def _assemble_convergence_response(
         entity_id,
         observations,
         graph_only_capture=graph_only_capture,
-        qualification=qualification,
+        qualification=state.observation_qualification,
     )
 
 
