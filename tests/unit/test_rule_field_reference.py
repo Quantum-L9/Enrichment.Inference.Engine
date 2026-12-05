@@ -81,7 +81,9 @@ def test_both_operands_are_triggers_and_unlock_the_rule() -> None:
     (rule,) = registry.all_rules()
     assert rule.trigger_fields == {"a", "b"}
     assert {name for name, ids in registry.trigger_index.items() if ids} == {"a", "b"}
-    assert build_unlock_index(registry) == {"a": ["a-matches-b"], "b": ["a-matches-b"]}
+    assert build_unlock_index(registry, True) == {"a": ["a-matches-b"], "b": ["a-matches-b"]}
+    # Flag off: the reference can never hold, so it unlocks nothing.
+    assert build_unlock_index(registry) == {"a": ["a-matches-b"]}
 
 
 # ── Evaluation ───────────────────────────────────────────────────────────────

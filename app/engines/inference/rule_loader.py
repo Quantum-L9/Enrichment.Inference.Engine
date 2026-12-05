@@ -365,11 +365,14 @@ def reload_rules(yaml_path: str | Path, registry: RuleRegistry) -> None:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def build_unlock_index(registry: RuleRegistry) -> dict[str, list[str]]:
+def build_unlock_index(
+    registry: RuleRegistry, field_references: bool = False
+) -> dict[str, list[str]]:
     """
     Build inverse index: field_name → list of rule_ids that would fire if field populated.
 
-    For each rule, maps every input field (condition) to that rule's ID.
+    For each rule, maps every input field (condition) to that rule's ID, once
+    per rule however many of its conditions read the field.
     Used by meta_prompt_planner to rank missing fields by inference unlock potential.
 
     Example:
@@ -385,11 +388,14 @@ def build_unlock_index(registry: RuleRegistry) -> dict[str, list[str]]:
     index: dict[str, list[str]] = defaultdict(list)
     for rule in registry.all_rules():
         for condition in rule.conditions:
-            if condition.field not in index[condition.field]:
+            # One entry per rule per field, however many conditions read it.
+            if rule.rule_id not in index[condition.field]:
                 index[condition.field].append(rule.rule_id)
-            # A field reference unlocks the rule exactly like its left operand.
+            # A field reference unlocks the rule exactly like its left operand,
+            # only while L9_RULE_FIELD_REFERENCES_ENABLED is on: off, the rule
+            # can never fire, so finding the field unlocks nothing.
             reference = condition.value_from
-            if reference is not None and rule.rule_id not in index[reference]:
+            if field_references and reference is not None and rule.rule_id not in index[reference]:
                 index[reference].append(rule.rule_id)
     return dict(index)
 
