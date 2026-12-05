@@ -13,10 +13,10 @@ item.
 
 | Item | State |
 |---|---|
-| E1 cartridge (#551), VERIFY commitment (#552), E3 (#555), E2 extractor + frozen run + E4 (#557, collapsed #553/#556), docs (#554) | Merged. Independent audit PASS at every head. |
+| E1 cartridge (#551), VERIFY commitment (#552), E3 (#555), E2 extractor + frozen run + E4 (#557, collapsed #553/#556), docs (#554) | Merged. Independent audit PASS at each final, merged head. #553, #554 and #558 had findings at earlier heads, fixed before merge. |
 | N21 contract v1 EIE acceptance record (#558) | Merged `eae69ce6`. ACCEPT-WITH-CHANGES. |
-| #548 relationship withdrawal v1 (D-2/D-3/D-4) | Head `06fcbbc0`. Audit PASS, CI green, CEG cross-check passed. Merges after CEG #666, by agreement with the CEG CTO. |
-| #559 E5 repair | Head `1be75552`, CI green. Its `response.v2.md` amendment is in progress. Independent audit is pending. |
+| #548 relationship withdrawal v1 (D-2/D-3/D-4) | Merged as `9e6562f3` (head `06fcbbc0`), after CEG #666 merged as `2760b2fb`, by agreement with the CEG CTO. Audit PASS, CI green, CEG cross-check passed. |
+| #559 E5 repair | Open, under remediation after its audit at `1b4e9fbe` (two items: the `response.v2.md` §11.1 wording, and A5 derived confidence). Not merged. |
 | CEG S4-R experiment | CEG-owned. Untouched, and no EIE lane reads or tunes against it. |
 | E6, E7 | Still unadmitted. |
 | Memory | OFF for this campaign (OD-MEM). |
@@ -158,7 +158,10 @@ cites by path and line at that commit. I marks an inference.
 - **Input contract exists (F).** `l9.semantic-compiler.contract/semantic-spec@1` defines the
   schema `l9.semantic-spec/v1`, fed through `l9.semantic-compile-request/v1`. A request carries
   `semantic_inputs`, `semantic_algebra` and `domain_calculi`, each by ref, revision and digest.
-  Nothing named DomainSpec, tenant or cartridge exists in `src/`, `contracts/` or `authority/`.
+  Nothing named DomainSpec or cartridge exists there, and there is no tenant SemanticSpec or
+  tenant input contract. The word "tenant" does occur, but in unrelated places: `tenant_isolation`
+  in `authority/admitted/.github/product_kinds.yaml:286` and `tenant_ref` in
+  `fixture_ir.schema.yaml` (independent audit, correcting the frontier report).
 - **Where a tenant declaration lives (I).** A tenant declaration is an `l9.semantic-spec/v1`
   document. Its owner is the tenant's semantic owner, not `.github`. It references the admitted
   `.github` catalogs (`semantics.lock.yaml`, source revision `95015fcb`) through
@@ -216,7 +219,7 @@ cites by path and line at that commit. I marks an inference.
 
 ## 12. Earliest safely usable capability
 
-E5 (flag-gated) can be used now: observations become premises with lineage, supersession is kept
+E5 (flag-gated) becomes usable once #559 is remediated, re-audited and merged. It is not usable yet: observations become premises with lineage, supersession is kept
 distinct from contradiction, admissibility is enforced, and there is no provider spend. It derives
 nothing new for L9 until the R1 rule exists.
 
