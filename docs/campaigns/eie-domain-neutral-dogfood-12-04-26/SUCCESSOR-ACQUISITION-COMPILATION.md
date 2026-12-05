@@ -6,6 +6,10 @@ primary owner is EIE. The collaborating owners are CEG, l9-semantic-compiler-eng
 This is a reconciliation and a dependency-ordered work order. It admits, publishes and deploys
 nothing. Existing execution, admission and publication gates stay in force.
 
+**Status at stand-down (2026-12-05):** lanes 1, 2 and 4 of §8 have merged: E5 (#559), E5b (#561) and the
+cartridge export (#563). Lanes 3 and 5–8 wait on the cross-owner decisions in §10. For the current state, read
+[CLOSEOUT.md](CLOSEOUT.md). §1 records the state at the time of writing.
+
 ## 1. Reconciled state
 
 Revisions read: EIE `main` `33eb77f4`, compiler `main` `6fa635d9`. CEG revisions are cited per
