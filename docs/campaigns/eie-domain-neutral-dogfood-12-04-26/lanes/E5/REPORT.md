@@ -60,10 +60,11 @@ derived confidence never exceeds the rule's own or any stated premise's.
 - **Deadline path.** `deadline_response_v2` (a run stopped by the outer deadline)
   still states observations unqualified. It produces no derivation, so it has no
   lineage to carry.
-- **Response v2 contract.** `derivation.input_sources`, `superseded` and
-  `inadmissible_sources` are additive and present only with the flag on.
-  `docs/contracts/converge/response.v2.md` is not amended here. That is raised to
-  the CTO for its owner.
+- **Response v2 contract.** Amended as `docs/contracts/converge/response.v2.md`
+  section 11 (Revision 2, additive and flag-gated), per CTO answer E5. It covers
+  `derivation.input_sources`, `superseded`, `inadmissible_sources` and
+  `convergence_reason: observation_premises_only`. `evidence_classes` and the unit
+  gate are documented in `docs/contracts/EIE_NATIVE_DOMAIN_SPEC.md`.
 
 ## E3 measurements, flag on
 
