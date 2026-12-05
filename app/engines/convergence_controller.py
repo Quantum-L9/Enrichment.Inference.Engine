@@ -305,6 +305,11 @@ async def run_convergence_loop(
         premises = _typed_entries(
             qualification.premises(), declarations, origin="observation", pass_num=0
         )
+        if qualification.unit_mismatches():
+            logger.info(
+                "observation_premise_unit_mismatch",
+                fields=qualification.unit_mismatches(),
+            )
     # The request's own facts are an origin too. The original request is kept
     # for evidence and identity; everything operational -- state, the planner,
     # each pass request -- reads only its admitted facts. An off-type value is

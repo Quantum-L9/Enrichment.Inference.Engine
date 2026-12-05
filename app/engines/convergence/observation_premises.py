@@ -27,6 +27,9 @@ With the flag on, the observations of one field are qualified before inference.
   own ``observed_at``. When every observation of one value is strictly later
   than every observation of each other value, that value is current and the
   others are ``superseded`` (a stale statement, never a contradiction).
+* **Unit.** A qualified value is a premise only when its stated ``unit`` is the
+  unit the property declares (no unit on both sides counts as equal). Nothing
+  is converted. A value on another scale stays evidence only.
 * **Contradiction.** Anything else (a time missing, equal times, or interleaved
   times) stays ``conflicting``. Nothing is reconciled, and no premise is taken.
 
@@ -38,7 +41,7 @@ Nothing here names a cartridge, a field, a source kind or a domain.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -64,10 +67,15 @@ class FieldQualification:
     superseded: tuple[tuple[Mapping[str, Any], ...], ...] = ()
     # Observations whose source_kind the field does not admit.
     inadmissible: tuple[Mapping[str, Any], ...] = ()
+    # The current value's stated unit is not the property's declared unit, so a
+    # rule would compare it on the wrong scale. Evidence only, never a premise.
+    unit_mismatch: bool = False
 
     @property
     def is_premise(self) -> bool:
-        return self.state in (OBSERVED, SUPERSEDED) and bool(self.current)
+        return (
+            self.state in (OBSERVED, SUPERSEDED) and bool(self.current) and not self.unit_mismatch
+        )
 
     @property
     def value(self) -> Any:
@@ -105,6 +113,9 @@ class Qualification:
             if q.is_premise and q.confidence is not None
         }
 
+    def unit_mismatches(self) -> list[str]:
+        return [name for name, q in self.fields.items() if q.unit_mismatch]
+
     def inadmissible(self) -> dict[str, tuple[Mapping[str, Any], ...]]:
         return {name: q.inadmissible for name, q in self.fields.items() if q.inadmissible}
 
@@ -121,6 +132,17 @@ def evidence_classes(
             restricted = True
             classes.update(declared)
     return frozenset(classes) if restricted else None
+
+
+def declared_unit(
+    declarations: Mapping[str, Iterable[Mapping[str, Any]]] | None, name: str
+) -> str | None:
+    """The unit a property declares, or None when it declares none."""
+    for prop in (declarations or {}).get(name, ()):
+        unit = prop.get("unit")
+        if isinstance(unit, str) and unit:
+            return unit
+    return None
 
 
 def _instant(observation: Mapping[str, Any]) -> datetime | None:
@@ -189,5 +211,13 @@ def qualify(
                     superseded=tuple(group for group in values if group is not current),
                     inadmissible=inadmissible,
                 )
+    for name, qualified_field in list(qualified.items()):
+        if not qualified_field.current:
+            continue
+        # A premise is read on the property's own scale: its stated unit must be
+        # the declared one (both absent counts as equal). No unit is converted.
+        expected = declared_unit(declarations, name)
+        if any(o.get("unit") != expected for o in qualified_field.current):
+            qualified[name] = replace(qualified_field, unit_mismatch=True)
     refused = {id(o) for q in qualified.values() for o in q.inadmissible}
     return Qualification(qualified, tuple(o for o in ordered if id(o) not in refused))

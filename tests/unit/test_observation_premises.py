@@ -189,3 +189,26 @@ def test_spec_accepts_a_distinct_nonempty_class_list() -> None:
 def test_spec_refuses_a_malformed_class_list(classes: Any) -> None:
     with pytest.raises(ValueError, match="evidence_classes"):
         validate_spec(_spec({"name": "f", "type": "string", "evidence_classes": classes}), "t-spec")
+
+
+# ── Units: a premise is read on the property's own scale ─────────────────────
+
+PERCENT = {"f": ({"name": "f", "type": "float", "unit": "percent"},)}
+
+
+@pytest.mark.parametrize(
+    ("unit", "is_premise"),
+    [("percent", True), ("fraction", False), (None, False)],
+    ids=["same-unit", "other-unit", "unit-unstated"],
+)
+def test_a_premise_must_state_the_declared_unit(unit: str | None, is_premise: bool) -> None:
+    extra = {} if unit is None else {"unit": unit}
+    q = qualify([_obs(0.05, "r1", **extra)], PERCENT)
+    assert q.fields["f"].state == OBSERVED  # still evidence either way
+    assert (q.premises() == {"f": 0.05}) is is_premise
+    assert (q.unit_mismatches() == ["f"]) is not is_premise
+
+
+def test_no_declared_unit_takes_only_unitless_observations() -> None:
+    assert qualify([_obs(5, "r1")], None).premises() == {"f": 5}
+    assert qualify([_obs(5, "r1", unit="x")], None).premises() == {}

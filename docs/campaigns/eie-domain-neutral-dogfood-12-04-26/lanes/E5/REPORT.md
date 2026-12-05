@@ -52,6 +52,11 @@ derived confidence never exceeds the rule's own or any stated premise's.
   only temporal member request v2.1 already carries (C5: no new member). Revision
   evidence inside `source_ref` is not parsed. Its format is a lane convention, not
   an engine contract.
+- **Units (from review).** A qualified value is a premise only when its
+  stated `unit` equals the unit the property declares; no unit on both sides
+  counts as equal. Nothing is converted. A value on another scale, or one that
+  states no unit for a property that declares one, stays evidence only, so a
+  rule never compares it on the wrong scale.
 - **Deadline path.** `deadline_response_v2` (a run stopped by the outer deadline)
   still states observations unqualified. It produces no derivation, so it has no
   lineage to carry.

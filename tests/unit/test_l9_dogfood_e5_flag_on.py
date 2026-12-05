@@ -284,6 +284,32 @@ async def test_an_admissible_class_is_a_premise(flag_on: None, classed_root: Pat
     assert result["field_evidence"]["fleet_class"]["value"] == "enterprise"
 
 
+@pytest.fixture
+def unit_root(tmp_path: Path) -> Path:
+    """freight-carriers with one property declaring a synthetic unit."""
+    spec = yaml.safe_load((CARTRIDGES / FREIGHT / "spec.yaml").read_bytes())
+    for node in spec["ontology"]["nodes"]:
+        for prop in node["properties"]:
+            if prop["name"] == "power_units":
+                prop["unit"] = "unit.a"
+    (tmp_path / FREIGHT).mkdir()
+    (tmp_path / FREIGHT / "spec.yaml").write_text(yaml.safe_dump(spec), encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("unit", "fires"), [("unit.a", True), ("unit.b", False)], ids=["declared", "other"]
+)
+async def test_a_premise_on_another_unit_never_fires_a_rule(
+    flag_on: None, unit_root: Path, unit: str, fires: bool
+) -> None:
+    observations = [_obs("power_units", 820, REF_A, "fixture.kind.a", unit=unit)]
+    result, _seam = await _converge(unit_root, FREIGHT, _freight(["fleet_class"], observations))
+    assert result["field_evidence"]["power_units"]["state"] == "observed"  # evidence kept
+    derived = result["field_evidence"]["fleet_class"]
+    assert (derived["state"] == "inferred") is fires
+
+
 # ── E3 Q5 rerun: abstention unchanged ────────────────────────────────────────
 
 
