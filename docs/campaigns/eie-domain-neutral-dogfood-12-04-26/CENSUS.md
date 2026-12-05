@@ -15,7 +15,7 @@ Head: EIE `856901f`. Paths are repo-relative. `#535:` means `docs/campaigns/eie-
 |---|---|---|---|
 | #535 | `3529aac9` | III/IV consolidated pack | Unadmitted. This campaign does not admit it. |
 | #543 | `8b2815e8` | W5-S Odoo rail proof. Proves HMAC only, not ed25519. | Odoo commercial lane |
-| #548 | `5b9e1fd2` | N21 relationship withdrawal (D19 A) | EIE half of the joint contract with CEG #666 |
+| #548 | `5b9e1fd2` | N21 relationship withdrawal (D19 A was never ruled; authority is the N21 acceptance record, #558) | EIE half of the joint contract with CEG #666 |
 | #549 | `78871f24` | N22 conflict-marker rail | Pinned to CEG `576b2df6` |
 | #502 | `dffc51ae` | CI fast-test coverage | CI |
 | #488 | `948dbcc9` | auth hash helper | — |
