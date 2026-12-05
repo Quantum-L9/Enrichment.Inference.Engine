@@ -41,7 +41,7 @@ Nothing here names a cartridge, a field, a source kind or a domain.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -205,7 +205,14 @@ def _qualify_field(
     # the declared one (both absent counts as equal). No unit is converted.
     expected = declared_unit(declarations, name)
     if any(o.get("unit") != expected for o in qualified.current):
-        return replace(qualified, unit_mismatch=True)
+        return FieldQualification(
+            name,
+            qualified.state,
+            current=qualified.current,
+            superseded=qualified.superseded,
+            inadmissible=qualified.inadmissible,
+            unit_mismatch=True,
+        )
     return qualified
 
 
