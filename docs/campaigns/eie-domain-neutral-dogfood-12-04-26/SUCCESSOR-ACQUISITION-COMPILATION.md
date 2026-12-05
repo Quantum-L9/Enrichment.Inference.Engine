@@ -122,7 +122,7 @@ resolved. Resolution is an acquisition step (Meta, Topology or E2), not an EIE i
 
 | Item | Disposition under the two-derivative decision |
 |---|---|
-| compiler #16 C1–C8 | C1 stays as the CEG target. A sibling EIE cartridge target is added, from the same SemanticSpec. C2–C7 stay and apply to both targets. C8 (PlasticOS equivalence) stays. Final disposition comes from the Compiler CTO's frontier report. |
+| compiler #16 C1–C8 | No work is completed under #16, so none is lost. C1 splits into two targets (`ceg-domain-spec`, `eie-cartridge`). C2 is valid for each consumer schema, but needs the external-schema pin. C3 and C4 are valid; C4 is CEG-specific. C5's generic receipt exists; tenant id and target schema digest are still to be added, and "travels with the spec bytes" is superseded. C6 and C7: the generic mechanisms exist but are unproven for these targets. C8 becomes a two-derivative equivalence. |
 | CEG #400 WS-A, WS-B, WS-E, WS-G | Valid; the CEG CTO agrees. At CEG `main` `2326d928`, B1 is done (`docs/contracts/data/models/domain-spec.schema.json`) and A5/A7 are done (packs moved to `tests/fixtures/design_packs/`). A1–A3 touch protected Docker files and need explicit approval. The remaining items are unverified, so treat them as open. The issue's checkboxes are stale. |
 | CEG #400 WS-F F3, and "same bytes" acceptance | Superseded on the EIE side. Equality becomes the same SemanticSpec revision and digest in both receipts, with each engine serving its own derivative. The CEG CTO treats this as reasonable but CEG-owned, and records it only on CEG's operator's word. Until then #400 stands as written (§10). |
 | EIE #280 E1–E3 (CRM evidence as semantic input) | Valid. Drafts are SemanticSpec, never DomainSpec. |
@@ -137,8 +137,12 @@ resolved. Resolution is an acquisition step (Meta, Topology or E2), not an EIE i
 3. **Two parallel lanes, writing to no EIE files:**
    - CEG: export the dependency vocabulary, plus #400 WS-B1–B4.
    - Compiler: capability frontier report (§9).
-4. **EIE cartridge contract export:** what the compiler needs to pin. EIE's half of the two-target
-   decision. Scope is set by the frontier report.
+4. **EIE cartridge contract export:** EIE's half of the two-target decision. Scope, from §9:
+   - a static JSON Schema of the cartridge, generated from `domain_spec_schema.py` and the
+     loader contract, with a drift check in CI;
+   - an index entry recording path, sha256 and schema version;
+   - a deterministic validator CLI that returns typed pass/fail.
+   It needs no compiler capacity, and EIE can start it after E5b.
 5. **R1 successor cartridge and positive proof (§6):** needs lanes 2 and 3, plus revision
    resolution.
 6. **Compiler targets for both derivatives, with the smallest L9 dependency slice and PlasticOS
@@ -148,15 +152,44 @@ resolved. Resolution is an acquisition step (Meta, Topology or E2), not an EIE i
 
 ## 9. Compiler frontier and verified gaps
 
-Verified at compiler `main` `6fa635d9`, from issue #16 dated `e07a143`:
+The Compiler CTO reported this read-only, at compiler `main` `6fa635d9`. F marks a fact the report
+cites by path and line at that commit. I marks an inference.
 
-- The compiler has target bindings, structural validation, equivalence and receipts.
-- It has no CEG DomainSpec binding or TargetIR, no tenant SemanticSpec and no EIE cartridge
-  target.
-
-These remain **UNKNOWN**, pending the Compiler CTO's report: the current SemanticSpec input
-contract, whether one SemanticSpec can feed two bindings, the `_l9_projection_metadata`
-behaviour, and which receipt mechanism replaces it.
+- **Input contract exists (F).** `l9.semantic-compiler.contract/semantic-spec@1` defines the
+  schema `l9.semantic-spec/v1`, fed through `l9.semantic-compile-request/v1`. A request carries
+  `semantic_inputs`, `semantic_algebra` and `domain_calculi`, each by ref, revision and digest.
+  Nothing named DomainSpec, tenant or cartridge exists in `src/`, `contracts/` or `authority/`.
+- **Where a tenant declaration lives (I).** A tenant declaration is an `l9.semantic-spec/v1`
+  document. Its owner is the tenant's semantic owner, not `.github`. It references the admitted
+  `.github` catalogs (`semantics.lock.yaml`, source revision `95015fcb`) through
+  `semantic_inputs`, by exact digest.
+- **One spec, several native outputs: supported today (F).** Each output gets its own binding
+  chain, and one receipt (`l9.receipt/compilation@1`) binds the spec digest, every binding digest
+  and every output. It decides `NO_CHANGE`.
+- **Genuinely missing, per target (I):**
+  1. bindings and TargetIR contracts for `ceg-domain-spec` and `eie-cartridge`;
+  2. projection shapes from `body` to each native structure, using `$select` and `$literal`.
+     Reshaping beyond those needs new algebra operators, because only `copy_path` is admitted;
+  3. post-render validation against an externally pinned owner JSON Schema;
+  4. a hook for the owner's admission validator, plus the `-proposed` stage;
+  5. tenant id and target schema version and digest in the receipt;
+  6. a lock key and resolver for external target schemas.
+  All six are compiler-owned.
+- **`_l9_projection_metadata`.** It is injected as a root key only when a binding declares
+  `projection` (F). Native CEG and EIE targets should use a no-embed binding mode, with provenance
+  carried only in the external receipt (I). The emitted dictionary does not match its own schema's
+  required field names. That is a compiler-side finding.
+- **What each engine must export for the compiler to pin:**
+  - an exact owner commit;
+  - an owner-side index entry naming the native schema file once, with path, sha256 and version;
+  - the exported JSON Schema as a static file;
+  - a deterministic validator entry point with typed pass/fail output.
+  For EIE, that means a static schema exported from `app/engines/domain_spec_schema.py` and the
+  cartridge loader contract, plus a validator CLI.
+- **Related caveat.** RepositorySpec and WorkflowSpec have no admitted `.github` owner (filed as
+  `.github#307`).
+- **Capacity.** Implementation needs the compiler operator's allocation. That pool is committed
+  to compiler decisions D10–D12.
 
 ## 10. Cross-owner decisions required
 
@@ -166,6 +199,7 @@ behaviour, and which receipt mechanism replaces it.
 - **R2:** readiness criteria, and their owner.
 - **Owner of tenant-specific semantic declarations** versus global Semantic Foundation
   (`.github`).
+- **Compiler allocation** for the six missing items in §9: the compiler operator.
 - **CEG adoption of the two-derivative decision.** The CEG CTO has not received the directive.
   CEG's operator must confirm it before #400 F3 and its acceptance are re-scoped.
 - **Owner of the R1 dependency vocabulary** (repository→repository dependency, declared,
@@ -175,7 +209,7 @@ behaviour, and which receipt mechanism replaces it.
 ## 11. Blockers and unknowns
 
 - **E5b:** not started. It waits for #559.
-- **Compiler frontier:** requested, not yet received.
+- **Compiler implementation capacity:** none allocated. That is the compiler operator's call (§10).
 - **CEG capacity:** none committed. The CEG CTO's operator keeps CEG on its own campaign.
 - **`.github` Semantic Foundation owner:** no CTO session is identified.
 - **Executed-CI and runtime witnesses:** none are acquired for L9, so R2 abstains everywhere today.
