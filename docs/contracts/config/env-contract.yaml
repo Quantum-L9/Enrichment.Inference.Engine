@@ -165,7 +165,7 @@ variables:
     type: boolean
     required: false
     default: false
-    description: "Relationship-evidence withdrawal v1 (N21, D19 A): the observed-association ingest accepts op/evidence_version/reason, records the relationship evidence it carried, and withdraws only that evidence above the recorded version. Off: byte-identical to before."
+    description: "Relationship-evidence withdrawal v1 (N21, contract v1 acceptance): the observed-association ingest accepts op/evidence_version/reason, records the relationship evidence it carried, and withdraws only that evidence above the recorded version. Off: byte-identical to before."
     sensitive: false
     source: env
 

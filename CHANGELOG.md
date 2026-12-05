@@ -10,8 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Relationship-evidence withdrawal v1 (2026-12-04, lane N21, operator decision
-  D19 A; joint with CEG M2-L9), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`
+- **Relationship-evidence withdrawal contract v1 changes (2026-12-05, N21 contract v1
+  acceptance D-2, D-3, D-4), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` (default off:
+  byte-identical).**
+  - D-2: `withdrawal_not_owner` is a recognised refusal of a versioned assert row and
+    answers `refused/WITHDRAWAL_NOT_OWNER`, not the count-based fallback.
+  - D-3: an assert without `evidence_version` of evidence the ledger holds a version for is
+    refused locally as `EVIDENCE_VERSION_REQUIRED`; nothing unversioned is sent for it.
+  - D-4: migration 009 keys `relationship_evidence_ledger` on
+    `(tenant_id, relation_type, evidence_ref)`, CEG's evidence identity.
+- **Relationship-evidence withdrawal v1 (2026-12-04, lane N21, N21 contract v1
+  acceptance; joint with CEG M2-L9), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`
   (default off: byte-identical).**
   - The observed-association ingest accepts `op` (`assert`/`withdraw`),
     `evidence_version` (int >= 0, set by the source owner and carried

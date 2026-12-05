@@ -4,7 +4,7 @@ Status: SPEC, awaiting CTO approval. No code is written until it is approved.
 
 | | |
 |---|---|
-| Authority | Operator decision D19 A (2026-12-04). CEG counterpart lane M2-L9. |
+| Authority | N21 contract v1 acceptance ([N21_CONTRACT_V1_ACCEPTANCE.md](N21_CONTRACT_V1_ACCEPTANCE.md), EIE #558). No D19 ruling exists. CEG counterpart lane M2-L9. |
 | Branch | `agent/eie/n21-relationship-withdrawal`, from origin/main `33b8e67`. W3 #542 (`f5c17f8`) and N17 #541 (`fbe46a6`) have both merged. Not stacked. |
 | Base contract | `docs/contracts/observed-association-ingest.md` (W3), §5: "No withdrawal path exists in v1." N21 adds that path. |
 | Precedent | N17 joint retraction v1 (#541): wire names in one module (`app/engines/retraction_wire.py`); per-row answers through CEG's `l9.ceg.sync-ack/v1` `rows` (`id`, `outcome`, `reason`, `stored_version`, `incoming_version`); `withdrawal_not_newer` is already `retraction_wire.REASON_NOT_NEWER`. N21 follows the same pattern. |

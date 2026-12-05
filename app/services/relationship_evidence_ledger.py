@@ -1,13 +1,17 @@
 """The relationship evidence EIE carried, so it withdraws only what it carried (lane N21).
 
-Operator decision D19 A; CTO ruling N21 Q3/Q4: EIE may withdraw only evidence it
-previously sent for the same tenant and provider, from the same attested
-source, and only at an ``evidence_version`` strictly greater than the last one
-it recorded for that ``evidence_ref``. Unknown evidence, or evidence with no
+N21 contract v1 acceptance (docs/campaigns/eie-capability-realization-ii-12-03-26/
+lanes/N21_CONTRACT_V1_ACCEPTANCE.md); CTO ruling N21 Q3/Q4: EIE may withdraw only
+evidence it previously sent for the same tenant and provider, from the same
+attested source, and only at an ``evidence_version`` strictly greater than the
+last one it recorded for that evidence. Unknown evidence, or evidence with no
 recorded version, is refused locally rather than guessed. CEG's own
 ``withdrawal_not_owner`` stays as the second check.
 
-One row per ``(tenant_id, evidence_ref)``:
+One row per ``(tenant_id, relation_type, evidence_ref)``: CEG's evidence identity
+is per relationship type, so the same ``evidence_ref`` under two relationship
+types is two independent rows with two independent versions (contract v1 D-4,
+migration 009):
 
 * ``record_carried`` -- after CEG acknowledged an assert. The first carrier's
   provider and source node are kept; the version only ever rises (PostgreSQL
@@ -20,7 +24,7 @@ Nothing is read or written while ``L9_RELATIONSHIP_WITHDRAWAL_ENABLED`` is off.
 L9_META:
   tier: 2
   domain: graph-evidence
-  authority: operator decision D19 A; CTO ANSWER N21 Q3/Q4
+  authority: N21 contract v1 acceptance; CTO ANSWER N21 Q3/Q4
 """
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ STATE_WITHDRAWN = "withdrawn"
 
 
 class RelationshipEvidenceRecord(Base):
-    """One relationship evidence row EIE carried to CEG (migration 008)."""
+    """One relationship evidence row EIE carried to CEG (migrations 008, 009)."""
 
     __tablename__ = "relationship_evidence_ledger"
 
@@ -70,7 +74,12 @@ class RelationshipEvidenceRecord(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("tenant_id", "evidence_ref", name="uq_relationship_evidence_ref"),
+        UniqueConstraint(
+            "tenant_id",
+            "relation_type",
+            "evidence_ref",
+            name="uq_relationship_evidence_type_ref",
+        ),
     )
 
 
@@ -92,14 +101,21 @@ class CarriedEvidence:
 class RelationshipEvidenceLedger(Protocol):
     """What withdrawal needs from persistence. Every method may raise."""
 
-    async def get(self, tenant_id: str, evidence_ref: str) -> CarriedEvidence | None:
-        """The tenant's record of ``evidence_ref``, or None when EIE never carried it."""
+    async def get(
+        self, tenant_id: str, relation_type: str, evidence_ref: str
+    ) -> CarriedEvidence | None:
+        """The tenant's record of ``evidence_ref`` under ``relation_type``, or None."""
 
     async def record_carried(self, evidence: CarriedEvidence) -> None:
         """Record an acknowledged assert: keep the first carrier, only raise the version."""
 
     async def record_withdrawal_answer(
-        self, tenant_id: str, evidence_ref: str, evidence_version: int, status: str
+        self,
+        tenant_id: str,
+        relation_type: str,
+        evidence_ref: str,
+        evidence_version: int,
+        status: str,
     ) -> None:
         """Record CEG's outcome for a withdraw row; only ``withdrawn`` moves the state."""
 
@@ -107,12 +123,15 @@ class RelationshipEvidenceLedger(Protocol):
 class PgRelationshipEvidenceLedger:
     """The ledger on EIE's PostgreSQL store (``pg_store.get_session``)."""
 
-    async def get(self, tenant_id: str, evidence_ref: str) -> CarriedEvidence | None:
+    async def get(
+        self, tenant_id: str, relation_type: str, evidence_ref: str
+    ) -> CarriedEvidence | None:
         async with pg_store.get_session() as session:
             row = (
                 await session.execute(
                     select(RelationshipEvidenceRecord).where(
                         RelationshipEvidenceRecord.tenant_id == tenant_id,
+                        RelationshipEvidenceRecord.relation_type == relation_type,
                         RelationshipEvidenceRecord.evidence_ref == evidence_ref,
                     )
                 )
@@ -144,7 +163,7 @@ class PgRelationshipEvidenceLedger:
             state=STATE_CARRIED,
         )
         statement = statement.on_conflict_do_update(
-            index_elements=["tenant_id", "evidence_ref"],
+            index_elements=["tenant_id", "relation_type", "evidence_ref"],
             set_={
                 RelationshipEvidenceRecord.evidence_version.key: func.greatest(
                     RelationshipEvidenceRecord.evidence_version,
@@ -158,7 +177,12 @@ class PgRelationshipEvidenceLedger:
             await session.execute(statement)
 
     async def record_withdrawal_answer(
-        self, tenant_id: str, evidence_ref: str, evidence_version: int, status: str
+        self,
+        tenant_id: str,
+        relation_type: str,
+        evidence_ref: str,
+        evidence_version: int,
+        status: str,
     ) -> None:
         values: dict[str, object] = {"last_withdrawal_status": status, "updated_at": func.now()}
         if status == relwire.ACK_WITHDRAWN:
@@ -168,6 +192,7 @@ class PgRelationshipEvidenceLedger:
                 update(RelationshipEvidenceRecord)
                 .where(
                     RelationshipEvidenceRecord.tenant_id == tenant_id,
+                    RelationshipEvidenceRecord.relation_type == relation_type,
                     RelationshipEvidenceRecord.evidence_ref == evidence_ref,
                 )
                 .values(**values)

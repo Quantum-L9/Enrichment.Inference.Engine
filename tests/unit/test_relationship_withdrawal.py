@@ -1,4 +1,4 @@
-"""Lane N21 (D19 A): relationship-evidence withdrawal through observed-association ingest.
+"""Lane N21 (contract v1 acceptance): relationship-evidence withdrawal through observed-association ingest.
 
 docs/contracts/observed-association-ingest.md §7. Reuses the W3 handler's
 synthetic tenants, router and Gate spy
@@ -11,6 +11,7 @@ contacted.
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterator, MutableMapping
 from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
@@ -51,43 +52,86 @@ ENTITY_TYPE = VOCABULARIES[TENANT][3]
 RELATION = VOCABULARIES[TENANT][1]
 
 
+LedgerKey = tuple[str, str, str]  # (tenant_id, relation_type, evidence_ref): contract v1 D-4
+
+
+class _RowsByRef(MutableMapping[tuple[str, str], CarriedEvidence]):
+    """``(tenant_id, evidence_ref)`` view of the keyed rows, for single-type tenants.
+
+    A lookup must name exactly one stored relationship type; a write keys by the
+    evidence's own ``relation_type``.
+    """
+
+    def __init__(self, keyed: dict[LedgerKey, CarriedEvidence]) -> None:
+        self._keyed = keyed
+
+    def _key(self, pair: tuple[str, str]) -> LedgerKey:
+        found = [key for key in self._keyed if (key[0], key[2]) == pair]
+        if len(found) != 1:
+            raise KeyError(pair)
+        return found[0]
+
+    def __getitem__(self, pair: tuple[str, str]) -> CarriedEvidence:
+        return self._keyed[self._key(pair)]
+
+    def __setitem__(self, pair: tuple[str, str], evidence: CarriedEvidence) -> None:
+        self._keyed[(pair[0], evidence.relation_type, pair[1])] = evidence
+
+    def __delitem__(self, pair: tuple[str, str]) -> None:
+        del self._keyed[self._key(pair)]
+
+    def __iter__(self) -> Iterator[tuple[str, str]]:
+        return iter([(key[0], key[2]) for key in self._keyed])
+
+    def __len__(self) -> int:
+        return len(self._keyed)
+
+
 class FakeLedger:
-    """In-memory RelationshipEvidenceLedger, with switchable failures."""
+    """In-memory RelationshipEvidenceLedger keyed like CEG, with switchable failures."""
 
     def __init__(self) -> None:
-        self.rows: dict[tuple[str, str], CarriedEvidence] = {}
+        self.keyed: dict[LedgerKey, CarriedEvidence] = {}
+        self.rows = _RowsByRef(self.keyed)
         self.answers: list[tuple[str, str, int, str]] = []
         self.reads = 0
         self.fail_get = self.fail_record = self.fail_answer = False
 
-    async def get(self, tenant_id: str, evidence_ref: str) -> CarriedEvidence | None:
+    async def get(
+        self, tenant_id: str, relation_type: str, evidence_ref: str
+    ) -> CarriedEvidence | None:
         self.reads += 1
         if self.fail_get:
             raise RuntimeError("store down")
-        return self.rows.get((tenant_id, evidence_ref))
+        return self.keyed.get((tenant_id, relation_type, evidence_ref))
 
     async def record_carried(self, evidence: CarriedEvidence) -> None:
         if self.fail_record:
             raise RuntimeError("store down")
-        key = (evidence.tenant_id, evidence.evidence_ref)
-        prior = self.rows.get(key)
+        key = (evidence.tenant_id, evidence.relation_type, evidence.evidence_ref)
+        prior = self.keyed.get(key)
         if prior is not None:
             versions = [
                 v for v in (prior.evidence_version, evidence.evidence_version) if v is not None
             ]
             evidence = replace(prior, evidence_version=max(versions, default=None))
-        self.rows[key] = replace(evidence, state=STATE_CARRIED)
+        self.keyed[key] = replace(evidence, state=STATE_CARRIED)
 
     async def record_withdrawal_answer(
-        self, tenant_id: str, evidence_ref: str, evidence_version: int, status: str
+        self,
+        tenant_id: str,
+        relation_type: str,
+        evidence_ref: str,
+        evidence_version: int,
+        status: str,
     ) -> None:
         if self.fail_answer:
             raise RuntimeError("store down")
         self.answers.append((tenant_id, evidence_ref, evidence_version, status))
-        key = (tenant_id, evidence_ref)
-        if status == relwire.ACK_WITHDRAWN and key in self.rows:
-            self.rows[key] = replace(
-                self.rows[key], state=STATE_WITHDRAWN, evidence_version=evidence_version
+        key = (tenant_id, relation_type, evidence_ref)
+        if status == relwire.ACK_WITHDRAWN and key in self.keyed:
+            self.keyed[key] = replace(
+                self.keyed[key], state=STATE_WITHDRAWN, evidence_version=evidence_version
             )
 
 
@@ -653,7 +697,7 @@ async def test_pg_record_carried_upserts_and_only_raises_the_version() -> None:
         await PgRelationshipEvidenceLedger().record_carried(EVIDENCE)
     sql = _sql(session.statements[0])
     assert "INSERT INTO relationship_evidence_ledger" in sql
-    assert "ON CONFLICT (tenant_id, evidence_ref) DO UPDATE" in sql
+    assert "ON CONFLICT (tenant_id, relation_type, evidence_ref) DO UPDATE" in sql
     assert (
         "greatest(relationship_evidence_ledger.evidence_version, excluded.evidence_version)" in sql
     )
@@ -675,9 +719,11 @@ async def test_pg_get_maps_a_row_and_a_miss() -> None:
     for value, expected in ((row, EVIDENCE), (None, None)):
         session = _Session(value)
         with patch.object(ledger_module.pg_store, "get_session", _session_factory(session)):
-            got = await PgRelationshipEvidenceLedger().get(TENANT, EVIDENCE.evidence_ref)
+            got = await PgRelationshipEvidenceLedger().get(TENANT, RELATION, EVIDENCE.evidence_ref)
         assert got == expected
-        assert "WHERE relationship_evidence_ledger.tenant_id" in _sql(session.statements[0])
+        sql = _sql(session.statements[0])
+        assert "WHERE relationship_evidence_ledger.tenant_id" in sql
+        assert "relationship_evidence_ledger.relation_type = " in sql
 
 
 @pytest.mark.parametrize(
@@ -688,9 +734,10 @@ async def test_pg_answer_moves_state_only_on_withdrawn(status: str, withdrawn: b
     session = _Session()
     with patch.object(ledger_module.pg_store, "get_session", _session_factory(session)):
         await PgRelationshipEvidenceLedger().record_withdrawal_answer(
-            TENANT, EVIDENCE.evidence_ref, 4, status
+            TENANT, RELATION, EVIDENCE.evidence_ref, 4, status
         )
     sql = _sql(session.statements[0])
+    assert "relationship_evidence_ledger.relation_type = " in sql
     assert "last_withdrawal_status" in sql
     assert ("state=" in sql and "evidence_version=" in sql) is withdrawn
 
@@ -922,6 +969,184 @@ async def test_core_refuses_a_non_string_reason_without_raising(
 def test_the_pg_ledger_stores_versions_as_bigint() -> None:
     column = ledger_module.RelationshipEvidenceRecord.__table__.c.evidence_version
     assert column.type.compile(dialect=postgresql.dialect()) == "BIGINT"
+
+
+# ── Contract v1 (N21 acceptance D-2, D-3, D-4) ───────────────────────────────
+
+
+async def test_d2_a_versioned_assert_refused_for_ownership_records_its_reason(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    gate = withdrawal_ack(ref, relwire.ACK_NOT_OWNER, op=relwire.OP_ASSERT)
+    result, spy = await run(router, env, _assert_request(4), ledger, gate=gate)
+    # The reason is the answer, not the counts fallback (retryable/NOT_ACKNOWLEDGED).
+    assert (result["outcome"], result["status"]) == ("refused", "WITHDRAWAL_NOT_OWNER")
+    assert spy.sends == 1
+    assert ledger.rows[(TENANT, ref)].evidence_version == 3  # a refusal is not recorded
+    assert relwire.ACK_NOT_OWNER in relwire.ASSERT_OUTCOMES
+    assert relwire.ACK_NOT_OWNER not in relwire.ASSERT_SUCCESS_OUTCOMES
+
+
+async def test_d3_an_unversioned_assert_of_versioned_evidence_is_never_sent(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    result, spy = await run(router, env, _assert_request(None), ledger)
+    assert (result["outcome"], result["status"]) == ("refused", "EVIDENCE_VERSION_REQUIRED")
+    assert result["evidence_ref"] == ref
+    assert spy.sends == 0
+    assert ledger.rows[(TENANT, ref)].evidence_version == 3
+
+
+async def test_d3_a_versioned_assert_of_versioned_evidence_carries_its_version(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ref = await _carried(router, env, ledger, version=3)
+    reads = ledger.reads
+    gate = withdrawal_ack(ref, relwire.ACK_VERSION_ADVANCED, op=relwire.OP_ASSERT)
+    result, spy = await run(router, env, _assert_request(5), ledger, gate=gate)
+    assert result["status"] == "VERSION_ADVANCED", result
+    assert _sent_row(spy)[relwire.EVIDENCE_VERSION] == 5
+    assert ledger.reads == reads  # a versioned assert reads nothing first
+
+
+async def test_d3_unversioned_evidence_may_still_be_asserted_unversioned(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    await _carried(router, env, ledger, version=None)
+    result, spy = await run(router, env, _assert_request(None), ledger)
+    assert result["status"] == "SYNCED", result
+    assert relwire.EVIDENCE_VERSION not in _sent_row(spy)
+
+
+async def test_d3_an_unreadable_ledger_sends_no_unversioned_assert(
+    router: PacketRouter,  # noqa: F811
+    env: dict[str, str],  # noqa: F811
+) -> None:
+    ledger = FakeLedger()
+    ledger.fail_get = True
+    result, spy = await run(router, env, _assert_request(None), ledger)
+    assert (result["outcome"], result["status"]) == ("retryable", "LEDGER_UNAVAILABLE")
+    assert spy.sends == 0
+
+
+async def test_d4_one_evidence_ref_under_two_relationship_types_holds_two_versions(
+    router: PacketRouter,  # noqa: F811
+) -> None:
+    from app.services.crm.observed_association_core import (
+        CarrierRecord,
+        ObservedRelationshipResult,
+        _record_carried,
+        resolve_observed_contract,
+    )
+
+    contract = resolve_observed_contract(
+        tenant_id=TENANT,
+        provider="odoo",
+        from_object_type="res_partner",
+        to_object_type="res_partner",
+        association_category="PLASTICOS_LOAD",
+        association_type_id=1,
+        router=router,
+    )
+    assert not isinstance(contract, ObservedRelationshipResult)
+    other = replace(contract, sync=replace(contract.sync, relation_type="OTHER_RELATION"))
+    ledger = FakeLedger()
+    carrier = CarrierRecord(ledger, "odoo")
+    ref = "evidence:odoo:association:" + "b" * 24
+    assert await _record_carried(carrier, TENANT, contract, _fact(evidence_version=3), ref)
+    assert await _record_carried(carrier, TENANT, other, _fact(evidence_version=7), ref)
+    first = await ledger.get(TENANT, RELATION, ref)
+    second = await ledger.get(TENANT, "OTHER_RELATION", ref)
+    assert first is not None and second is not None
+    assert (first.evidence_version, second.evidence_version) == (3, 7)
+    await ledger.record_withdrawal_answer(TENANT, RELATION, ref, 4, relwire.ACK_WITHDRAWN)
+    assert (await ledger.get(TENANT, RELATION, ref)).state == STATE_WITHDRAWN  # type: ignore[union-attr]
+    unchanged = await ledger.get(TENANT, "OTHER_RELATION", ref)
+    assert unchanged is not None
+    assert (unchanged.state, unchanged.evidence_version) == (STATE_CARRIED, 7)
+
+
+def test_d4_the_pg_ledger_is_unique_per_relationship_type() -> None:
+    table = ledger_module.RelationshipEvidenceRecord.__table__
+    unique = {
+        tuple(column.name for column in constraint.columns)
+        for constraint in table.constraints
+        if constraint.__class__.__name__ == "UniqueConstraint"
+    }
+    assert unique == {("tenant_id", "relation_type", "evidence_ref")}
+
+
+def test_d4_migration_009_replaces_only_the_unique_constraint() -> None:
+    import importlib.util
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    path = Path(__file__).resolve().parents[2] / (
+        "migrations/versions/009_relationship_evidence_type_key.py"
+    )
+    spec = importlib.util.spec_from_file_location("migration_009", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert (module.revision, module.down_revision) == ("009", "008")
+    for step, expected in (
+        (
+            module.upgrade,
+            [
+                ("drop_constraint", "uq_relationship_evidence_ref"),
+                ("create_unique_constraint", "uq_relationship_evidence_type_ref"),
+            ],
+        ),
+        (
+            module.downgrade,
+            [
+                ("drop_constraint", "uq_relationship_evidence_type_ref"),
+                ("create_unique_constraint", "uq_relationship_evidence_ref"),
+            ],
+        ),
+    ):
+        op = MagicMock()
+        with patch.object(module, "op", op):
+            step()
+        assert [(made[0], made[1][0]) for made in op.method_calls] == expected
+        for made in op.method_calls:
+            assert made[1][1] == "relationship_evidence_ledger"
+    op = MagicMock()
+    with patch.object(module, "op", op):
+        module.upgrade()
+    assert op.create_unique_constraint.call_args[0][2] == [
+        "tenant_id",
+        "relation_type",
+        "evidence_ref",
+    ]
+
+
+def test_d4_the_idempotency_key_already_separates_relationship_types() -> None:
+    from app.engines.packet_router import (
+        RelationshipSyncContract,
+        _relationship_idempotency_key,
+    )
+
+    first, second = (
+        RelationshipSyncContract(
+            entity_type=ENTITY_TYPE, relation_type=relation, from_label="A", to_label="B"
+        )
+        for relation in ("REL_A", "REL_B")
+    )
+    row = {"evidence_ref": "evidence:odoo:association:" + "c" * 24}
+    assert _relationship_idempotency_key(TENANT, first, row) != _relationship_idempotency_key(
+        TENANT, second, row
+    )
 
 
 # ── Auditor findings for #548 (N21): CEG M2-L9 assert-row outcomes ───────────

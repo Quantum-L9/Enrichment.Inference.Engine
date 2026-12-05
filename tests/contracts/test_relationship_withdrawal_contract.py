@@ -1,4 +1,4 @@
-"""Contract: relationship-evidence withdrawal v1 (lane N21, D19 A).
+"""Contract: relationship-evidence withdrawal v1 (lane N21, contract v1 acceptance).
 
 Pins docs/contracts/observed-association-ingest.md §7 against the code:
 

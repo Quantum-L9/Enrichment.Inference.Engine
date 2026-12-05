@@ -32,7 +32,7 @@ Order, each step refusing before the next runs:
    answer. The tenant is the packet's (the ``tenant`` argument), never the
    payload's.
 
-Withdrawal (lane N21, D19 A), only with ``l9_relationship_withdrawal_enabled``
+Withdrawal (lane N21, N21 contract v1 acceptance), only with ``l9_relationship_withdrawal_enabled``
 on: a request may carry ``op: withdraw``, ``evidence_version`` and ``reason``.
 An acknowledged assert is recorded in the relationship evidence ledger; a
 withdrawal is sent only for evidence that ledger shows this provider and
@@ -86,6 +86,7 @@ _WITHDRAWAL_REFUSALS = (
     "WITHDRAWAL_ROW_INVALID",
     "ASSERTION_NOT_NEWER",
     "EVIDENCE_VERSION_NOT_RECORDED",
+    "EVIDENCE_VERSION_REQUIRED",
 )
 
 SYNCED_OUTCOME = "synced"

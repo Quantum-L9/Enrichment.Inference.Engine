@@ -1931,7 +1931,7 @@ class RelationshipAssertion:
     # (provider, fromobjecttype, toobjecttype, associationcategory,
     # associationtypeid). CEG checks it against its own ``observedfrom``.
     observed_association: tuple[str, str, str, str, int] | None = None
-    # Lane N21 (D19 A), only while L9_RELATIONSHIP_WITHDRAWAL_ENABLED is on: the
+    # Lane N21 (contract v1 acceptance), only while L9_RELATIONSHIP_WITHDRAWAL_ENABLED is on: the
     # source owner's version, carried unchanged (never synthesized); and, for a
     # withdrawal, ``op = relwire.OP_WITHDRAW`` and one of relwire.WITHDRAW_REASONS.
     # All three default None, so every other row is byte-identical.
@@ -2311,7 +2311,8 @@ def _versioned_assert_result(
     (withdrawn evidence asserted again) are successes the created/replayed counts
     do not show; ``created`` and ``replayed`` are left to those counts; a
     recognised refusal (``assertion_not_newer``, ``stale_evidence_version``,
-    ``withdrawal_row_invalid``) is reported with its outcome. None leaves the
+    ``withdrawal_row_invalid``, ``withdrawal_not_owner``) is reported with its
+    outcome, so its reason is recorded rather than lost to the counts. None leaves the
     classification to the counts, as before.
     """
     outcome = relationship_row_outcome(

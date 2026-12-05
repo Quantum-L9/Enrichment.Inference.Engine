@@ -1,4 +1,4 @@
-"""Relationship-evidence withdrawal v1 wire names (lane N21; operator decision D19 A).
+"""Relationship-evidence withdrawal v1 wire names (lane N21; N21 contract v1 acceptance).
 
 Every name EIE reads or writes for a relationship-evidence withdrawal is defined
 here and nowhere else; code and tests import these constants. Source: CEG M2-L9,
@@ -108,8 +108,9 @@ WITHDRAW_OUTCOMES: Final = frozenset(
 ASSERT_SUCCESS_OUTCOMES: Final = frozenset(
     {ACK_CREATED, ACK_REPLAYED, ACK_VERSION_ADVANCED, ACK_REINSTATED}
 )
-#: The outcomes CEG may give a versioned assert row.
+#: The outcomes CEG may give a versioned assert row. ``withdrawal_not_owner``
+#: refuses a newer assert of evidence another writer owns (contract v1 D-2).
 ASSERT_OUTCOMES: Final = ASSERT_SUCCESS_OUTCOMES | frozenset(
-    {ACK_ASSERTION_NOT_NEWER, ACK_STALE, ACK_ROW_INVALID}
+    {ACK_ASSERTION_NOT_NEWER, ACK_STALE, ACK_ROW_INVALID, ACK_NOT_OWNER}
 )
 ACK_OUTCOMES: Final = WITHDRAW_OUTCOMES | ASSERT_OUTCOMES

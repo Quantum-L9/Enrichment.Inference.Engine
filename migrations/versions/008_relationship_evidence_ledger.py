@@ -1,4 +1,4 @@
-"""Relationship-evidence withdrawal v1 (lane N21, D19 A): the evidence EIE carried.
+"""Relationship-evidence withdrawal v1 (lane N21): the evidence EIE carried.
 
 Additive only:
 

@@ -105,13 +105,14 @@ Keys: `contract`, `outcome`, `status`, `evidence_ref`, `source_ref`, `mapping_ve
 | `refused` | `WITHDRAWAL_NOT_NEWER` | Withdrawal only. Permanent: the version is not above the recorded one. |
 | `refused` | `STALE_EVIDENCE_VERSION` | Withdrawal only. Permanent. |
 | `refused` | `WITHDRAWAL_EVIDENCE_NOT_FOUND` | Withdrawal only. Permanent: EIE (or CEG) holds no such evidence. |
-| `refused` | `WITHDRAWAL_NOT_OWNER` | Withdrawal only. Permanent: another provider or source carried it. |
+| `refused` | `WITHDRAWAL_NOT_OWNER` | Withdrawal, or a versioned assert CEG refused because another writer owns the evidence (contract v1 D-2). Permanent: another provider or source carried it. |
 | `refused` | `WITHDRAWAL_ROW_INVALID` | Withdrawal only (or a versioned assert CEG refused). Permanent: CEG found the row invalid. |
 | `synced` | `REINSTATED` | Flag on only: an assert of evidence CEG had withdrawn. Mark sent. |
 | `synced` | `VERSION_ADVANCED` | Flag on only: a strictly newer assert of live evidence; the edge's version moved. Mark sent. |
 | `refused` | `ASSERTION_NOT_NEWER` | Flag on only: an equal-or-lower assert of withdrawn evidence; nothing changed. Permanent. |
 | `refused` | `EVIDENCE_VERSION_NOT_RECORDED` | Withdrawal only. Permanent: EIE recorded no version for this evidence and does not guess. |
-| `retryable` | `LEDGER_UNAVAILABLE` | Withdrawal only. Retry: EIE could not read the evidence it carried. |
+| `refused` | `EVIDENCE_VERSION_REQUIRED` | Flag on only: an assert without `evidence_version` of evidence EIE recorded a version for (contract v1 D-3). Nothing is sent. Permanent: resend with `evidence_version`. |
+| `retryable` | `LEDGER_UNAVAILABLE` | Flag on only: a withdrawal, or an assert without `evidence_version`. Retry: EIE could not read the evidence it carried. |
 
 `PROVIDER_UNAVAILABLE` and `SOURCE_NOT_AVAILABLE` belong to the HubSpot pull
 path; this handler never emits them. A `SYNCED` core answer whose ack does not
@@ -188,7 +189,12 @@ a re-send replays in CEG); `source_revision = None`, `expires_at = None`;
 | `observed_association_send_enabled` (existing) | `OBSERVED_ASSOCIATION_SEND_ENABLED` | `False` |
 | `l9_relationship_withdrawal_enabled` | `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` | `False` |
 
-## 7. Withdrawal (lane N21, operator decision D19 A; joint v1 with CEG M2-L9)
+## 7. Withdrawal (lane N21; joint v1 with CEG M2-L9)
+
+Authority: the N21 contract v1 acceptance,
+`docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md`
+(EIE #558), against CEG #666
+`lanes/M2-L9/CONTRACT-V1-RECONCILIATION.md` at `bb053e1c`.
 
 Only while `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` is on; with it off the keys
 below are unknown and refused as `INVALID_INPUT`, no row carries
@@ -219,8 +225,19 @@ are decided by the counts as before; `version_advanced` (a strictly newer assert
 of live evidence, both counts 0) answers `synced/VERSION_ADVANCED` and
 `reinstated` (withdrawn evidence asserted again) `synced/REINSTATED`, and both
 are recorded as carried at the new version; `assertion_not_newer` and the
-other refusals answer the matching `refused` status and are not recorded. Once CEG acknowledges it, EIE records the evidence in `relationship_evidence_ledger`
-(migration 008): tenant, `evidence_ref`, the provider and attested source node
+other refusals answer the matching `refused` status and are not recorded.
+`withdrawal_not_owner` on an assert row (a newer assert of evidence another
+writer owns, contract v1 D-2) answers `refused/WITHDRAWAL_NOT_OWNER`, never the
+count-based fallback.
+
+An assert without `evidence_version` first reads the ledger (contract v1 D-3).
+If EIE recorded a version for that evidence under that relationship type, the
+assert is refused as `EVIDENCE_VERSION_REQUIRED` and nothing is sent: CEG
+would refuse the whole batch, and EIE never invents a version. An unreadable
+ledger answers `retryable/LEDGER_UNAVAILABLE`. A versioned assert reads
+nothing first. Once CEG acknowledges it, EIE records the evidence in `relationship_evidence_ledger`
+(migration 008; keyed per relationship type by migration 009, contract v1
+D-4): tenant, relationship type, `evidence_ref`, the provider and attested source node
 that first carried it, the endpoint, and the highest version seen. A ledger
 write failure answers `retryable/NOT_ACKNOWLEDGED`; the resend replays in CEG
 and records it.
@@ -229,7 +246,7 @@ and records it.
 mapping resolution (`CONTRACT_NOT_DECLARED`) as an assert, then the ledger,
 refusing locally with nothing sent:
 
-1. no record of this `evidence_ref` for the tenant: `WITHDRAWAL_EVIDENCE_NOT_FOUND`;
+1. no record of this `evidence_ref` under this relationship type for the tenant: `WITHDRAWAL_EVIDENCE_NOT_FOUND`;
 2. recorded for another provider or attested source: `WITHDRAWAL_NOT_OWNER`;
 3. no version recorded: `EVIDENCE_VERSION_NOT_RECORDED`;
 4. a version equal to the recorded one: `WITHDRAWAL_NOT_NEWER`; lower: `STALE_EVIDENCE_VERSION`.

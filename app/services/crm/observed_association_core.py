@@ -22,7 +22,7 @@ Mirror, not approval: a ``SYNCED`` result whose row carried the association is
 ``MAPPING_UNVERIFIED_MIRROR`` (D-9). ``confidence=1.0`` states certainty that
 the association is present in the source, never relevance.
 
-Withdrawal (lane N21, D19 A; only while the caller passes a ledger, which the
+Withdrawal (lane N21, contract v1 acceptance; only while the caller passes a ledger, which the
 ingest handler does only with ``L9_RELATIONSHIP_WITHDRAWAL_ENABLED`` on): an
 acknowledged assert is recorded in the ``RelationshipEvidenceLedger``, and
 ``withdraw_observed_association`` withdraws only evidence that ledger shows this
@@ -78,7 +78,7 @@ class ProducerStatus(StrEnum):
     # D-9: CEG refused the provider association this mirror mapped, because CEG's
     # own tenant spec does not declare it -- the mirror has drifted from CEG.
     MAPPING_REJECTED_BY_CEG = "MAPPING_REJECTED_BY_CEG"
-    # Lane N21 (D19 A): withdrawal answers. WITHDRAWN is the only success.
+    # Lane N21 (contract v1 acceptance): withdrawal answers. WITHDRAWN is the only success.
     WITHDRAWN = "WITHDRAWN"
     WITHDRAWAL_NOT_NEWER = "WITHDRAWAL_NOT_NEWER"
     STALE_EVIDENCE_VERSION = "STALE_EVIDENCE_VERSION"
@@ -94,6 +94,10 @@ class ProducerStatus(StrEnum):
     # Refused locally: EIE recorded no version for this evidence, so it cannot
     # tell whether the withdrawal is newer, and does not guess (CTO ruling Q4).
     EVIDENCE_VERSION_NOT_RECORDED = "EVIDENCE_VERSION_NOT_RECORDED"
+    # Refused locally, nothing sent: an assert without evidence_version of
+    # evidence the ledger holds a version for (contract v1 D-3). CEG would
+    # refuse the whole batch; EIE never sends it and never invents a version.
+    EVIDENCE_VERSION_REQUIRED = "EVIDENCE_VERSION_REQUIRED"
     # The ledger could not be read or written; retry.
     LEDGER_UNAVAILABLE = "LEDGER_UNAVAILABLE"
 
@@ -293,6 +297,12 @@ async def assert_resolved_association(
     so the caller's retry replays in CEG and records it.
     """
     evidence_ref = observed_evidence_ref(tenant_id, contract, fact)
+    if carrier is not None and fact.evidence_version is None:
+        unversioned = await _unversioned_assert_refusal(carrier, tenant_id, contract, evidence_ref)
+        if unversioned is not None:
+            return resolved_result(
+                contract, unversioned[0], unversioned[1], evidence_ref, source_ref
+            )
     assertion = RelationshipAssertion(
         subject_label=contract.sync.from_label,
         subject_id=f"{contract.subject_ref_namespace}:{fact.from_record_id}",
@@ -468,7 +478,7 @@ async def assert_observed_association(
     )
 
 
-# ── Lane N21 (D19 A): relationship-evidence withdrawal ──
+# ── Lane N21 (contract v1 acceptance): relationship-evidence withdrawal ──
 
 
 async def _record_carried(
@@ -502,6 +512,41 @@ async def _record_carried(
         )
         return False
     return True
+
+
+async def _unversioned_assert_refusal(
+    carrier: CarrierRecord,
+    tenant_id: str,
+    contract: ObservedRelationshipContract,
+    evidence_ref: str,
+) -> tuple[ProducerStatus, str] | None:
+    """Contract v1 D-3: never send an unversioned assert of evidence with a recorded version."""
+    try:
+        carried = await carrier.ledger.get(tenant_id, contract.sync.relation_type, evidence_ref)
+    except Exception as exc:  # any store failure: nothing is sent
+        logger.error(
+            "relationship_evidence_read_failed",
+            tenant_id=tenant_id,
+            evidence_ref=evidence_ref,
+            error=str(exc),
+        )
+        return (
+            ProducerStatus.LEDGER_UNAVAILABLE,
+            "EIE could not read the evidence it carried; retry",
+        )
+    if carried is None or carried.evidence_version is None:
+        return None
+    logger.info(
+        "relationship_assert_refused_locally",
+        tenant_id=tenant_id,
+        evidence_ref=evidence_ref,
+        status=ProducerStatus.EVIDENCE_VERSION_REQUIRED.value,
+    )
+    return (
+        ProducerStatus.EVIDENCE_VERSION_REQUIRED,
+        f"EIE recorded evidence_version {carried.evidence_version} for this evidence; "
+        "an assert of it must carry evidence_version",
+    )
 
 
 def _local_withdrawal_refusal(
@@ -578,7 +623,7 @@ async def withdraw_resolved_association(
             contract, ProducerStatus.INVALID_INPUT, "evidence_version missing", evidence_ref
         )
     try:
-        carried = await carrier.ledger.get(tenant_id, evidence_ref)
+        carried = await carrier.ledger.get(tenant_id, contract.sync.relation_type, evidence_ref)
     except Exception as exc:  # any store failure: nothing is sent
         logger.error(
             "relationship_evidence_read_failed",
@@ -640,7 +685,7 @@ async def withdraw_resolved_association(
         )
     try:
         await carrier.ledger.record_withdrawal_answer(
-            tenant_id, evidence_ref, version, sync.row_outcome or ""
+            tenant_id, contract.sync.relation_type, evidence_ref, version, sync.row_outcome or ""
         )
     except Exception as exc:  # CEG's answer stands; the ledger lags and is logged
         logger.error(
