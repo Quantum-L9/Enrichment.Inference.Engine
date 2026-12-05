@@ -247,6 +247,12 @@ class Settings(BaseSettings):
     # call answers `refused/PROVIDER_NOT_BOUND`. Read through
     # `observed_association_ingest_sources`; anything malformed reads as {}.
     l9_observed_association_ingest_sources_json: str = ""
+    # Relationship-evidence withdrawal v1 (lane N21, N21 contract v1 acceptance;
+    # docs/contracts/observed-association-ingest.md *Withdrawal*). Off by
+    # default: the ingest action refuses `op`, `evidence_version` and `reason` as
+    # unknown keys, no row carries them and nothing is recorded, byte-identical
+    # to before.
+    l9_relationship_withdrawal_enabled: bool = False
 
     cb_failure_threshold: int = 5
     cb_cooldown_seconds: int = 60

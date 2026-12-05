@@ -161,6 +161,14 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_RELATIONSHIP_WITHDRAWAL_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Relationship-evidence withdrawal v1 (N21, contract v1 acceptance): the observed-association ingest accepts op/evidence_version/reason, records the relationship evidence it carried, and withdraws only that evidence above the recorded version. Off: byte-identical to before."
+    sensitive: false
+    source: env
+
   - name: L9_GRAPH_CONFLICT_MARKER_ENABLED
     type: boolean
     required: false
