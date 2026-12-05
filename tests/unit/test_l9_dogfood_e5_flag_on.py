@@ -187,15 +187,66 @@ async def test_q3_derivation_names_rule_version_and_every_premise_ref(flag_on: N
     assert derivation["rule_or_model_version"] == "freight-carriers-inference-0.1.0"
     assert derivation["inputs"] == ["power_units"]
     assert derivation["input_sources"] == {"power_units": [REF_A, REF_B]}
-    record = next(
-        e["inference_provenance"]["fleet_class"]
-        for e in result["inferences"]
-        if "fleet_class" in e.get("inference_provenance", {})
-    )
-    # A5: an unstated premise confidence is null in the lineage, never 1.0, and
-    # the derived confidence is no higher than the rule's own.
+    record = _record(result, "fleet_class")
+    # A5: an unstated premise confidence is null in the lineage and in the
+    # arithmetic, never 1.0: the derived confidence is null, not the rule's.
     assert record["input_confidence"] == {"power_units": None}
-    assert record["confidence"] <= record["rule_confidence"]
+    assert record["confidence"] is None
+    assert record["confidence_basis"] == "unstated_premise"
+    assert result["field_evidence"]["fleet_class"]["confidence"] is None
+    assert derivation["confidence_basis"] == "unstated_premise"
+
+
+def _record(result: dict[str, Any], name: str) -> dict[str, Any]:
+    return next(
+        e["inference_provenance"][name]
+        for e in result["inferences"]
+        if name in e.get("inference_provenance", {})
+    )
+
+
+async def test_a5_stated_premises_bound_the_derived_confidence(flag_on: None) -> None:
+    """All premises state a confidence: min(rule, premises), basis stated_premises."""
+    observations = [_obs("power_units", 820, REF_A, "fixture.kind.a", confidence=0.6)]
+    result, _seam = await _converge(CARTRIDGES, FREIGHT, _freight(["fleet_class"], observations))
+
+    record = _record(result, "fleet_class")
+    assert record["input_confidence"] == {"power_units": 0.6}
+    assert record["confidence"] == min(record["rule_confidence"], 0.6) == 0.6
+    assert record["confidence_basis"] == "stated_premises"
+    entry = result["field_evidence"]["fleet_class"]
+    assert entry["confidence"] == 0.6
+    assert entry["derivation"]["confidence_basis"] == "stated_premises"
+
+
+async def test_a5_an_unstated_premise_stays_null_through_a_cascade(flag_on: None) -> None:
+    """A value derived from a derivation over an unstated premise is null too."""
+    observations = [_obs("power_units", 820, REF_A, "fixture.kind.a")]
+    result, _seam = await _converge(
+        CARTRIDGES,
+        FREIGHT,
+        _freight(["service_tier"], observations, entity={"on_time_pct": 0.97}),
+    )
+    entry = result["field_evidence"]["service_tier"]
+    assert entry["state"] == "inferred"
+    assert entry["value"] == "preferred"
+    assert entry["confidence"] is None
+    assert entry["derivation"]["confidence_basis"] == "unstated_premise"
+    assert entry["derivation"]["input_sources"]["fleet_class"] == ["rule:fleet-class-enterprise"]
+
+
+async def test_a5_derivations_without_premises_keep_their_confidence(flag_on: None) -> None:
+    """Flag on, a request with observations: a body-only derivation is unchanged."""
+    observations = [_obs("hazmat_endorsed", True, REF_A, "fixture.kind.a", confidence=0.9)]
+    result, _seam = await _converge(
+        CARTRIDGES,
+        FREIGHT,
+        _freight(["haul_profile"], observations, entity={"avg_haul_miles": 612.0}),
+    )
+    record = _record(result, "haul_profile")
+    assert "confidence_basis" not in record
+    assert record["confidence"] == record["rule_confidence"]
+    assert "confidence_basis" not in result["field_evidence"]["haul_profile"]["derivation"]
 
 
 async def test_q3_body_and_observation_inputs_are_told_apart(flag_on: None) -> None:

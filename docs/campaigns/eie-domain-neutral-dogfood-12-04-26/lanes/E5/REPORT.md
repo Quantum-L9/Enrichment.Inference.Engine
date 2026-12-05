@@ -38,7 +38,11 @@ are not touched.
 Existing semantics kept: source authority (observed values are never admitted;
 body, provider and graph facts outrank premises), passive graph return (targets
 are claimed before the premise pass, as before planning), and the A5 bound. A
-premise with no stated confidence is `null` in the lineage, never 1.0, and a
+premise with no stated confidence is `null`, never 1.0, in the lineage and in the
+arithmetic (CTO ruling on A5). A derivation resting on one, directly or through a
+cascade, reports `confidence: null` with `confidence_basis: unstated_premise`, and
+counts as 0.0 inside the loop. When every premise states a confidence, the
+derivation keeps min(rule, inputs) with `confidence_basis: stated_premises`. A
 derived confidence never exceeds the rule's own or any stated premise's.
 
 ### Decisions recorded for review

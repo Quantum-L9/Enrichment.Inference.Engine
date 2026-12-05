@@ -125,6 +125,12 @@ def _produced(
             entry["derivation"]["input_sources"] = {
                 name: list(refs) for name, refs in sorted(provenance["input_sources"].items())
             }
+        # A5 (flag on, premises only): an unstated premise confidence is null,
+        # so the derived confidence is null, never the rule's own.
+        if "confidence_basis" in provenance:
+            entry["derivation"]["confidence_basis"] = provenance["confidence_basis"]
+            if provenance["confidence_basis"] == "unstated_premise":
+                entry["confidence"] = None
         return entry
     if source == CONSENSUS_SOURCE:
         origin = _source("provider", f"{pass_ref}/consensus", "provider_consensus")

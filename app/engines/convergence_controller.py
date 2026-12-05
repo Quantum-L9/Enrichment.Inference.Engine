@@ -1154,7 +1154,7 @@ def _inference_pass(
     pass_result.inference_provenance = inference_result.provenance
     if qualification is not None:
         _record_input_sources(
-            inference_result.provenance,
+            inference_result,
             premise_inputs,
             qualification,
             entity or {},
@@ -1185,29 +1185,50 @@ def _inference_pass(
 
 
 def _record_input_sources(
-    provenance: dict[str, dict[str, Any]],
+    inference_result: Any,
     premise_inputs: Mapping[str, Any],
     qualification: Qualification,
     entity: Mapping[str, Any],
     confidence_tracker: ConfidenceTracker,
 ) -> None:
-    """A8 lineage: name where every input of every derivation came from.
+    """A8 lineage and the A5 bound for derivations over observation premises.
 
-    A premise names its observations' `source_ref` values. Its confidence is the
-    one its sources stated, else null: an unstated confidence is never read as 1.0.
-    Another input names the reference its evidence entry already uses.
+    Every input of every derivation names where it came from: a premise names
+    its observations' `source_ref` values; another input names the reference its
+    evidence entry already uses.
+
+    A5: an unstated premise confidence is null, never 1.0, in the lineage and in
+    the arithmetic. A derivation resting on one (directly, or through a value
+    derived from one in this run) has a null confidence and
+    `confidence_basis: unstated_premise`; inside the loop it counts as 0.0, so it
+    can never add readiness. A derivation whose premises all state a confidence
+    keeps min(rule, inputs) and `confidence_basis: stated_premises`. A derivation
+    with no premise is left as it was.
     """
+    provenance: dict[str, dict[str, Any]] = inference_result.provenance
     premise_refs = qualification.premise_sources()
     stated = qualification.stated_confidence()
-    for record in provenance.values():
+    unstated_derived: set[str] = set()
+    ordered = sorted(provenance, key=lambda f: (provenance[f].get("cascade_level", 0), f))
+    for field_name in ordered:
+        record = provenance[field_name]
         sources: dict[str, list[str]] = {}
+        rests_on_premise = False
+        unstated = False
         for name in record.get("inputs") or {}:
             if name in premise_inputs:
+                rests_on_premise = True
                 sources[name] = list(premise_refs.get(name, []))
                 if name not in stated:
+                    unstated = True
                     record.setdefault("input_confidence", {})[name] = None
             elif name in provenance:
                 sources[name] = [f"rule:{provenance[name]['rule_id']}"]
+                if provenance[name].get("confidence_basis") is not None:
+                    rests_on_premise = True
+                if name in unstated_derived:
+                    unstated = True
+                    record.setdefault("input_confidence", {})[name] = None
             elif name in confidence_tracker.fields:
                 tracked = confidence_tracker.fields[name]
                 sources[name] = [f"pass:{tracked.pass_number}/{tracked.source_variation}"]
@@ -1216,6 +1237,13 @@ def _record_input_sources(
             else:
                 sources[name] = []
         record["input_sources"] = sources
+        if unstated:
+            unstated_derived.add(field_name)
+            record["confidence"] = None
+            record["confidence_basis"] = "unstated_premise"
+            inference_result.confidence_map[field_name] = 0.0
+        elif rests_on_premise:
+            record["confidence_basis"] = "stated_premises"
 
 
 def _typed_entries(

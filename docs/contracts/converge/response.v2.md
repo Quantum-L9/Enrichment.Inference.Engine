@@ -318,13 +318,22 @@ the others (11.2).
 
 | Key | Type | Meaning |
 |---|---|---|
-| `input_sources` | object: field name → array of string | Present on every `inferred` entry while the flag is on. For each name in `inputs`, where that input came from. A premise lists its observations' `source_ref` values; a request value is `entity.<field>`; a provider or graph value is `pass:<n>/<source>`; a value derived in the same run is `rule:<rule_id>`. |
+| `input_sources` | object: field name → array of string | Present on every `inferred` entry while the flag is on and the request carries observations. For each name in `inputs`, where that input came from. A premise lists its observations' `source_ref` values; a request value is `entity.<field>`; a provider or graph value is `pass:<n>/<source>`; a value derived in the same run is `rule:<rule_id>`. |
 
 `method`, `rule_or_model_version` and `inputs` are unchanged, so lineage reads
-as rule id, rule version, then each input's sources. A premise whose
-observations stated no confidence has a `null` input confidence. It is never
-read as 1.0, and a derived confidence never exceeds the rule's own or any
-stated input confidence (section 4).
+as rule id, rule version, then each input's sources.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `confidence_basis` | string | Present on an `inferred` entry that rests on at least one premise (directly, or through a value derived from one in the same run), while the flag is on. `stated_premises`: every premise stated a confidence, and the entry's `confidence` is the minimum of the rule's and its inputs'. `unstated_premise`: some premise stated none, and the entry's `confidence` is `null`. |
+
+A5: a premise whose observations stated no confidence has a `null` input
+confidence. It is never read as 1.0, in the lineage or in the arithmetic. A
+derivation resting on one reports `confidence: null`, never the rule's own
+confidence. Inside the loop such a value counts as 0.0, so it never adds
+readiness. A derived confidence never exceeds the rule's own or any stated
+input confidence (section 4). With the flag off, or on a request without
+observations, confidences are exactly as before.
 
 ### 11.2 `superseded` on an `observed` entry
 
