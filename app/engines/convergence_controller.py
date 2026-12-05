@@ -1212,38 +1212,52 @@ def _record_input_sources(
     ordered = sorted(provenance, key=lambda f: (provenance[f].get("cascade_level", 0), f))
     for field_name in ordered:
         record = provenance[field_name]
-        sources: dict[str, list[str]] = {}
-        rests_on_premise = False
-        unstated = False
-        for name in record.get("inputs") or {}:
-            if name in premise_inputs:
-                rests_on_premise = True
-                sources[name] = list(premise_refs.get(name, []))
-                if name not in stated:
-                    unstated = True
-                    record.setdefault("input_confidence", {})[name] = None
-            elif name in provenance:
-                sources[name] = [f"rule:{provenance[name]['rule_id']}"]
-                if provenance[name].get("confidence_basis") is not None:
-                    rests_on_premise = True
-                if name in unstated_derived:
-                    unstated = True
-                    record.setdefault("input_confidence", {})[name] = None
-            elif name in confidence_tracker.fields:
-                tracked = confidence_tracker.fields[name]
-                sources[name] = [f"pass:{tracked.pass_number}/{tracked.source_variation}"]
-            elif name in entity:
-                sources[name] = [f"entity.{name}"]
-            else:
-                sources[name] = []
-        record["input_sources"] = sources
-        if unstated:
+        inputs = list(record.get("inputs") or {})
+        record["input_sources"] = {
+            name: _input_source(
+                name, premise_inputs, premise_refs, provenance, confidence_tracker, entity
+            )
+            for name in inputs
+        }
+        nulls = [
+            name
+            for name in inputs
+            if (name in premise_inputs and name not in stated) or name in unstated_derived
+        ]
+        for name in nulls:
+            record.setdefault("input_confidence", {})[name] = None
+        if nulls:
             unstated_derived.add(field_name)
             record["confidence"] = None
             record["confidence_basis"] = "unstated_premise"
             inference_result.confidence_map[field_name] = 0.0
-        elif rests_on_premise:
+        elif any(
+            name in premise_inputs
+            or (name in provenance and provenance[name].get("confidence_basis") is not None)
+            for name in inputs
+        ):
             record["confidence_basis"] = "stated_premises"
+
+
+def _input_source(
+    name: str,
+    premise_inputs: Mapping[str, Any],
+    premise_refs: Mapping[str, list[str]],
+    provenance: Mapping[str, Mapping[str, Any]],
+    confidence_tracker: ConfidenceTracker,
+    entity: Mapping[str, Any],
+) -> list[str]:
+    """Where one derivation input came from, in the reference its evidence uses."""
+    if name in premise_inputs:
+        return list(premise_refs.get(name, []))
+    if name in provenance:
+        return [f"rule:{provenance[name]['rule_id']}"]
+    if name in confidence_tracker.fields:
+        tracked = confidence_tracker.fields[name]
+        return [f"pass:{tracked.pass_number}/{tracked.source_variation}"]
+    if name in entity:
+        return [f"entity.{name}"]
+    return []
 
 
 def _typed_entries(
