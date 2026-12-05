@@ -551,6 +551,24 @@ def _reference_blockers(
     return absent
 
 
+def _rule_blockers(rule: Any, known: dict[str, Any], field_references: bool) -> set[str] | None:
+    """A rule's missing condition fields, or None when a present one already fails."""
+    missing: set[str] = set()
+    for condition in rule.conditions:
+        if condition.value_from is not None:
+            absent = _reference_blockers(condition, known, field_references)
+            if absent is None:
+                return None
+            missing |= absent
+            continue
+        value = known.get(condition.field)
+        if value is None:
+            missing.add(condition.field)
+        elif not condition_holds(condition, value):
+            return None
+    return missing
+
+
 def _condition_unlock_values(
     registry: RuleRegistry, known: dict[str, Any], field_references: bool = False
 ) -> dict[str, float]:
@@ -564,23 +582,8 @@ def _condition_unlock_values(
     for rule in registry.all_rules():
         if all(known.get(output.field) is not None for output in rule.outputs):
             continue
-        missing: set[str] = set()
-        holds = True
-        for condition in rule.conditions:
-            if condition.value_from is not None:
-                absent = _reference_blockers(condition, known, field_references)
-                if absent is None:
-                    holds = False
-                    break
-                missing |= absent
-                continue
-            value = known.get(condition.field)
-            if value is None:
-                missing.add(condition.field)
-            elif not condition_holds(condition, value):
-                holds = False
-                break
-        if holds and len(missing) == 1:
+        missing = _rule_blockers(rule, known, field_references)
+        if missing is not None and len(missing) == 1:
             (blocker,) = missing
             unlock[blocker] = unlock.get(blocker, 0.0) + 1.0
     return unlock
