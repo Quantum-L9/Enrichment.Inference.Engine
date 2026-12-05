@@ -2,7 +2,7 @@
 contracts:
   - name: eie-cartridge
     path: docs/contracts/cartridge/eie-cartridge.schema.json
-    sha256: a2f5ef1398925fb7cd2f441f78ca713be117d5dc3ce62e5d3f68061ba95aa364
+    sha256: 7eb88bc71e104565bd38e55d3a288c557c0d1845b0cb2296ddad64e31d3caa9d
     schema_version: 1.0.0
     schema_id: urn:l9:eie:cartridge-schema:1.0.0
     validates: native cartridge spec.yaml (app/engines/domain_spec_schema.py:validate_spec)

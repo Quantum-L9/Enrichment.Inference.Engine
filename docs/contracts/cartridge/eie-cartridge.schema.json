@@ -619,8 +619,15 @@
               ]
             },
             "node": {
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             },
             "outputs": {
               "items": {

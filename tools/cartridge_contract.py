@@ -339,7 +339,8 @@ def _rule_defs() -> tuple[dict[str, Any], dict[str, Any]]:
                 "properties": {
                     **_ceg_guard(),
                     "rule_id": _string(),
-                    "node": _string(IDENTIFIER),
+                    # None binds a rule to the only node (rule_loader.bound_node).
+                    "node": {"anyOf": [{"type": "null"}, _string(IDENTIFIER)]},
                     "rule_or_model_version": _string(),
                     "confidence": _probability(),
                     "priority": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -611,8 +612,10 @@ def validate_file(path: Path, tenant: str | None = None) -> dict[str, Any]:
         return fail("yaml_invalid", f"{type(exc).__name__}: {exc}")
     try:
         validate_native_spec(raw, tenant_id)
-    except ValueError as exc:
-        return fail("spec_invalid", str(exc))
+    except (ValueError, TypeError, AttributeError) as exc:
+        # The domain reader refuses the same three for a malformed spec (for
+        # example an unhashable `method: []`); report them typed, never raise.
+        return fail("spec_invalid", str(exc) or type(exc).__name__)
     result["ok"] = True
     result["errors"] = []
     return result

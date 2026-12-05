@@ -142,6 +142,57 @@ def test_a_known_bad_cartridge_fails_both(case: str, mutate: Any, tmp_path: Path
     assert error["message"]
 
 
+def _single_node_base() -> dict[str, Any]:
+    single = [
+        p for p in FIXTURES if len(parse_native_yaml(p.read_bytes())["ontology"]["nodes"]) == 1
+    ]
+    assert single, "a single-node fixture cartridge is needed"
+    document = parse_native_yaml(single[0].read_bytes())
+    assert isinstance(document, dict)
+    return document
+
+
+def test_a_rule_with_a_null_node_in_a_single_node_spec_passes_both(tmp_path: Path) -> None:
+    document = copy.deepcopy(_single_node_base())
+    field = document["ontology"]["nodes"][0]["properties"][0]["name"]
+    document.pop("inference_rules_path", None)
+    document["inference_rules"] = [
+        {
+            "rule_id": "null-node-binds-to-the-only-node",
+            "node": None,
+            "conditions": [{"field": field, "operator": "EQUALS", "value": "x"}],
+            "outputs": [{"field": field, "value_expr": "y", "derivation_type": "lookup"}],
+            "confidence": 0.5,
+            "rule_or_model_version": "1",
+        }
+    ]
+    assert _schema_errors(document) == []
+    result = contract.validate_file(_write_cartridge(tmp_path, document))
+    assert result["ok"] is True, result
+
+
+def test_an_unhashable_sync_method_is_a_typed_failure_in_both(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    document = copy.deepcopy(_base())
+    document["sync"] = {
+        "endpoints": [
+            {
+                "path": "/v1/sync/elsewhere",
+                "targetnode": "Elsewhere",
+                "idproperty": "id",
+                "method": [],
+            }
+        ]
+    }
+    assert _schema_errors(document)
+    path = _write_cartridge(tmp_path, document)
+    assert contract.main(["validate", str(path)]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False
+    assert [(e["path"], e["code"]) for e in out["errors"]] == [("$", "spec_invalid")]
+
+
 def test_the_committed_contract_equals_a_regeneration() -> None:
     assert contract.check() == []
 
