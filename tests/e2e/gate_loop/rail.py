@@ -3485,13 +3485,25 @@ def rv4_withdrawal_row(withdrawal: dict | None, source_seq: int, field_name: str
     )
 
 
-def rv5_withdrawn(ack: dict | None, entity_id: str, field_name: str, node: dict) -> bool:
-    """RV-5: CEG's ack reports the field withdrawn, and the graph no longer holds it."""
+def rv5_withdrawn(
+    ack: dict | None,
+    entity_id: str,
+    field_name: str,
+    node: dict,
+    before: dict | None = None,
+) -> bool:
+    """RV-5: CEG's ack reports the field withdrawn, and the graph no longer holds it.
+
+    With ``before`` (the station as it stood before the withdrawal), R6 also holds: the
+    withdrawal removed the field and its companion and every other property is unchanged.
+    """
     block = (ack or {}).get("withdrawals") or {}
     reported = {"id": entity_id, "field": field_name} in (block.get("withdrawn") or [])
-    return (
-        reported and node.get(field_name) is None and node.get(f"{field_name}_provenance") is None
-    )
+    gone = node.get(field_name) is None and node.get(f"{field_name}_provenance") is None
+    if before is not None:
+        dropped = (field_name, f"{field_name}_provenance")
+        gone = gone and node == {k: v for k, v in before.items() if k not in dropped}
+    return reported and gone
 
 
 def rv6_kept(withdrawals_for_entity: int, before: object, after: object) -> bool:
@@ -3690,14 +3702,26 @@ def c_retraction_v1(p: str) -> list[Result]:
     source = _n19_latest(s["intents_r3"], "converge")
     source_seq = int((source or {}).get("seq") or 0)
     w = withdrawal if isinstance(withdrawal, dict) else None
-    t_withdrawals = [r for r in n19_retractions(t_id) if r.get("withdrawals") not in ("", "0")]
+    t_wire_key = t["obligation"].get("wire_key") or t["obligation"].get("accepted_key") or ""
+    t_identity = n19_finding_identity(t_wire_key, t_id, "region", N19_RULE)
+    t_retractions = n19_retractions(t_id)
+    # K: T's finding must itself be retracted, or "kept" proves nothing.
+    t_retracted = any(r.get("retracts_key") == t_identity for r in t_retractions)
+    t_withdrawals = [r for r in t_retractions if r.get("withdrawals") not in ("", "0")]
+    # R6: S before the withdrawal is S after R3 with R4's postal-code move applied.
+    s_before = dict(s["node_r3"])
+    if "postal_code" in s_before:
+        s_before["postal_code"] = N19_NON_US_POSTAL_CODE
     checks = {
         "RV-1": rv1_finding_retained(s["targets_r2"], wire_key, s_id),
         "RV-2": rv2_lineage_recorded(source, N19_DERIVED_FIELD, identity),
         "RV-3": rv3_retraction_recorded(s["retractions"], identity),
         "RV-4": rv4_withdrawal_row(w, source_seq, N19_DERIVED_FIELD),
-        "RV-5": rv5_withdrawn((w or {}).get("last_ack"), s_id, N19_DERIVED_FIELD, node_after),
-        "RV-6": rv6_kept(
+        "RV-5": rv5_withdrawn(
+            (w or {}).get("last_ack"), s_id, N19_DERIVED_FIELD, node_after, before=s_before
+        ),
+        "RV-6": t_retracted
+        and rv6_kept(
             len(t_withdrawals),
             t["node_r3"].get(N19_DERIVED_FIELD),
             t_node_after.get(N19_DERIVED_FIELD),

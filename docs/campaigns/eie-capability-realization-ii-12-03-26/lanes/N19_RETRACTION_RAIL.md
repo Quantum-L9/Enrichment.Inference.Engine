@@ -108,4 +108,7 @@ enriched row with a higher `sync_version` and `withdrawn_fields`, and CEG's ack 
     not contain #660.
   - `d5493ec9` is CEG main after #662's squash-merge (`ac139b7`) and contains #660 (`baf8c42`).
   - This branch carries #565's pin files byte for byte, so the two merge cleanly in either order.
+- **Audit (#566).** RV-5 compares S after the withdrawal with S after R3 (with R4's postal-code
+  move applied), less the field and its companion, so any other lost property fails it (R6).
+  RV-6 needs a recorded retraction of T's own finding before "kept" counts (K).
 - **Not run here.** The rail itself, which the CTO runs at the integrated heads.
