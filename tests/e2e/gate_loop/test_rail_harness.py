@@ -2075,3 +2075,23 @@ def test_cm_rail_fixtures_flags_and_pii_declaration() -> None:
         assert line in compose
     spec = yaml.safe_load((rail.HERE / "cartridges/synthneutral/spec.yaml").read_text())
     assert spec["compliance"] == {"pii": {"fields": []}}
+
+
+# ── auditor (#549): CM-3 proves a clearing only of a marker CM-1 stored ──
+#
+# CM-3 asserts "the marker cleared by a higher version". Its requirement is cm_untouched(st3):
+# no state and no conflict after the later converge. A Station that never held a marker meets
+# that too, so when CM-1 stored nothing (CEG ignored the carrier, EIE sent no marker) CM-3 still
+# PASSes and the ledger claims a clearing that never happened. CM-3 must require that the
+# marker was stored before it was cleared (CM-1's readback: state conflicting, candidates as sent).
+
+
+def test_audit_cm3_does_not_pass_when_no_marker_was_ever_stored(mp: pytest.MonkeyPatch) -> None:
+    clean = {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None}
+    _cm_rail(mp, stations=(clean, clean, clean))
+    results = {r.id: r for r in rail.c_conflict_marker_v1("ed25519")}
+    assert results["CM-1"].verdict == "FAIL"
+    assert results["CM-3"].verdict != "PASS", (
+        "CM-3 passed although no marker was ever stored: a clearing must be of a marker "
+        "CM-1 read back"
+    )
