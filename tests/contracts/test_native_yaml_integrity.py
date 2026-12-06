@@ -315,6 +315,7 @@ def test_ceg_revision_is_the_single_pin() -> None:
         "8e90ef0d09e3094ef27fbf61d2c59abac0cc40dd",
         "84bd422d45d01b86fc92034ccacf92307a766346",
         "1ebf9467d6e2ba75adf398409fdef6daf322d7e5",
+        "f356d574e0d0fb433f0ea8459457823e9a1d7d72",
     )
     skip_dirs = {".git", ".venv", "__pycache__"}
     # ROOT/.ci-subjects holds the peer checkouts CI clones inside ROOT (ci.yml):
