@@ -1,0 +1,556 @@
+{
+  "campaign": "eie-dn-dogfood",
+  "decisions": [
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T21:31:18Z",
+      "asked_at": "2026-12-04T21:31:16Z",
+      "id": "OD-1",
+      "note": "Operator 2026-12-04 chat: approved governed merge of #550 and campaign activation. E6/E7 unadmitted.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        },
+        {
+          "key": "DECLINE",
+          "text": "decline"
+        }
+      ],
+      "question": "Admit #550; authorize E1-E5 only (no app/ change, offline, zero spend, EIE-only edits); merge #550 under governed merge",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T21:31:22Z",
+      "asked_at": "2026-12-04T21:31:20Z",
+      "id": "OD-2",
+      "note": "Approved with launch constraint C6: one shared L9 domain meaning; distinct ids must not create competing ontologies.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        },
+        {
+          "key": "DECLINE",
+          "text": "decline"
+        }
+      ],
+      "question": "Fixture cartridge id l9-org-eie, distinct from CEG l9-org",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T21:31:25Z",
+      "asked_at": "2026-12-04T21:31:23Z",
+      "id": "OD-3",
+      "note": "Operator approved.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        },
+        {
+          "key": "DECLINE",
+          "text": "decline"
+        }
+      ],
+      "question": "Specialist acquisition offline over pinned sources; no per-source budget",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "DEFER",
+      "answered_at": "2026-12-04T21:31:30Z",
+      "asked_at": "2026-12-04T21:31:27Z",
+      "id": "OD-4",
+      "note": "Deferred until E3 produces discriminating evidence. No repair implemented before answer; A8 never faked; acceptance never weakened (C4).",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        },
+        {
+          "key": "DECLINE",
+          "text": "decline"
+        }
+      ],
+      "question": "Bounded default-off generic engine change for observation-as-premise with lineage",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T21:31:33Z",
+      "asked_at": "2026-12-04T21:31:31Z",
+      "id": "OD-5",
+      "note": "Operator will coordinate with the CEG CTO personally.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        },
+        {
+          "key": "DECLINE",
+          "text": "decline"
+        }
+      ],
+      "question": "Relay VERIFY non-overlap confirmation for Q-E1/Q-E2 to CEG CTO",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "BIND",
+      "answered_at": "2026-12-04T21:31:37Z",
+      "asked_at": "2026-12-04T21:31:35Z",
+      "id": "C-LAUNCH",
+      "note": "C1 extractor acquires observations only, no precomputed conclusions; measure acquisition, qualification, inference separately. C2 Q-E1 is a known-answer regression/reproducibility witness; Q-E2 answer held independently; pinned Meta+Topology evidence both directions; no expected conclusions in extractor/harness. C3 CI configuration/pins != successful execution evidence; temporally stale declaration != simultaneous contradiction. C4 observation processing != inference; if observations cannot be qualified premises with lineage, report exact missing capability and smallest generic repair; no fake A8, no weakening, no repair before OD-4. C5 reuse request v2.1 observations; no provider framework/new loop/abstraction; preserve source authority and passive graph-return. C6 one shared L9 domain meaning across CEG and EIE. C7 do not preserve stale docs in main for testing; frozen revision preserves the witness; route doc correction to its owner.",
+      "options": [
+        {
+          "key": "BIND",
+          "text": "binding"
+        }
+      ],
+      "question": "Launch constraints C1-C7 (operator 2026-12-04)",
+      "recommended": "BIND",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE-DIRECTION",
+      "answered_at": "2026-12-04T23:22:08Z",
+      "asked_at": "2026-12-04T23:22:06Z",
+      "id": "OD-6",
+      "note": "Operator 2026-12-04: approve architectural direction; obtain bounded joint #548/#666 contract reconciliation before formal admission; implementation and CI remediation continue independently. Not this campaign's write scope.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        }
+      ],
+      "question": "Relationship withdrawal contract v1 (EIE #548 / CEG #666): EIE-side admission",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "OFF",
+      "answered_at": "2026-12-04T23:22:13Z",
+      "asked_at": "2026-12-04T23:22:10Z",
+      "id": "OD-MEM",
+      "note": "Operator 2026-12-04: Memory OFF for the entire campaign. No grants, reads, writes, troubleshooting or integration. Local ledgers and evidence artifacts only. Not a dependency or acceptance criterion.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        }
+      ],
+      "question": "Memory use for campaign eie-dn-dogfood",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T23:22:17Z",
+      "asked_at": "2026-12-04T23:22:15Z",
+      "id": "OD-MERGE",
+      "note": "Operator 2026-12-04: merge upon independent audit PASS and green required checks at the exact current heads.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        }
+      ],
+      "question": "E1/E2 merge rule",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T23:22:21Z",
+      "asked_at": "2026-12-04T23:22:19Z",
+      "id": "OD-S2C",
+      "note": "Operator 2026-12-04: accept S2c artifact revision 81d4138b80d6cc0c95814ac1d14be668c8191599 (subject CEG 0c0a3d92); preserve isolation; finalize commitment before real-source execution.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        }
+      ],
+      "question": "VERIFY S2c publication revision",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T23:22:25Z",
+      "asked_at": "2026-12-04T23:22:23Z",
+      "id": "OD-E3",
+      "note": "Operator 2026-12-04: begin E3 immediately when inputs are available; measure existing observation-to-inference capability before proposing engine changes.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        }
+      ],
+      "question": "E3 start",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-04T23:22:29Z",
+      "asked_at": "2026-12-04T23:22:27Z",
+      "id": "OD-DOCS",
+      "note": "Operator 2026-12-04: correct OWNERSHIP D19 wording and PREREG S2c revision in one bounded docs PR.",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "approve"
+        },
+        {
+          "key": "DEFER",
+          "text": "defer"
+        }
+      ],
+      "question": "Campaign docs corrections",
+      "recommended": "APPROVE",
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "EIE",
+      "answered_at": "2026-12-04T23:57:37Z",
+      "asked_at": "2026-12-04T23:57:35Z",
+      "id": "OD-SCOPE",
+      "options": [
+        {
+          "key": "EIE",
+          "text": "Quantum-L9/Enrichment.Inference.Engine only"
+        }
+      ],
+      "question": "Campaign repository scope (operator 2026-12-04)",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-05T14:47:48Z",
+      "asked_at": "2026-12-05T14:47:46Z",
+      "id": "OD-4R",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "E5 repair lane admitted after E3/E4 evidence"
+        }
+      ],
+      "question": "OD-4 re-ruled: coordinate the EIE engine repair (operator 2026-12-05)",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "APPROVE",
+      "answered_at": "2026-12-05T14:47:53Z",
+      "asked_at": "2026-12-05T14:47:50Z",
+      "id": "OD-MERGE2",
+      "options": [
+        {
+          "key": "APPROVE",
+          "text": "merge on independent audit PASS at exact head, green, mergeable"
+        }
+      ],
+      "question": "Merge rule (operator 2026-12-05: merge when green and mergeable)",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "EIE-CTO",
+      "answered_at": "2026-12-05T14:47:57Z",
+      "asked_at": "2026-12-05T14:47:55Z",
+      "id": "OD-OWN",
+      "options": [
+        {
+          "key": "EIE-CTO",
+          "text": "EIE CTO owns everything in Quantum-L9/Enrichment.Inference.Engine and coordinates, not builds"
+        }
+      ],
+      "question": "EIE lane ownership (operator 2026-12-05)",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "ACCEPT-WITH-CHANGES",
+      "answered_at": "2026-12-05T14:48:02Z",
+      "asked_at": "2026-12-05T14:47:59Z",
+      "id": "OD-CV1",
+      "options": [
+        {
+          "key": "ACCEPT-WITH-CHANGES",
+          "text": "recorded N21_CONTRACT_V1_ACCEPTANCE.md (#558); D-2/D-3/D-4 on #548"
+        }
+      ],
+      "question": "Relationship-withdrawal contract v1 EIE decision",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "ADOPT",
+      "answered_at": "2026-12-05T14:48:06Z",
+      "asked_at": "2026-12-05T14:48:04Z",
+      "id": "OD-SUCC",
+      "options": [
+        {
+          "key": "ADOPT",
+          "text": "one SemanticSpec, two native derivatives; plan in SUCCESSOR-ACQUISITION-COMPILATION.md (#560)"
+        }
+      ],
+      "question": "Successor directive: L9 Intelligence Acquisition and Domain Compilation (operator 2026-12-05)",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "NULL",
+      "answered_at": "2026-12-05T14:48:11Z",
+      "asked_at": "2026-12-05T14:48:08Z",
+      "id": "R-A5",
+      "options": [
+        {
+          "key": "NULL",
+          "text": "confidence null with confidence_basis unstated_premise; min(rule,premises) when all stated (#559)"
+        }
+      ],
+      "question": "CTO ruling: derived confidence with an unstated premise",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "KEEP",
+      "answered_at": "2026-12-05T14:48:15Z",
+      "asked_at": "2026-12-05T14:48:13Z",
+      "id": "R-CFGCI",
+      "options": [
+        {
+          "key": "KEEP",
+          "text": "E1 MAPPING.md:32 code or configuration pins; source_kind keeps C3 distinction"
+        }
+      ],
+      "question": "CTO ruling: configured CI pins on implemented_ref",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "UNREPRESENTED",
+      "answered_at": "2026-12-05T14:48:20Z",
+      "asked_at": "2026-12-05T14:48:18Z",
+      "id": "R-SUBJ",
+      "options": [
+        {
+          "key": "UNREPRESENTED",
+          "text": "no E1 field fits; recorded as E2 run gap 4"
+        }
+      ],
+      "question": "CTO ruling: provider commit subject as observation",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": "COLLAPSE",
+      "answered_at": "2026-12-05T14:48:25Z",
+      "asked_at": "2026-12-05T14:48:22Z",
+      "id": "R-COLLAPSE",
+      "options": [
+        {
+          "key": "COLLAPSE",
+          "text": "landed via #557 squash; #553/#556 closed as landed"
+        }
+      ],
+      "question": "CTO ruling: stacked #553/#556/#557 under squash-only repo",
+      "recommended": null,
+      "state": "answered",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-05T14:48:34Z",
+      "id": "Q-R1VOCAB",
+      "options": [
+        {
+          "key": "SEMSPEC",
+          "text": "declared in the tenant SemanticSpec by its semantic owner"
+        },
+        {
+          "key": "OTHER",
+          "text": "operator names an owner"
+        }
+      ],
+      "question": "Who owns the R1 dependency vocabulary (repo-to-repo dependency, declared/implemented/witness relations, provider revision)?",
+      "recommended": null,
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-05T14:48:37Z",
+      "id": "Q-SECTRIAGE",
+      "options": [
+        {
+          "key": "YES",
+          "text": "assign"
+        },
+        {
+          "key": "NO",
+          "text": "leave"
+        }
+      ],
+      "question": "Assign a builder to triage EIE's 14 open gitleaks alerts and fix 3 broad excepts (ADV-DIGEST D26)?",
+      "recommended": null,
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-05T14:48:39Z",
+      "id": "Q-COMPILER",
+      "options": [
+        {
+          "key": "YES",
+          "text": "allocate"
+        },
+        {
+          "key": "NO",
+          "text": "defer"
+        }
+      ],
+      "question": "Compiler operator allocates capacity for the six missing compiler items (SUCCESSOR \u00a79)?",
+      "recommended": null,
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-05T14:48:41Z",
+      "id": "Q-CEG2D",
+      "options": [
+        {
+          "key": "YES",
+          "text": "adopt"
+        },
+        {
+          "key": "NO",
+          "text": "keep #400 as written"
+        }
+      ],
+      "question": "CEG operator adopts the two-derivatives decision (re-scopes CEG #400 F3)?",
+      "recommended": null,
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-05T14:48:44Z",
+      "id": "Q-D1D2",
+      "options": [
+        {
+          "key": "DECIDE",
+          "text": "operator rules both"
+        },
+        {
+          "key": "DEFER",
+          "text": "later"
+        }
+      ],
+      "question": "CEG #400 D2 (who declares tenant SemanticSpec) and D1 (delivery: Gate action or mounted volume)?",
+      "recommended": null,
+      "state": "pending",
+      "supersedes": null
+    },
+    {
+      "answer": null,
+      "answered_at": null,
+      "asked_at": "2026-12-05T14:48:46Z",
+      "id": "Q-CRITERIA",
+      "options": [
+        {
+          "key": "NAME",
+          "text": "operator names owners"
+        },
+        {
+          "key": "DEFER",
+          "text": "later"
+        }
+      ],
+      "question": "Owners of R1 compatibility criteria and R2 readiness criteria?",
+      "recommended": null,
+      "state": "pending",
+      "supersedes": null
+    }
+  ],
+  "exported_at": "2026-12-05",
+  "schema": "l9.cto-decisions/v1",
+  "source": "governed CTO ledger .l9/cto-mode/decisions.json (local); this file is its committed transcription"
+}

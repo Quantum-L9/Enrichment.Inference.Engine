@@ -1,0 +1,66 @@
+{
+  "schema": "eie.l9-dogfood.source-manifest/v1",
+  "repositories": {
+    "Quantum-L9/Enrichment.Inference.Engine": "856901f889ea3e006e34aaee8539e0cf7445976d",
+    "Quantum-L9/Constellation.Gate": "1b599afb19e82d973463f85f999cd690e258bc79",
+    "Quantum-L9/l9-constellation-topology": "1adca2d47572b4876c02a0d1c4efe5c7fce7848c",
+    "Quantum-L9/l9-meta-injector": "540e13f7d80969551b76a0e9120658d9cd09864e",
+    "Quantum-L9/Cognitive.Engine.Graphs": "81d4138b80d6cc0c95814ac1d14be668c8191599"
+  },
+  "sources": [
+    {
+      "subject": "eie.856901f8.gate.1b599afb",
+      "field": "declared_ref",
+      "source_kind": "l9.declared.contract",
+      "repo": "Quantum-L9/Enrichment.Inference.Engine",
+      "path": "docs/contracts/dependencies/constellation-gate.yaml",
+      "lines": [13, 13],
+      "value": {"regex": "Constellation\\.Gate PR (#[0-9]+)"}
+    },
+    {
+      "subject": "eie.856901f8.gate.1b599afb",
+      "field": "declared_ref",
+      "source_kind": "l9.declared.contract",
+      "repo": "Quantum-L9/Enrichment.Inference.Engine",
+      "path": "docs/contracts/dependencies/constellation-gate.yaml",
+      "lines": [98, 98],
+      "value": {"regex": "Constellation\\.Gate PR (#[0-9]+)"}
+    },
+    {
+      "subject": "eie.856901f8.gate.1b599afb",
+      "field": "implemented_ref",
+      "source_kind": "l9.configured.ci",
+      "repo": "Quantum-L9/Enrichment.Inference.Engine",
+      "path": ".github/workflows/ci.yml",
+      "lines": [398, 398],
+      "value": {"regex": "GATE_SUBJECT_SHA: ([0-9a-f]{40})"}
+    },
+    {
+      "subject": "eie.856901f8.gate.1b599afb",
+      "field": "implemented_ref",
+      "source_kind": "l9.configured.ci",
+      "repo": "Quantum-L9/Enrichment.Inference.Engine",
+      "path": ".github/workflows/ci.yml",
+      "lines": [693, 693],
+      "value": {"regex": "GATE_SUBJECT_SHA: ([0-9a-f]{40})"}
+    },
+    {
+      "subject": "gate.1b599afb.eie.856901f8",
+      "field": "declared_ref",
+      "source_kind": "l9.declared.contract",
+      "repo": "Quantum-L9/Constellation.Gate",
+      "path": "constellation-gate/src/constellation_gate/routing/action_ownership.py",
+      "lines": [78, 78],
+      "value": {"regex": "Enrichment\\.Inference\\.Engine PR #[0-9]+ @([0-9a-f]{7,40})"}
+    },
+    {
+      "subject": "gate.1b599afb.eie.856901f8",
+      "field": "implemented_ref",
+      "source_kind": "l9.configured.ci",
+      "repo": "Quantum-L9/Constellation.Gate",
+      "path": ".github/workflows/live-seam-nightly.yml",
+      "lines": [92, 93],
+      "value": {"regex": "ref: (\\S+)"}
+    }
+  ]
+}

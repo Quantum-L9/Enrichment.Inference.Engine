@@ -161,11 +161,35 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_RELATIONSHIP_WITHDRAWAL_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Relationship-evidence withdrawal v1 (N21, contract v1 acceptance): the observed-association ingest accepts op/evidence_version/reason, records the relationship evidence it carried, and withdraws only that evidence above the recorded version. Off: byte-identical to before."
+    sensitive: false
+    source: env
+
   - name: L9_GRAPH_CONFLICT_MARKER_ENABLED
     type: boolean
     required: false
     default: false
     description: "Joint conflict carrier v1 (N20, D16 A): beside a provenance-governed field sent with no value, the node sync row carries F_state (conflicting | unknown) and, when allowed, F_conflict (2-8 candidates). Off: byte-identical to before."
+    sensitive: false
+    source: env
+
+  - name: L9_OBSERVATION_PREMISES_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Observation premises (EIE domain-neutral dogfood E5, OD-4): qualified request v2.1 observations become inference premises with per-input source lineage; per-field evidence_classes admissibility; observed_at supersession kept distinct from conflict; an observation-bearing request plans no provider pass. Off: byte-identical to before."
+    sensitive: false
+    source: env
+
+  - name: L9_RULE_FIELD_REFERENCES_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Rule field references (EIE domain-neutral dogfood E5b, proposed): a rule condition may compare two declared fields of the same node (value_from) with EQUALS, GT, LT, GTE or LTE; both operands must be present, same type and unit; both count in triggers, unlock targeting and provenance. Off: a value_from condition never holds; literal rules byte-identical."
     sensitive: false
     source: env
 

@@ -1,0 +1,7 @@
+# Synthetic contract declaration. Not a real repository.
+consumer: synthetic/alpha
+dependencies:
+  - provider: synthetic/beta
+    ref: v1.4.0
+  - provider: synthetic/gamma
+    ref: v0.9.2

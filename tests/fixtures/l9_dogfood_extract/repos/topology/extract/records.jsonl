@@ -1,0 +1,2 @@
+{"record_id":"rec-0001","subject":"synthetic/alpha","relation":"DEPENDS_ON","object":"synthetic/beta","ref":"v1.4.0"}
+{"record_id":"rec-0002","subject":"synthetic/beta","relation":"DEPENDS_ON","object":"synthetic/gamma","ref":"v0.9.2"}

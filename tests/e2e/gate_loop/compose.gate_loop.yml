@@ -29,9 +29,11 @@ services:
       # not a caller and has no entry (D-4 repaired in Gate 2384923). Worker lists include
       # the operator actions on purpose: refusing them must come from the
       # kind rule (ingress_validator.py:211-220), not from a missing list entry.
+      # IV-R1E: odoo-gl holds enrich-and-sync so the enrich_single case reaches EIE's
+      # composite through Gate (rail test config only; CTO-approved, lanes/IV_R1E_ENRICH_RAIL.md).
       L9_KEY_ALLOWED_ACTIONS_JSON: >-
         {"odoo-gl": {"node": "odoo", "kind": "consumer", "tenants": ["plasticos", "synthneutral"],
-                     "actions": ["converge", "enrich", "match", "outcomes", "resolve", "score",
+                     "actions": ["converge", "enrich", "enrich-and-sync", "match", "outcomes", "resolve", "score",
                                  "enrichment-sweep", "enrichment-sweep-results"]},
          "op-gl":   {"node": "operator", "kind": "consumer", "tenants": ["plasticos", "synthneutral"],
                      "actions": ["health-assess", "score", "match"]},

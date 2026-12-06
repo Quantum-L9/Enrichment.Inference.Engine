@@ -3689,6 +3689,290 @@ def c_retraction_v1(p: str) -> list[Result]:
     ]
 
 
+# ── IV-R1E: single enrichment (`enrich`, `enrich-and-sync`) through Gate ──────────────────────
+#
+# Campaign IV row 1 proof gap (lanes/IV_R1E_ENRICH_RAIL.md). The consumer odoo-gl calls `enrich`
+# on plasticos; EIE answers on the deterministic provider (L9_ENVIRONMENT=test, D-1): no relay,
+# no key, no paid call.
+
+ENRICH_SCHEMA = {"name": "string", "capacity_tons_month": "float", "tier": "string"}
+# Unauthorized callers: a known consumer whose policy omits `enrich`, and a key Gate does not hold.
+ENRICH_REFUSALS = {
+    "op-gl": (403, "action_not_permitted"),
+    "rogue-gl": (400, "invalid_transport_packet"),
+}
+ENRICH_AND_SYNC_POLICY_GAP = (
+    "Gate refuses enrich-and-sync from odoo-gl: the rail's caller policy "
+    "(compose.gate_loop.yml L9_KEY_ALLOWED_ACTIONS_JSON) grants it to no consumer; "
+    "CTO-QUESTION IV-R1E"
+)
+
+
+def enrich_payload(entity_id: str, action: str = "enrich") -> dict:
+    """One plasticos `enrich` request body (EnrichRequest) for a fresh TEST_ONLY Facility."""
+    return {
+        "entity": {"id": entity_id, "facility_id": entity_id, "name": f"TEST_ONLY {entity_id}"},
+        "entity_id": entity_id,
+        "object_type": "plasticos",
+        "domain": "plasticos",
+        "node_label": "Facility",
+        "objective": f"TEST_ONLY gate_loop {action}",
+        "schema": dict(ENRICH_SCHEMA),
+        "max_variations": 2,
+        "consensus_threshold": 0.8,
+    }
+
+
+def judge_enrich(r: dict, request: dict) -> dict[str, bool]:
+    """IV-R1-E1 checks over one driver `execute` result (pure; no rail).
+
+    Routed and signed: Gate dispatched the consumer's call to enrichment-engine and answered with
+    a response it signed (`gate-gl`, verified by the driver against Gate's key). Enriched: every
+    requested field came back. Provenance: Gate's packet provenance names the consumer origin;
+    `feature_vector` lists each enriched field with a confidence; `enrichment_payload.raw` names
+    the provider and the fields it produced, and each such value is the one returned. A requested
+    field the provider did not produce is the request's own value, echoed unchanged.
+    """
+    resp, pl = r.get("response") or {}, r.get("payload") or {}
+    requested = set(request["schema"])
+    fields = pl.get("fields") or {}
+    fv = pl.get("feature_vector") or {}
+    raw = (pl.get("enrichment_payload") or {}).get("raw") or []
+    conf = fv.get("per_field_confidence") or {}
+    produced: dict[str, object] = {}
+    for item in raw:
+        if isinstance(item, dict):
+            for name in item.get("synthetic_fields") or []:
+                produced[name] = (item.get("fields") or {}).get(name)
+    prov = resp.get("provenance") or {}
+    echoed = requested - set(produced)
+    return {
+        "routed by Gate to enrichment-engine": (
+            r.get("ok") is True
+            and resp.get("source_node") == "enrichment-engine"
+            and resp.get("action") == "enrich"
+            and resp.get("tenant") == "plasticos"
+            and (resp.get("generation") or 0) >= 2
+        ),
+        "response signed by Gate (gate-gl) and verified": (
+            resp.get("signing_key_id") == "gate-gl" and r.get("gate_signature_valid") is True
+        ),
+        "packet provenance names the consumer origin": (
+            prov.get("resolved_by_gate") is True
+            and prov.get("requested_action") == "enrich"
+            and prov.get("original_source_node") == "odoo"
+        ),
+        "state completed": pl.get("state") == "completed",
+        "every requested field returned": all(
+            fields.get(f) not in (None, "", [], {}) for f in requested
+        ),
+        "feature_vector lists each requested field as enriched, with a confidence": (
+            requested <= set(fv.get("fields_enriched") or [])
+            and all(isinstance(conf.get(f), int | float) and 0 <= conf[f] <= 1 for f in requested)
+        ),
+        "enrichment_payload names the deterministic provider": bool(raw)
+        and all(isinstance(i, dict) and i.get("provider") == "deterministic" for i in raw),
+        "each provider-produced field is the value returned": bool(produced)
+        and set(produced) <= requested
+        and all(fields.get(f) == v for f, v in produced.items()),
+        "each field not produced is the request's own value": all(
+            fields.get(f) == request["entity"].get(f) for f in echoed
+        ),
+    }
+
+
+def judge_refusal(cell: dict, expected: tuple[int, str], gate_events: list[dict]) -> bool:
+    """IV-R1-E2: Gate refused the caller with the expected status and code, and dispatched nothing
+    for that request (no gate.completed correlated to its packet id). Pure; no rail."""
+    status, code = expected
+    detail = ((cell.get("body") or {}).get("detail") or {}) if isinstance(cell, dict) else {}
+    return (
+        cell.get("http_status") == status
+        and detail.get("code") == code
+        and "payload" not in cell
+        and not any(e.get("event") == "gate.completed" for e in gate_events)
+    )
+
+
+def c_enrich_single(p: str) -> list[Result]:
+    """IV-R1-E1/E2/E3: single enrichment through real Gate on plasticos (deterministic provider)."""
+    a1 = (
+        "consumer odoo-gl calls enrich on plasticos through Gate: Gate routes it to "
+        "enrichment-engine and returns a response it signed; the response carries every requested "
+        "field and its provenance (Gate origin, per-field enrichment and confidence, provider and "
+        "the fields it produced); EIE persisted the result; plain enrich made no graph write "
+        "(no Facility in Neo4j for the entity)"
+    )
+    a2 = (
+        "unauthorized callers are refused by Gate before dispatch: op-gl (a consumer whose policy "
+        "omits enrich, 403 action_not_permitted) and rogue-gl (a key Gate does not hold, 400); "
+        "neither request reaches EIE"
+    )
+    a3 = (
+        "consumer odoo-gl calls enrich-and-sync through Gate and receives a signed completed "
+        "response; the Facility row takes the documented path: EIE records "
+        "graph_write_requires_converge for the entity (two-writer row: only converge writes it) "
+        "and Neo4j holds no Facility for it"
+    )
+    since = stamp()
+    eid = f"gl-enr-{uuid.uuid4().hex[:6]}"
+    request = enrich_payload(eid)
+    r = drive("execute", {"action": "enrich", "tenant": "plasticos", "payload": request})
+    checks1 = judge_enrich(r, request)
+    try:
+        persisted = psql(f"select count(*) from enrichment_results where entity_id='{eid}'")
+        # Plain `enrich` must not write the graph (two-writer Facility row: only converge
+        # writes it). The graph leg runs detached after the answer, so read Neo4j after the
+        # same window E3 allows it.
+        time.sleep(8)
+        graph1 = facility("plasticos", eid)
+    except ProbeError as exc:
+        return [
+            not_run("IV-R1-E1", "IV-R1", p, a1, str(exc), entity_id=eid),
+            not_run("IV-R1-E2", "IV-R1", p, a2, "positive control not read back", entity_id=eid),
+            not_run("IV-R1-E3", "IV-R1", p, a3, "positive control not read back", entity_id=eid),
+        ]
+    checks1["EIE persisted the result (enrichment_results)"] = persisted == ["1"]
+    checks1["plain enrich made no graph write (no Facility in Neo4j)"] = (
+        graph1["facility_count"] == 0
+    )
+    root = (r.get("response") or {}).get("root_id")
+    e1_events = gate_events_for(since, str(root)) if root else []
+    checks1["Gate recorded the dispatch as completed"] = any(
+        ev.get("event") == "gate.completed" for ev in e1_events
+    )
+    failed1 = [k for k, v in checks1.items() if not v]
+    res1 = Result(
+        "IV-R1-E1",
+        "IV-R1",
+        p,
+        a1,
+        verdict(not failed1, p, signed_claim=True),
+        reason="failed: " + "; ".join(failed1) if failed1 else "",
+        observed={
+            "entity_id": eid,
+            "checks": checks1,
+            "execute": {k: r.get(k) for k in ("ok", "elapsed_s", "error", "gate_signature_valid")},
+            "response": r.get("response"),
+            "payload": r.get("payload"),
+            "eie_persisted_rows": persisted,
+            "graph": graph1,
+            "gate_events": e1_events,
+        },
+    )
+
+    cells: dict[str, dict] = {}
+    checks2: dict[str, bool] = {}
+    for key_id, expected in ENRICH_REFUSALS.items():
+        neg = f"gl-enr-neg-{uuid.uuid4().hex[:6]}"
+        cell = drive(
+            "post_signed",
+            {
+                "action": "enrich",
+                "tenant": "plasticos",
+                "key_id": key_id,
+                "payload": enrich_payload(neg),
+            },
+        )
+        pid = str(cell.get("request_packet_id") or "")
+        events = gate_events_for(since, pid) if pid else []
+        try:
+            reached = psql(f"select count(*) from enrichment_results where entity_id='{neg}'")
+        except ProbeError as exc:
+            return [
+                res1,
+                not_run("IV-R1-E2", "IV-R1", p, a2, str(exc), cells=cells),
+                not_run("IV-R1-E3", "IV-R1", p, a3, "E2 probe failed"),
+            ]
+        cells[key_id] = {**cell, "entity_id": neg, "gate_events": events, "eie_rows": reached}
+        checks2[f"{key_id} refused {expected[0]} {expected[1]}, not dispatched"] = judge_refusal(
+            cell, expected, events
+        )
+        checks2[f"{key_id} request never reached EIE"] = reached == ["0"]
+    failed2 = [k for k, v in checks2.items() if not v]
+    # The refusals are evidence only if the authorized caller's own call got through: Gate
+    # routed odoo-gl's enrich to EIE and returned a response it signed. E1's other checks
+    # (fields, provenance, the graph) do not bear on whether Gate refuses an unauthorized one.
+    control_ok = (
+        checks1["routed by Gate to enrichment-engine"]
+        and checks1["response signed by Gate (gate-gl) and verified"]
+    )
+    if not control_ok:
+        res2 = not_run(
+            "IV-R1-E2",
+            "IV-R1",
+            p,
+            a2,
+            "positive control failed: enrich from odoo-gl was not routed and signed by Gate, so "
+            "the refusals are not evidence",
+            checks=checks2,
+            cells=cells,
+        )
+    else:
+        res2 = Result(
+            "IV-R1-E2",
+            "IV-R1",
+            p,
+            a2,
+            verdict(not failed2, p, signed_claim=True),
+            reason="failed: " + "; ".join(failed2) if failed2 else "",
+            observed={"checks": checks2, "cells": cells},
+        )
+
+    sid = f"gl-ens-{uuid.uuid4().hex[:6]}"
+    since3 = stamp()
+    s = drive(
+        "post_signed",
+        {
+            "action": "enrich-and-sync",
+            "tenant": "plasticos",
+            "key_id": "odoo-gl",
+            "payload": enrich_payload(sid, "enrich-and-sync"),
+        },
+    )
+    body = (s.get("body") or {}) if isinstance(s.get("body"), dict) else {}
+    obs3: dict = {"entity_id": sid, "post": s}
+    if s.get("http_status") == 403 and (body.get("detail") or {}).get("code") == (
+        "action_not_permitted"
+    ):
+        res3 = Result(
+            "IV-R1-E3", "IV-R1", p, a3, "BLOCKED", reason=ENRICH_AND_SYNC_POLICY_GAP, observed=obs3
+        )
+        return [res1, res2, res3]
+    time.sleep(8)
+    try:
+        g = facility("plasticos", sid)
+        eie3 = logs("l9e2e-eie", since3, (sid,), limit=None)
+    except ProbeError as exc:
+        return [res1, res2, not_run("IV-R1-E3", "IV-R1", p, a3, str(exc), **obs3)]
+    resp3, pl3 = s.get("response") or {}, s.get("payload") or {}
+    checks3 = {
+        "signed completed response from enrichment-engine": (
+            s.get("http_status") == 200
+            and s.get("gate_signature_valid") is True
+            and resp3.get("signing_key_id") == "gate-gl"
+            and resp3.get("source_node") == "enrichment-engine"
+            and pl3.get("state") == "completed"
+        ),
+        "EIE recorded graph_write_requires_converge for the entity": any(
+            "graph_write_requires_converge" in ln for ln in eie3
+        ),
+        "Neo4j holds no Facility for the entity": g["facility_count"] == 0,
+    }
+    failed3 = [k for k, v in checks3.items() if not v]
+    obs3.update(checks=checks3, graph=g, eie_log=eie3[-20:])
+    res3 = Result(
+        "IV-R1-E3",
+        "IV-R1",
+        p,
+        a3,
+        verdict(not failed3, p, signed_claim=True),
+        reason="failed: " + "; ".join(failed3) if failed3 else "",
+        observed=obs3,
+    )
+    return [res1, res2, res3]
+
+
 CASES: dict[str, Callable[[str], list[Result]]] = {
     "isolation": c_isolation,
     "policy": c_policy,
@@ -3709,6 +3993,7 @@ CASES: dict[str, Callable[[str], list[Result]]] = {
     "sweep_consumer": c_sweep_consumer,
     "m2_first_proof": c_m2_first_proof,
     "retraction_v1": c_retraction_v1,
+    "enrich_single": c_enrich_single,
 }
 
 # Ledger case ids each scenario produces; test_gate_loop.py derives its expectations from this map.
@@ -3732,6 +4017,7 @@ CASE_IDS: dict[str, tuple[str, ...]] = {
     "sweep_consumer": ("S03",),
     "m2_first_proof": ("M2-FP-1", "M2-FP-2", "M2-FP-3", "M2-FP-4", "M2-FP-5a"),
     "retraction_v1": ("RV-1", "RV-2", "RV-3", "RV-4", "RV-5", "RV-6", "RV-7"),
+    "enrich_single": ("IV-R1-E1", "IV-R1-E2", "IV-R1-E3"),
 }
 
 

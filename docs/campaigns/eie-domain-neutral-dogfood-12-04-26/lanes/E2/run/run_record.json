@@ -1,0 +1,28 @@
+{
+  "acquisition": "git fetch --depth 1 of each pinned commit into a fresh repository; bytes read with git cat-file at the pinned revision; no working tree, no later revision",
+  "consumer": {
+    "head_sha": "856901f889ea3e006e34aaee8539e0cf7445976d",
+    "repository": "Quantum-L9/Enrichment.Inference.Engine"
+  },
+  "extractor": {
+    "commit": "49d86904ab6cce8523a0311742c310a5a5a08280",
+    "path": "docs/campaigns/eie-domain-neutral-dogfood-12-04-26/lanes/E2/extract.py",
+    "sha256": "10f920feb9010dfe3dc7b27771fb22240545341085c7c69010db4332100ab492"
+  },
+  "inputs": {
+    "Quantum-L9/Cognitive.Engine.Graphs": "81d4138b80d6cc0c95814ac1d14be668c8191599",
+    "Quantum-L9/Constellation.Gate": "1b599afb19e82d973463f85f999cd690e258bc79",
+    "Quantum-L9/Enrichment.Inference.Engine": "856901f889ea3e006e34aaee8539e0cf7445976d",
+    "Quantum-L9/l9-constellation-topology": "1adca2d47572b4876c02a0d1c4efe5c7fce7848c",
+    "Quantum-L9/l9-meta-injector": "540e13f7d80969551b76a0e9120658d9cd09864e"
+  },
+  "manifest_sha256": "9edec2a685f63149fb4d36d90dfd10942ed984d3fcb7f91d8781115a2187aeaa",
+  "s2c_extract": {
+    "path": "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2/",
+    "repository": "Quantum-L9/Cognitive.Engine.Graphs",
+    "revision": "81d4138b80d6cc0c95814ac1d14be668c8191599",
+    "subject_revision": "0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+  },
+  "schema": "eie.l9-dogfood.e2-frozen-run/v1",
+  "sha256sums_sha256": "02a0bbcd7583360ab6f238752db4ada06ea588ffc4fdd383471cc21bd7feb7c4"
+}

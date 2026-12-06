@@ -1,0 +1,1119 @@
+{
+  "$defs": {
+    "Operator": {
+      "description": "Supported condition operators for inference rules.",
+      "enum": [
+        "CONTAINS",
+        "EQUALS",
+        "GT",
+        "LT",
+        "GTE",
+        "LTE",
+        "IN",
+        "NOTIN",
+        "ISTRUE",
+        "ISFALSE",
+        "EXISTS"
+      ],
+      "title": "Operator",
+      "type": "string"
+    },
+    "RuleCondition": {
+      "description": "Single condition in an inference rule.\n\nThe right operand is either a literal (`value`) or, proposed and behind\nL9_RULE_FIELD_REFERENCES_ENABLED, another field of the same entity\n(`value_from`). The two are never mixed in one condition.",
+      "properties": {
+        "field": {
+          "title": "Field",
+          "type": "string"
+        },
+        "operator": {
+          "$ref": "#/$defs/Operator"
+        },
+        "value": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "value_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value From"
+        }
+      },
+      "required": [
+        "field",
+        "operator"
+      ],
+      "title": "RuleCondition",
+      "type": "object"
+    },
+    "RuleOutput": {
+      "description": "Single output field assignment in an inference rule.",
+      "properties": {
+        "derivation_type": {
+          "enum": [
+            "classification",
+            "computation",
+            "lookup",
+            "transform"
+          ],
+          "title": "Derivation Type",
+          "type": "string"
+        },
+        "field": {
+          "title": "Field",
+          "type": "string"
+        },
+        "value_expr": {
+          "title": "Value Expr"
+        }
+      },
+      "required": [
+        "field",
+        "value_expr",
+        "derivation_type"
+      ],
+      "title": "RuleOutput",
+      "type": "object"
+    },
+    "declaration": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "list"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "properties"
+              ]
+            },
+            "properties": {
+              "items": {
+                "$ref": "#/$defs/item_declaration"
+              }
+            },
+            "required": [
+              "items"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "map"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "items"
+              ]
+            },
+            "properties": {
+              "properties": {
+                "items": {
+                  "$ref": "#/$defs/named_declaration"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "properties"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "not": {
+                  "enum": [
+                    "list",
+                    "map"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "items"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "properties"
+                  ]
+                }
+              }
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "bool",
+                  "boolean",
+                  "date",
+                  "datetime",
+                  "duration",
+                  "enum",
+                  "float",
+                  "int",
+                  "integer",
+                  "number",
+                  "string"
+                ]
+              },
+              "values": {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "sourcemap": {
+          "$ref": "#/$defs/sourcemap"
+        },
+        "type": {
+          "not": {
+            "enum": [
+              "dict",
+              "object"
+            ]
+          },
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "item_declaration": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/declaration"
+        },
+        {
+          "properties": {
+            "type": {
+              "not": {
+                "const": "list"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "line_key": {
+      "additionalProperties": false,
+      "properties": {
+        "as": {
+          "enum": [
+            "decimal_id",
+            "text",
+            "trimmed"
+          ]
+        },
+        "from": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "optional": {
+          "type": "boolean"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "as",
+          "from",
+          "optional"
+        ]
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "named_declaration": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/declaration"
+        },
+        {
+          "properties": {
+            "name": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      ]
+    },
+    "node": {
+      "properties": {
+        "enrichment_hints": {
+          "additionalProperties": false,
+          "if": {
+            "minProperties": 1
+          },
+          "properties": {
+            "kb_context": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              ]
+            },
+            "max_variations_discovery": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_variations_targeted": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "min_confidence": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "objective_template": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "priority_fields": {
+              "items": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "refresh_interval_days": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "then": {
+            "required": [
+              "objective_template"
+            ]
+          },
+          "type": "object"
+        },
+        "gates": {
+          "const": []
+        },
+        "label": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "match_entities": {
+          "enum": [
+            null,
+            false,
+            0,
+            "",
+            [],
+            {}
+          ]
+        },
+        "matchentities": {
+          "enum": [
+            null,
+            false,
+            0,
+            "",
+            [],
+            {}
+          ]
+        },
+        "matching": {
+          "enum": [
+            null,
+            false,
+            0,
+            "",
+            [],
+            {}
+          ]
+        },
+        "properties": {
+          "$ref": "#/$defs/properties_list"
+        },
+        "ranking": {
+          "enum": [
+            null,
+            false,
+            0,
+            "",
+            [],
+            {}
+          ]
+        },
+        "ranking_rules": {
+          "enum": [
+            null,
+            false,
+            0,
+            "",
+            [],
+            {}
+          ]
+        },
+        "scoring": {
+          "properties": {
+            "dimensions": {
+              "const": []
+            }
+          },
+          "propertyNames": {
+            "const": "dimensions"
+          },
+          "type": "object"
+        },
+        "scoring_dimensions": {
+          "enum": [
+            null,
+            false,
+            0,
+            "",
+            [],
+            {}
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "properties"
+      ],
+      "type": "object"
+    },
+    "node_property": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/named_declaration"
+        },
+        {
+          "properties": {
+            "evidence_classes": {
+              "items": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "evidenceonly": {
+              "type": "boolean"
+            },
+            "graphonly": {
+              "type": "boolean"
+            },
+            "syncobserved": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "properties_list": {
+      "items": {
+        "$ref": "#/$defs/node_property"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "rule": {
+      "allOf": [
+        {
+          "description": "Deterministic inference rule loaded from domain YAML.\n\nExample YAML:\n```yaml\ninference_rules:\n  - rule_id: grade-assignment-hdpe\n    conditions:\n      - field: materials_handled\n        operator: CONTAINS\n        value: HDPE\n      - field: contamination_tolerance_pct\n        operator: LT\n        value: 0.05\n    outputs:\n      - field: material_grade\n        value_expr: B\n        derivation_type: classification\n    confidence: 0.90\n    priority: 10\n    domain: plastics\n```",
+          "properties": {
+            "conditions": {
+              "items": {
+                "$ref": "#/$defs/RuleCondition"
+              },
+              "title": "Conditions",
+              "type": "array"
+            },
+            "confidence": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "title": "Confidence",
+              "type": "number"
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Description"
+            },
+            "domain": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Domain"
+            },
+            "node": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Node"
+            },
+            "outputs": {
+              "items": {
+                "$ref": "#/$defs/RuleOutput"
+              },
+              "title": "Outputs",
+              "type": "array"
+            },
+            "priority": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 0,
+              "title": "Priority",
+              "type": "integer"
+            },
+            "rule_id": {
+              "title": "Rule Id",
+              "type": "string"
+            },
+            "rule_or_model_version": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rule Or Model Version"
+            }
+          },
+          "required": [
+            "rule_id",
+            "conditions",
+            "outputs",
+            "confidence"
+          ],
+          "title": "RuleDefinition",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "conditions": {
+              "items": {
+                "properties": {
+                  "field": {
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field"
+                ],
+                "type": "object"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "confidence": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "gates": {
+              "const": []
+            },
+            "match_entities": {
+              "enum": [
+                null,
+                false,
+                0,
+                "",
+                [],
+                {}
+              ]
+            },
+            "matchentities": {
+              "enum": [
+                null,
+                false,
+                0,
+                "",
+                [],
+                {}
+              ]
+            },
+            "matching": {
+              "enum": [
+                null,
+                false,
+                0,
+                "",
+                [],
+                {}
+              ]
+            },
+            "node": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "outputs": {
+              "items": {
+                "properties": {
+                  "field": {
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field"
+                ],
+                "type": "object"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "priority": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ranking": {
+              "enum": [
+                null,
+                false,
+                0,
+                "",
+                [],
+                {}
+              ]
+            },
+            "ranking_rules": {
+              "enum": [
+                null,
+                false,
+                0,
+                "",
+                [],
+                {}
+              ]
+            },
+            "rule_id": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "rule_or_model_version": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "scoring": {
+              "properties": {
+                "dimensions": {
+                  "const": []
+                }
+              },
+              "propertyNames": {
+                "const": "dimensions"
+              },
+              "type": "object"
+            },
+            "scoring_dimensions": {
+              "enum": [
+                null,
+                false,
+                0,
+                "",
+                [],
+                {}
+              ]
+            }
+          },
+          "required": [
+            "rule_id",
+            "conditions",
+            "outputs",
+            "confidence",
+            "rule_or_model_version"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "sourcemap": {
+      "additionalProperties": false,
+      "properties": {
+        "detect": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "keys": {
+          "additionalProperties": {
+            "$ref": "#/$defs/line_key"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "type": "object"
+        },
+        "on_empty": {
+          "enum": [
+            "keep",
+            "omit"
+          ]
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "detect",
+          "keys",
+          "on_empty"
+        ]
+      },
+      "required": [
+        "detect",
+        "keys"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "urn:l9:eie:cartridge-schema:1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Structural contract of an EIE native cartridge (spec.yaml), generated by tools/cartridge_contract.py from app/engines/domain_spec_schema.py:validate_spec and the domain reader's loader contract. Rules JSON Schema cannot state are listed in x-validator-only and enforced by validate_spec alone.",
+  "properties": {
+    "domain": false,
+    "domain_identity": false,
+    "gates": {
+      "const": []
+    },
+    "inference_rules": {
+      "items": {
+        "$ref": "#/$defs/rule"
+      },
+      "type": "array"
+    },
+    "inference_rules_path": {
+      "pattern": "^(?!(.*/)?\\.\\.?(/|$))[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\\.ya?ml$",
+      "type": "string"
+    },
+    "match_entities": {
+      "enum": [
+        null,
+        false,
+        0,
+        "",
+        [],
+        {}
+      ]
+    },
+    "matchentities": {
+      "enum": [
+        null,
+        false,
+        0,
+        "",
+        [],
+        {}
+      ]
+    },
+    "matching": {
+      "enum": [
+        null,
+        false,
+        0,
+        "",
+        [],
+        {}
+      ]
+    },
+    "name": {
+      "not": {
+        "pattern": "^system"
+      },
+      "pattern": "^[a-z][a-z0-9.-]{2,62}$",
+      "type": "string"
+    },
+    "ontology": {
+      "properties": {
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "nodes"
+      ],
+      "type": "object"
+    },
+    "queryschema": {
+      "properties": {
+        "fields": {
+          "$ref": "#/$defs/properties_list"
+        }
+      },
+      "required": [
+        "fields"
+      ],
+      "type": "object"
+    },
+    "ranking": {
+      "enum": [
+        null,
+        false,
+        0,
+        "",
+        [],
+        {}
+      ]
+    },
+    "ranking_rules": {
+      "enum": [
+        null,
+        false,
+        0,
+        "",
+        [],
+        {}
+      ]
+    },
+    "scoring": {
+      "properties": {
+        "dimensions": {
+          "const": []
+        }
+      },
+      "propertyNames": {
+        "const": "dimensions"
+      },
+      "type": "object"
+    },
+    "scoring_dimensions": {
+      "enum": [
+        null,
+        false,
+        0,
+        "",
+        [],
+        {}
+      ]
+    },
+    "semantic_registry": {
+      "properties": {
+        "canonical_entities": {
+          "items": {
+            "properties": {
+              "entity_type": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "key_fields": {
+                "items": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "resolution_strategy": {
+                "enum": [
+                  "exact",
+                  "fuzzy",
+                  "hybrid",
+                  "semantic"
+                ]
+              },
+              "resolution_threshold": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "entity_type",
+              "resolution_strategy",
+              "resolution_threshold",
+              "key_fields"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "subjects": {
+      "additionalProperties": false,
+      "properties": {
+        "roles": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "types": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "ceg_owned": {
+                "items": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "fields": {
+                "items": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "name": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "node": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "node"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "types"
+      ],
+      "type": "object"
+    },
+    "sync": {
+      "properties": {
+        "endpoints": {
+          "items": {
+            "properties": {
+              "batchstrategy": {
+                "const": "UNWINDMERGE"
+              },
+              "childsync": {
+                "items": {
+                  "properties": {
+                    "edgedirection": {
+                      "enum": [
+                        "childtoparent",
+                        "parenttochild"
+                      ]
+                    },
+                    "edgetype": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    },
+                    "field": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    },
+                    "targetid": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    },
+                    "targetnode": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "targetnode",
+                    "targetid",
+                    "edgetype",
+                    "edgedirection"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "idproperty": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "PATCH",
+                  "POST"
+                ]
+              },
+              "path": {
+                "pattern": "^/v1/sync/[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              "targetnode": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "taxonomyedges": {
+                "items": {
+                  "properties": {
+                    "edgetype": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    },
+                    "field": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    },
+                    "targetid": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    },
+                    "targetlabel": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "edgetype",
+                    "targetlabel",
+                    "targetid"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "path",
+              "targetnode",
+              "idproperty"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "endpoints"
+      ],
+      "type": "object"
+    },
+    "version": {
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "version",
+    "ontology"
+  ],
+  "title": "EIE native enrichment/inference cartridge",
+  "type": "object",
+  "x-schema-version": "1.0.0",
+  "x-validator-only": [
+    "name equals the tenant id the cartridge is loaded as",
+    "version prerelease numeric identifiers carry no leading zero",
+    "unique: node labels; property names per node and per map; rule_id; canonical entity types; subject roles and type names; sync endpoint paths",
+    "references name declared fields of the right node: priority_fields, key_fields, rule conditions/outputs, value_from",
+    "a rule binds to a declared node; an unnamed rule only in a single-node spec",
+    "a rule's domain, when set, equals the tenant id",
+    "value_from: another field, both scalars of the same typed shape and unit; a value_from condition takes no value and a comparison operator",
+    "canonical entity types, subject nodes and sync targets refer to declared nodes; a subject's ceg_owned names are not declared by its node",
+    "sync row contract: idproperty is a declared scalar; a map shape only as a childsync field whose items declare targetid; a taxonomy field is a scalar or list of scalars",
+    "sourcemap: only on the items of a synced childsync field; keys name declared item properties; the targetid and edgeidentity keys are mapped and required",
+    "integers are exact (a bool or an integral float is refused) and numbers are finite",
+    "inline inference_rules and inference_rules_path are not both declared with rules (an empty inline list beside a path is allowed)",
+    "loader: one YAML document of at most the native byte limit, string keys, no duplicate keys, bounded merges, safe constructors only"
+  ]
+}
