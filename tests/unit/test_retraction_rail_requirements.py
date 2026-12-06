@@ -57,7 +57,7 @@ def _source(**over: object) -> dict:
         "seq": 7,
         "origin": "converge",
         "fields": {
-            FIELD: "west-zone",
+            FIELD: "west",
             f"{FIELD}_provenance": "enriched",
             "line_provenance": "enriched",
         },
@@ -105,16 +105,16 @@ def test_rv4_needs_one_named_field_no_value_and_a_higher_version() -> None:
 def test_rv5_needs_the_ack_and_the_graph_readback() -> None:
     ack = {"withdrawals": {"withdrawn": [{"id": S, "field": FIELD}], "not_applicable_observed": []}}
     assert rail.rv5_withdrawn(ack, S, FIELD, {"title": '"t"'})
-    assert not rail.rv5_withdrawn(ack, S, FIELD, {FIELD: '"west-zone"'})
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {FIELD: '"west"'})
     assert not rail.rv5_withdrawn({"withdrawals": {"withdrawn": []}}, S, FIELD, {})
     assert not rail.rv5_withdrawn(None, S, FIELD, {})
 
 
 def test_rv6_needs_no_withdrawal_and_the_value_unchanged() -> None:
-    assert rail.rv6_kept(0, '"det:zone"', '"det:zone"')
-    assert not rail.rv6_kept(1, '"det:zone"', '"det:zone"')
+    assert rail.rv6_kept(0, '"det:band"', '"det:band"')
+    assert not rail.rv6_kept(1, '"det:band"', '"det:band"')
     assert not rail.rv6_kept(0, None, None)
-    assert not rail.rv6_kept(0, '"det:zone"', None)
+    assert not rail.rv6_kept(0, '"det:band"', None)
 
 
 def test_rv7_needs_the_not_newer_no_op_and_an_unchanged_graph() -> None:
@@ -147,3 +147,107 @@ def test_retraction_is_on_only_inside_the_cases_window() -> None:
 
 def test_the_code_default_stays_off() -> None:
     assert Settings.model_fields["l9_graph_retraction_enabled"].default is False
+
+
+# ── SPEC B2: the rail cartridge's derived field has no provider evidence ─────
+
+CARTRIDGE = ROOT / "tests" / "e2e" / "gate_loop" / "cartridges" / "synthneutral" / "spec.yaml"
+
+
+def _cartridge() -> dict:
+    return yaml.safe_load(CARTRIDGE.read_text(encoding="utf-8"))
+
+
+def test_the_derived_field_is_governed_and_graph_only() -> None:
+    (station,) = [n for n in _cartridge()["ontology"]["nodes"] if n["label"] == "Station"]
+    props = {p["name"]: p for p in station["properties"]}
+    assert props[FIELD].get("graphonly") is True
+    assert f"{FIELD}_provenance" in props
+    (rule,) = _cartridge()["inference_rules"]
+    assert [o["field"] for o in rule["outputs"]] == [FIELD]
+    assert [c["field"] for c in rule["conditions"]] == ["region"]
+
+
+async def _converge(monkeypatch: pytest.MonkeyPatch, schema: dict[str, str]) -> dict:
+    from constellation_node_sdk.transport import create_transport_packet
+
+    from app.core.config import get_settings
+    from app.engines.convergence_controller import run_convergence_loop
+    from app.models.schemas import EnrichRequest
+    from app.services import graph_return_channel as grc
+    from app.services.kb_resolver import KBResolver
+
+    monkeypatch.setattr(get_settings(), "l9_enrichment_provider", "deterministic")
+    monkeypatch.setattr(get_settings(), "l9_environment", "test")
+    monkeypatch.setattr(grc, "_durable_store", lambda: None)
+    grc.GraphReturnChannel.reset_instance()
+    finding = {
+        "entity_id": S,
+        "field": "region",
+        "value": "West",
+        "confidence": 0.9,
+        "rule": rail.N19_RULE,
+    }
+    await grc.GraphReturnChannel.get_instance().submit(
+        create_transport_packet(
+            action="graph-inference-result",
+            payload={"inference_outputs": [finding]},
+            tenant="synthneutral",
+            source_node="gate",
+            destination_node="enrichment-engine",
+            reply_to="gate",
+            idempotency_key=WIRE,
+        )
+    )
+    spec = _cartridge()
+    request = EnrichRequest(
+        entity={"id": S, "station_id": S, "title": "TEST_ONLY", "postal_code": "94105"},
+        object_type="synthneutral",
+        objective="N19 B2",
+        schema=schema,
+        kb_context="synthneutral",
+        max_variations=2,
+        consensus_threshold=0.8,
+        graph_only_targets=True,
+    )
+    try:
+        response = await run_convergence_loop(
+            request=request,
+            settings=get_settings(),
+            kb_resolver=KBResolver(get_settings().kb_dir),
+            idem_store=None,
+            inference_rules=spec["inference_rules"],
+            domain_hints=None,
+            domain_spec=spec,
+            tenant_id="synthneutral",
+            entity_id=S,
+            node_label="Station",
+        )
+    finally:
+        grc.GraphReturnChannel.reset_instance()
+    return response.model_dump()
+
+
+@pytest.mark.asyncio
+async def test_b2_the_consuming_converge_derives_the_field_only_from_the_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S (R3): no provider evidence for the field or for the seeded region it is derived from."""
+    result = await _converge(monkeypatch, {"title": "string", "postal_code": "string"})
+    enriched = {n for e in result["inferences"] for n in e["enriched"]}
+    inferred = {n for e in result["inferences"] for n in e["inferred"]}
+    seeded = {n for e in result["inferences"] for n in e["graph_seeded"]}
+    assert FIELD in inferred and "region" in seeded
+    assert FIELD not in enriched and "region" not in enriched
+
+
+@pytest.mark.asyncio
+async def test_b2_naming_the_field_gives_it_provider_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T (RV-6): the provider answers the field, so its value is never derived purely."""
+    result = await _converge(
+        monkeypatch, {"title": "string", "postal_code": "string", FIELD: "string"}
+    )
+    enriched = {n for e in result["inferences"] for n in e["enriched"]}
+    assert FIELD in enriched

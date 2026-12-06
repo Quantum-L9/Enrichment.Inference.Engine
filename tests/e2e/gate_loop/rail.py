@@ -3373,8 +3373,9 @@ def c_sweep_consumer(p: str) -> list[Result]:
 
 #: The rule CEG's synthneutral pack authorizes; its finding is the one retracted.
 N19_RULE = "infer_geography_from_postal_code"
-#: The governed value EIE derives from the seeded region and later withdraws (SPEC B2).
-N19_DERIVED_FIELD = "zone"
+#: The governed graph-only value EIE's rail rule derives from the seeded region (SPEC B2, option
+#: (a): cartridges/synthneutral declares band graphonly and the rule n19-band-from-region-west).
+N19_DERIVED_FIELD = "band"
 #: A postal code the rule maps to no region: the premise of the accepted finding is superseded.
 N19_NON_US_POSTAL_CODE = "SW1A 1AA"
 N19_SETTLE_S = 90.0
@@ -3550,7 +3551,11 @@ def _n19_station_flow(eid: str, *, provider_answers_field: bool) -> dict:
     """R1-R4 for one Station. ``provider_answers_field`` puts the derived field in the schema (K)."""
     base = {**REQUIRED_SCHEMA["synthneutral"]}
     with_code = {**base, "postal_code": "string"}
-    consume = {**with_code, "region": "string"}
+    # The consuming converge does not name region: the deterministic provider echoes every
+    # value the entity carries, so naming it would list the seeded region as provider
+    # evidence and nothing would be derived purely from CEG's finding. The graph-only
+    # derived field is named only for T, so only T's value has provider evidence.
+    consume = dict(with_code)
     if provider_answers_field:
         consume[N19_DERIVED_FIELD] = "string"
     flow: dict = {}
