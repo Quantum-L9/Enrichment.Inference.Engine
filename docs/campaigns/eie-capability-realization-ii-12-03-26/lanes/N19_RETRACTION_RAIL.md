@@ -103,11 +103,9 @@ enriched row with a higher `sync_version` and `withdrawn_fields`, and CEG's ack 
     `tests/unit/test_retraction_rail_requirements.py::test_b2_*`.
 - **Window.** Joint retraction v1 is on only inside the case (`GL_RETRACTION=true` recreates
   `graph` and `enrichment-engine`, then restores them); the compose defaults are `false`.
-- **CEG pin `ac139b7`**, not `baf8c42`:
+- **CEG pin `d5493ec9`**, the same bytes as open PR #565 (W5-PIN2), not `baf8c42`:
   - Main had moved the pin to `f356d57` (#547, #662's frozen head, for the W5-S rail), which does
     not contain #660.
-  - `ac139b7` is CEG main's squash-merge of #662 and contains #660 (`baf8c42`).
-  - The bound fixtures are byte-identical to both. The pair record was regenerated with
-    `check_domain_compatibility.py` (exit 2, as before): only `ceg_source_revision`, `observed_at`
-    and `spec_path` changed. `1ebf9467` and `f356d57` are retired.
+  - `d5493ec9` is CEG main after #662's squash-merge (`ac139b7`) and contains #660 (`baf8c42`).
+  - This branch carries #565's pin files byte for byte, so the two merge cleanly in either order.
 - **Not run here.** The rail itself, which the CTO runs at the integrated heads.
