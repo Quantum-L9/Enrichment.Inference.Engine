@@ -270,3 +270,152 @@ async def test_b2_naming_the_field_gives_it_provider_evidence(
     )
     enriched = {n for e in result["inferences"] for n in e["enriched"]}
     assert FIELD in enriched
+
+
+# ── auditor (#566): the case's verdicts, driven end to end through fakes ──
+#
+# Two verdicts can PASS on evidence that does not show what the SPEC says they prove:
+# * RV-5 (R6) must show that the withdrawal removed only the field: "every other property is
+#   unchanged". The case passes only the station read after the withdrawal to rv5_withdrawn,
+#   which checks the field and its companion are absent and nothing else, so a withdrawal that
+#   also dropped an unrelated property still PASSes.
+# * RV-6 (K) proves a value with provider evidence is kept *when its finding is retracted*. It
+#   counts T's retractions that withdrew something, so when CEG never retracted T's finding at
+#   all (no graph_retractions row) it counts 0 and PASSes on a retraction that never happened.
+
+
+def _audit_rail(
+    mp: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    s_after: dict | None = None,
+    t_retracted: bool = True,
+) -> dict[str, str]:
+    """Fake every probe c_retraction_v1 uses; return {verdict id: verdict}."""
+    cartridge = tmp_path / "spec.yaml"
+    cartridge.write_bytes(b"committed")
+    s_node = {
+        "station_id": "S",
+        "title": "TEST_ONLY",
+        "postal_code": "SW1A 1AA",
+        "max_load": "500.0",
+        FIELD: "west",
+        f"{FIELD}_provenance": "enriched",
+    }
+    kept = {k: v for k, v in s_node.items() if k not in (FIELD, f"{FIELD}_provenance")}
+    t_node = {**s_node, FIELD: "det:band:t", f"{FIELD}_provenance": "enriched"}
+
+    def ident(eid: str) -> str:
+        return rail.n19_finding_identity(WIRE, eid, "region", rail.N19_RULE)
+
+    seq = {"source": 3, "withdrawal": 4}
+
+    def flow(eid: str, *, provider_answers_field: bool) -> dict:
+        source = {
+            "seq": seq["source"],
+            "origin": "converge",
+            "state": "acknowledged",
+            "fields": {
+                FIELD: "west",
+                f"{FIELD}_provenance": "enriched",
+                "line_provenance": "enriched",
+            },
+            "field_lineage": {FIELD: {"findings": [ident(eid)], "provider_evidence": False}},
+        }
+        return {
+            "obligation": {"wire_key": WIRE},
+            "targets_r2": [{**_target(), "finding_key": ident(eid)}],
+            "intents_r3": [source],
+            "node_r3": t_node if provider_answers_field else s_node,
+            "retractions": [
+                {
+                    "retracts_key": ident(eid),
+                    "field": "region",
+                    "rule": rail.N19_RULE,
+                    "state": "withdrawal_queued",
+                    "withdrawals": "1",
+                }
+            ],
+        }
+
+    def intents(eid: str) -> list[dict]:
+        withdrawal = {
+            "seq": seq["withdrawal"],
+            "origin": "retraction",
+            "state": "acknowledged",
+            "fields": {"withdrawn_fields": [FIELD], "line_provenance": "enriched"},
+            "last_ack": {"withdrawals": {"withdrawn": [{"id": eid, "field": FIELD}]}},
+        }
+        return [flow(eid, provider_answers_field=False)["intents_r3"][0], withdrawal]
+
+    def station(eid: str) -> dict:
+        if eid.startswith("sn-rk-"):
+            return dict(t_node)
+        return dict(kept if s_after is None else s_after)
+
+    def retractions(eid: str) -> list[dict]:
+        if eid.startswith("sn-rk-") and not t_retracted:
+            return []
+        return [
+            {
+                "retracts_key": ident(eid),
+                "field": "region",
+                "rule": rail.N19_RULE,
+                "state": "kept",
+                "withdrawals": "0",
+            }
+        ]
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        row = (args or {}).get("payload", {}).get("batch", [{}])[0]
+        return {
+            "ok": True,
+            "payload": {
+                "rows": [
+                    {
+                        "id": row.get("station_id"),
+                        "outcome": "no_op",
+                        "reason": "withdrawal_not_newer",
+                    }
+                ]
+            },
+        }
+
+    mp.setattr(rail, "N19_EIE_CARTRIDGE", cartridge)
+    mp.setattr(rail, "ceg_init_schema", lambda tenant: {"ok": True})
+    mp.setattr(rail, "_n19_window", lambda enabled, committed=None: {"ready": True})
+    mp.setattr(rail, "_n19_station_flow", flow)
+    mp.setattr(rail, "_n19_wait", lambda read, done, budget: read())
+    mp.setattr(rail, "n19_intents", intents)
+    mp.setattr(rail, "n19_station", station)
+    mp.setattr(rail, "n19_retractions", retractions)
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    return {r.id: r.verdict for r in rail.c_retraction_v1("ed25519")}
+
+
+def test_audit_the_fake_rail_passes_every_verdict_on_consistent_evidence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Control: the fakes are a faithful run, so every verdict holds."""
+    assert set(_audit_rail(monkeypatch, tmp_path).values()) == {"PASS"}
+
+
+def test_audit_rv5_fails_when_the_withdrawal_also_removed_another_property(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lost = {"station_id": "S", "title": "TEST_ONLY", "postal_code": "SW1A 1AA"}  # max_load gone
+    verdicts = _audit_rail(monkeypatch, tmp_path, s_after=lost)
+    assert verdicts["RV-5"] != "PASS", (
+        "RV-5 passed although the station lost max_load: R6 requires every other property unchanged"
+    )
+
+
+def test_audit_rv6_fails_when_the_kept_stations_finding_was_never_retracted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    verdicts = _audit_rail(monkeypatch, tmp_path, t_retracted=False)
+    assert verdicts["RV-6"] != "PASS", (
+        "RV-6 passed with no retraction of T's finding: K proves a value is kept when its "
+        "finding is retracted, so the retraction must be observed"
+    )
