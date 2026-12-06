@@ -64,6 +64,7 @@ from constellation_node_sdk.gate import (
 )
 from opentelemetry import metrics
 
+from app.engines import relationship_withdrawal_wire as relwire
 from app.engines import retraction_wire as wire
 from app.engines.domain_yaml_reader import DomainPublicationError, DomainYamlReader
 from app.engines.spec_types import (
@@ -1930,6 +1931,17 @@ class RelationshipAssertion:
     # (provider, fromobjecttype, toobjecttype, associationcategory,
     # associationtypeid). CEG checks it against its own ``observedfrom``.
     observed_association: tuple[str, str, str, str, int] | None = None
+    # Lane N21 (contract v1 acceptance), only while L9_RELATIONSHIP_WITHDRAWAL_ENABLED is on: the
+    # source owner's version, carried unchanged (never synthesized); and, for a
+    # withdrawal, ``op = relwire.OP_WITHDRAW`` and one of relwire.WITHDRAW_REASONS.
+    # All three default None, so every other row is byte-identical.
+    evidence_version: int | None = None
+    op: str | None = None
+    withdraw_reason: str | None = None
+
+    @property
+    def withdraws(self) -> bool:
+        return self.op == relwire.OP_WITHDRAW
 
 
 @dataclass(frozen=True, slots=True)
@@ -1971,6 +1983,7 @@ def relationship_assertion_defects(assertion: RelationshipAssertion) -> list[str
         value = getattr(assertion, name)
         if value is not None and not _non_empty_text(value):
             defects.append(f"{name} must be a non-empty string when present")
+    defects.extend(_withdrawal_defects(assertion))
     association = assertion.observed_association
     if association is not None:
         if assertion.assertion_status != "observed":
@@ -1980,6 +1993,41 @@ def relationship_assertion_defects(assertion: RelationshipAssertion) -> list[str
                 "observed_association must be (provider, fromobjecttype, toobjecttype, "
                 "associationcategory, associationtypeid)"
             )
+    return defects
+
+
+def is_evidence_version(value: Any) -> bool:
+    """CEG M2-L9: an int >= 0, never a bool, within ``relwire.EVIDENCE_VERSION_MAX``."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= relwire.EVIDENCE_VERSION_MAX
+    )
+
+
+def is_withdraw_reason(value: Any) -> bool:
+    """One of ``relwire.WITHDRAW_REASONS``; any non-string (a list, a dict) is not."""
+    return isinstance(value, str) and value in relwire.WITHDRAW_REASONS
+
+
+def _withdrawal_defects(assertion: RelationshipAssertion) -> list[str]:
+    """Lane N21: the version, op and reason rules; empty for a plain assertion."""
+    defects: list[str] = []
+    if assertion.evidence_version is not None and not is_evidence_version(
+        assertion.evidence_version
+    ):
+        defects.append("evidence_version must be an integer in [0, 2**63 - 1] when present")
+    if assertion.op is not None and not (
+        isinstance(assertion.op, str) and assertion.op in relwire.OPS
+    ):
+        defects.append(f"op must be one of {sorted(relwire.OPS)}")
+    if assertion.withdraws:
+        if assertion.evidence_version is None:
+            defects.append("a withdrawal requires evidence_version")
+        if not is_withdraw_reason(assertion.withdraw_reason):
+            defects.append(f"withdraw_reason must be one of {sorted(relwire.WITHDRAW_REASONS)}")
+    elif assertion.withdraw_reason is not None:
+        defects.append("withdraw_reason is sent only with a withdrawal")
     return defects
 
 
@@ -2059,8 +2107,24 @@ def resolve_relationship_sync_contract(
     return contract if _declares_sync_edge(domain_spec, contract) else None
 
 
+def _relationship_withdraw_row(assertion: RelationshipAssertion) -> dict[str, Any]:
+    """Lane N21: the withdraw row, members in relwire.WITHDRAW_ROW_KEYS order."""
+    values = (
+        assertion.relation_type,
+        assertion.evidence_ref,
+        assertion.subject_id,
+        assertion.object_id,
+        assertion.evidence_version,
+        relwire.OP_WITHDRAW,
+        assertion.withdraw_reason,
+    )
+    return dict(zip(relwire.WITHDRAW_ROW_KEYS, values, strict=True))
+
+
 def _relationship_sync_row(assertion: RelationshipAssertion) -> dict[str, Any]:
     """CEG's relationship sync row: endpoint ids and evidence, nothing structural."""
+    if assertion.withdraws:
+        return _relationship_withdraw_row(assertion)
     row: dict[str, Any] = {
         "from_id": assertion.subject_id,
         "to_id": assertion.object_id,
@@ -2078,6 +2142,10 @@ def _relationship_sync_row(assertion: RelationshipAssertion) -> dict[str, Any]:
         row[OBSERVED_ASSOCIATION_KEY] = dict(
             zip(OBSERVED_ASSOCIATION_FIELDS, assertion.observed_association, strict=True)
         )
+    if assertion.evidence_version is not None:
+        row[relwire.EVIDENCE_VERSION] = assertion.evidence_version
+    if assertion.op is not None:
+        row[relwire.OP] = assertion.op
     return row
 
 
@@ -2103,7 +2171,43 @@ def _relationship_idempotency_key(
     digest = hashlib.sha256(
         json.dumps(identity, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()[:16]
-    return f"eie:relsync:{tenant_id}:{row['evidence_ref']}:{digest}"
+    prefix = "eie:relwithdraw" if row.get(relwire.OP) == relwire.OP_WITHDRAW else "eie:relsync"
+    return f"{prefix}:{tenant_id}:{row['evidence_ref']}:{digest}"
+
+
+def relationship_row_outcome(ack: Any, *, entity_type: str, row: dict[str, Any]) -> str | None:
+    """Lane N21: CEG's outcome for the one row EIE sent, else None.
+
+    CEG M2-L9 (``relwire.ACK_SCHEMA``): the ack must answer this endpoint, name
+    the schema, and list in ``relwire.ACK_ROWS`` exactly one entry for batch
+    index 0 whose ``evidence_ref`` and ``op`` are the row's and whose outcome is
+    one of ``relwire.ACK_OUTCOMES``. Anything else is None: not an answer EIE
+    can record.
+    """
+    if not isinstance(ack, dict) or ack.get("entity_type") != entity_type:
+        return None
+    if ack.get(relwire.ACK_SCHEMA_KEY) != relwire.ACK_SCHEMA:
+        return None
+    entries = ack.get(relwire.ACK_ROWS)
+    if not isinstance(entries, list):
+        return None
+    matches = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and type(entry.get(relwire.ACK_INDEX)) is int
+        and entry.get(relwire.ACK_INDEX) == 0
+    ]
+    if len(matches) != 1:
+        return None
+    entry = matches[0]
+    if (entry.get(relwire.ACK_EVIDENCE_REF), entry.get(relwire.ACK_OP)) != (
+        row.get("evidence_ref"),
+        row.get(relwire.OP),
+    ):
+        return None
+    outcome = entry.get(relwire.ACK_OUTCOME)
+    return outcome if isinstance(outcome, str) and outcome in relwire.ACK_OUTCOMES else None
 
 
 def relationship_sync_acknowledged(
@@ -2160,10 +2264,75 @@ class RelationshipSyncResult:
     outcome: RelationshipSyncOutcome
     detail: str
     ack: dict[str, Any] | None = None
+    # Lane N21: CEG's outcome for the row (relwire.ACK_OUTCOMES), read only for
+    # a row that carries ``op`` (L9_RELATIONSHIP_WITHDRAWAL_ENABLED on). Only
+    # relwire.ACK_WITHDRAWN and relwire.ACK_REINSTATED are successes.
+    row_outcome: str | None = None
 
     @property
     def acknowledged(self) -> bool:
         return self.outcome is RelationshipSyncOutcome.ACKNOWLEDGED
+
+
+def _withdrawal_result(
+    ack: Any, contract: RelationshipSyncContract, assertion: RelationshipAssertion
+) -> RelationshipSyncResult:
+    """Lane N21: classify CEG's answer to one withdraw row.
+
+    Any recognised outcome is ACKNOWLEDGED with that outcome (EIE records each);
+    only ``relwire.ACK_WITHDRAWN`` is a success, which the caller decides.
+    """
+    outcome = relationship_row_outcome(
+        ack, entity_type=contract.entity_type, row=_relationship_sync_row(assertion)
+    )
+    logger.info(
+        "relationship_withdrawal_answered",
+        evidence_ref=assertion.evidence_ref,
+        evidence_version=assertion.evidence_version,
+        reason=assertion.withdraw_reason,
+        outcome=outcome,
+    )
+    if outcome is None or outcome not in relwire.WITHDRAW_OUTCOMES:
+        return RelationshipSyncResult(
+            RelationshipSyncOutcome.NOT_ACKNOWLEDGED,
+            f"answer does not report this withdrawal on endpoint {contract.entity_type!r}",
+        )
+    return RelationshipSyncResult(
+        RelationshipSyncOutcome.ACKNOWLEDGED, f"CEG answered {outcome}", ack, outcome
+    )
+
+
+def _versioned_assert_result(
+    ack: Any, contract: RelationshipSyncContract, assertion: RelationshipAssertion
+) -> RelationshipSyncResult | None:
+    """Lane N21: an assert row carrying ``op`` -- CEG's row outcome, when it names one.
+
+    ``version_advanced`` (a newer assert of live evidence) and ``reinstated``
+    (withdrawn evidence asserted again) are successes the created/replayed counts
+    do not show; ``created`` and ``replayed`` are left to those counts; a
+    recognised refusal (``assertion_not_newer``, ``stale_evidence_version``,
+    ``withdrawal_row_invalid``, ``withdrawal_not_owner``) is reported with its
+    outcome, so its reason is recorded rather than lost to the counts. None leaves the
+    classification to the counts, as before.
+    """
+    outcome = relationship_row_outcome(
+        ack, entity_type=contract.entity_type, row=_relationship_sync_row(assertion)
+    )
+    if outcome not in relwire.ASSERT_OUTCOMES or outcome in (
+        relwire.ACK_CREATED,
+        relwire.ACK_REPLAYED,
+    ):
+        return None
+    if outcome in relwire.ASSERT_SUCCESS_OUTCOMES:
+        return RelationshipSyncResult(
+            RelationshipSyncOutcome.ACKNOWLEDGED, f"CEG answered {outcome}", ack, outcome
+        )
+    logger.warning(
+        "relationship_assert_refused", evidence_ref=assertion.evidence_ref, outcome=outcome
+    )
+    return RelationshipSyncResult(
+        RelationshipSyncOutcome.NOT_ACKNOWLEDGED, f"CEG answered {outcome}", None, outcome
+    )
 
 
 def relationship_failure_outcome(exc: NodeUnreachableError) -> RelationshipSyncOutcome:
@@ -3252,6 +3421,12 @@ class PacketRouter:
                 error=str(exc),
             )
             return RelationshipSyncResult(outcome, str(exc))
+        if assertion.withdraws:
+            return _withdrawal_result(ack, contract, assertion)
+        if assertion.op is not None:
+            versioned = _versioned_assert_result(ack, contract, assertion)
+            if versioned is not None:
+                return versioned
         if not relationship_sync_acknowledged(
             ack, entity_type=contract.entity_type, expected_count=1
         ):

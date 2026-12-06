@@ -242,6 +242,13 @@ audit-json:  ## Run 27-rule audit engine (JSON output)
 verify:  ## Verify contract manifest integrity
 	$(PYTHON) tools/verify_contracts.py
 
+.PHONY: cartridge-schema cartridge-schema-check
+cartridge-schema:  ## Regenerate docs/contracts/cartridge/ (EIE cartridge JSON Schema, index, doc)
+	$(PYTHON) tools/cartridge_contract.py schema --write
+
+cartridge-schema-check:  ## Fail when docs/contracts/cartridge/ differs from a regeneration
+	$(PYTHON) tools/cartridge_contract.py schema --check
+
 # ============================================================
 # AGENT WORKFLOW — THE UNIVERSAL GATES
 # ============================================================

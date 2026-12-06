@@ -27,6 +27,7 @@ from app.engines.spec_types import (
     describe,
     is_container,
     is_scalar_or_scalar_list,
+    shape,
     validate_declaration,
 )
 
@@ -137,8 +138,23 @@ def _properties(value: object, context: str) -> dict[str, dict[str, Any]]:
         # a CRM-mapped field. Read through spec_types.graph_only_properties.
         if "graphonly" in prop and type(prop["graphonly"]) is not bool:
             raise ValueError(f"{context}.{name}.graphonly must be boolean")
+        if "evidence_classes" in prop:
+            _evidence_classes(prop["evidence_classes"], f"{context}.{name}")
         declared[name] = prop
     return declared
+
+
+def _evidence_classes(classes: object, context: str) -> None:
+    """Observation admissibility (L9_OBSERVATION_PREMISES_ENABLED): the source kinds
+    that may evidence a property. Opaque names; none are named here, and the
+    runtime reads them only with the flag on."""
+    if (
+        not isinstance(classes, list)
+        or not classes
+        or any(not isinstance(c, str) or not c.strip() for c in classes)
+        or len(set(classes)) != len(classes)
+    ):
+        raise ValueError(f"{context}.evidence_classes must be a nonempty list of distinct names")
 
 
 def _hints(value: object, fields: set[str]) -> None:
@@ -168,7 +184,12 @@ def _hints(value: object, fields: set[str]) -> None:
             _integer(hints[key], key, 1)
 
 
-def _rules(value: object, nodes: dict[str, set[str]], tenant_id: str) -> None:
+def _rules(
+    value: object,
+    nodes: dict[str, set[str]],
+    tenant_id: str,
+    declarations: dict[str, dict[str, dict[str, Any]]] | None = None,
+) -> None:
     """Each rule belongs to one declared node and references only that node's fields.
 
     A rule names its node with `node`; in a single-node spec it may omit it.
@@ -183,21 +204,56 @@ def _rules(value: object, nodes: dict[str, set[str]], tenant_id: str) -> None:
         node = rule.get("node")
         if node is not None:
             node = _identifier(node, "rule node")
-        fields = nodes[bound_node(rule_id, node, list(nodes))]
+        label = bound_node(rule_id, node, list(nodes))
+        fields = nodes[label]
         _text(rule.get("rule_or_model_version"), "rule_or_model_version")
         _probability(rule.get("confidence"), "rule confidence")
         _integer(rule.get("priority", 10), "rule priority", 0, 100)
         if rule.get("domain") is not None and rule["domain"] != tenant_id:
             raise ValueError("Rule domain must match the tenant")
-        for key in ("conditions", "outputs"):
-            for member in _list(rule.get(key), key, nonempty=True):
-                member = _mapping(member, key)
-                field = _identifier(member.get("field"), f"{key}.field")
-                if field not in fields:
-                    raise ValueError(f"{key} references undeclared field {field}")
+        _rule_members(rule, fields, (declarations or {}).get(label, {}))
         # Reuse the inference owner's operator/output semantics, without replacing
         # reviewed dictionaries with coerced/defaulted model output.
         RuleDefinition.model_validate(rule)
+
+
+def _rule_members(
+    rule: dict[str, Any], fields: set[str], declared: dict[str, dict[str, Any]]
+) -> None:
+    """Every condition and output names a field of the rule's node."""
+    for key in ("conditions", "outputs"):
+        for member in _list(rule.get(key), key, nonempty=True):
+            member = _mapping(member, key)
+            field = _identifier(member.get("field"), f"{key}.field")
+            if field not in fields:
+                raise ValueError(f"{key} references undeclared field {field}")
+            if key == "conditions" and "value_from" in member:
+                _field_reference(member, field, declared)
+
+
+def _field_reference(
+    condition: dict[str, Any], field: str, declared: dict[str, dict[str, Any]]
+) -> None:
+    """A `value_from` operand (proposed; L9_RULE_FIELD_REFERENCES_ENABLED).
+
+    It names another declared field of the same node, so the reference is never
+    ambiguous across entities. Both operands are scalars of the same typed shape
+    and the same declared unit, so a comparison never crosses types or scales.
+    Operator support is the rule model's (`RuleCondition`).
+    """
+    reference = _identifier(condition["value_from"], "conditions.value_from")
+    context = f"conditions.{field}.value_from"
+    if reference == field:
+        raise ValueError(f"{context} must name another field")
+    if reference not in declared:
+        raise ValueError(f"{context} references undeclared field {reference}")
+    left, right = declared[field], declared[reference]
+    if is_container(left) or is_container(right) or "list" in {left["type"], right["type"]}:
+        raise ValueError(f"{context}: only scalar fields can be compared")
+    if {**shape(left), "required": False} != {**shape(right), "required": False}:
+        raise ValueError(f"{context}: {field} and {reference} are not the same type")
+    if left.get("unit") != right.get("unit"):
+        raise ValueError(f"{context}: {field} and {reference} do not share a unit")
 
 
 def _resolution(value: object, nodes: dict[str, set[str]]) -> None:
@@ -454,7 +510,7 @@ def validate_spec(raw: object, tenant_id: str) -> dict[str, Any]:
         query = _mapping(spec["queryschema"], "queryschema")
         _properties(query.get("fields"), "queryschema.fields")
     if "inference_rules" in spec:
-        _rules(spec["inference_rules"], nodes, tenant_id)
+        _rules(spec["inference_rules"], nodes, tenant_id, declarations)
     if "inference_rules_path" in spec:
         path = _text(spec["inference_rules_path"], "inference_rules_path")
         if (

@@ -19,13 +19,16 @@ refused, never truncated or rewritten, when it does not fit.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
+from app.engines import relationship_withdrawal_wire as relwire
 from app.engines.observed_association_contract import (
     PROVIDER_ASSOCIATION_CATEGORY,
     PROVIDER_OBJECT_TYPE,
     PROVIDER_TOKEN,
 )
+from app.engines.packet_router import is_evidence_version, is_withdraw_reason
 
 from .observed_association_core import ObservedAssociationFact
 
@@ -99,10 +102,46 @@ def _endpoint_defects(where: str, endpoint: Any) -> list[str]:
     return defects
 
 
-def _shape_defects(payload: Any) -> list[str]:
+#: Lane N21: request members recognised only with L9_RELATIONSHIP_WITHDRAWAL_ENABLED
+#: on; with it off they are unknown keys, refused exactly as before.
+_WITHDRAWAL_KEYS = frozenset({relwire.OP, relwire.EVIDENCE_VERSION, relwire.REASON})
+
+
+def _withdrawal_defects(payload: dict[str, Any]) -> list[str]:
+    """Lane N21: the op, evidence_version and reason rules."""
+    defects: list[str] = []
+    op = payload.get(relwire.OP, relwire.OP_ASSERT)
+    if not isinstance(op, str) or op not in relwire.OPS:
+        defects.append(f"request.{relwire.OP} must be one of {sorted(relwire.OPS)}")
+    version = payload.get(relwire.EVIDENCE_VERSION)
+    if relwire.EVIDENCE_VERSION in payload and not is_evidence_version(version):
+        defects.append(f"request.{relwire.EVIDENCE_VERSION} must be an integer in [0, 2**63 - 1]")
+    withdraws = op == relwire.OP_WITHDRAW
+    if withdraws and relwire.EVIDENCE_VERSION not in payload:
+        defects.append(f"a withdrawal requires request.{relwire.EVIDENCE_VERSION}")
+    reason = payload.get(relwire.REASON)
+    if withdraws and not is_withdraw_reason(reason):
+        defects.append(
+            f"a withdrawal requires request.{relwire.REASON}, one of "
+            f"{sorted(relwire.WITHDRAW_REASONS)}"
+        )
+    if not withdraws and relwire.REASON in payload:
+        defects.append(f"request.{relwire.REASON} is sent only with a withdrawal")
+    return defects
+
+
+def _request_key_defects(payload: dict[str, Any], *, withdrawal_enabled: bool) -> list[str]:
+    """Top-level key defects; the withdrawal members are known only with the flag on."""
+    if not withdrawal_enabled:
+        return _key_defects("request", payload, _REQUEST_KEYS)
+    core = {k: v for k, v in payload.items() if k not in _WITHDRAWAL_KEYS}
+    return [*_key_defects("request", core, _REQUEST_KEYS), *_withdrawal_defects(payload)]
+
+
+def _shape_defects(payload: Any, *, withdrawal_enabled: bool = False) -> list[str]:
     if not isinstance(payload, dict):
         return ["the request must be an object"]
-    defects = _key_defects("request", payload, _REQUEST_KEYS)
+    defects = _request_key_defects(payload, withdrawal_enabled=withdrawal_enabled)
     if "contract" in payload and payload["contract"] != REQUEST_CONTRACT:
         defects.append(f"request.contract must be {REQUEST_CONTRACT!r}")
     provider = payload.get("provider")
@@ -110,13 +149,16 @@ def _shape_defects(payload: Any) -> list[str]:
         not isinstance(provider, str) or PROVIDER_TOKEN.fullmatch(provider) is None
     ):
         defects.append("request.provider must match the provider token grammar")
-    association = payload.get("association")
-    if "association" not in payload:
-        return defects
+    if "association" in payload:
+        defects.extend(_association_defects(payload["association"]))
+    return defects
+
+
+def _association_defects(association: Any) -> list[str]:
+    """The ``association`` object's defects (unchanged rules, split out of the request check)."""
     if not isinstance(association, dict):
-        defects.append("request.association must be an object")
-        return defects
-    defects.extend(_key_defects("association", association, _ASSOCIATION_KEYS))
+        return ["request.association must be an object"]
+    defects = _key_defects("association", association, _ASSOCIATION_KEYS)
     if "source_model" in association and not _is_model(association["source_model"]):
         defects.append(
             "association.source_model must match the model grammar (at most 63 characters)"
@@ -141,15 +183,34 @@ def _object_type(model: str) -> str:
     return model.replace(".", "_")
 
 
+@dataclass(frozen=True, slots=True)
+class OdooIngressRequest:
+    """One translated request: the fact, its ``source_ref``, the op and a withdrawal's reason."""
+
+    fact: ObservedAssociationFact
+    source_ref: str
+    op: str = relwire.OP_ASSERT
+    reason: str | None = None
+
+
 def translate(payload: Any) -> tuple[ObservedAssociationFact, str]:
-    """The fact and ``source_ref`` one request states, or ``OdooIngressRefusedError``.
+    """The fact and ``source_ref`` of a request read without withdrawal (flag off)."""
+    request = translate_request(payload, withdrawal_enabled=False)
+    return request.fact, request.source_ref
+
+
+def translate_request(payload: Any, *, withdrawal_enabled: bool) -> OdooIngressRequest:
+    """The request one payload states, or ``OdooIngressRefusedError``.
+
+    With ``withdrawal_enabled`` off, ``op``, ``evidence_version`` and ``reason``
+    are unknown keys, refused exactly as before lane N21.
 
     The translation rule is the contract's (§2, UP-4): object type = model with
     ``.`` -> ``_``; category = source model with ``.`` -> ``_``, upper-cased;
     record ids as strings; type id 1; ``source_ref`` =
     ``odoo:{source_model}/{source_record_id}#{from.field}->{to.field}``.
     """
-    defects = _shape_defects(payload)
+    defects = _shape_defects(payload, withdrawal_enabled=withdrawal_enabled)
     if defects:
         raise OdooIngressRefusedError("; ".join(defects))
     association = payload["association"]
@@ -163,6 +224,7 @@ def translate(payload: Any) -> tuple[ObservedAssociationFact, str]:
         to_record_id=str(target["record_id"]),
         category=_object_type(source_model).upper(),
         type_id=ASSOCIATION_TYPE_ID,
+        evidence_version=payload.get(relwire.EVIDENCE_VERSION) if withdrawal_enabled else None,
     )
     grammar_defects = [
         f"{name} {value!r} does not fit the association-key grammar"
@@ -179,4 +241,9 @@ def translate(payload: Any) -> tuple[ObservedAssociationFact, str]:
         f"odoo:{source_model}/{association['source_record_id']}"
         f"#{origin['field']}->{target['field']}"
     )
-    return fact, source_ref
+    return OdooIngressRequest(
+        fact,
+        source_ref,
+        payload.get(relwire.OP, relwire.OP_ASSERT) if withdrawal_enabled else relwire.OP_ASSERT,
+        payload.get(relwire.REASON) if withdrawal_enabled else None,
+    )

@@ -1,0 +1,8 @@
+{
+  "conclusion": "success",
+  "head_sha": "@REV:synthetic/alpha@",
+  "peer_sha": "@REV:synthetic/beta@",
+  "repository": "synthetic/alpha",
+  "run_id": 424242,
+  "workflow": "synthetic-ci"
+}

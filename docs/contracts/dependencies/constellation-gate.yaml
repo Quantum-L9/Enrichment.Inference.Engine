@@ -74,7 +74,11 @@ usages:
 
   - purpose: Gate-only egress — relationship evidence sync (CEG action `sync`, targetedge endpoint)
     source_file: app/engines/packet_router.py
-    pattern: GateClient.execute(action="sync", payload={entity_type, batch:[{from_id, to_id, evidence_ref, source_ref, confidence, assertion_status, polarity, source_revision?, expires_at?, observed_association?}]})
+    pattern: GateClient.execute(action="sync", payload={entity_type, batch:[{from_id, to_id, evidence_ref, source_ref, confidence, assertion_status, polarity, source_revision?, expires_at?, observed_association?, evidence_version?, op?}]})
+
+  - purpose: Gate-only egress — relationship evidence withdrawal (lane N21, contract v1 acceptance; CEG action `sync`, the same targetedge endpoint; only with L9_RELATIONSHIP_WITHDRAWAL_ENABLED on)
+    source_file: app/engines/packet_router.py
+    pattern: GateClient.execute(action="sync", payload={entity_type, batch:[{relationship_type, evidence_ref, from_id, to_id, evidence_version, op:"withdraw", reason}]}); ack relationship_ack_schema "ceg.relationship_withdrawal_ack.v1", relationship_rows:[{index, evidence_ref, op, outcome, stored_version, incoming_version, detail?}] (CEG M2-L9 PR #666 @054b37f)
 
   - purpose: Gate-only egress — graph match / outcomes (CEG actions `match`, `outcomes`)
     source_file: app/engines/graph_sync_client.py

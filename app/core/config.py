@@ -201,6 +201,22 @@ class Settings(BaseSettings):
     # Off: no marker key is built or sent; behaviour is byte-identical to before.
     # Env L9_GRAPH_CONFLICT_MARKER_ENABLED.
     l9_graph_conflict_marker_enabled: bool = False
+    # Campaign eie-domain-neutral-dogfood E5 (OD-4): request v2.1 observations
+    # are qualified (per-field `evidence_classes` admissibility; a value every
+    # other value precedes in `observed_at` supersedes them, anything else stays
+    # conflicting) and become inference premises; each derivation names every
+    # input's source (A8), and an observation-bearing request runs one inference
+    # pass with no provider pass. Off: byte-identical to before.
+    # Env L9_OBSERVATION_PREMISES_ENABLED.
+    l9_observation_premises_enabled: bool = False
+    # Campaign eie-domain-neutral-dogfood E5b (proposed, not yet a contract): a
+    # rule condition may compare two fields of the same entity (`value_from`)
+    # with EQUALS, GT, LT, GTE or LTE. Its own flag, not the observation one:
+    # the comparator is generic, works with or without observations, and is
+    # verified and rolled out on its own. Off: a `value_from` condition never
+    # holds, and a literal-only rule set is byte-identical.
+    # Env L9_RULE_FIELD_REFERENCES_ENABLED.
+    l9_rule_field_references_enabled: bool = False
     graph_sync_entity_type: str = ""
     graph_sync_id_property: str = ""
     # Lane L5-GUARD bounds (values only; the guard itself has no switch). While
@@ -247,6 +263,12 @@ class Settings(BaseSettings):
     # call answers `refused/PROVIDER_NOT_BOUND`. Read through
     # `observed_association_ingest_sources`; anything malformed reads as {}.
     l9_observed_association_ingest_sources_json: str = ""
+    # Relationship-evidence withdrawal v1 (lane N21, N21 contract v1 acceptance;
+    # docs/contracts/observed-association-ingest.md *Withdrawal*). Off by
+    # default: the ingest action refuses `op`, `evidence_version` and `reason` as
+    # unknown keys, no row carries them and nothing is recorded, byte-identical
+    # to before.
+    l9_relationship_withdrawal_enabled: bool = False
 
     cb_failure_threshold: int = 5
     cb_cooldown_seconds: int = 60

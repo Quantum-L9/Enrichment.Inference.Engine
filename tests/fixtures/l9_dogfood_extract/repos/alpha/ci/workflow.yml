@@ -1,0 +1,8 @@
+name: synthetic-ci
+jobs:
+  test:
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: synthetic/beta
+          ref: 0123456789abcdef0123456789abcdef01234567
