@@ -158,14 +158,33 @@ def _cartridge() -> dict:
     return yaml.safe_load(CARTRIDGE.read_text(encoding="utf-8"))
 
 
-def test_the_derived_field_is_governed_and_graph_only() -> None:
+def test_the_committed_cartridge_is_unchanged() -> None:
+    """Outside the window EIE serves the committed cartridge, which CEG's TEST_ONLY.json mirrors."""
     (station,) = [n for n in _cartridge()["ontology"]["nodes"] if n["label"] == "Station"]
+    props = {p["name"]: p for p in station["properties"]}
+    assert "graphonly" not in props[FIELD]
+    assert _cartridge()["inference_rules"] == []
+
+
+def _overlay() -> dict:
+    return yaml.safe_load(rail.n19_overlay(CARTRIDGE.read_text(encoding="utf-8")))
+
+
+def test_the_window_overlay_makes_the_field_graph_only_and_adds_the_rule() -> None:
+    spec = _overlay()
+    (station,) = [n for n in spec["ontology"]["nodes"] if n["label"] == "Station"]
     props = {p["name"]: p for p in station["properties"]}
     assert props[FIELD].get("graphonly") is True
     assert f"{FIELD}_provenance" in props
-    (rule,) = _cartridge()["inference_rules"]
+    (rule,) = spec["inference_rules"]
     assert [o["field"] for o in rule["outputs"]] == [FIELD]
     assert [c["field"] for c in rule["conditions"]] == ["region"]
+    # Nothing else moves: the overlay is the committed cartridge plus these two changes.
+    committed = _cartridge()
+    for name in ("ontology", "inference_rules"):
+        spec.pop(name)
+        committed.pop(name)
+    assert spec == committed
 
 
 async def _converge(monkeypatch: pytest.MonkeyPatch, schema: dict[str, str]) -> dict:
@@ -199,7 +218,7 @@ async def _converge(monkeypatch: pytest.MonkeyPatch, schema: dict[str, str]) -> 
             idempotency_key=WIRE,
         )
     )
-    spec = _cartridge()
+    spec = _overlay()
     request = EnrichRequest(
         entity={"id": S, "station_id": S, "title": "TEST_ONLY", "postal_code": "94105"},
         object_type="synthneutral",

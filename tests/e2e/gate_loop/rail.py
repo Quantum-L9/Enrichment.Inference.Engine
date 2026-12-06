@@ -3373,9 +3373,22 @@ def c_sweep_consumer(p: str) -> list[Result]:
 
 #: The rule CEG's synthneutral pack authorizes; its finding is the one retracted.
 N19_RULE = "infer_geography_from_postal_code"
-#: The governed graph-only value EIE's rail rule derives from the seeded region (SPEC B2, option
-#: (a): cartridges/synthneutral declares band graphonly and the rule n19-band-from-region-west).
+#: The governed value EIE's rule derives from the seeded region (SPEC B2). Inside the case's window
+#: only, the cartridge EIE loads is the overlay below: band graph-only, plus the rule.
 N19_DERIVED_FIELD = "band"
+#: EIE's own rule over the region CEG seeds; applied only in the window (n19_overlay).
+N19_EIE_RULE = {
+    "rule_id": "n19-band-from-region-west",
+    "conditions": [{"field": "region", "operator": "EQUALS", "value": "West"}],
+    "outputs": [
+        {"field": N19_DERIVED_FIELD, "value_expr": "west", "derivation_type": "classification"}
+    ],
+    "confidence": 0.9,
+    "priority": 10,
+    "rule_or_model_version": "synthneutral-rail-n19",
+}
+#: The cartridge EIE serves the rail (scripts/rail.sh assemble_domains copies it here at `up`).
+N19_EIE_CARTRIDGE = STATE / "eie_domains" / "synthneutral" / "spec.yaml"
 #: A postal code the rule maps to no region: the premise of the accepted finding is superseded.
 N19_NON_US_POSTAL_CODE = "SW1A 1AA"
 N19_SETTLE_S = 90.0
@@ -3509,8 +3522,36 @@ def n19_station(station: str) -> dict:
     return {r[0].strip('"'): ", ".join(r[1:]) for r in rows if len(r) >= 2}
 
 
-def _n19_window(enabled: bool) -> dict:
-    """Recreate EIE and the graph worker with joint retraction v1 on (or back off) and wait ready."""
+def n19_overlay(spec_text: str) -> str:
+    """The rail cartridge as EIE serves it inside the case's window (declared Rig).
+
+    The derived field becomes graph-only, so the provider is planned for it only when a run turns
+    the toggle on, and EIE gains one rule deriving it from the region CEG seeds. Everything else
+    is the committed cartridge, which stays byte-identical outside the window (and is what CEG's
+    TEST_ONLY.json mirrors).
+    """
+    try:
+        import yaml  # only this case edits YAML; the rail's host interpreter may lack it
+    except ImportError as exc:
+        raise ProbeError("the retraction window needs PyYAML on the rail host") from exc
+    spec = yaml.safe_load(spec_text)
+    (station,) = [n for n in spec["ontology"]["nodes"] if n["label"] == "Station"]
+    for prop in station["properties"]:
+        if prop["name"] == N19_DERIVED_FIELD:
+            prop["graphonly"] = True
+    spec["inference_rules"] = [*(spec.get("inference_rules") or []), dict(N19_EIE_RULE)]
+    return yaml.safe_dump(spec, sort_keys=False)
+
+
+def _n19_window(enabled: bool, committed: bytes | None = None) -> dict:
+    """Recreate EIE and the graph worker with joint retraction v1 on (or back off) and wait ready.
+
+    On: EIE's cartridge is the overlay. Off: the committed bytes are restored first.
+    """
+    if enabled:
+        N19_EIE_CARTRIDGE.write_text(n19_overlay(N19_EIE_CARTRIDGE.read_text(encoding="utf-8")))
+    elif committed is not None:
+        N19_EIE_CARTRIDGE.write_bytes(committed)
     env = {"GL_RETRACTION": "true" if enabled else "false"}
     up = rail(
         "compose",
@@ -3609,6 +3650,7 @@ def c_retraction_v1(p: str) -> list[Result]:
     obs: dict = {"station_withdrawn": s_id, "station_kept": t_id}
     try:
         obs["operator_step"] = {"ceg_admin_init_schema": ceg_init_schema("synthneutral")}
+        committed = N19_EIE_CARTRIDGE.read_bytes()
         obs["window_on"] = _n19_window(True)
         try:
             s = _n19_station_flow(s_id, provider_answers_field=False)
@@ -3641,7 +3683,7 @@ def c_retraction_v1(p: str) -> list[Result]:
                 )
             replay_after = n19_station(s_id)
         finally:
-            obs["window_off"] = _n19_window(False)
+            obs["window_off"] = _n19_window(False, committed)
     except ProbeError as exc:
         return [not_run(rid, "N19", p, a, str(exc), **obs) for rid in ids]
 

@@ -1,7 +1,7 @@
 # Lane N19 — rail proof of joint retraction v1 (EIE + Gate + CEG), TEST_ONLY
 
 CTO assignment after #541 (N17, merge `fbe46a6`). Branch `agent/eie/n19-retraction-rail` from
-`origin/main` `fbe46a6`. Status: **SPEC for CTO approval; no code yet.**
+`origin/main` `fbe46a6`. Status: **SPEC approved (CTO ANSWER); built as in §6.**
 
 Labels: **O** observed (EIE `fbe46a6`, CEG `baf8c42`), **I** inferred, **U** unknown.
 
@@ -78,3 +78,36 @@ enriched row with a higher `sync_version` and `withdrawn_fields`, and CEG's ack 
 - **Q2 (B2):** may the rail cartridge gain one EIE rule (`region` → `band`), with the CTO refreshing
   CEG's `TEST_ONLY.json` digest? Or is the proof scoped differently?
 - **Q3 (B3):** confirm that I build the case and its unit tests, and the CTO runs the rail.
+
+## 6. As built
+
+- **B1:** fixed in N17b (#545); the rail matches on `finding_key` = SHA-256 of CEG's wire key,
+  entity, field and rule (`n19_finding_identity`, the same as `graph_return_channel.finding_identity`).
+- **B2, option (a), applied as a window overlay** (within the CTO's Q2 grant: "pick a derived
+  field the deterministic provider is never asked for, and say which"): `band`.
+  - **The committed rail cartridge is unchanged.** Its sha256 stays `784c509bc07a` (CEG r10's recorded digest), so the mirror
+    holds. Changing it broke the M-F11 witnesses in
+    `tests/contracts/test_converge_sync_provenance_contract.py`, which build their domain from it and
+    converge with schema `{band}`; graph-only would leave nothing to plan.
+  - **Inside the case's window only** (declared Rig), `n19_overlay` rewrites the copy EIE loads
+    (`$GL_STATE_DIR/eie_domains/synthneutral/spec.yaml`): `band` becomes `graphonly: true` (it
+    already declares `band_provenance`, as the CEG pack does), and one rule is added,
+    `n19-band-from-region-west` (`region` EQUALS West → `band` = `west`). The committed bytes are
+    restored when the window closes.
+  - **S.** The consuming converge runs with the toggle on and does not name `region`: the
+    deterministic provider echoes every value the entity carries, so naming `region` would make the
+    seeded value provider evidence. The rule derives `band` from the seed alone, and the graph-only
+    capture sends it labelled `enriched`.
+  - **T** names `band`, so the provider answers it and its value has provider evidence (RV-6).
+  - **Proof.** Shown in-process, against the overlay, by
+    `tests/unit/test_retraction_rail_requirements.py::test_b2_*`.
+- **Window.** Joint retraction v1 is on only inside the case (`GL_RETRACTION=true` recreates
+  `graph` and `enrichment-engine`, then restores them); the compose defaults are `false`.
+- **CEG pin `ac139b7`**, not `baf8c42`:
+  - Main had moved the pin to `f356d57` (#547, #662's frozen head, for the W5-S rail), which does
+    not contain #660.
+  - `ac139b7` is CEG main's squash-merge of #662 and contains #660 (`baf8c42`).
+  - The bound fixtures are byte-identical to both. The pair record was regenerated with
+    `check_domain_compatibility.py` (exit 2, as before): only `ceg_source_revision`, `observed_at`
+    and `spec_path` changed. `1ebf9467` and `f356d57` are retired.
+- **Not run here.** The rail itself, which the CTO runs at the integrated heads.

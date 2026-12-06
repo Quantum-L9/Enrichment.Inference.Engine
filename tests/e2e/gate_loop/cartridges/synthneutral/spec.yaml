@@ -15,10 +15,7 @@ ontology:
     - {name: station_id, type: string, required: true}
     - {name: title, type: string, required: true}
     - {name: max_load, type: float}
-    # Lane N19 (retraction_v1): `band` is graph-only, so the provider is planned for it only
-    # when a run turns the graph-only toggle on; inference_rules below derives it from the
-    # region CEG seeds, and a retraction of that finding withdraws it.
-    - {name: band, type: string, graphonly: true}
+    - {name: band, type: string}
     # Sync provenance (EIE_NATIVE_DOMAIN_SPEC.md): `band` and `handled_kinds` sync
     # in full mode (observed and enriched, labelled); every other field is legacy.
     - {name: band_provenance, type: enum, values: [observed, enriched]}
@@ -78,15 +75,4 @@ subjects:
     node: Station
     fields: [title, max_load, band, postal_code, region, handled_kinds, note]
     ceg_owned: []
-# Lane N19 (retraction_v1): EIE's own rule over the region CEG's
-# infer_geography_from_postal_code seeds. Its output is graph-only and governed
-# (band_provenance), so a value derived only from that finding can be withdrawn.
-inference_rules:
-- rule_id: n19-band-from-region-west
-  conditions:
-  - {field: region, operator: EQUALS, value: West}
-  outputs:
-  - {field: band, value_expr: "west", derivation_type: classification}
-  confidence: 0.9
-  priority: 10
-  rule_or_model_version: synthneutral-rail-n19
+inference_rules: []
