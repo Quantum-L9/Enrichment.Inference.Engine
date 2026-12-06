@@ -67,7 +67,28 @@ Run `20261204T053930Z-ed25519`, `--cases conflict_marker_v1`. The rail was a tes
 
 Run 1 (`20261204T053118Z`) failed every step on a defect in the case: the v2 payload left out `object_type`, a v1 member that v2 still carries. EIE refused the payload, so no converge completed. Fixed in `2f19c7f2`. No product change.
 
-## CTO-QUESTION (open; the case is built on the proposed defaults)
+## Review and audit (2026-12-04 to 12-06)
 
-- **Q-A (step 4, `unknown`).** EIE emits `F_state: unknown` only from a `field_evidence` entry with state `unknown`. That needs a requested field no reply answered. The rail's deterministic provider answers every target, and the only run that leaves fields unknown is a budget-exhausted, degraded converge, which EIE never syncs. So EIE cannot send `unknown` on this rail without a stand-in writer signing as EIE, which would prove nothing about EIE. EIE proposes NOT OBSERVABLE ON RAIL, UNKNOWN, with CEG's L5B-4 integration test covering storage. The alternative is a rail provider mode that withholds a named field; that is product-adjacent and not in this lane's paths. Which do you want?
-- **Q-B (fixtures).** EIE reads the brief's "flags on the rail only" as approval of the three CEG env entries and the one EIE env entry above, in the protected rail compose file, with no other edit. Please confirm.
+- **Codex P2.** CM-1's `cm_conflict_carries` now requires well-formed candidates, and the observation (value, confidence) pairs as sent (`78871f24`).
+- **Auditor finding (`57dc0378`).** CM-3 counts a clearing only of a marker CM-1 read back as stored: state `conflicting`, with the candidates as sent. The auditor's test passes unedited (`73db6ea9`).
+- **N20 unit test decoupled from the rail fixture.** `tests/unit/test_n20_conflict_marker.py` read this rail cartridge, so the new `compliance.pii.fields: []` broke its Q2 state-only assertion.
+  - Per the CTO ANSWER, it now reads `tests/fixtures/n20_synthneutral_no_pii.spec.yaml`. That file is a frozen copy of the rail cartridge as of EIE main `a5fd64ca`, before #549, with no `compliance.pii`.
+  - No assertion is changed. N20's Q2 contract, "no PII declaration, state only", stays tested.
+  - The change only decouples the unit test from the rail fixture.
+
+## Residuals
+
+- **CM-4 (`F_state: unknown`): NOT OBSERVABLE ON RAIL, UNKNOWN.** Accepted in the CTO ANSWER (Q-A).
+  - The rail's deterministic provider never yields `unknown` for a requested field.
+  - The only run that leaves fields unknown is budget-exhausted. Such a run is degraded and EIE never syncs it.
+  - A stand-in writer signing as EIE would prove nothing about EIE.
+  - CEG-side proof: CEG M2-L5B's L5B-4 integration test, which covers storing `unknown` as an annotation that never clears an observed value.
+  - A rail provider mode that can yield `unknown` is out of this lane.
+
+## CTO-QUESTION (open)
+
+- **Q-B (fixtures).** The case changes the protected rail compose file (`compose.gate_loop.yml`) by exactly four env entries, and nothing else:
+  - three on the CEG graph service: `SYNC_CONFLICT_MARKER_ENABLED`, `MATCH_CONSUMER_CONTRACT_ENABLED` and `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, all `"true"`;
+  - one on EIE: `L9_GRAPH_CONFLICT_MARKER_ENABLED: ${GL_EIE_CONFLICT_MARKER:-false}`.
+
+  Confirm that "flags on the rail only" covers exactly these.
