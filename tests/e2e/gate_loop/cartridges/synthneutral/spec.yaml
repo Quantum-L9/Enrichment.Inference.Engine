@@ -76,3 +76,9 @@ subjects:
     fields: [title, max_load, band, postal_code, region, handled_kinds, note]
     ceg_owned: []
 inference_rules: []
+# N22 (rail fixture, conflict carrier v1 / D16): no Station field is PII-class, so
+# EIE may send a governed field's conflict candidates (F_conflict), not only its
+# state. CEG's TEST_ONLY synthneutral pack declares no PII either.
+compliance:
+  pii:
+    fields: []

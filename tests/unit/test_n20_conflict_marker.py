@@ -387,11 +387,15 @@ def test_markers_need_an_endpoint_that_declares_line_provenance() -> None:
 
 # ── wiring: handlers.converge_graph_fields on the TEST_ONLY synthneutral cartridge ──
 
+# A frozen copy of the rail cartridge without a compliance.pii declaration (#549), so N20's Q2
+# contract (no declaration: state only) is tested independently of the rail fixture, which now
+# declares its fields non-PII for the cross-engine conflict_marker_v1 case.
 SYNTH_SPEC = yaml.safe_load(
-    (
-        Path(__file__).resolve().parents[1] / "e2e/gate_loop/cartridges/synthneutral/spec.yaml"
-    ).read_text(encoding="utf-8")
+    (Path(__file__).resolve().parents[1] / "fixtures/n20_synthneutral_no_pii.spec.yaml").read_text(
+        encoding="utf-8"
+    )
 )
+assert "compliance" not in SYNTH_SPEC  # the fixture's premise; Q2's state-only path
 
 
 async def _converge_fields(monkeypatch: pytest.MonkeyPatch, settled: dict[str, Any]) -> dict:
