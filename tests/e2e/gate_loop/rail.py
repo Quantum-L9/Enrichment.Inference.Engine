@@ -3624,9 +3624,7 @@ def _n19_station_flow(eid: str, *, provider_answers_field: bool) -> dict:
         "execute", converge_payload(eid, "synthneutral", extra=moved, schema=with_code)
     )
     flow["r4_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
-    flow["retractions"] = _n19_wait(
-        lambda: n19_retractions(eid), lambda rows: bool(rows), N19_SETTLE_S
-    )
+    flow["retractions"] = _n19_wait(lambda: n19_retractions(eid), bool, N19_SETTLE_S)
     flow["graph_results_r4"] = gate_events(since, "graph-inference-result")
     return flow
 
