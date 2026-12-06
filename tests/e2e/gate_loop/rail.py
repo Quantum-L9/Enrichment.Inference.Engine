@@ -3990,6 +3990,9 @@ def c_conflict_marker_v1(p: str) -> list[Result]:
         }
         req["CM-3"] = cm_requirements(
             "CM-3",
+            # Auditor #549: a clearing is only of a marker CM-1 read back as stored.
+            marker_stored_before=st1.get("state") == "conflicting"
+            and cm_conflict_carries(st1.get("conflict")),
             converge_completed=_converge_completed(c3),
             newer_enriched_row_acknowledged=leg3,
             marker_cleared_and_observed_value_kept=cm_untouched(st3),
