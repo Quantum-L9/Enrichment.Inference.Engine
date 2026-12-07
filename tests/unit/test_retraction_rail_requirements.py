@@ -419,3 +419,49 @@ def test_audit_rv6_fails_when_the_kept_stations_finding_was_never_retracted(
         "RV-6 passed with no retraction of T's finding: K proves a value is kept when its "
         "finding is retracted, so the retraction must be observed"
     )
+
+
+# ── auditor (#566 re-audit at 8d4ce825): RV-5's snapshot must allow the version to advance ──
+#
+# RV-5 now compares the post-withdrawal read with R3's readback (postal_code moved by R4).
+# CEG's synthneutral Station declares `sync_version` (tests/fixtures/test_only_packs/synthneutral/
+# spec.yaml at d5493ec9: the stale-write guard), and both R4's converge row and the withdrawal row
+# are enriched rows at a strictly higher sync_version (RV-4 requires it), so on a faithful run the
+# stored version moves between R3 and the read after. Exact equality then fails RV-5 on every
+# real run. The comparison must exclude what the withdrawal row is required to change.
+
+
+class _VersionedStation:
+    """A monkeypatch whose station fakes carry the node's sync_version, as CEG stores it."""
+
+    def __init__(self, mp: pytest.MonkeyPatch) -> None:
+        self._mp = mp
+
+    def setattr(self, target: object, name: str, value: object) -> None:
+        if name == "_n19_station_flow":
+            inner = value
+
+            def flow(eid: str, *, provider_answers_field: bool) -> dict:
+                out = inner(eid, provider_answers_field=provider_answers_field)
+                out["node_r3"] = {**out["node_r3"], "sync_version": "3"}
+                return out
+
+            value = flow
+        elif name == "n19_station":
+            inner_station = value
+
+            def station(eid: str) -> dict:
+                return {**inner_station(eid), "sync_version": "5"}  # R4 at 4, withdrawal at 5
+
+            value = station
+        self._mp.setattr(target, name, value)
+
+
+def test_audit_rv5_passes_when_only_the_version_advanced(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    verdicts = _audit_rail(_VersionedStation(monkeypatch), tmp_path)  # type: ignore[arg-type]
+    assert verdicts["RV-5"] == "PASS", (
+        "RV-5 failed a faithful withdrawal: the withdrawal row is required to carry a higher "
+        "sync_version, so the stored version cannot equal R3's"
+    )
