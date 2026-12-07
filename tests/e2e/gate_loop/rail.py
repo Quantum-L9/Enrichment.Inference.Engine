@@ -3494,31 +3494,39 @@ def rv5_withdrawn(
     node: dict,
     before: dict | None = None,
 ) -> bool:
-    """RV-5: CEG's ack reports the field withdrawn, and the graph no longer holds it.
+    """RV-5: CEG's ack reports the field withdrawn, and the graph no longer holds its value.
 
-    With ``before`` (the station as it stood before the withdrawal), R6 also holds: the
-    withdrawal removed the field and its companion and every other property is unchanged.
+    With ``before`` (the station as it stood before the withdrawal), R6 holds to CEG's owner
+    contract (M2-L3 SPEC.md:22; engine/sync/generator.py ``_withdrawal_clauses`` at d5493ec9):
+    the value is gone; ``<F>_confidence`` is gone or, when capture is off, untouched;
+    ``<F>_provenance`` is retained and still ``enriched``; every ``sync_version*`` property
+    strictly increases; and every other property is unchanged.
     """
     block = (ack or {}).get("withdrawals") or {}
     reported = {"id": entity_id, "field": field_name} in (block.get("withdrawn") or [])
-    gone = node.get(field_name) is None and node.get(f"{field_name}_provenance") is None
-    if before is not None:
-        dropped = (field_name, f"{field_name}_provenance", N19_VERSION_PROPERTY)
-        rest = {k: v for k, v in node.items() if k != N19_VERSION_PROPERTY}
-        gone = gone and rest == {k: v for k, v in before.items() if k not in dropped}
-        gone = gone and _n19_version_advanced(
-            before.get(N19_VERSION_PROPERTY), node.get(N19_VERSION_PROPERTY)
-        )
-    return reported and gone
+    gone = node.get(field_name) is None
+    if before is None:
+        return reported and gone
+    provenance = f"{field_name}_provenance"
+    confidence = f"{field_name}_confidence"
+    retained = node.get(provenance) == "enriched" and before.get(provenance) == "enriched"
+    confidence_ok = node.get(confidence) is None or node.get(confidence) == before.get(confidence)
+    versions = {k for k in {*node, *before} if k.startswith(N19_VERSION_PROPERTY)}
+    advanced = all(_n19_version_advanced(before.get(k), node.get(k)) for k in versions)
+    owned = {field_name, provenance, confidence, *versions}
+    rest_after = {k: v for k, v in node.items() if k not in owned}
+    rest_before = {k: v for k, v in before.items() if k not in owned}
+    return (
+        reported and gone and retained and confidence_ok and advanced and rest_after == rest_before
+    )
 
 
 def _n19_version_advanced(before: object, after: object) -> bool:
     """The withdrawal row is an enriched row at a strictly higher sync_version (RV-4).
 
     CEG's synthneutral Station stores ``sync_version`` (its stale-write guard), so R4 and the
-    withdrawal move it between R3's read and the read after: R6's "every other property
-    unchanged" excludes it, and it may only go up. Absent on both sides, there is nothing to
-    compare.
+    withdrawal move it between R3's read and the read after: it may only go up. Absent on both
+    sides, there is nothing to compare.
     """
     if before is None and after is None:
         return True

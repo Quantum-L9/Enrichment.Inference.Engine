@@ -110,6 +110,34 @@ def test_rv5_needs_the_ack_and_the_graph_readback() -> None:
     assert not rail.rv5_withdrawn(None, S, FIELD, {})
 
 
+def test_rv5_holds_cegs_owner_contract_against_the_station_before() -> None:
+    """CEG ruling (#566, CEG d5493ec9): value gone, provenance retained, version up, rest same."""
+    ack = {"withdrawals": {"withdrawn": [{"id": S, "field": FIELD}], "not_applicable_observed": []}}
+    prov = f"{FIELD}_provenance"
+    before = {"title": "t", FIELD: "west", prov: "enriched", "sync_version": "3"}
+    after = {"title": "t", prov: "enriched", "sync_version": "5"}
+    assert rail.rv5_withdrawn(ack, S, FIELD, after, before=before)
+    # The value survives.
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, FIELD: "west"}, before=before)
+    # The provenance record disappears or changes.
+    no_prov = {k: v for k, v in after.items() if k != prov}
+    assert not rail.rv5_withdrawn(ack, S, FIELD, no_prov, before=before)
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, prov: "observed"}, before=before)
+    # Another property changes or is lost.
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, "title": "u"}, before=before)
+    assert not rail.rv5_withdrawn(
+        ack, S, FIELD, {prov: "enriched", "sync_version": "5"}, before=before
+    )
+    # The version does not strictly increase.
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, "sync_version": "3"}, before=before)
+    # Confidence: cleared when capture is on, untouched when off; never changed.
+    conf = f"{FIELD}_confidence"
+    with_conf = {**before, conf: "0.9"}
+    assert rail.rv5_withdrawn(ack, S, FIELD, after, before=with_conf)
+    assert rail.rv5_withdrawn(ack, S, FIELD, {**after, conf: "0.9"}, before=with_conf)
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, conf: "0.1"}, before=with_conf)
+
+
 def test_rv6_needs_no_withdrawal_and_the_value_unchanged() -> None:
     assert rail.rv6_kept(0, '"det:band"', '"det:band"')
     assert not rail.rv6_kept(1, '"det:band"', '"det:band"')

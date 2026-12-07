@@ -111,4 +111,16 @@ enriched row with a higher `sync_version` and `withdrawn_fields`, and CEG's ack 
 - **Audit (#566).** RV-5 compares S after the withdrawal with S after R3 (with R4's postal-code
   move applied), less the field and its companion, so any other lost property fails it (R6).
   RV-6 needs a recorded retraction of T's own finding before "kept" counts (K).
+- **R6 / RV-5 amended to CEG's owner contract (CTO ruling on #566, CEG main `d5493ec9`).** The
+  CTO rail run (20261207T004539Z-ed25519) found `band_provenance: "enriched"` kept after CEG acked
+  `band` withdrawn. CEG ruled that this is the contract, not a defect:
+  - M2-L3 `SPEC.md:22`: "The withdrawal advances the field's provenance/version record; nothing
+    observed is cleared."
+  - `engine/sync/generator.py:322-363` (`_withdrawal_clauses`) nulls only `n.<F>`, plus
+    `<F>_confidence` when capture is on.
+  - `<F>_provenance` is the ownership record precedence and the withdrawal classifier read; no
+    CEG reader treats it as evidence of a value (`graph_inference_trigger.py:891`).
+  So after a `withdrawals.withdrawn` ack RV-5 requires: `band` absent; `band_confidence` absent
+  or untouched; `band_provenance` retained and still `enriched`; every `sync_version*` strictly
+  higher; every other property unchanged.
 - **Not run here.** The rail itself, which the CTO runs at the integrated heads.
