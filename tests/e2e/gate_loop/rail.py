@@ -3376,6 +3376,8 @@ N19_RULE = "infer_geography_from_postal_code"
 #: The governed value EIE's rule derives from the seeded region (SPEC B2). Inside the case's window
 #: only, the cartridge EIE loads is the overlay below: band graph-only, plus the rule.
 N19_DERIVED_FIELD = "band"
+# The stored stale-write guard on CEG's synthneutral Station; every enriched row advances it.
+N19_VERSION_PROPERTY = "sync_version"
 #: EIE's own rule over the region CEG seeds; applied only in the window (n19_overlay).
 N19_EIE_RULE = {
     "rule_id": "n19-band-from-region-west",
@@ -3501,9 +3503,29 @@ def rv5_withdrawn(
     reported = {"id": entity_id, "field": field_name} in (block.get("withdrawn") or [])
     gone = node.get(field_name) is None and node.get(f"{field_name}_provenance") is None
     if before is not None:
-        dropped = (field_name, f"{field_name}_provenance")
-        gone = gone and node == {k: v for k, v in before.items() if k not in dropped}
+        dropped = (field_name, f"{field_name}_provenance", N19_VERSION_PROPERTY)
+        rest = {k: v for k, v in node.items() if k != N19_VERSION_PROPERTY}
+        gone = gone and rest == {k: v for k, v in before.items() if k not in dropped}
+        gone = gone and _n19_version_advanced(
+            before.get(N19_VERSION_PROPERTY), node.get(N19_VERSION_PROPERTY)
+        )
     return reported and gone
+
+
+def _n19_version_advanced(before: object, after: object) -> bool:
+    """The withdrawal row is an enriched row at a strictly higher sync_version (RV-4).
+
+    CEG's synthneutral Station stores ``sync_version`` (its stale-write guard), so R4 and the
+    withdrawal move it between R3's read and the read after: R6's "every other property
+    unchanged" excludes it, and it may only go up. Absent on both sides, there is nothing to
+    compare.
+    """
+    if before is None and after is None:
+        return True
+    try:
+        return int(str(after)) > int(str(before))
+    except (TypeError, ValueError):
+        return False
 
 
 def rv6_kept(withdrawals_for_entity: int, before: object, after: object) -> bool:
