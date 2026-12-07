@@ -47,8 +47,8 @@ COVERAGE_MIN ?= 71
 # Analyze (central Core) and locally is unchanged. When set, the same single
 # PR-fast pytest run also records coverage of app/: no second test run.
 # The C-15 floor (COVERAGE_MIN, .coveragerc fail_under) governs full-catalog
-# runs only; the PR-fast selection was never floored (.coveragerc [report]
-# comment), so this report passes --cov-fail-under=0 to keep that scope.
+# runs; this bounded report carries its own floor, --cov-fail-under=73, the
+# PR-fast selection's measured app coverage rounded down (#404, #402).
 # Sonar's own new-code gate judges the changed lines this report covers.
 PR_FAST_COVERAGE_XML ?=
 PR_FAST_COVERAGE_ARGS = $(if $(PR_FAST_COVERAGE_XML),--cov=app --cov-report=xml:$(PR_FAST_COVERAGE_XML) --cov-fail-under=73)
@@ -119,13 +119,18 @@ repo-check:  ## Non-mutating static gate: ruff check, no print() in service code
 #   # M-NIGHTLY-2: every CI-contract test, so a workflow change that breaks one
 #   # fails its own pull request rather than the deep nightly
 #     tests/ci/
-# tests/integration needs Neo4j, Redis, Postgres and pinned peers: it is not
-# PR-safe and runs with the full suite (repo-test, test-deep), not here.
+#   # PR-FAST-COVERAGE: every other collected file that passed run alone with
+#   # no Neo4j, Redis, Postgres, peers or Docker (classification in
+#   # docs/campaigns/last-mile-11-30-26/lanes/PR-FAST-COVERAGE.md), named one
+#   # by one so a later file is never swept in unseen
+# Every other collected file is service-bound and listed, with the job that
+# runs it and the service it needs, in tests/ci/pr_service_bound_tests.json;
+# tests/ci/test_pr_test_coverage.py fails on a file in neither place.
 # Quarantine deselections must be literal too: the
 # ledger is empty today, and a non-empty ledger fails here until its entries
 # are written below as `--deselect <nodeid>`, never hidden behind an expansion.
 # An empty or all-skipped selection fails.
-repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci and three named files
+repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci and the named PR-safe files
 	@quarantined="$$($(PYTHON) tools/pytest_quarantine_deselects.py)"; \
 	if [ -n "$${quarantined}" ]; then \
 	  echo "PR-fast: the quarantine ledger is not empty; list each entry in repo-test-fast as a literal --deselect" >&2; \
@@ -141,6 +146,75 @@ repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci 
 	  tests/architecture/test_no_bespoke_gate_transport.py \
 	  tests/test_pr21_packet_router.py \
 	  tests/ci/ \
+	  tests/compliance/test_architecture.py \
+	  tests/compliance/test_audit_engine_gates.py \
+	  tests/compliance/test_audit_reviewed_markers.py \
+	  tests/compliance/test_banned_patterns.py \
+	  tests/compliance/test_field_names.py \
+	  tests/compliance/test_import_resolution.py \
+	  tests/compliance/test_module_reachability.py \
+	  tests/compliance/test_mypy_ratchet.py \
+	  tests/compliance/test_retired_ratchet_invariants.py \
+	  tests/e2e/gate_loop/test_rail_harness.py \
+	  tests/engines/convergence/test_corrective_retrieval.py \
+	  tests/engines/convergence/test_hierarchical_synthesis.py \
+	  tests/eval/test_quality_harness.py \
+	  tests/integration/test_consensus_enrichment.py \
+	  tests/integration/test_converge_api.py \
+	  tests/integration/test_convergence_e2e.py \
+	  tests/integration/test_gap_fixes.py \
+	  tests/integration/test_native_domain_publication.py \
+	  tests/integration/test_native_version_policy.py \
+	  tests/integration/test_schema_proposal_node_ownership.py \
+	  tests/services/test_chassis_handlers.py \
+	  tests/services/test_contract_enforcement.py \
+	  tests/services/test_event_emitter.py \
+	  tests/services/test_graph_return_channel.py \
+	  tests/services/test_inference_rule_registry.py \
+	  tests/services/test_llm_clients.py \
+	  tests/services/test_outcome_delegator.py \
+	  tests/services/test_pg_models_index_names.py \
+	  tests/services/test_schema_promotion_worker.py \
+	  tests/test_agents.py \
+	  tests/test_api.py \
+	  tests/test_consensus_engine.py \
+	  tests/test_convergence_controller.py \
+	  tests/test_cost_tracker.py \
+	  tests/test_crm_clients.py \
+	  tests/test_crm_field_scanner.py \
+	  tests/test_crm_integration.py \
+	  tests/test_crm_writeback_orchestrator.py \
+	  tests/test_discover_scan_endpoints.py \
+	  tests/test_enrichment_orchestrator.py \
+	  tests/test_enrichment_profile.py \
+	  tests/test_enrichment_sources.py \
+	  tests/test_field_classifier.py \
+	  tests/test_field_confidence.py \
+	  tests/test_field_evidence_response_v2.py \
+	  tests/test_grade_engine.py \
+	  tests/test_inference_bridge_adapter.py \
+	  tests/test_kb_resolver.py \
+	  tests/test_loop_schemas.py \
+	  tests/test_loop_state.py \
+	  tests/test_meta_prompt_planner.py \
+	  tests/test_pass_telemetry.py \
+	  tests/test_pplx_research.py \
+	  tests/test_pr20_import_fix.py \
+	  tests/test_pr21_persistence.py \
+	  tests/test_pr22_converge_endpoint.py \
+	  tests/test_pr22_fields_endpoint.py \
+	  tests/test_rate_limiter.py \
+	  tests/test_rule_engine.py \
+	  tests/test_rule_loader.py \
+	  tests/test_schema_proposer.py \
+	  tests/test_schema_string_validators.py \
+	  tests/test_search_optimizer.py \
+	  tests/test_simulation_bridge.py \
+	  tests/test_telemetry.py \
+	  tests/test_uncertainty_engine.py \
+	  tests/test_validation_engine.py \
+	  tests/test_waterfall_autoregister.py \
+	  tests/test_waterfall_enrichment.py \
 	  -p no:xdist \
 	  --timeout=120 \
 	  --tb=short -q \
