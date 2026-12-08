@@ -6,8 +6,9 @@ Contract: ``docs/contracts/agents/protocols/packet-envelope.yaml`` *Ingress
 JSON object (non-JSON, non-UTF-8, JSON array, JSON scalar) traces
 ``parse_error`` and is re-injected byte-for-byte to the downstream handler; any
 other path is not parsed. The handler must catch exactly
-``json.JSONDecodeError``, ``UnicodeDecodeError`` and ``AttributeError`` —
-widening back to ``Exception`` fails the AST check.
+``ValueError`` (which covers ``json.JSONDecodeError``), ``RecursionError``,
+``UnicodeDecodeError`` and ``AttributeError`` — widening back to ``Exception``
+fails the AST check.
 
 L9_META:
   tier: 2
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +109,27 @@ async def test_malformed_body_traces_parse_error_and_passes_original_body(body: 
     assert seen["body"] == body
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"9" * 4301,
+        b'{"value": ' + b"9" * 4301 + b"}",
+        b"[" * (sys.getrecursionlimit() + 10) + b"]" * (sys.getrecursionlimit() + 10),
+    ],
+    ids=["oversized-int", "oversized-int-in-object", "deep-nesting"],
+)
+async def test_rem_oversized_int_and_deep_nesting_trace_parse_error(body: bytes) -> None:
+    logs, response, seen = await _dispatch(body)
+    entry = _traced(logs)
+    assert (entry["action"], entry["tenant"], entry["packet_id"]) == (
+        "parse_error",
+        "parse_error",
+        "parse_error",
+    )
+    assert response.headers["X-Packet-Id"] == "parse_error"
+    assert seen["body"] == body
+
+
 async def test_non_execute_path_is_not_parsed() -> None:
     body = b'{"action": "enrich", "tenant": "acme", "packet_id": "p-42"}'
     logs, response, seen = await _dispatch(body, path="/health")
@@ -145,7 +168,8 @@ def test_except_clause_handles_exactly_the_three_parse_error_types() -> None:
     handlers = [node for node in ast.walk(module) if isinstance(node, ast.ExceptHandler)]
     assert len(handlers) == 1, "chassis/middleware.py must keep exactly one except clause"
     assert _exception_names(handlers[0]) == {
-        "json.JSONDecodeError",
+        "ValueError",
+        "RecursionError",
         "UnicodeDecodeError",
         "AttributeError",
     }
