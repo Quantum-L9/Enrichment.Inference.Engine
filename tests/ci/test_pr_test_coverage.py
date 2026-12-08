@@ -58,12 +58,17 @@ PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 #: The service-bound files. The list must equal this set exactly, so changing
 #: it is an edit here a reviewer sees. Taken at main 9ff115e3 (2026-12-02); a
 #: file only ever leaves: it moves to RETIRED_SERVICE_BOUND, never back.
+#: One addition since: test_observed_association_ingest_rail.py, which #543
+#: added on 2026-12-06 after the freeze and which, like its sibling
+#: test_observed_relationship_producer.py, needs Gate and CEG checkouts. A
+#: changed-integration over-count hid it until the stale-path fix.
 FROZEN_SERVICE_BOUND = frozenset(
     {
         "tests/e2e/test_converge_through_gate.py",
         "tests/integration/test_cross_engine_native_release.py",
         "tests/integration/test_l5_guard_seam.py",
         "tests/integration/test_live_ceg_typed_row_contract.py",
+        "tests/integration/test_observed_association_ingest_rail.py",
         "tests/integration/test_observed_relationship_producer.py",
         "tests/integration/test_redis_idempotency_tenant_isolation.py",
         "tests/integration/test_two_writer_companion_resync_seam.py",
@@ -199,7 +204,7 @@ class Run:
     files of ``file::test`` selections, which run only part of a file and so never
     count as covering it; ``ignores`` are ``--ignore`` paths; ``env`` is the
     ``NAME=value`` environment the command sets for itself (``VAR=x pytest``) or
-    inherits from its step's ``env:``.
+    inherits from its step's ``env:``; ``plugins`` are the ``-p`` modules it loads.
     """
 
     paths: tuple[str, ...]
@@ -207,6 +212,7 @@ class Run:
     nodes: tuple[str, ...] = ()
     ignores: tuple[str, ...] = ()
     env: frozenset[str] = frozenset()
+    plugins: tuple[str, ...] = ()
 
 
 def _norm(path: str) -> str:
@@ -225,10 +231,13 @@ def _pytest_run(tokens: list[str], origin: str) -> Run | None:
         ignores: list[str] = []
         args = tokens[index + 1 :]
         skip: str | None = None
+        plugins: list[str] = []
         for arg in args:
             if skip is not None:
                 if skip == "--ignore":
                     ignores.append(_norm(arg))
+                elif skip == "-p":
+                    plugins.append(arg)
                 skip = None
             elif arg.startswith("--ignore="):
                 ignores.append(_norm(arg.split("=", 1)[1]))
@@ -240,7 +249,13 @@ def _pytest_run(tokens: list[str], origin: str) -> Run | None:
                 nodes.append(_norm(arg))
             else:
                 paths.append(_norm(arg))
-        return Run(tuple(paths if paths or nodes else ["."]), origin, tuple(nodes), tuple(ignores))
+        return Run(
+            tuple(paths if paths or nodes else ["."]),
+            origin,
+            tuple(nodes),
+            tuple(ignores),
+            plugins=tuple(plugins),
+        )
     return None
 
 
@@ -505,14 +520,30 @@ def _ignored(run: Run, path: str) -> bool:
     return any(_selects(ignore, path) for ignore in run.ignores)
 
 
+#: Plugins that narrow a run to a selection decided at run time (ci.yml
+#: `changed-integration` collects only the integration files a pull request
+#: changes, PR #500). A run that loads one may collect any file it names, but
+#: never runs a file whole on every pull request, so it covers none.
+SELECTION_PLUGINS = frozenset({"tests.deep_guard_selection"})
+
+
 def runs_whole_file(run: Run, path: str) -> bool:
     """True when *run* collects every test in *path* (a node selection does not)."""
+    if SELECTION_PLUGINS.intersection(run.plugins):
+        return False
     return any(_selects(target, path) for target in run.paths) and not _ignored(run, path)
+
+
+def _selected_by_plugin(run: Run, path: str) -> bool:
+    return bool(SELECTION_PLUGINS.intersection(run.plugins)) and any(
+        _selects(target, path) for target in run.paths
+    )
 
 
 def runs_any_of(run: Run, path: str) -> bool:
     """True when *run* collects at least one test in *path*."""
-    return (runs_whole_file(run, path) or path in run.nodes) and not _ignored(run, path)
+    collected = runs_whole_file(run, path) or path in run.nodes or _selected_by_plugin(run, path)
+    return collected and not _ignored(run, path)
 
 
 def covered_by(runs: Iterable[Run], universe: Iterable[str]) -> dict[str, list[str]]:
@@ -605,6 +636,66 @@ def test_every_test_file_runs_on_pull_requests_or_is_service_bound(
     universe: set[str], covered: dict[str, list[str]]
 ) -> None:
     assert not violations(universe, covered, service_bound())
+
+
+def named_paths_missing(runs: Iterable[Run], root: Path = ROOT) -> list[str]:
+    """Every literal path a run selects that is not in the tree.
+
+    pytest stops with a usage error (exit 4) and runs nothing at all when one
+    path it is given does not exist, so a single stale entry fails the whole
+    run, the required check included. Globs and ``--ignore`` paths are exempt:
+    a glob that matches nothing and a missing ignore change nothing.
+    """
+    missing = {
+        f"{path} (named by {run.origin})"
+        for run in runs
+        for path in (*run.paths, *run.nodes)
+        if path != "." and not any(char in path for char in "*?[") and not (root / path).exists()
+    }
+    return sorted(missing)
+
+
+def test_a_selection_plugin_run_covers_no_whole_file() -> None:
+    script = "pytest tests/integration -p tests.deep_guard_selection -p no:xdist --timeout=300"
+    [run] = Deriver().script_runs(script, "synthetic")
+    assert run.plugins == ("tests.deep_guard_selection", "no:xdist")
+    path = "tests/integration/test_converge_api.py"
+    assert not runs_whole_file(run, path)
+    assert runs_any_of(run, path)  # it may still collect the file, when changed
+    [plain] = Deriver().script_runs("pytest tests/integration -p no:xdist", "synthetic")
+    assert runs_whole_file(plain, path)
+
+
+def test_the_changed_integration_job_is_a_selection_run() -> None:
+    runs = [run for run in pull_request_runs() if ":changed-integration:" in run.origin]
+    assert runs
+    assert all(SELECTION_PLUGINS.intersection(run.plugins) for run in runs)
+
+
+def test_each_selection_plugin_still_narrows_collection() -> None:
+    for module in sorted(SELECTION_PLUGINS):
+        source = (ROOT / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
+        assert "def pytest_ignore_collect" in source, module
+
+
+def test_every_path_a_pull_request_run_names_exists() -> None:
+    # PR #502 named tests that #532, #528 (n14), R2-RET and #531's follow-up had
+    # already deleted with the code they covered; `make test-fast` then exited 4
+    # on every pull request ("file or directory not found").
+    assert not named_paths_missing(pull_request_runs())
+
+
+def test_a_missing_named_path_is_reported(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_here.py").write_text("def test_x():\n    pass\n")
+    runs = [
+        Run(("tests/test_here.py", "tests/test_gone.py", "tests/test_*.py"), "repo-test-fast"),
+        Run((".",), "other", nodes=("tests/test_node_gone.py",), ignores=("tests/absent",)),
+    ]
+    assert named_paths_missing(runs, tmp_path) == [
+        "tests/test_gone.py (named by repo-test-fast)",
+        "tests/test_node_gone.py (named by other)",
+    ]
 
 
 def test_service_bound_list_only_shrinks(universe: set[str], covered: dict[str, list[str]]) -> None:

@@ -56,6 +56,18 @@
       "reason": "1 skipped: no live CEG checkout supplied (CEG_REPO)"
     },
     {
+      "file": "tests/integration/test_observed_association_ingest_rail.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Run Integration Tests"
+        ]
+      },
+      "service": "Constellation.Gate seam harness and Cognitive.Engine.Graphs (with their .venv checkouts)",
+      "reason": "10 skipped: the observed-association-ingest rail needs Constellation.Gate (seam harness + .venv) and Cognitive.Engine.Graphs (.venv) checkouts"
+    },
+    {
       "file": "tests/integration/test_observed_relationship_producer.py",
       "owner": {
         "workflow": ".github/workflows/ci.yml",
