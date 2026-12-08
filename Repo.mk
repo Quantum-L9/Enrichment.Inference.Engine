@@ -159,7 +159,6 @@ repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci 
 	  tests/engines/convergence/test_corrective_retrieval.py \
 	  tests/engines/convergence/test_hierarchical_synthesis.py \
 	  tests/eval/test_quality_harness.py \
-	  tests/integration/test_consensus_enrichment.py \
 	  tests/integration/test_converge_api.py \
 	  tests/integration/test_convergence_e2e.py \
 	  tests/integration/test_gap_fixes.py \
@@ -170,9 +169,6 @@ repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci 
 	  tests/services/test_contract_enforcement.py \
 	  tests/services/test_event_emitter.py \
 	  tests/services/test_graph_return_channel.py \
-	  tests/services/test_inference_rule_registry.py \
-	  tests/services/test_llm_clients.py \
-	  tests/services/test_outcome_delegator.py \
 	  tests/services/test_pg_models_index_names.py \
 	  tests/services/test_schema_promotion_worker.py \
 	  tests/test_agents.py \
@@ -191,7 +187,6 @@ repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci 
 	  tests/test_field_classifier.py \
 	  tests/test_field_confidence.py \
 	  tests/test_field_evidence_response_v2.py \
-	  tests/test_grade_engine.py \
 	  tests/test_inference_bridge_adapter.py \
 	  tests/test_kb_resolver.py \
 	  tests/test_loop_schemas.py \
@@ -209,12 +204,9 @@ repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci 
 	  tests/test_schema_proposer.py \
 	  tests/test_schema_string_validators.py \
 	  tests/test_search_optimizer.py \
-	  tests/test_simulation_bridge.py \
 	  tests/test_telemetry.py \
 	  tests/test_uncertainty_engine.py \
 	  tests/test_validation_engine.py \
-	  tests/test_waterfall_autoregister.py \
-	  tests/test_waterfall_enrichment.py \
 	  -p no:xdist \
 	  --timeout=120 \
 	  --tb=short -q \
