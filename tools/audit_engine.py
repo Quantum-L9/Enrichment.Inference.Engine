@@ -287,7 +287,18 @@ def check_naming(files: list[Path], result: AuditResult):
         for yaml_file in kb_dir.rglob("*.yaml"):
             try:
                 data = yaml.safe_load(yaml_file.read_text())
-            except Exception:
+            except (yaml.YAMLError, OSError, UnicodeDecodeError):
+                counter += 1
+                result.add(
+                    severity="HIGH",
+                    code=f"H-{counter:03d}",
+                    rule=5,
+                    group="naming",
+                    message=f"Unreadable YAML file: {yaml_file.relative_to(REPO_ROOT)}",
+                    file=str(yaml_file.relative_to(REPO_ROOT)),
+                    line=0,
+                    fix_hint="Repair or remove the unreadable kb/ YAML file",
+                )
                 continue
             if isinstance(data, dict):
                 _check_yaml_keys(data, yaml_file, result, counter)

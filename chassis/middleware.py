@@ -34,7 +34,7 @@ class PacketTracingMiddleware(BaseHTTPMiddleware):
                 action = raw.get("action", "unknown")
                 tenant = raw.get("tenant", "unknown")
                 packet_id = raw.get("packet_id", "")
-            except Exception:
+            except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
                 action = tenant = packet_id = "parse_error"
 
             request = Request(
