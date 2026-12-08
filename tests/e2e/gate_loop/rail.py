@@ -32,6 +32,7 @@ never recorded, because one can carry command arguments.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -3366,6 +3367,422 @@ def c_sweep_consumer(p: str) -> list[Result]:
     ]
 
 
+# ── N19: joint retraction v1 through Gate (EIE N17/N17b, CEG #660 M2-L3) ─────────────────────
+# CEG's hand-off: docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L3/EVIDENCE.md.
+# Lane SPEC: docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N19_RETRACTION_RAIL.md.
+
+#: The rule CEG's synthneutral pack authorizes; its finding is the one retracted.
+N19_RULE = "infer_geography_from_postal_code"
+#: The governed value EIE's rule derives from the seeded region (SPEC B2). Inside the case's window
+#: only, the cartridge EIE loads is the overlay below: band graph-only, plus the rule.
+N19_DERIVED_FIELD = "band"
+# The stored stale-write guard on CEG's synthneutral Station; every enriched row advances it.
+N19_VERSION_PROPERTY = "sync_version"
+#: EIE's own rule over the region CEG seeds; applied only in the window (n19_overlay).
+N19_EIE_RULE = {
+    "rule_id": "n19-band-from-region-west",
+    "conditions": [{"field": "region", "operator": "EQUALS", "value": "West"}],
+    "outputs": [
+        {"field": N19_DERIVED_FIELD, "value_expr": "west", "derivation_type": "classification"}
+    ],
+    "confidence": 0.9,
+    "priority": 10,
+    "rule_or_model_version": "synthneutral-rail-n19",
+}
+#: The cartridge EIE serves the rail (scripts/rail.sh assemble_domains copies it here at `up`).
+N19_EIE_CARTRIDGE = STATE / "eie_domains" / "synthneutral" / "spec.yaml"
+#: A postal code the rule maps to no region: the premise of the accepted finding is superseded.
+N19_NON_US_POSTAL_CODE = "SW1A 1AA"
+N19_SETTLE_S = 90.0
+N19_WITHDRAWAL_S = 120.0
+
+
+def n19_finding_identity(wire_key: str, entity_id: str, field_name: str, rule: str) -> str:
+    """EIE's internal key of one CEG finding (app/services/graph_return_channel.finding_identity)."""
+    material = "|".join((wire_key, entity_id, field_name, rule))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def n19_target_rows(entity_id: str) -> list[dict]:
+    """EIE's graph-return targets for one synthneutral entity, with their finding keys."""
+    rows = psql(
+        "select field_name, rule, producer_key, coalesce(finding_key, ''), state, coalesce(reason, '') "
+        "from graph_return_targets "
+        f"where tenant_id='synthneutral' and entity_id='{entity_id}' order by created_at"
+    )
+    keys = ("field", "rule", "producer_key", "finding_key", "state", "reason")
+    return [dict(zip(keys, (r.split("|") + [""] * 6)[:6], strict=False)) for r in rows]
+
+
+def n19_intents(entity_id: str) -> list[dict]:
+    """EIE's graph-sync intents for one synthneutral entity, oldest first, lineage included."""
+    rows = psql(
+        "select json_build_object('seq', seq, 'origin', origin, 'state', state, "
+        "'fields', fields, 'field_lineage', field_lineage, 'last_ack', last_ack, "
+        "'last_error', last_error) from graph_sync_intents "
+        f"where tenant_id='synthneutral' and entity_id='{entity_id}' order by seq"
+    )
+    out = []
+    for r in rows:
+        try:
+            out.append(json.loads(r))
+        except ValueError:
+            continue
+    return out
+
+
+def n19_retractions(entity_id: str) -> list[dict]:
+    rows = psql(
+        "select retracts_key, field_name, rule, state, withdrawals from graph_retractions "
+        f"where tenant_id='synthneutral' and entity_id='{entity_id}' order by created_at"
+    )
+    keys = ("retracts_key", "field", "rule", "state", "withdrawals")
+    return [dict(zip(keys, (r.split("|") + [""] * 5)[:5], strict=False)) for r in rows]
+
+
+def rv1_finding_retained(targets: list[dict], wire_key: str, entity_id: str) -> bool:
+    """RV-1: EIE retained CEG's region finding keyed by CEG's wire key (N17b)."""
+    if not wire_key:
+        return False
+    want = n19_finding_identity(wire_key, entity_id, "region", N19_RULE)
+    return any(
+        t["field"] == "region"
+        and t["rule"] == N19_RULE
+        and t["producer_key"] == wire_key
+        and t["finding_key"] == want
+        for t in targets
+    )
+
+
+def rv2_lineage_recorded(intent: dict | None, field_name: str, identity: str) -> bool:
+    """RV-2: the converge sent the derived value, enriched, and recorded it needs the finding."""
+    if not intent or intent.get("origin") != "converge":
+        return False
+    fields = intent.get("fields") or {}
+    entry = (intent.get("field_lineage") or {}).get(field_name) or {}
+    return (
+        fields.get(field_name) is not None
+        and fields.get(f"{field_name}_provenance") == "enriched"
+        and fields.get("line_provenance") == "enriched"
+        and entry.get("findings") == [identity]
+        and entry.get("provider_evidence") is False
+    )
+
+
+def rv3_retraction_recorded(retractions: list[dict], identity: str) -> bool:
+    """RV-3: exactly one retraction of the finding, recorded with a withdrawal queued."""
+    mine = [r for r in retractions if r["retracts_key"] == identity]
+    return len(mine) == 1 and mine[0]["state"] == "withdrawal_queued"
+
+
+def rv4_withdrawal_row(withdrawal: dict | None, source_seq: int, field_name: str) -> bool:
+    """RV-4: one withdrawal intent naming only the field, no value, at a strictly higher version."""
+    if not withdrawal or withdrawal.get("origin") != "retraction":
+        return False
+    fields = withdrawal.get("fields") or {}
+    return (
+        fields == {"withdrawn_fields": [field_name], "line_provenance": "enriched"}
+        and int(withdrawal.get("seq") or 0) > source_seq
+        and all(v is not None for v in fields.values())
+    )
+
+
+def rv5_withdrawn(
+    ack: dict | None,
+    entity_id: str,
+    field_name: str,
+    node: dict,
+    before: dict | None = None,
+) -> bool:
+    """RV-5: CEG's ack reports the field withdrawn, and the graph no longer holds its value.
+
+    With ``before`` (the station as it stood before the withdrawal), R6 holds to CEG's owner
+    contract (M2-L3 SPEC.md:22; engine/sync/generator.py ``_withdrawal_clauses`` at d5493ec9):
+    the value is gone; ``<F>_confidence`` is gone or, when capture is off, untouched;
+    ``<F>_provenance`` is retained and still ``enriched``; every ``sync_version*`` property
+    strictly increases; and every other property is unchanged.
+    """
+    block = (ack or {}).get("withdrawals") or {}
+    reported = {"id": entity_id, "field": field_name} in (block.get("withdrawn") or [])
+    gone = node.get(field_name) is None
+    if before is None:
+        return reported and gone
+    provenance = f"{field_name}_provenance"
+    confidence = f"{field_name}_confidence"
+    retained = node.get(provenance) == "enriched" and before.get(provenance) == "enriched"
+    confidence_ok = node.get(confidence) is None or node.get(confidence) == before.get(confidence)
+    versions = {k for k in {*node, *before} if k.startswith(N19_VERSION_PROPERTY)}
+    advanced = all(_n19_version_advanced(before.get(k), node.get(k)) for k in versions)
+    owned = {field_name, provenance, confidence, *versions}
+    rest_after = {k: v for k, v in node.items() if k not in owned}
+    rest_before = {k: v for k, v in before.items() if k not in owned}
+    return (
+        reported and gone and retained and confidence_ok and advanced and rest_after == rest_before
+    )
+
+
+def _n19_version_advanced(before: object, after: object) -> bool:
+    """The withdrawal row is an enriched row at a strictly higher sync_version (RV-4).
+
+    CEG's synthneutral Station stores ``sync_version`` (its stale-write guard), so R4 and the
+    withdrawal move it between R3's read and the read after: it may only go up. Absent on both
+    sides, there is nothing to compare.
+    """
+    if before is None and after is None:
+        return True
+    try:
+        return int(str(after)) > int(str(before))
+    except (TypeError, ValueError):
+        return False
+
+
+def rv6_kept(withdrawals_for_entity: int, before: object, after: object) -> bool:
+    """RV-6: a value with provider evidence is never withdrawn, and the graph still holds it."""
+    return withdrawals_for_entity == 0 and before is not None and before == after
+
+
+def rv7_not_newer(answer: dict, entity_id: str, before: dict, after: dict) -> bool:
+    """RV-7: an equal-version replay is a no-op CEG reports as withdrawal_not_newer."""
+    payload = answer.get("payload") if isinstance(answer.get("payload"), dict) else answer
+    rows = (payload or {}).get("rows") or []
+    noop = any(
+        isinstance(r, dict)
+        and r.get("id") == entity_id
+        and r.get("reason") == "withdrawal_not_newer"
+        for r in rows
+    )
+    return noop and before == after
+
+
+def n19_station(station: str) -> dict:
+    """One Station's stored scalar properties (synthneutral), as Cypher prints them; {} when absent."""
+    rows = cypher(
+        "synthneutral",
+        f"MATCH (s:Station {{station_id:'{station}'}}) UNWIND keys(s) AS k "
+        "RETURN k, toString(s[k]) ORDER BY k",
+    )
+    return {r[0].strip('"'): ", ".join(r[1:]) for r in rows if len(r) >= 2}
+
+
+def n19_overlay(spec_text: str) -> str:
+    """The rail cartridge as EIE serves it inside the case's window (declared Rig).
+
+    The derived field becomes graph-only, so the provider is planned for it only when a run turns
+    the toggle on, and EIE gains one rule deriving it from the region CEG seeds. Everything else
+    is the committed cartridge, which stays byte-identical outside the window (and is what CEG's
+    TEST_ONLY.json mirrors).
+    """
+    try:
+        import yaml  # only this case edits YAML; the rail's host interpreter may lack it
+    except ImportError as exc:
+        raise ProbeError("the retraction window needs PyYAML on the rail host") from exc
+    spec = yaml.safe_load(spec_text)
+    (station,) = [n for n in spec["ontology"]["nodes"] if n["label"] == "Station"]
+    for prop in station["properties"]:
+        if prop["name"] == N19_DERIVED_FIELD:
+            prop["graphonly"] = True
+    spec["inference_rules"] = [*(spec.get("inference_rules") or []), dict(N19_EIE_RULE)]
+    return yaml.safe_dump(spec, sort_keys=False)
+
+
+def _n19_window(enabled: bool, committed: bytes | None = None) -> dict:
+    """Recreate EIE and the graph worker with joint retraction v1 on (or back off) and wait ready.
+
+    On: EIE's cartridge is the overlay. Off: the committed bytes are restored first.
+    """
+    if enabled:
+        N19_EIE_CARTRIDGE.write_text(n19_overlay(N19_EIE_CARTRIDGE.read_text(encoding="utf-8")))
+    elif committed is not None:
+        N19_EIE_CARTRIDGE.write_bytes(committed)
+    env = {"GL_RETRACTION": "true" if enabled else "false"}
+    up = rail(
+        "compose",
+        "up",
+        "-d",
+        "--no-deps",
+        "--force-recreate",
+        "graph",
+        "enrichment-engine",
+        extra_env=env,
+    )
+    rec = wait_ready()
+    if up.returncode != 0 or not rec.get("ready"):
+        msg = f"retraction window {'on' if enabled else 'off'}: rc {up.returncode}, {rec}"
+        if enabled:
+            raise ProbeError(msg)
+        raise StackUnusableError(msg)
+    return rec
+
+
+def _n19_wait(
+    read: Callable[[], object], done: Callable[[object], bool], budget_s: float
+) -> object:
+    deadline = time.monotonic() + budget_s
+    value = read()
+    while not done(value) and time.monotonic() < deadline:
+        time.sleep(3.0)
+        value = read()
+    return value
+
+
+def _n19_latest(intents: list[dict], origin: str) -> dict | None:
+    mine = [i for i in intents if i.get("origin") == origin]
+    return mine[-1] if mine else None
+
+
+def _n19_station_flow(eid: str, *, provider_answers_field: bool) -> dict:
+    """R1-R4 for one Station. ``provider_answers_field`` puts the derived field in the schema (K)."""
+    base = {**REQUIRED_SCHEMA["synthneutral"]}
+    with_code = {**base, "postal_code": "string"}
+    # The consuming converge does not name region: the deterministic provider echoes every
+    # value the entity carries, so naming it would list the seeded region as provider
+    # evidence and nothing would be derived purely from CEG's finding. The graph-only
+    # derived field is named only for T, so only T's value has provider evidence.
+    consume = dict(with_code)
+    if provider_answers_field:
+        consume[N19_DERIVED_FIELD] = "string"
+    flow: dict = {}
+    since = stamp()
+    flow["r1"] = drive("execute", converge_payload(eid, "synthneutral", schema=base))
+    flow["r1_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    since = stamp()
+    extra = {"postal_code": P22_POSTAL_CODE}
+    flow["r2"] = drive(
+        "execute", converge_payload(eid, "synthneutral", extra=extra, schema=with_code)
+    )
+    flow["obligation"] = _wait_obligation_settled(eid, N19_SETTLE_S)
+    flow["r2_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    flow["targets_r2"] = n19_target_rows(eid)
+    since = stamp()
+    payload = converge_payload(eid, "synthneutral", extra=extra, schema=consume)
+    payload["payload"]["graph_only_targets"] = True
+    flow["r3"] = drive("execute", payload)
+    flow["r3_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    flow["intents_r3"] = n19_intents(eid)
+    flow["node_r3"] = n19_station(eid)
+    since = stamp()
+    moved = {"postal_code": N19_NON_US_POSTAL_CODE}
+    flow["r4"] = drive(
+        "execute", converge_payload(eid, "synthneutral", extra=moved, schema=with_code)
+    )
+    flow["r4_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    flow["retractions"] = _n19_wait(lambda: n19_retractions(eid), bool, N19_SETTLE_S)
+    flow["graph_results_r4"] = gate_events(since, "graph-inference-result")
+    return flow
+
+
+def c_retraction_v1(p: str) -> list[Result]:
+    """RV-1..RV-7: CEG retracts a finding, EIE withdraws only what was derived purely from it.
+
+    Station S: CEG asserts region West from postal code 94105 (RV-1); a consuming converge seeds
+    it and EIE's rail rule derives the governed graph-only field from it, sent enriched with its
+    lineage (RV-2); the postal code moves off the US, CEG sends op: retract for the finding and EIE
+    records it (RV-3); EIE's recovery sends one withdrawal row at a higher version (RV-4); CEG's
+    ack reports the field withdrawn and the graph no longer holds it (RV-5). Station T asks the
+    provider for the field, so its value has provider evidence and is kept (RV-6). Rig: the driver
+    replays S's withdrawal row at the same version, signed as EIE (as P17/P19), and CEG reports a
+    withdrawal_not_newer no-op (RV-7). Joint retraction v1 is on only inside this case's window.
+    """
+    ids = ("RV-1", "RV-2", "RV-3", "RV-4", "RV-5", "RV-6", "RV-7")
+    a = "joint retraction v1: retract, withdraw, keep, and an equal-version no-op through Gate"
+    s_id = f"sn-rt-{uuid.uuid4().hex[:6]}"
+    t_id = f"sn-rk-{uuid.uuid4().hex[:6]}"
+    obs: dict = {"station_withdrawn": s_id, "station_kept": t_id}
+    try:
+        obs["operator_step"] = {"ceg_admin_init_schema": ceg_init_schema("synthneutral")}
+        committed = N19_EIE_CARTRIDGE.read_bytes()
+        obs["window_on"] = _n19_window(True)
+        try:
+            s = _n19_station_flow(s_id, provider_answers_field=False)
+            t = _n19_station_flow(t_id, provider_answers_field=True)
+            withdrawal = _n19_wait(
+                lambda: _n19_latest(n19_intents(s_id), "retraction"),
+                lambda w: bool(w) and w.get("state") in ("acknowledged", "failed_terminal"),
+                N19_WITHDRAWAL_S,
+            )
+            node_after = n19_station(s_id)
+            t_node_after = n19_station(t_id)
+            replay_before = n19_station(s_id)
+            replay = {}
+            if isinstance(withdrawal, dict) and withdrawal.get("state") == "acknowledged":
+                row = {
+                    "station_id": s_id,
+                    "line_provenance": "enriched",
+                    "sync_version": int(withdrawal["seq"]),
+                    "withdrawn_fields": [N19_DERIVED_FIELD],
+                }
+                replay = drive(
+                    "execute",
+                    {
+                        "action": "sync",
+                        "tenant": "synthneutral",
+                        "key_id": "eie-gl",
+                        "idempotency_key": f"gl-rt-replay-{uuid.uuid4().hex[:8]}",
+                        "payload": {"entity_type": "stations", "batch": [row]},
+                    },
+                )
+            replay_after = n19_station(s_id)
+        finally:
+            obs["window_off"] = _n19_window(False, committed)
+    except ProbeError as exc:
+        return [not_run(rid, "N19", p, a, str(exc), **obs) for rid in ids]
+
+    wire_key = s["obligation"].get("wire_key") or s["obligation"].get("accepted_key") or ""
+    identity = n19_finding_identity(wire_key, s_id, "region", N19_RULE)
+    source = _n19_latest(s["intents_r3"], "converge")
+    source_seq = int((source or {}).get("seq") or 0)
+    w = withdrawal if isinstance(withdrawal, dict) else None
+    t_wire_key = t["obligation"].get("wire_key") or t["obligation"].get("accepted_key") or ""
+    t_identity = n19_finding_identity(t_wire_key, t_id, "region", N19_RULE)
+    t_retractions = n19_retractions(t_id)
+    # K: T's finding must itself be retracted, or "kept" proves nothing.
+    t_retracted = any(r.get("retracts_key") == t_identity for r in t_retractions)
+    t_withdrawals = [r for r in t_retractions if r.get("withdrawals") not in ("", "0")]
+    # R6: S before the withdrawal is S after R3 with R4's postal-code move applied.
+    s_before = dict(s["node_r3"])
+    if "postal_code" in s_before:
+        s_before["postal_code"] = N19_NON_US_POSTAL_CODE
+    checks = {
+        "RV-1": rv1_finding_retained(s["targets_r2"], wire_key, s_id),
+        "RV-2": rv2_lineage_recorded(source, N19_DERIVED_FIELD, identity),
+        "RV-3": rv3_retraction_recorded(s["retractions"], identity),
+        "RV-4": rv4_withdrawal_row(w, source_seq, N19_DERIVED_FIELD),
+        "RV-5": rv5_withdrawn(
+            (w or {}).get("last_ack"), s_id, N19_DERIVED_FIELD, node_after, before=s_before
+        ),
+        "RV-6": t_retracted
+        and rv6_kept(
+            len(t_withdrawals),
+            t["node_r3"].get(N19_DERIVED_FIELD),
+            t_node_after.get(N19_DERIVED_FIELD),
+        ),
+        "RV-7": bool(replay) and rv7_not_newer(replay, s_id, replay_before, replay_after),
+    }
+    obs.update(
+        {
+            "S": s,
+            "T": t,
+            "withdrawal_intent": w,
+            "station_after": node_after,
+            "kept_station_after": t_node_after,
+            "replay": replay,
+            "checks": checks,
+        }
+    )
+    return [
+        Result(
+            rid,
+            "N19",
+            p,
+            a,
+            verdict(ok, p, signed_claim=True),
+            observed=obs,
+            reason="observed" if ok else f"not observed: {rid}",
+        )
+        for rid, ok in checks.items()
+    ]
+
+
 # ── IV-R1E: single enrichment (`enrich`, `enrich-and-sync`) through Gate ──────────────────────
 #
 # Campaign IV row 1 proof gap (lanes/IV_R1E_ENRICH_RAIL.md). The consumer odoo-gl calls `enrich`
@@ -4058,6 +4475,7 @@ CASES: dict[str, Callable[[str], list[Result]]] = {
     "graph_trigger": c_graph_trigger,
     "sweep_consumer": c_sweep_consumer,
     "m2_first_proof": c_m2_first_proof,
+    "retraction_v1": c_retraction_v1,
     "enrich_single": c_enrich_single,
     "conflict_marker_v1": c_conflict_marker_v1,
 }
@@ -4082,6 +4500,7 @@ CASE_IDS: dict[str, tuple[str, ...]] = {
     "graph_trigger": ("P22",),
     "sweep_consumer": ("S03",),
     "m2_first_proof": ("M2-FP-1", "M2-FP-2", "M2-FP-3", "M2-FP-4", "M2-FP-5a"),
+    "retraction_v1": ("RV-1", "RV-2", "RV-3", "RV-4", "RV-5", "RV-6", "RV-7"),
     "enrich_single": ("IV-R1-E1", "IV-R1-E2", "IV-R1-E3"),
     "conflict_marker_v1": ("CM-NEG", "CM-1", "CM-2", "CM-3"),
 }
