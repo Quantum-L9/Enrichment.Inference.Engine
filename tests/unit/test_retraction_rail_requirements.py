@@ -138,6 +138,17 @@ def test_rv5_holds_cegs_owner_contract_against_the_station_before() -> None:
     assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, conf: "0.1"}, before=with_conf)
 
 
+def test_rv5_fails_when_the_withdrawal_version_does_not_strictly_advance() -> None:
+    """An equal or lower sync_version than the asserted version fails RV-5."""
+    ack = {"withdrawals": {"withdrawn": [{"id": S, "field": FIELD}], "not_applicable_observed": []}}
+    prov = f"{FIELD}_provenance"
+    before = {"title": "t", FIELD: "west", prov: "enriched", "sync_version": "3"}
+    after = {"title": "t", prov: "enriched", "sync_version": "5"}
+    assert rail.rv5_withdrawn(ack, S, FIELD, after, before=before)
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, "sync_version": "3"}, before=before)
+    assert not rail.rv5_withdrawn(ack, S, FIELD, {**after, "sync_version": "2"}, before=before)
+
+
 def test_rv6_needs_no_withdrawal_and_the_value_unchanged() -> None:
     assert rail.rv6_kept(0, '"det:band"', '"det:band"')
     assert not rail.rv6_kept(1, '"det:band"', '"det:band"')
@@ -330,7 +341,7 @@ def _audit_rail(
         FIELD: "west",
         f"{FIELD}_provenance": "enriched",
     }
-    kept = {k: v for k, v in s_node.items() if k not in (FIELD, f"{FIELD}_provenance")}
+    kept = {k: v for k, v in s_node.items() if k != FIELD}
     t_node = {**s_node, FIELD: "det:band:t", f"{FIELD}_provenance": "enriched"}
 
     def ident(eid: str) -> str:
