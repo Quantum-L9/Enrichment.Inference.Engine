@@ -184,8 +184,14 @@ Confirmed unchanged from #573:
 | `TESTING=true PYTHONPATH=. .venv/bin/python -m pytest tests/ci/test_pr_test_coverage.py -q` (test tracked in `tests/unit/`) | `31 passed` |
 | [A-1] `env TESTING=true python -m pytest -q -p no:cacheprovider tests/unit/test_iv_e_import_inventory.py tests/ci/test_pr_test_coverage.py` (`python` = repo `.venv`) | `41 passed` |
 | `git diff --stat main -- app tests/ci Repo.mk` | empty: no change to `app/`, the guard or the selection |
-| `grep -rn "tests/compliance/test_iv_e_import_inventory" docs/` | no match |
+| Criterion 10: the auditor's `test_audit_no_docs_reference_to_predecessor_test_path`, which scans every tracked file under `docs/` | passes |
 | `make test-fast` | see the "make test-fast" section below |
+
+Audit finding (L9-AUDIT-001, auditor commits `a16c394c` and `efec30f1`): an
+earlier version of this table quoted the predecessor path inside its own grep
+command. Criterion 10 then failed, and that row was the only hit. The grep had
+run before the row was written. The row was reworded; the auditor's test is
+unchanged and now passes.
 
 ## make test-fast
 
