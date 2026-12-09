@@ -33,8 +33,8 @@ All contracts use **SemVer 2.0.0** (`MAJOR.MINOR.PATCH`):
 
 ## API Version Alignment
 
-The API contract version (`openapi.yaml`) tracks the application version declared in:
-- `app/main.py`: `version="2.3.0"`
+The API contract version (`openapi.yaml`, 2.5.0) is versioned on its own and does not track the application version. The application version (1.0.0, the first tagged release) is declared in:
+- `app/main.py`: `version="1.0.0"`
 - `app/models/schemas.py`: `inference_version: str = "v2.2.0"` (internal inference version, increments independently)
 
 ## Changelog Format

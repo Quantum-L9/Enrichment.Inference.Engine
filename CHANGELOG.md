@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-09 — First tagged release
+
+First tagged release of the Enrichment Inference Engine (`v1.0.0`), cut from main
+at the close of the EIE-CEG-CONV campaign under a feature freeze. The application
+version moves from 2.3.0 to 1.0.0 by operator decision (2026-12-09: EIE and CEG
+both release as 1.0.0); 2.3.0 and the dated sections below were never tagged or
+published. The OpenAPI contract keeps its own version, 2.5.0. Compatible peers:
+CEG v1.0.0, Gate_SDK `constellation-node-sdk` 1.3.4 (`v1` @ 5c1cfc20), Gate
+1b599afb. Every feature flag keeps its default; nothing here deploys or
+activates a tenant. `infra/k8s/**` keeps 2.3.0 (K8S-DEFER).
+
+The entries below, up to the next dated heading, are what this release contains.
+
 ### Added
 - **Relationship-evidence withdrawal contract v1 changes (2026-12-05, N21 contract v1
   acceptance D-2, D-3, D-4), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` (default off:

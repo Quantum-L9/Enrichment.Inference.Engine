@@ -1,7 +1,7 @@
 node:
   id: enrichment-engine
   name: L9 Enrichment Inference Engine
-  version: "2.3.0"
+  version: "1.0.0"
   contract_version: "1.0.0"
   contract_pack_root: docs/contracts
   tracked_contracts:

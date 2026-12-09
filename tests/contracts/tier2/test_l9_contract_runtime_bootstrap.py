@@ -39,7 +39,7 @@ def test_get_l9_contract_runtime_state_reads_initialized_state() -> None:
     install_l9_contract_controls(app)
     app.state.l9_contract_control = {
         "node_id": "enrichment-engine",
-        "node_version": "2.3.0",
+        "node_version": "1.0.0",
         "contract_version": "1.0.0",
         "contract_digest": "abc123",
         "policy_mode": "enforced",

@@ -68,7 +68,7 @@ class TestHealth:
         assert body["status"] in {"ok", "degraded"}
         assert body["gate_registration"] == "not_attempted"
         assert body["status"] == "degraded"
-        assert body["version"] == "2.3.0"
+        assert body["version"] == "1.0.0"
         assert "circuit_breaker_state" in body
 
     def test_kb_status_fields_present(self):
