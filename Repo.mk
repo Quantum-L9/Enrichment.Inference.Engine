@@ -53,8 +53,11 @@ COVERAGE_MIN ?= 71
 PR_FAST_COVERAGE_XML ?=
 PR_FAST_COVERAGE_ARGS = $(if $(PR_FAST_COVERAGE_XML),--cov=app --cov-report=xml:$(PR_FAST_COVERAGE_XML) --cov-fail-under=73)
 
-PYTHON := $(shell if [ -x "$(CURDIR)/.venv/bin/python" ]; then printf '%s' "$(CURDIR)/.venv/bin/python"; else command -v python3; fi)
-PYTEST := $(PYTHON) -m pytest
+# Resolved when each recipe runs, not when make reads this file: the Core release
+# engine runs `make setup validate check test` as ONE invocation, so a parse-time
+# choice would pick python3 before repo-setup has created .venv.
+PYTHON = $(shell if [ -x "$(CURDIR)/.venv/bin/python" ]; then printf '%s' "$(CURDIR)/.venv/bin/python"; else command -v python3; fi)
+PYTEST = $(PYTHON) -m pytest
 
 # ============================================================
 # CORE REPOSITORY EXECUTION V2 PHASES (make-v1 ABI)
