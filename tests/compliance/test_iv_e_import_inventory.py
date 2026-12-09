@@ -46,9 +46,7 @@ INVENTORIED_MODULES = (
 # static importer under app/, scripts/ or tools/.
 EXPECTED_STATIC_IMPORTERS: dict[str, frozenset[str]] = {
     "app.engines.graph_sync_client": frozenset(),
-    "app.services.workers.schema_promotion_worker": frozenset(
-        {"app/services/workers/__init__.py"}
-    ),
+    "app.services.workers.schema_promotion_worker": frozenset({"app/services/workers/__init__.py"}),
     "app.services.contract_enforcement": frozenset(),
 }
 
@@ -172,9 +170,7 @@ def test_inventoried_modules_are_declared() -> None:
 
 
 def test_static_runtime_importers_match_pinned_facts() -> None:
-    actual = {
-        module: frozenset(found) for module, found in _static_importers_by_module().items()
-    }
+    actual = {module: frozenset(found) for module, found in _static_importers_by_module().items()}
     for module in INVENTORIED_MODULES:
         expected = EXPECTED_STATIC_IMPORTERS[module]
         assert actual[module] == expected, (
