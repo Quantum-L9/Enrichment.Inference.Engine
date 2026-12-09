@@ -1,5 +1,5 @@
 """
-Domain Enrichment API v1.0.0 — Constellation-wired
+Domain Enrichment API v3.0.0 — Constellation-wired
 ===================================================
 POST /api/v1/enrich         single entity (Salesforce + Odoo)
 POST /api/v1/enrich/batch   batch up to 50
@@ -185,7 +185,7 @@ class EnrichmentLifecycle(LifecycleHook):
             interval_seconds=settings.l9_gate_reregistration_interval_seconds,
         )
 
-        logger.info("api_started", version="1.0.0")
+        logger.info("api_started", version="3.0.0")
 
     async def shutdown(self) -> None:
         global _kb, _idem, _gate_registered, _domain_registry_state
@@ -213,7 +213,7 @@ class EnrichmentLifecycle(LifecycleHook):
 # *permits* an action is not a claim that the node serves it well enough to be
 # routed one. The invariant is advertised ⊆ implemented ⊆ runtime_allowed.
 NODE_NAME = "enrichment-engine"
-NODE_VERSION = "1.0.0"
+NODE_VERSION = "3.0.0"
 NODE_TYPE = "enrichment"
 NODE_OWNER = "eie"
 HEALTH_ENDPOINT = "/api/v1/health"
@@ -510,7 +510,7 @@ def _fallback_loop_store():
 _runtime_config = _build_runtime_config()
 app = create_node_app(
     service_name="enrichment-engine",
-    version="1.0.0",
+    version="3.0.0",
     lifecycle_hook=EnrichmentLifecycle(),
     config=_runtime_config,
     auto_register_with_gate=False,
@@ -583,7 +583,7 @@ async def health_check(settings: Annotated[Settings, Depends(get_settings)]):
     return HealthCheckResponse(
         status=status,
         gate_registration=registration,
-        version="1.0.0",
+        version="3.0.0",
         kb_loaded=kb.index.is_loaded,
         kb_polymers=len(kb.index.polymers),
         kb_grades=kb.index.total_grades,

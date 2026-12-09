@@ -88,7 +88,7 @@ def test_registration_carries_eie_semantics():
     assert reg.node_name == "enrichment-engine"
     assert reg.owner == "eie"
     assert reg.node_type == "enrichment"
-    assert reg.version == "1.0.0"
+    assert reg.version == "3.0.0"
     assert reg.health_endpoint == "/api/v1/health"
     assert "converge" in reg.supported_actions
     assert reg.internal_url == "http://enrichment-engine:8000"
@@ -143,7 +143,7 @@ _LEGACY_NODE_BODY = {
     "internal_url": "http://enrichment-engine:8000",
     "supported_actions": ["converge", "graph-inference-result", "enrich", "enrich-and-sync"],
     "health_endpoint": "/api/v1/health",
-    "metadata": {"owner": "eie", "version": "1.0.0", "type": "enrichment"},
+    "metadata": {"owner": "eie", "version": "3.0.0", "type": "enrichment"},
 }
 
 
