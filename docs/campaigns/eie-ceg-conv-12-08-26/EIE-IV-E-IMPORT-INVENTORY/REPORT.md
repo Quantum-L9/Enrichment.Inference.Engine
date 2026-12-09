@@ -34,8 +34,8 @@ files and changes nothing else:
 
 | File | Lines | Purpose |
 |---|---|---|
-| `docs/evidence/iv-e-import-inventory.md` | 215 added | Evidence for OD-10. Inventories every reference to the three deliberately-unwired `STAGED_ARTIFACTS` modules — `app.engines.graph_sync_client`, `app.engines.inference.nary_inference_engine`, `app.services.audit_persistence` — each classified as runtime, comment, test, tooling, or documentation, with path and line. States it is evidence for OD-10 and changes nothing: it deletes, retires, moves and edits nothing. |
-| `tests/compliance/test_iv_e_import_inventory.py` | 188 added | Pins the runtime-reachability facts (no static importer, no dynamic importer, each module declared in `STAGED_ARTIFACTS`) with a planted self-check on a synthetic source string proving the scanner detects `import x` and `from x import y`, so any future importer is recorded instead of failing opaquely. |
+| `docs/evidence/iv-e-import-inventory.md` | 215 added | Evidence for OD-10. Inventories every reference to the three modules — `app.engines.graph_sync_client` (staged), `app.services.workers.schema_promotion_worker` (exported, never started), `app.services.contract_enforcement` (unreachable baseline) — each classified as runtime, comment, test, tooling, or documentation, with path and line. States it is evidence for OD-10 and changes nothing: it deletes, retires, moves and edits nothing. |
+| `tests/compliance/test_iv_e_import_inventory.py` | 188 added | Pins the runtime-reachability facts (`graph_sync_client` staged with no importer; `schema_promotion_worker` exported by its package but never started; `contract_enforcement` in `UNREACHABLE_BASELINE` with no importer; no dynamic importer) with a planted self-check on a synthetic source string proving the scanner detects `import x` and `from x import y`, so any future importer is recorded instead of failing opaquely. |
 
 ## Tests and results
 

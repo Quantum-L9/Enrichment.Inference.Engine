@@ -1,29 +1,27 @@
-"""IV-E import inventory — pin the runtime-reachability facts of three staged modules.
+"""IV-E import inventory — pin the runtime-reachability facts of three app/ modules.
 
 Companion to docs/evidence/iv-e-import-inventory.md (evidence for OD-10; changes
-nothing). The document is the human-readable inventory; this test pins the
-runtime facts so a future change that silently adds an importer fails here with
-a record of exactly which file imports what, instead of failing opaquely.
+nothing). The document is the human-readable inventory; this test pins the runtime
+facts so a future change that silently adds or removes an importer fails here with a
+record of exactly which file imports what, instead of failing opaquely.
 
-The three modules are the STAGED_ARTIFACTS named in CLAUDE.md and
-tests/compliance/test_module_reachability.py:
+The three inventoried modules and their current facts, as of this file's landing:
 
-  * app.engines.graph_sync_client         (EIE-006; C-13 surface, live egress is
-                                           app/engines/packet_router.py)
-  * app.engines.inference.nary_inference_engine
-  * app.services.audit_persistence        (Gap-5)
-
-Current facts, as of this file's landing:
-
-  * no static importer (`import x` or `from x import y`) of any of the three
-    exists under app/, scripts/ or tools/;
-  * no dynamic importer (importlib.import_module / __import__ with a string)
-    of any of the three exists under app/, scripts/ or tools/;
-  * each is declared in STAGED_ARTIFACTS.
+  * app.engines.graph_sync_client                STAGED_ARTIFACTS (EIE-006; C-13
+                                                 surface; the live egress is
+                                                 app/engines/packet_router.py);
+                                                 no static or dynamic importer.
+  * app.services.workers.schema_promotion_worker reachable via its package export
+                                                 (app/services/workers/__init__.py);
+                                                 never constructed or started (G08,
+                                                 tests/unit/test_schema_evolution_holds.py);
+                                                 no dynamic importer.
+  * app.services.contract_enforcement            UNREACHABLE_BASELINE; no static or
+                                                 dynamic importer.
 
 test_scan_detects_import_and_from_import is a planted self-check on a synthetic
-source string: it proves the scanner used above finds an importer when one
-exists, rather than vacuously returning an empty set.
+source string: it proves the scanner used above finds an importer when one exists,
+rather than vacuously returning an empty set.
 """
 
 from __future__ import annotations
@@ -38,9 +36,21 @@ TOOLS_DIR = REPO_ROOT / "tools"
 
 INVENTORIED_MODULES = (
     "app.engines.graph_sync_client",
-    "app.engines.inference.nary_inference_engine",
-    "app.services.audit_persistence",
+    "app.services.workers.schema_promotion_worker",
+    "app.services.contract_enforcement",
 )
+
+# Pinned current static-importer facts. schema_promotion_worker is exported by its
+# package initializer, so it has exactly one static importer under app/; nothing
+# constructs or starts it (G08). graph_sync_client and contract_enforcement have no
+# static importer under app/, scripts/ or tools/.
+EXPECTED_STATIC_IMPORTERS: dict[str, frozenset[str]] = {
+    "app.engines.graph_sync_client": frozenset(),
+    "app.services.workers.schema_promotion_worker": frozenset(
+        {"app/services/workers/__init__.py"}
+    ),
+    "app.services.contract_enforcement": frozenset(),
+}
 
 
 def _module_name(path: Path) -> str:
@@ -115,9 +125,9 @@ def _py_files(*dirs: Path) -> list[Path]:
     return files
 
 
-def _static_importers() -> list[str]:
-    """Record every file under the runtime/operator surface that statically imports a target."""
-    records: list[str] = []
+def _static_importers_by_module() -> dict[str, list[str]]:
+    """Record, per inventoried module, every file under app/scripts/tools that imports it."""
+    records: dict[str, list[str]] = {module: [] for module in INVENTORIED_MODULES}
     for path in _py_files(APP_DIR, SCRIPTS_DIR, TOOLS_DIR):
         imports = _static_imports(
             path.read_text(encoding="utf-8"),
@@ -126,7 +136,7 @@ def _static_importers() -> list[str]:
         )
         for target in INVENTORIED_MODULES:
             if target in imports:
-                records.append(f"{path.relative_to(REPO_ROOT)} statically imports {target}")
+                records[target].append(str(path.relative_to(REPO_ROOT)))
     return records
 
 
@@ -149,28 +159,36 @@ def test_inventoried_modules_exist() -> None:
         assert path.is_file(), f"{module} no longer exists at {path}"
 
 
-def test_inventoried_modules_are_declared_staged() -> None:
-    from tests.compliance.test_module_reachability import STAGED_ARTIFACTS
+def test_inventoried_modules_are_declared() -> None:
+    from tests.compliance.test_module_reachability import STAGED_ARTIFACTS, UNREACHABLE_BASELINE
 
+    # graph_sync_client is a C-13 transport-contract surface with no caller.
+    assert "app.engines.graph_sync_client" in STAGED_ARTIFACTS
+    # contract_enforcement has no importer and is a shrink-only unreachable baseline.
+    assert "app.services.contract_enforcement" in UNREACHABLE_BASELINE
+    # schema_promotion_worker is reachable (exported), so it must be in neither list.
+    assert "app.services.workers.schema_promotion_worker" not in STAGED_ARTIFACTS
+    assert "app.services.workers.schema_promotion_worker" not in UNREACHABLE_BASELINE
+
+
+def test_static_runtime_importers_match_pinned_facts() -> None:
+    actual = {
+        module: frozenset(found) for module, found in _static_importers_by_module().items()
+    }
     for module in INVENTORIED_MODULES:
-        assert module in STAGED_ARTIFACTS, (
-            f"{module} is not declared in STAGED_ARTIFACTS; wire it or re-declare it"
+        expected = EXPECTED_STATIC_IMPORTERS[module]
+        assert actual[module] == expected, (
+            f"Static importers of {module} changed from {sorted(expected)} to "
+            f"{sorted(actual[module])}; record the new importer(s) above, then wire or "
+            "retire the module."
         )
-
-
-def test_no_static_runtime_importer() -> None:
-    importers = _static_importers()
-    assert importers == [], (
-        "A static importer of a staged module appeared; record it, then wire or retire:\n  "
-        + "\n  ".join(importers)
-    )
 
 
 def test_no_dynamic_runtime_importer() -> None:
     importers = _dynamic_importers()
     assert importers == [], (
-        "A dynamic importer of a staged module appeared; record it, then wire or retire:\n  "
-        + "\n  ".join(importers)
+        "A dynamic importer of an inventoried module appeared; record it, then wire or "
+        "retire:\n  " + "\n  ".join(importers)
     )
 
 
@@ -178,8 +196,8 @@ def test_scan_detects_import_and_from_import() -> None:
     """Planted self-check: the scanner must see `import x` and `from x import y`."""
     synthetic = (
         "import app.engines.graph_sync_client\n"
-        "from app.services import audit_persistence\n"
-        "from app.engines.inference.nary_inference_engine import NAryInferenceEngine\n"
+        "from app.services import contract_enforcement\n"
+        "from app.services.workers.schema_promotion_worker import SchemaPromotionWorker\n"
     )
     found = _static_imports(synthetic, importer="app.synthetic", is_package=False)
     for module in INVENTORIED_MODULES:
