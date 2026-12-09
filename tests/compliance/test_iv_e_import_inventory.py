@@ -97,9 +97,9 @@ def _dynamic_import_targets(source: str) -> list[tuple[int, str]]:
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        is_dynamic = (
-            isinstance(func, ast.Attribute) and func.attr == "import_module"
-        ) or (isinstance(func, ast.Name) and func.id == "__import__")
+        is_dynamic = (isinstance(func, ast.Attribute) and func.attr == "import_module") or (
+            isinstance(func, ast.Name) and func.id == "__import__"
+        )
         if is_dynamic and node.args:
             first = node.args[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
@@ -111,9 +111,7 @@ def _py_files(*dirs: Path) -> list[Path]:
     files: list[Path] = []
     for directory in dirs:
         if directory.is_dir():
-            files.extend(
-                p for p in sorted(directory.rglob("*.py")) if "__pycache__" not in p.parts
-            )
+            files.extend(p for p in sorted(directory.rglob("*.py")) if "__pycache__" not in p.parts)
     return files
 
 
