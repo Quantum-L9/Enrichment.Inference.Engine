@@ -103,7 +103,8 @@ are created first through the existing `sync` action, using the Odoo row shape.
 | Id | Proof |
 |---|---|
 | RL-01 | Positive: the result is `synced` with `MAPPING_VERIFIED_BY_CEG`, **and** a Cypher read shows exactly one edge of the tenant's declared type from `res.partner:101` to `res.partner:202`. The edge has the returned `evidence_ref`, `assertion_status=observed`, `polarity=positive` and the correct `_tenant`. The HTTP status alone is not asserted as proof. |
-| RL-02 | Duplicate delivery: the same request sent again with the same header gives `synced`, `replayed=true`, and still one edge. |
+| RL-02 | Cached redelivery: the same request sent again immediately, with the same idempotency header, returns the original acknowledgment unchanged (`created=true` and `replayed=false` is correct — Gate may answer from its keyed cache and never reach CEG), the same `evidence_ref`, and still one edge. |
+| RL-02b | Durable CEG replay: after the Gate cache is cleared (process restart), the same request is `synced`, CEG reports `replayed_count == 1` and `created_count == 0`, the same `evidence_ref`, and still one edge. |
 | RL-03 | Provider impersonation: a different consumer key (`odoo-gl` or a test node), admitted for the action at Gate, sending `provider: odoo`, gives `PROVIDER_NOT_BOUND`. The Cypher edge count is unchanged. |
 | RL-04 | Cross-tenant: the `odoo` key sending for a tenant outside its policy is refused at Gate. EIE and CEG record nothing. |
 | RL-05 | Mapping drift: CEG's spec lacks the key that EIE's mirror declares. Result `refused/MAPPING_REJECTED_BY_CEG`; no edge. |

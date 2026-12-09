@@ -52,6 +52,7 @@ fields, the load state machine, or the record rules.
      unresolved;
    - both resolved facilities are active;
    - the load's `company_id` is in the configured allow-list (an empty allow-list publishes nothing);
+   - both resolved facilities belong to that same `company_id` (an endpoint in another company is not published, I01), even when both companies are on the allow-list;
    - if `"is_private" in self.env["res.partner"]._fields`, neither endpoint nor its commercial partner has
      `is_private = True`.
 
@@ -63,8 +64,9 @@ fields, the load state machine, or the record rules.
    - `from = {model: "res.partner", record_id: <from facility id>, field: "pickup_partner_id"}`;
    - `to = {model: "res.partner", record_id: <to facility id>, field: "delivery_partner_id"}`.
 
-   Send no tenant, no time field and no extra keys. Serialize with sorted keys and two-space indent only for the golden
-   comparison; the wire body is the SDK's encoding of the same dict.
+   Send no tenant, no time field and no extra keys. The golden comparison is the fixture file's own bytes. That file is
+   not `sort_keys` order: it begins with `contract`, then `provider`, then `association`, and its nested keys follow
+   the same written order. Do not re-serialize it to compare it. The wire body is the SDK's encoding of the same dict.
 3. **Idempotency header:** `odoo:oai:{tenant}:{source_model}:{source_record_id}:{sha256(body)[:16]}`. It is pair-level
    and stable because `source_record_id` is stored, not recomputed (O11).
 4. **Result handling (CONTRACTS §3):**
