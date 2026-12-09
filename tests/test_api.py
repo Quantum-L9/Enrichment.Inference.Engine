@@ -6,6 +6,7 @@ Run: pytest tests/ -v
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator
 from unittest.mock import AsyncMock, patch
@@ -27,7 +28,8 @@ AUTH = {"X-API-Key": "pass"}
 _MODULE_ENV = {
     "PERPLEXITY_API_KEY": "test-key",
     "API_SECRET_KEY": "test-secret-key-32-chars-long!!",
-    "API_KEY_HASH": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
+    # SHA-256 of the test key "pass" (app.core.auth), computed so no digest literal sits in the file.
+    "API_KEY_HASH": hashlib.sha256(b"pass").hexdigest(),
     "KB_DIR": "./kb",
     "REDIS_URL": "redis://localhost:6379/0",
 }
@@ -68,7 +70,7 @@ class TestHealth:
         assert body["status"] in {"ok", "degraded"}
         assert body["gate_registration"] == "not_attempted"
         assert body["status"] == "degraded"
-        assert body["version"] == "2.3.0"
+        assert body["version"] == "3.0.0"
         assert "circuit_breaker_state" in body
 
     def test_kb_status_fields_present(self):

@@ -11,6 +11,7 @@ Hermetic: all HTTP is mocked via respx. No real network is contacted.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import Iterator
@@ -40,7 +41,8 @@ REGISTER_URL = f"{GATE_URL}/v1/admin/register"
 _MODULE_ENV = {
     "PERPLEXITY_API_KEY": "test-key",
     "API_SECRET_KEY": "test-secret-key-32-chars-long!!",
-    "API_KEY_HASH": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
+    # SHA-256 of the test key "pass" (app.core.auth), computed so no digest literal sits in the file.
+    "API_KEY_HASH": hashlib.sha256(b"pass").hexdigest(),
     "KB_DIR": "./kb",
     "REDIS_URL": "redis://localhost:6379/0",
 }
@@ -86,7 +88,7 @@ def test_registration_carries_eie_semantics():
     assert reg.node_name == "enrichment-engine"
     assert reg.owner == "eie"
     assert reg.node_type == "enrichment"
-    assert reg.version == "2.3.0"
+    assert reg.version == "3.0.0"
     assert reg.health_endpoint == "/api/v1/health"
     assert "converge" in reg.supported_actions
     assert reg.internal_url == "http://enrichment-engine:8000"
@@ -141,7 +143,7 @@ _LEGACY_NODE_BODY = {
     "internal_url": "http://enrichment-engine:8000",
     "supported_actions": ["converge", "graph-inference-result", "enrich", "enrich-and-sync"],
     "health_endpoint": "/api/v1/health",
-    "metadata": {"owner": "eie", "version": "2.3.0", "type": "enrichment"},
+    "metadata": {"owner": "eie", "version": "3.0.0", "type": "enrichment"},
 }
 
 

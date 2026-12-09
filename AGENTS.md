@@ -333,7 +333,7 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 ### Running the app (dev)
 - No Docker is needed to run the API. Start it directly: `.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000` (add `--reload` for hot reload). `make dev` uses Docker Compose and is not required in the VM.
 - The ASGI object is `app.main:app` (built via the SDK's `create_node_app`).
-- Startup **degrades gracefully**: Redis and Postgres are lazy/optional (the app logs `redis_connected` even with no Redis running because the client connects lazily), and no external API keys are required to boot. `GET /api/v1/health` is unauthenticated and returns `{"status":"ok","version":"2.3.0",...}`.
+- Startup **degrades gracefully**: Redis and Postgres are lazy/optional (the app logs `redis_connected` even with no Redis running because the client connects lazily), and no external API keys are required to boot. `GET /api/v1/health` is unauthenticated and returns `{"status":"ok","version":"3.0.0",...}`.
 
 ### Auth + enrichment testing
 - `/api/v1/enrich` and `/api/v1/enrich/batch` require an `X-API-Key` header whose SHA-256 hex digest matches `API_KEY_HASH`. Create a gitignored `.env.local` (loaded via `.env`/`.env.local`) with a throwaway local key — generate the pair yourself and never commit either value:

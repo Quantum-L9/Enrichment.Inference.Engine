@@ -1,1 +1,1 @@
-"""Domain Enrichment API v2.3.0"""
+"""Domain Enrichment API v3.0.0"""
