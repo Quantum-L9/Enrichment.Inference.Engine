@@ -3555,13 +3555,26 @@ def rv7_not_newer(answer: dict, entity_id: str, before: dict, after: dict) -> bo
 
 
 def n19_station(station: str) -> dict:
-    """One Station's stored scalar properties (synthneutral), as Cypher prints them; {} when absent."""
+    """One Station's stored scalar properties (synthneutral) as plain strings; {} when absent.
+
+    cypher-shell's plain format prints a string value inside double quotes, so ``toString``
+    reads back ``"enriched"`` and ``"19"``. RV-5 compares these values with unquoted literals
+    (``enriched``, the R4 postal code) and parses the version as an integer, so the quotes are
+    removed here, once, for every key and value.
+    """
     rows = cypher(
         "synthneutral",
         f"MATCH (s:Station {{station_id:'{station}'}}) UNWIND keys(s) AS k "
         "RETURN k, toString(s[k]) ORDER BY k",
     )
-    return {r[0].strip('"'): ", ".join(r[1:]) for r in rows if len(r) >= 2}
+    return {r[0].strip('"'): _unquote(", ".join(r[1:])) for r in rows if len(r) >= 2}
+
+
+def _unquote(value: str) -> str:
+    """One cypher-shell plain string value without its surrounding double quotes."""
+    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        return value[1:-1]
+    return value
 
 
 def n19_overlay(spec_text: str) -> str:
