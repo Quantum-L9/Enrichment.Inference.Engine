@@ -44,7 +44,13 @@ class PerplexityClient:
                     content = response.json()["choices"][0]["message"]["content"]
                     parsed: dict = json.loads(content)
                     return parsed
-            except Exception:
+            # Every failure the guarded calls can raise for a bad attempt (B7 / D26):
+            # httpx.HTTPError covers transport, timeout and raise_for_status errors;
+            # ValueError covers response.json()/json.loads (JSONDecodeError,
+            # UnicodeDecodeError); KeyError, IndexError and TypeError cover a reply
+            # whose shape is wrong (missing key, empty choices, null choices/content).
+            # Anything else is a defect and propagates instead of being retried.
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
                 await asyncio.sleep((2**attempt) + _RETRY_JITTER.random())
 
         raise RuntimeError("Perplexity API failure after 3 attempts")
