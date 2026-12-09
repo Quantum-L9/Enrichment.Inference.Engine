@@ -504,3 +504,47 @@ def test_audit_rv5_passes_when_only_the_version_advanced(
         "RV-5 failed a faithful withdrawal: the withdrawal row is required to carry a higher "
         "sync_version, so the stored version cannot equal R3's"
     )
+
+
+# ── 2026-12-09 release rail run (EIE 8b992d1a, CEG d76456ab, Gate 1b599afb) ──
+#
+# The real station reader returned cypher-shell plain values with their double quotes
+# ("enriched", "19"), while every fake above returns unquoted values. RV-5 compared those
+# quoted values with unquoted literals and parsed the quoted version as an integer, so it failed
+# a faithful withdrawal. The reader is pinned to the format cypher-shell actually prints.
+
+
+def test_n19_station_reads_cypher_shell_plain_values_without_quotes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    printed = [
+        ['"band_provenance"', '"enriched"'],
+        ['"postal_code"', '"SW1A 1AA"'],
+        ['"sync_version_enriched"', '"19"'],
+        ['"note"', '"a', 'b"'],  # cypher() splits on ", " inside the value too
+    ]
+    monkeypatch.setattr(rail, "cypher", lambda db, query, timeout=120: printed)
+    assert rail.n19_station(S) == {
+        "band_provenance": "enriched",
+        "postal_code": "SW1A 1AA",
+        "sync_version_enriched": "19",
+        "note": "a, b",
+    }
+
+
+def test_rv5_passes_the_recorded_release_run_withdrawal() -> None:
+    """The 2026-12-09 evidence, read through the fixed reader: CEG withdrew band, kept the rest."""
+    ack = {"withdrawals": {"withdrawn": [{"id": S, "field": FIELD}]}}
+    before = {
+        "_tenant": "synthneutral",
+        FIELD: "west",
+        f"{FIELD}_provenance": "enriched",
+        "postal_code": rail.N19_NON_US_POSTAL_CODE,
+        "postal_code_provenance": "enriched",
+        "station_id": S,
+        "sync_version_enriched": "17",
+        "title": "TEST_ONLY",
+        "title_provenance": "enriched",
+    }
+    after = {k: v for k, v in before.items() if k != FIELD} | {"sync_version_enriched": "19"}
+    assert rail.rv5_withdrawn(ack, S, FIELD, after, before=before)
