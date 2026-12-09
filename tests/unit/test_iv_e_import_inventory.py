@@ -290,3 +290,40 @@ def test_planted_tree_records_path_and_line(tmp_path: Path) -> None:
     )
     assert _static_importers(tmp_path)[GRAPH_SYNC_CLIENT] == {"app/planted/user.py:2"}
     assert _dynamic_importers(tmp_path)[CONTRACT_ENFORCEMENT] == {"tools/loader.py:3"}
+
+
+# -- audit finding (independent auditor, L9-AUDIT-001) ------------------------
+# Lane spec acceptance criterion 10, added by CTO ANSWER [A-1]: "No reference to
+# the predecessor's tests/compliance/ test path remains under docs/."
+
+PREDECESSOR_TEST_PATH = "tests/compliance/test_iv_e_import_inventory"
+
+
+def _tracked_docs() -> list[Path]:
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "docs"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
+    return [REPO_ROOT / name for name in listed.split("\0") if name]
+
+
+def test_audit_docs_listing_is_not_empty() -> None:
+    # Guard: an empty listing would make the criterion below pass vacuously.
+    assert any(path.name == "iv-e-import-inventory.md" for path in _tracked_docs())
+
+
+def test_audit_no_docs_reference_to_predecessor_test_path() -> None:
+    hits: list[str] = []
+    for path in _tracked_docs():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if PREDECESSOR_TEST_PATH in line:
+                hits.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{lineno}")
+    assert hits == [], (
+        f"Acceptance criterion 10: docs/ still names {PREDECESSOR_TEST_PATH!r} at {hits}"
+    )
