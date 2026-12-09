@@ -20,7 +20,7 @@ Facts pinned at this file's landing (re-derived from main 8f0627e9):
   imported.
 
 An importer is data, not a failure: every importer the scan finds is recorded
-as ``path:line`` (in the assertion message and as the junit property
+as ``path:line`` (in the assertion message and as the junit testsuite property
 ``iv_e_runtime_importers``). The test fails only when the recorded set differs
 from the pinned set, and the message names the importer that appeared or
 vanished so the inventory can be updated deliberately.
@@ -199,9 +199,11 @@ def test_reachability_declarations() -> None:
     assert SCHEMA_PROMOTION_WORKER not in UNREACHABLE_BASELINE
 
 
-def test_static_importers_are_recorded_and_match_pins(record_property) -> None:
+def test_static_importers_are_recorded_and_match_pins(record_testsuite_property) -> None:
     actual = _static_importers()
-    record_property("iv_e_runtime_importers", json.dumps({m: sorted(v) for m, v in actual.items()}))
+    record_testsuite_property(
+        "iv_e_runtime_importers", json.dumps({m: sorted(v) for m, v in actual.items()})
+    )
     for module in INVENTORIED_MODULES:
         expected = EXPECTED_STATIC_IMPORTERS[module]
         assert actual[module] == expected, (
@@ -222,9 +224,11 @@ def test_worker_package_reexport_loads_the_worker_module() -> None:
     )
 
 
-def test_no_dynamic_importer_is_recorded(record_property) -> None:
+def test_no_dynamic_importer_is_recorded(record_testsuite_property) -> None:
     actual = _dynamic_importers()
-    record_property("iv_e_dynamic_importers", json.dumps({m: sorted(v) for m, v in actual.items()}))
+    record_testsuite_property(
+        "iv_e_dynamic_importers", json.dumps({m: sorted(v) for m, v in actual.items()})
+    )
     for module in INVENTORIED_MODULES:
         assert actual[module] == frozenset(), (
             f"A dynamic importer of {module} appeared: {sorted(actual[module])}. "
