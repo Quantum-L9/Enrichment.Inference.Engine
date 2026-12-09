@@ -972,6 +972,32 @@ def sync_answer_proves_contract(ack: Any) -> bool:
     return block is not None and not block.writer_node_unmapped
 
 
+def contract_unproven_fix(cause: str) -> str:
+    """The operator hint ``graph_sync_contract_unproven`` logs for ``cause`` (N12 finding).
+
+    Only an answer CEG actually gave (``probe`` or ``sync_answer``) that is not
+    a live v1 ack points at CEG's two-writer flags and writer map. A ``route:``
+    failure is a failure packet or an unreachable node: that can be a flags-off
+    refusal, but it can equally be any other failed write (N12: a Neo4j
+    constraint on a required property surfaced as ``ExecutionError``), so the
+    hint names the logged failure as the evidence and does not claim a cause.
+    """
+    if cause in {"probe", "sync_answer"}:
+        return (
+            "CEG answered without a live l9.ceg.sync-ack/v1 (or refused writer_node_unmapped): "
+            "set CEG's two-writer flags and writer map for this tenant"
+        )
+    if cause == "no_contract":
+        return "no graph sync contract resolves for this tenant's domain spec and node label"
+    if cause == "probe_failed" or cause.startswith("route:"):
+        return (
+            "the sync request failed before CEG answered with an ack; the cause is the "
+            "error of the graph_sync_failed or graph_sync_contract_probe log before this "
+            "one (a flags-off refusal, or any other failed write CEG reports)"
+        )
+    return "unrecognised cause; read the graph sync logs before this one"
+
+
 #: The members every entry of a probe answer's ``rows`` carries (lane L5-GUARD).
 _PROBE_ROW_REASON_KEYS = frozenset({"id", "outcome", "reason"})
 
@@ -2455,8 +2481,9 @@ class PacketRouter:
                 "graph_sync_contract_unproven",
                 tenant_id=tenant_id,
                 cause=cause,
-                fix="shared fields are held back and their intents deferred until CEG's "
-                "two-writer flags and writer map are set for this tenant",
+                effect="shared fields are held back and their intents deferred "
+                "until an answer proves the contract live again",
+                fix=contract_unproven_fix(cause),
             )
 
     async def probe_graph_sync_contract(
