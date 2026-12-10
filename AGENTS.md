@@ -333,7 +333,7 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 ### Running the app (dev)
 - No Docker is needed to run the API. Start it directly: `.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000` (add `--reload` for hot reload). `make dev` uses Docker Compose and is not required in the VM.
 - The ASGI object is `app.main:app` (built via the SDK's `create_node_app`).
-- Startup **degrades gracefully**: Redis and Postgres are lazy/optional (the app logs `redis_connected` even with no Redis running because the client connects lazily), and no external API keys are required to boot. `GET /api/v1/health` is unauthenticated and returns `{"status":"ok","version":"2.3.0",...}`.
+- Startup **degrades gracefully**: Redis and Postgres are lazy/optional (the app logs `redis_connected` even with no Redis running because the client connects lazily), and no external API keys are required to boot. `GET /api/v1/health` is unauthenticated and returns `{"status":"ok","version":"3.0.0",...}`.
 
 ### Auth + enrichment testing
 - `/api/v1/enrich` and `/api/v1/enrich/batch` require an `X-API-Key` header whose SHA-256 hex digest matches `API_KEY_HASH`. Create a gitignored `.env.local` (loaded via `.env`/`.env.local`) with a throwaway local key — generate the pair yourself and never commit either value:
@@ -429,3 +429,53 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > toolchain lock and runs them in the org-required `Analyze (central Core)`.
 > No local `make` target called either tool.
 > `tests/unit/test_core_toolchain_pins.py` now includes both in `CORE_TOOLS`.
+
+> **2026-12-03 correction (additive; append-only), N14 / operator decision D14:**
+> EIE holds no domain logic; rules, thresholds, vocabularies and scoring load
+> from the domain cartridge (`domains/<id>/spec.yaml`). Retired, with no
+> runtime caller: `app/services/inference_rule_registry.py`,
+> `app/score/score_icp_plastics.py`, `app/engines/inference/grade_engine.py`
+> and `kb/plastics_recycling.yaml` (an unread rule block; `kb/` now holds only
+> a README). `NAryInferenceEngine` starts with no rules, `KBResolver` no longer indexes KB rules
+> (`kb_rules` in `/api/v1/health` is now always 0) and `prompt_builder` names no
+> industry and no model of its own. Any line above that names those modules, or
+> the plastics ICP under `app/score/`, no longer applies.
+> `tests/contracts/test_no_domain_vocabulary.py` refuses domain vocabulary in
+> engine code under `app/` (constant strings, including concatenated and
+> f-string forms) and in data files under `app/`, `kb/` and `config/`, except
+> for its justified, shrink-only allowlist: `polymer_capability.py` and
+> `kb_resolver.py` until lane N15, and the `simulation_bridge.py` demo until its
+> retirement PR. Domain-owner follow-ups are cryptoxdog/IB-Odoo_19 #729-#732.
+
+> **2026-12-03 correction (additive; append-only):** the "Lint / test gotchas"
+> note that `tests/services/test_outcome_delegator.py` fails at collection on
+> `main` (`OutcomeVerdict.GRAPH_REJECTED`) is stale: by 2026-12-03 all 21 of its
+> tests collected and passed. The file no longer exists. Realization II (A-1,
+> `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/A_OUTCOME_FEEDBACK.md`)
+> retired `app/services/outcome_delegator.py`, `app/models/events.py` and that
+> test, because nothing in EIE produced or consumed an `OutcomeEvent`. D-1
+> retired `app/agents/data_hygiene.py` (`DataHygieneAgent`) and
+> `tests/test_agents.py::TestDataHygiene`. The MCP tool named `data_hygiene` is
+> a different symbol and is unchanged.
+
+> **2026-12-03 correction (additive; append-only), N14 follow-up:** the
+> PREVIEW-01 simulation demo is retired (CTO ruling 2026-12-03 22:35Z). Deleted:
+> `app/services/simulation_bridge.py`, `handlers.handle_simulate`,
+> `scripts/run_simulation_demo.py`, and the demo's own test module, together
+> with the `.coveragerc` omit and the `audit-pr-review.yml` legacy-baseline
+> entry. `simulate` stays absent from `RUNTIME_ALLOWED_ACTIONS`, the handler map
+> and the registry. The domain-vocabulary guard's allowlist no longer names the
+> demo; the N14 block above that keeps it "until its retirement PR" is
+> superseded.
+
+> **2026-12-04 correction (additive; append-only), lane IV rows 23-25:** the
+> "Lint / test gotchas" note that `ruff format --check .` flags
+> `app/agents/deal_risk.py` is stale: that file no longer exists. Realization
+> III-IV retired the unreachable `app/agents/lead_router.py`
+> (`LeadRouterAgent`), `app/agents/deal_risk.py` (`DealRiskAgent`) and
+> `app/agents/handoff.py` (`HandoffAgent`), with their
+> `tests/test_agents.py` classes, their `UNREACHABLE_BASELINE` entries and the
+> `audit-pr-review.yml` legacy-baseline entry for `deal_risk.py`. The MCP tools
+> named `lead_router` and `deal_risk` in `app/agents/mcp_server.py` are
+> different symbols that route to `enrich`; they, their tool schemas and their
+> contract tests are unchanged, as is the `HANDOFF` packet type.

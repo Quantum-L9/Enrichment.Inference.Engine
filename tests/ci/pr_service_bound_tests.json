@@ -1,0 +1,115 @@
+{
+  "schema": "eie.pr-service-bound-tests/v1",
+  "about": "Collected test files that no pull_request job runs because each needs a service. Every entry names the job that runs it and the service it needs. tests/ci/test_pr_test_coverage.py fails on a collected file that is neither run by a pull_request job nor listed here, and on an entry that no longer exists or that a pull_request job now runs. The list only shrinks (PR-FAST-COVERAGE). The owner names the workflow, job and step names that run the file in the deep integration job (workflow_dispatch/schedule only). `exceptions` holds the one named opt-in file with no owner (GATE-LOOP-OWNER, option 2); the guard accepts exactly that entry and no other.",
+  "classified_at": {
+    "main": "9ff115e35805fa441ad8ffdcf4991d65c9963f2d",
+    "command": "python -m pytest <file> -p no:xdist --timeout=120 --tb=line -q, each file alone, TESTING=true, no NEO4J*/REDIS*/EIE_TEST_*/L9_SEAM_*/CEG_* variables, DOCKER_HOST pointing at no daemon"
+  },
+  "entries": [
+    {
+      "file": "tests/e2e/test_converge_through_gate.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Run converge e2e"
+        ]
+      },
+      "service": "Gate/EIE converge rail (Docker stack)",
+      "reason": "6 failures and 5 errors: KeyError EIE_E2E_ENV_FILE, the rail's env file that run_converge_e2e.sh writes after booting the stack"
+    },
+    {
+      "file": "tests/integration/test_cross_engine_native_release.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Run Integration Tests"
+        ]
+      },
+      "service": "Cognitive.Engine.Graphs native peer checkout and interpreter",
+      "reason": "8 skipped: explicit independent CEG native checkout/interpreter not supplied (CEG_REPO/CEG_PYTHON)"
+    },
+    {
+      "file": "tests/integration/test_l5_guard_seam.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Seam pass: default (L9_SEAM_CONFIGURATION=default)",
+          "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+        ]
+      },
+      "service": "Constellation.Gate seam harness (with Neo4j and the CEG peer)",
+      "reason": "3 skipped: L5-GUARD seam tests need a Constellation.Gate checkout with the seam harness, or L9_SEAM_GATE_ROOT"
+    },
+    {
+      "file": "tests/integration/test_live_ceg_typed_row_contract.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Run Integration Tests"
+        ]
+      },
+      "service": "Cognitive.Engine.Graphs live checkout",
+      "reason": "1 skipped: no live CEG checkout supplied (CEG_REPO)"
+    },
+    {
+      "file": "tests/integration/test_observed_association_ingest_rail.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Run Integration Tests"
+        ]
+      },
+      "service": "Constellation.Gate seam harness and Cognitive.Engine.Graphs (with their .venv checkouts)",
+      "reason": "10 skipped: the observed-association-ingest rail needs Constellation.Gate (seam harness + .venv) and Cognitive.Engine.Graphs (.venv) checkouts"
+    },
+    {
+      "file": "tests/integration/test_observed_relationship_producer.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Run Integration Tests"
+        ]
+      },
+      "service": "Constellation.Gate seam harness and Cognitive.Engine.Graphs (with Neo4j)",
+      "reason": "16 skipped: synthetic E2E needs Constellation.Gate and Cognitive.Engine.Graphs checkouts, or L9_SEAM_GATE_ROOT / L9_SEAM_CEG_ROOT"
+    },
+    {
+      "file": "tests/integration/test_redis_idempotency_tenant_isolation.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Run Integration Tests"
+        ]
+      },
+      "service": "Redis",
+      "reason": "8 skipped: no Redis at REDIS_URL (ConnectionError)"
+    },
+    {
+      "file": "tests/integration/test_two_writer_companion_resync_seam.py",
+      "owner": {
+        "workflow": ".github/workflows/ci.yml",
+        "job": "integration",
+        "steps": [
+          "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+        ]
+      },
+      "service": "Constellation.Gate seam harness (with Neo4j and the CEG peer)",
+      "reason": "3 skipped: L10-c4 seam tests need a Constellation.Gate checkout with the seam harness, or L9_SEAM_GATE_ROOT"
+    }
+  ],
+  "exceptions": [
+    {
+      "path": "tests/e2e/gate_loop/test_gate_loop.py",
+      "state": "opt-in, no owner yet",
+      "reason": "needs the gate_loop rail (Gate docker rail + tests/e2e/gate_loop/compose.gate_loop.yml, CEG, Neo4j); collected only with EIE_E2E_GATE_LOOP=1 (tests/e2e/gate_loop/conftest.py), which no CI job sets. The converge rail (compose.converge.yml: gate, enrichment-engine, eie-postgres) cannot host it.",
+      "removal_trigger": "Core targeted runner adopted in EIE"
+    }
+  ]
+}

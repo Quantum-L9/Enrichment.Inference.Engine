@@ -23,17 +23,18 @@ from app.engines.handlers import (
     handle_writeback,
     init_handlers,
 )
+from app.engines.observed_association_ingest import handle_observed_association_ingest
 from app.engines.sweep_handlers import (
     handle_enrichment_sweep,
     handle_enrichment_sweep_results,
     init_sweep,
 )
 
-# PREVIEW-01: `simulate` is not registered. app.engines.handlers.handle_simulate
-# is a demo/test driver over app/services/simulation_bridge.py (synthetic
-# output); it is absent from app.main.RUNTIME_ALLOWED_ACTIONS, from
-# get_handler_map() and from this registry, so the SDK runtime holds no handler
-# for it and Gate holds no route (C-13 lockstep across main, handlers and here).
+# PREVIEW-01: `simulate` is not registered. Its demo driver (handle_simulate over
+# app/services/simulation_bridge.py) was retired after N14; it is absent from
+# app.main.RUNTIME_ALLOWED_ACTIONS, from get_handler_map() and from this
+# registry, so the SDK runtime holds no handler for it and Gate holds no route
+# (C-13 lockstep across main, handlers and here).
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +55,9 @@ def register(kb, idem_store=None, domain_reader=None) -> None:
     register_handler("enrich-and-sync", _make_enrich_and_sync_handler(kb, idem_store))
     register_handler("enrichment-sweep", handle_enrichment_sweep)
     register_handler("enrichment-sweep-results", handle_enrichment_sweep_results)
+    # Registered unconditionally like the sweep; the handler answers
+    # refused/DISABLED and app.main withholds the advertisement while its flag is off.
+    register_handler("observed-association-ingest", handle_observed_association_ingest)
 
     logger.info(
         "orchestration.registered",
@@ -66,6 +70,7 @@ def register(kb, idem_store=None, domain_reader=None) -> None:
             "enrich-and-sync",
             "enrichment-sweep",
             "enrichment-sweep-results",
+            "observed-association-ingest",
         ],
         gate_url=settings.gate_url,
     )

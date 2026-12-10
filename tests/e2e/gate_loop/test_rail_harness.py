@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rail  # noqa: E402
@@ -1309,10 +1310,21 @@ def _dup_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
     counts = iter(over.get("counts", (1, 1)))  # type: ignore[arg-type]
     decision = over.get("decision", "{'unchanged': 1}")
 
+    routes = iter(over.get("routes", (True, True)))  # type: ignore[arg-type]
+    probes: list[bool] = []
+
     def drive(scenario: str, args: dict | None = None) -> dict:
         assert args is not None
+        if args["action"] == "health-assess":
+            routed = next(routes, routes_last)
+            probes.append(routed)
+            if routed:
+                return {"ok": True, "response": {"source_node": "graph"}}
+            return {"ok": False, "error": "NoHealthyNodeError: graph unhealthy"}
         sent.append(args)
         return {"ok": True, "payload": {"state": "completed", "fields": {}}}
+
+    routes_last = over.get("routes_last", True)
 
     def gate_events(since: str, action: str) -> list[dict]:
         if action == "sync":
@@ -1360,6 +1372,8 @@ def _dup_rail(mp: pytest.MonkeyPatch, **over: object) -> list[dict]:
     mp.setattr(rail.time, "sleep", lambda s: None)
     mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
     mp.setattr(rail, "_dup_restarts", restarts, raising=False)
+    mp.setattr(rail, "_dup_probes", probes, raising=False)
+    mp.setattr(rail.time, "monotonic", iter(range(0, 10**6, 10)).__next__)
     return sent
 
 
@@ -1428,3 +1442,656 @@ def test_p23_no_new_work_reads_ceg_decisions() -> None:
         [line.replace("{}", "{'unchanged': 1}"), line.replace("{}", "{'emit': 1}")]
     )
     assert not rail.p23_no_new_work([])
+
+
+def test_p23_replays_only_after_gate_routes_to_graph_again(mp: pytest.MonkeyPatch) -> None:
+    # Baseline routed; right after the restart Gate still holds graph unhealthy twice.
+    _dup_rail(mp, routes=(True, False, False, True))
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "PASS", p23.reason
+    assert rail._dup_probes == [True, False, False, True]  # type: ignore[attr-defined]
+    assert p23.observed["ceg_restart"]["graph_routable"] is True
+
+
+def test_p23_is_not_run_when_the_route_probe_never_reached_graph(mp: pytest.MonkeyPatch) -> None:
+    _dup_rail(mp, routes=(False,))
+    [p23] = rail.c_inference_dup("ed25519")
+    assert p23.verdict == "NOT_RUN"
+    assert ["docker", "restart", "l9e2e-ceg"] not in rail._dup_restarts  # type: ignore[attr-defined]
+
+
+def test_p23_graph_never_routable_after_restart_stops_the_run(mp: pytest.MonkeyPatch) -> None:
+    _dup_rail(mp, routes=(True,), routes_last=False)
+    with pytest.raises(rail.StackUnusableError, match="graph routable False"):
+        rail.c_inference_dup("ed25519")
+
+
+# ── N16: M2 first proof (CEG M2-L1 hand-off, pack synthneutral r9) ──
+
+
+@pytest.mark.parametrize(
+    ("role", "region", "expected"),
+    [
+        ("heavy", None, 0.7424),
+        ("light", None, 0.6630),
+        ("heavy", "West", 0.9924),
+        ("light", "West", 0.9130),
+        ("heavy", "East", 0.5924),
+        ("light", "East", 0.5130),
+    ],
+)
+def test_m2_oracle_matches_cegs_table(role: str, region: str | None, expected: float) -> None:
+    assert rail.m2_oracle(rail.M2_LOADS[role], region) == pytest.approx(expected, abs=5e-5)
+
+
+def _rank(order: tuple[str, ...], light_region: str | None) -> dict:
+    regions = {"heavy": None, "light": light_region}
+    return {
+        "ok": True,
+        "order": order,
+        "scores": {r: rail.m2_oracle(rail.M2_LOADS[r], regions[r]) for r in order},
+    }
+
+
+def test_m2_ranking_requires_the_order_and_the_oracle_scores() -> None:
+    assert rail.m2_ranking_holds(_rank(("heavy", "light"), None), "M2-FP-1")
+    assert rail.m2_ranking_holds(_rank(("light", "heavy"), "West"), "M2-FP-3")
+    assert rail.m2_ranking_holds(_rank(("heavy", "light"), "East"), "M2-FP-5a")
+    # Wrong order, a missing station, a score off the oracle, a failed match: never holds.
+    assert not rail.m2_ranking_holds(_rank(("light", "heavy"), "West"), "M2-FP-1")
+    assert not rail.m2_ranking_holds(_rank(("heavy",), None), "M2-FP-1")
+    off = _rank(("light", "heavy"), "West")
+    off["scores"]["light"] += 0.01
+    assert not rail.m2_ranking_holds(off, "M2-FP-3")
+    assert not rail.m2_ranking_holds({**_rank(("heavy", "light"), None), "ok": False}, "M2-FP-1")
+
+
+def test_m2_observed_row_carries_observed_companions_and_the_observed_line() -> None:
+    row = rail.m2_observed_row("st-x", 2, title="T", max_load=300.0, postal_code="94105")
+    assert row["line_provenance"] == "observed"
+    assert row["sync_version"] == 2
+    for name in ("title", "max_load", "postal_code"):
+        assert row[f"{name}_provenance"] == "observed"
+    assert row["handled_kinds"] == [
+        {"code": "K1", "slot_id": "st-x-s1", "direction": "in", "provenance": "observed"}
+    ]
+
+
+def test_m2_step_5b_and_gate_dedup_are_recorded_as_not_observable() -> None:
+    assert "M2-FP-5b" not in rail.CASE_IDS["m2_first_proof"]
+    for item in rail.M2_NOT_OBSERVABLE.values():
+        assert (item["status"], item["verdict"]) == ("UNKNOWN", "NOT OBSERVABLE ON RAIL")
+        assert item["reason"]
+    assert "IB-Odoo_19" in rail.M2_NOT_OBSERVABLE["M2-FP-5b"]["reason"]
+
+
+def test_observed_writer_fixture_is_rail_key_material_with_sync_only() -> None:
+    gen = (rail.HERE / "scripts" / "gen_keys.py").read_text()
+    assert '"obsw-gl"' in gen
+    assert 'KEYSET = "4"' in gen
+    assert "^GL_KEYSET='4'$" in (rail.HERE / "scripts" / "rail.sh").read_text()
+    for compose in ("compose.gate_loop.yml", "compose.gate_loop.hmac.yml"):
+        text = (rail.HERE / compose).read_text()
+        start = text.index("L9_KEY_ALLOWED_ACTIONS_JSON: >-")
+        lines = text[start:].splitlines()[1:]
+        block = []
+        for ln in lines:
+            if not ln.startswith("        "):
+                break
+            block.append(ln.strip())
+        policy = json.loads(" ".join(block))
+        assert policy["obsw-gl"] == {
+            "node": "odoo-plasticos-sync",
+            "kind": "consumer",
+            "tenants": ["synthneutral"],
+            "actions": ["sync"],
+        }
+
+
+def test_m2_obligation_reads_accepted_values_one_row_per_key(mp: pytest.MonkeyPatch) -> None:
+    # cypher() splits plain output on ", ": a list column would break the row (rail 20261203T233118Z).
+    answers = iter(
+        (
+            [['"accepted"', '"emit"', "NULL", '"e2"']],
+            [['"accepted_findings_digest"', '"d1"'], ['"accepted_key"', '"k1"']],
+        )
+    )
+    mp.setattr(rail, "cypher", lambda *a, **k: next(answers))
+    assert rail.m2_obligation("st-light-x") == {
+        "status": "accepted",
+        "decision": "emit",
+        "pending_key": None,
+        "evidence_revision": "e2",
+        "accepted": {"accepted_findings_digest": "d1", "accepted_key": "k1"},
+    }
+
+
+# ── IV-R1E enrich_single: the pure judges ─────────────────────────────────────────────────────
+
+
+def _enrich_result(eid: str = "gl-enr-x") -> tuple[dict, dict]:
+    """A driver `execute` result in the shape recorded on the rail (deterministic provider)."""
+    request = rail.enrich_payload(eid)
+    fields = {"name": f"TEST_ONLY {eid}", "capacity_tons_month": 24.9, "tier": "det:tier:23ebcc4b"}
+    result = {
+        "ok": True,
+        "gate_signature_valid": True,
+        "response": {
+            "packet_type": "response",
+            "action": "enrich",
+            "source_node": "enrichment-engine",
+            "tenant": "plasticos",
+            "generation": 2,
+            "root_id": "r-1",
+            "signing_key_id": "gate-gl",
+            "provenance": {
+                "origin_kind": "gate",
+                "requested_action": "enrich",
+                "resolved_by_gate": True,
+                "route_kind": "external_ingress",
+                "original_source_node": "odoo",
+            },
+        },
+        "payload": {
+            "state": "completed",
+            "fields": dict(fields),
+            "feature_vector": {
+                "fields_enriched": ["capacity_tons_month", "tier", "name"],
+                "per_field_confidence": {"capacity_tons_month": 0.95, "tier": 0.95, "name": 0.95},
+                "requested_fields": ["capacity_tons_month", "name", "tier"],
+            },
+            "enrichment_payload": {
+                "raw": [
+                    {
+                        "confidence": 0.95,
+                        "fields": dict(fields),
+                        "provider": "deterministic",
+                        "synthetic_fields": ["capacity_tons_month", "tier"],
+                    }
+                ]
+            },
+        },
+    }
+    return result, request
+
+
+def test_enrich_judge_passes_the_recorded_shape() -> None:
+    result, request = _enrich_result()
+    checks = rail.judge_enrich(result, request)
+    assert all(checks.values()), checks
+
+
+@pytest.mark.parametrize(
+    ("mutate", "failed"),
+    [
+        (
+            lambda r: r.update(gate_signature_valid=False),
+            "response signed by Gate (gate-gl) and verified",
+        ),
+        (
+            lambda r: r["response"].update(signing_key_id="eie-gl"),
+            "response signed by Gate (gate-gl) and verified",
+        ),
+        (
+            lambda r: r["response"].update(source_node="graph"),
+            "routed by Gate to enrichment-engine",
+        ),
+        (
+            lambda r: r["response"]["provenance"].update(original_source_node="operator"),
+            "packet provenance names the consumer origin",
+        ),
+        (lambda r: r["payload"].update(state="failed"), "state completed"),
+        (
+            lambda r: r["payload"]["fields"].pop("tier"),
+            (
+                "every requested field returned",
+                "each provider-produced field is the value returned",
+            ),
+        ),
+        (
+            lambda r: r["payload"]["feature_vector"]["per_field_confidence"].pop("tier"),
+            "feature_vector lists each requested field as enriched, with a confidence",
+        ),
+        (
+            lambda r: r["payload"]["enrichment_payload"]["raw"][0].update(provider="perplexity"),
+            "enrichment_payload names the deterministic provider",
+        ),
+        (
+            lambda r: r["payload"]["fields"].update(capacity_tons_month=1.0),
+            "each provider-produced field is the value returned",
+        ),
+        (
+            lambda r: r["payload"]["fields"].update(name="renamed"),
+            "each field not produced is the request's own value",
+        ),
+    ],
+)
+def test_enrich_judge_fails_exactly_the_broken_checks(mutate, failed) -> None:  # type: ignore[no-untyped-def]
+    result, request = _enrich_result()
+    mutate(result)
+    checks = rail.judge_enrich(result, request)
+    expected = [failed] if isinstance(failed, str) else list(failed)
+    assert [k for k, v in checks.items() if not v] == expected
+
+
+def test_refusal_judge_needs_status_code_and_no_dispatch() -> None:
+    refused = {
+        "http_status": 403,
+        "body": {"detail": {"code": "action_not_permitted", "message": "not permitted"}},
+    }
+    expected = rail.ENRICH_REFUSALS["op-gl"]
+    assert rail.judge_refusal(refused, expected, [{"event": "gate.failure"}]) is True
+    # Dispatched anyway: Gate recorded a completion for this request.
+    assert rail.judge_refusal(refused, expected, [{"event": "gate.completed"}]) is False
+    # Wrong code, wrong status, or an answered request: not a refusal.
+    wrong_code = {**refused, "body": {"detail": {"code": "invalid_transport_packet"}}}
+    assert rail.judge_refusal(wrong_code, expected, []) is False
+    assert rail.judge_refusal({**refused, "http_status": 400}, expected, []) is False
+    assert (
+        rail.judge_refusal({"http_status": 200, "payload": {"state": "completed"}}, expected, [])
+        is False
+    )
+    rogue = {"http_status": 400, "body": {"detail": {"code": "invalid_transport_packet"}}}
+    assert rail.judge_refusal(rogue, rail.ENRICH_REFUSALS["rogue-gl"], []) is True
+
+
+def test_enrich_single_is_registered_with_its_ids() -> None:
+    assert rail.CASES["enrich_single"] is rail.c_enrich_single
+    assert rail.CASE_IDS["enrich_single"] == ("IV-R1-E1", "IV-R1-E2", "IV-R1-E3")
+
+
+# ── Auditor finding for #546 (IV-R1E): plain `enrich` must make no graph write ──
+#
+# IV-R1-E1 never reads Neo4j for its own entity; only E3 reads Neo4j, for the
+# enrich-and-sync entity. So a plain `enrich` that wrote a Facility would still
+# PASS E1. The case below drives c_enrich_single with every rail probe faked:
+# everything passes except that Neo4j holds a Facility for the `enrich` entity.
+# E1 must then not PASS.
+
+
+def _enrich_single_rail(mp: pytest.MonkeyPatch) -> dict[str, str]:
+    enrich_ids: list[str] = []
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        payload = args["payload"]
+        eid = payload["entity_id"]
+        if scenario == "execute":
+            enrich_ids.append(eid)
+            result, _ = _enrich_result(eid)
+            return result
+        if args["key_id"] in rail.ENRICH_REFUSALS:
+            status, code = rail.ENRICH_REFUSALS[args["key_id"]]
+            return {
+                "http_status": status,
+                "body": {"detail": {"code": code}},
+                "request_packet_id": f"p-{eid}",
+            }
+        return {
+            "http_status": 200,
+            "gate_signature_valid": True,
+            "response": {"signing_key_id": "gate-gl", "source_node": "enrichment-engine"},
+            "payload": {"state": "completed"},
+        }
+
+    def psql(sql: str) -> list[str]:
+        return ["1"] if any(f"'{e}'" in sql for e in enrich_ids) else ["0"]
+
+    def facility(db: str, fid: str, timeout: float = 120) -> dict:
+        # The plain `enrich` entity got a Facility (a graph write); enrich-and-sync did not.
+        return {"facility_count": 1 if fid in enrich_ids else 0}
+
+    def gate_events_for(since: str, packet_id: str) -> list[dict]:
+        return [{"event": "gate.completed"}] if packet_id == "r-1" else []
+
+    def logs(container: str, since: str, needles: tuple, limit: object = None) -> list[str]:
+        return [f"{needles[0]} side_effects graph_write_requires_converge"]
+
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "psql", psql)
+    mp.setattr(rail, "facility", facility)
+    mp.setattr(rail, "gate_events_for", gate_events_for)
+    mp.setattr(rail, "logs", logs)
+    mp.setattr(rail, "stamp", lambda: "2026-12-04T00:00:00Z")
+    mp.setattr(rail.time, "sleep", lambda _s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    return {r.id: r.verdict for r in rail.c_enrich_single("ed25519")}
+
+
+def test_audit_plain_enrich_that_writes_the_graph_does_not_pass(mp: pytest.MonkeyPatch) -> None:
+    verdicts = _enrich_single_rail(mp)
+    assert verdicts["IV-R1-E2"] == "PASS" and verdicts["IV-R1-E3"] == "PASS", verdicts
+    assert verdicts["IV-R1-E1"] != "PASS", (
+        "IV-R1-E1 passed although Neo4j holds a Facility for the plain `enrich` entity: "
+        "E1 must assert that `enrich` makes no graph write"
+    )
+
+
+# ── N22: conflict carrier v1 rail case (D16) ──
+
+
+def test_cm_converge_payload_is_a_v2_request_with_the_consumers_observations() -> None:
+    sent = rail.cm_converge_payload("st-1", rail.CM_OBSERVATIONS)
+    body = sent["payload"]
+    assert (sent["action"], sent["key_id"], body["contract"]) == (
+        "converge",
+        "odoo-gl",
+        "eie.converge.request/v2",
+    )
+    assert body["targets"] == [{"field": "band"}]
+    assert body["object_type"] == "synthneutral"  # a v1 member v2 still carries (EnrichRequest)
+    assert [(o["value"], o["confidence"]) for o in body["observations"]] == list(
+        rail.CM_OBSERVATIONS
+    )
+    assert "observations" not in rail.cm_converge_payload("st-1")["payload"]
+
+
+def test_cm_is_not_run_on_any_other_ceg_revision(mp: pytest.MonkeyPatch) -> None:
+    mp.setattr(rail, "running_ceg_revision", lambda: "84bd422d45d01b86fc92034ccacf92307a766346")
+    results = rail.c_conflict_marker_v1("ed25519")
+    assert [r.id for r in results] == ["CM-NEG", "CM-1", "CM-2", "CM-3"]
+    assert {r.verdict for r in results} == {"NOT_RUN"}
+    assert "576b2df6922c" in results[0].reason
+
+
+def test_cm_station_reads_the_stored_conflict_json_split_by_cypher(
+    mp: pytest.MonkeyPatch,
+) -> None:
+    stored = {"candidates": [{"confidence": 0.6, "source": "observation", "value": "B-x"}]}
+    literal = json.dumps(json.dumps(stored, sort_keys=True))  # cypher-shell's quoted string
+    answers = iter(([['"B-obs"', '"observed"', '"conflicting"']], [literal.split(", ")]))
+    mp.setattr(rail, "cypher", lambda *a, **k: next(answers))
+    assert rail.cm_station("st-1") == {
+        "value": "B-obs",
+        "provenance": "observed",
+        "state": "conflicting",
+        "conflict": stored,
+    }
+
+
+_SENT = dict(rail.CM_OBSERVATIONS)  # value -> the consumer's confidence
+
+
+def _candidates(*values: tuple[str, str]) -> dict:
+    """Candidates as the carrier stores them; an observation keeps the confidence it was sent."""
+    return {
+        "candidates": [
+            {
+                "value": v,
+                "source": s,
+                "confidence": _SENT.get(v, 0.5) if s == "observation" else 0.5,
+            }
+            for v, s in values
+        ]
+    }
+
+
+def _with(conflict: dict, i: int, **change: object) -> dict:
+    """``conflict`` with candidate ``i`` changed; a None value drops the key."""
+    out = json.loads(json.dumps(conflict))
+    for k, v in change.items():
+        if v is None:
+            out["candidates"][i].pop(k, None)
+        else:
+            out["candidates"][i][k] = v
+    return out
+
+
+_SENT_PAIR = _candidates(("B-x", "observation"), ("B-y", "observation"), ("det", "claim"))
+
+
+@pytest.mark.parametrize(
+    ("conflict", "carries"),
+    [
+        (_candidates(("B-x", "observation"), ("B-y", "observation")), True),
+        # Codex #549: confidences must be the ones sent, and every candidate well formed.
+        (_with(_SENT_PAIR, 0, confidence=None), False),  # dropped
+        (_with(_with(_SENT_PAIR, 0, confidence=0.4), 1, confidence=0.6), False),  # swapped
+        (_with(_SENT_PAIR, 2, confidence=1.5), False),  # out of range
+        (_with(_SENT_PAIR, 2, confidence=True), False),  # not a number
+        (_with(_SENT_PAIR, 2, value=None), False),  # no value
+        (_with(_SENT_PAIR, 2, value=["a"]), False),  # not a scalar
+        (_candidates(("B-x", "observation"), ("B-y", "observation"), ("det", "claim")), True),
+        (_candidates(("B-x", "observation")), False),
+        (_candidates(("B-x", "observation"), ("B-z", "observation")), False),
+        (_candidates(("B-x", "observation"), ("B-y", "vendor")), False),
+        (_candidates(*[(f"v{i}", "claim") for i in range(9)]), False),
+        (None, False),
+    ],
+)
+def test_cm_conflict_carries_the_carriers_candidates(conflict: object, carries: bool) -> None:
+    assert rail.cm_conflict_carries(conflict) is carries
+
+
+def test_cm_untouched_means_the_fixture_value_and_no_annotation() -> None:
+    clean = {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None}
+    assert rail.cm_untouched(clean)
+    assert not rail.cm_untouched({**clean, "state": "conflicting"})
+    assert not rail.cm_untouched({**clean, "conflict": {"candidates": []}})
+    assert not rail.cm_untouched({**clean, "provenance": "enriched"})
+
+
+def _cm_rail(mp: pytest.MonkeyPatch, **over: object) -> list[tuple[str, object]]:
+    """Fake every probe the conflict-marker case uses; return the recorded calls."""
+    calls: list[tuple[str, object]] = []
+    flag = {"on": False}
+    stations = iter(
+        over.get(
+            "stations",
+            (
+                {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                {
+                    "value": "B-obs",
+                    "provenance": "observed",
+                    "state": "conflicting",
+                    "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                },
+                {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+            ),
+        )
+    )
+    matches = iter(
+        over.get(
+            "matches",
+            (
+                {
+                    "ok": True,
+                    "order": ("contested", "plain"),
+                    "scores": {"contested": 0.8, "plain": 0.6},
+                    "conflicting_evidence": {"contested": [], "plain": []},
+                },
+                {
+                    "ok": True,
+                    "order": ("contested", "plain"),
+                    "scores": {"contested": 0.8, "plain": 0.6},
+                    "conflicting_evidence": {"contested": [{"field": "band"}], "plain": []},
+                },
+            ),
+        )
+    )
+
+    def set_flag(on: bool) -> dict:
+        calls.append(("flag", on))
+        if over.get("restore_fails") and not on and flag["on"]:
+            raise rail.ProbeError("recreate failed")
+        flag["on"] = on
+        return {"carrier": on}
+
+    def drive(scenario: str, args: dict | None = None) -> dict:
+        assert args is not None
+        calls.append(("drive", (args["action"], args.get("key_id"), flag["on"])))
+        return {"ok": True, "payload": {"state": "completed"}}
+
+    mp.setattr(rail, "running_ceg_revision", lambda: rail.CONFLICT_MARKER_CEG_REVISION)
+    mp.setattr(rail, "set_eie_conflict_marker", set_flag)
+    mp.setattr(rail, "drive", drive)
+    mp.setattr(rail, "m2_observed_sync", lambda *rows: calls.append(("fixture", len(rows))) or {})
+    mp.setattr(rail, "node_acked", lambda *a: True)
+    mp.setattr(rail, "cm_match", lambda ids: next(matches))
+    mp.setattr(rail, "cm_station", lambda sid: next(stations))
+    mp.setattr(rail, "stamp", lambda: "t")
+    mp.setattr(rail, "wait_leg_resolved", lambda *a, **k: True)
+    mp.setattr(rail.time, "sleep", lambda s: None)
+    mp.setattr(rail, "verdict", lambda ok, p, signed_claim: "PASS" if ok else "FAIL")
+    return calls
+
+
+def test_cm_passes_and_restores_eies_carrier_flag(mp: pytest.MonkeyPatch) -> None:
+    calls = _cm_rail(mp)
+    results = {r.id: r for r in rail.c_conflict_marker_v1("ed25519")}
+    assert {k: v.verdict for k, v in results.items()} == dict.fromkeys(
+        ("CM-NEG", "CM-1", "CM-2", "CM-3"), "PASS"
+    )
+    flags = [c[1] for c in calls if c[0] == "flag"]
+    assert flags == [False, True, False]  # off for CM-NEG, on for CM-1..3, restored off
+    converges = [c[1] for c in calls if c[0] == "drive"]
+    assert converges[0] == ("converge", "odoo-gl", False)
+    assert all(c == ("converge", "odoo-gl", True) for c in converges[1:])
+    assert "CM-4" in results["CM-1"].observed["not_observable_on_rail"]
+
+
+@pytest.mark.parametrize(
+    ("over", "case", "failed"),
+    [
+        (
+            {
+                "stations": (
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": None,
+                    },
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                    },
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                )
+            },
+            "CM-NEG",
+            "graph unchanged no marker",
+        ),
+        (
+            {
+                "stations": (
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                )
+                * 3
+            },
+            "CM-1",
+            "state conflicting",
+        ),
+        (
+            {
+                "stations": (
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                    {
+                        "value": "det",
+                        "provenance": "enriched",
+                        "state": "conflicting",
+                        "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                    },
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                )
+            },
+            "CM-1",
+            "observed value unchanged",
+        ),
+        (
+            {
+                "stations": (
+                    {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None},
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": _candidates(("B-x", "observation"), ("B-y", "observation")),
+                    },
+                    {
+                        "value": "B-obs",
+                        "provenance": "observed",
+                        "state": "conflicting",
+                        "conflict": None,
+                    },
+                )
+            },
+            "CM-3",
+            "marker cleared and observed value kept",
+        ),
+        (
+            {
+                "matches": (
+                    {
+                        "ok": True,
+                        "order": ("contested", "plain"),
+                        "scores": {"contested": 0.8, "plain": 0.6},
+                        "conflicting_evidence": {},
+                    },
+                    {
+                        "ok": True,
+                        "order": ("plain", "contested"),
+                        "scores": {"contested": 0.5, "plain": 0.6},
+                        "conflicting_evidence": {"contested": [{"field": "band"}]},
+                    },
+                )
+            },
+            "CM-2",
+            "ranking unchanged",
+        ),
+    ],
+)
+def test_cm_fails_each_step_on_its_own_evidence(
+    mp: pytest.MonkeyPatch, over: dict, case: str, failed: str
+) -> None:
+    _cm_rail(mp, **over)
+    result = {r.id: r for r in rail.c_conflict_marker_v1("ed25519")}[case]
+    assert result.verdict == "FAIL"
+    assert failed in result.reason
+
+
+def test_cm_a_failed_restore_of_eies_flag_stops_the_run(mp: pytest.MonkeyPatch) -> None:
+    _cm_rail(mp, restore_fails=True)
+    with pytest.raises(rail.StackUnusableError, match="not restored to off"):
+        rail.c_conflict_marker_v1("ed25519")
+
+
+def test_cm_unknown_is_recorded_as_not_observable() -> None:
+    assert "CM-4" not in rail.CASE_IDS["conflict_marker_v1"]
+    item = rail.CM_NOT_OBSERVABLE["CM-4"]
+    assert (item["status"], item["verdict"]) == ("UNKNOWN", "NOT OBSERVABLE ON RAIL")
+
+
+def test_cm_rail_fixtures_flags_and_pii_declaration() -> None:
+    compose = (rail.HERE / "compose.gate_loop.yml").read_text()
+    for line in (
+        'SYNC_CONFLICT_MARKER_ENABLED: "true"',
+        'MATCH_CONSUMER_CONTRACT_ENABLED: "true"',
+        'MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED: "true"',
+        "L9_GRAPH_CONFLICT_MARKER_ENABLED: ${GL_EIE_CONFLICT_MARKER:-false}",
+    ):
+        assert line in compose
+    spec = yaml.safe_load((rail.HERE / "cartridges/synthneutral/spec.yaml").read_text())
+    assert spec["compliance"] == {"pii": {"fields": []}}
+
+
+# ── auditor (#549): CM-3 proves a clearing only of a marker CM-1 stored ──
+#
+# CM-3 asserts "the marker cleared by a higher version". Its requirement is cm_untouched(st3):
+# no state and no conflict after the later converge. A Station that never held a marker meets
+# that too, so when CM-1 stored nothing (CEG ignored the carrier, EIE sent no marker) CM-3 still
+# PASSes and the ledger claims a clearing that never happened. CM-3 must require that the
+# marker was stored before it was cleared (CM-1's readback: state conflicting, candidates as sent).
+
+
+def test_audit_cm3_does_not_pass_when_no_marker_was_ever_stored(mp: pytest.MonkeyPatch) -> None:
+    clean = {"value": "B-obs", "provenance": "observed", "state": None, "conflict": None}
+    _cm_rail(mp, stations=(clean, clean, clean))
+    results = {r.id: r for r in rail.c_conflict_marker_v1("ed25519")}
+    assert results["CM-1"].verdict == "FAIL"
+    assert results["CM-3"].verdict != "PASS", (
+        "CM-3 passed although no marker was ever stored: a clearing must be of a marker "
+        "CM-1 read back"
+    )

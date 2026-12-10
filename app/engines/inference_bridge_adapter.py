@@ -64,7 +64,7 @@ from typing import Any
 
 import structlog
 
-from .inference.rule_engine import RuleFired, condition_holds, infer
+from .inference.rule_engine import RuleFired, condition_holds, infer, reference_holds
 from .inference.rule_loader import RuleDefinition, RuleRegistry, bound_node, parse_rules
 from .inference_bridge_v2 import (
     DerivationGraph,
@@ -131,8 +131,13 @@ class InferenceBridge:
         domain_spec: dict[str, Any] | None = None,
         node: str | None = None,
         admit: Callable[[str, Any], bool] | None = None,
+        field_references: bool = False,
     ):
         """`node` is the request's resolved ontology node (see `node_for_subject`).
+
+        `field_references` is L9_RULE_FIELD_REFERENCES_ENABLED: whether a rule
+        condition may compare two fields (`value_from`). Off, such a condition
+        never holds, and a literal-only rule set runs exactly as before.
 
         `admit(field, value)` is the type admission boundary (EIE-PR-U01): both
         executors consult it before a derived value can feed another derivation,
@@ -159,6 +164,7 @@ class InferenceBridge:
         self._run_errors: list[str] = []
         self._last_unlock_map: dict[str, float] = {}
         self._admit = admit
+        self._field_references = field_references
 
         # Binding needs both a node and the spec that declares the node labels.
         labels = _node_labels(domain_spec) if domain_spec is not None and node is not None else None
@@ -234,7 +240,9 @@ class InferenceBridge:
             known = {k: v for k, v in entity.items() if v is not None}
             known.update(result.derived_fields)
             unlock = dict(result.unlock_map)
-            for name, credit in _condition_unlock_values(self._registry, known).items():
+            for name, credit in _condition_unlock_values(
+                self._registry, known, self._field_references
+            ).items():
                 unlock[name] = unlock.get(name, 0.0) + credit
             result.unlock_map = unlock
             self._last_unlock_map = unlock
@@ -317,7 +325,9 @@ class InferenceBridge:
         known_conf = {**confidence_map, **result.confidence_map}
 
         try:
-            outcome = infer(present, registry, admit=self._admit)
+            outcome = infer(
+                present, registry, admit=self._admit, field_references=self._field_references
+            )
         except Exception as exc:
             # Provider values are untrusted shapes; a fault evaluating them is a
             # degraded inference, not a failed converge. Report it where the
@@ -524,7 +534,44 @@ def _provenance_record(
     }
 
 
-def _condition_unlock_values(registry: RuleRegistry, known: dict[str, Any]) -> dict[str, float]:
+def _reference_blockers(
+    condition: Any, known: dict[str, Any], field_references: bool
+) -> set[str] | None:
+    """The missing operands of a `value_from` condition, or None when it cannot hold.
+
+    Both operands count: either one missing is a blocker. A present pair that
+    fails the comparison, or any reference while the flag is off, cannot hold.
+    """
+    if not field_references:
+        return None
+    left, right = known.get(condition.field), known.get(condition.value_from)
+    absent = {n for n, v in ((condition.field, left), (condition.value_from, right)) if v is None}
+    if not absent and not reference_holds(condition, left, right):
+        return None
+    return absent
+
+
+def _rule_blockers(rule: Any, known: dict[str, Any], field_references: bool) -> set[str] | None:
+    """A rule's missing condition fields, or None when a present one already fails."""
+    missing: set[str] = set()
+    for condition in rule.conditions:
+        if condition.value_from is not None:
+            absent = _reference_blockers(condition, known, field_references)
+            if absent is None:
+                return None
+            missing |= absent
+            continue
+        value = known.get(condition.field)
+        if value is None:
+            missing.add(condition.field)
+        elif not condition_holds(condition, value):
+            return None
+    return missing
+
+
+def _condition_unlock_values(
+    registry: RuleRegistry, known: dict[str, Any], field_references: bool = False
+) -> dict[str, float]:
     """Credit each field that is the sole missing input of a rule that could still fire.
 
     A rule counts only when one of its outputs is still unknown, exactly one of
@@ -535,16 +582,8 @@ def _condition_unlock_values(registry: RuleRegistry, known: dict[str, Any]) -> d
     for rule in registry.all_rules():
         if all(known.get(output.field) is not None for output in rule.outputs):
             continue
-        missing: set[str] = set()
-        holds = True
-        for condition in rule.conditions:
-            value = known.get(condition.field)
-            if value is None:
-                missing.add(condition.field)
-            elif not condition_holds(condition, value):
-                holds = False
-                break
-        if holds and len(missing) == 1:
+        missing = _rule_blockers(rule, known, field_references)
+        if missing is not None and len(missing) == 1:
             (blocker,) = missing
             unlock[blocker] = unlock.get(blocker, 0.0) + 1.0
     return unlock

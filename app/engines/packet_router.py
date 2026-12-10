@@ -50,7 +50,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -64,6 +64,8 @@ from constellation_node_sdk.gate import (
 )
 from opentelemetry import metrics
 
+from app.engines import relationship_withdrawal_wire as relwire
+from app.engines import retraction_wire as wire
 from app.engines.domain_yaml_reader import DomainPublicationError, DomainYamlReader
 from app.engines.spec_types import (
     TypeDefect,
@@ -75,14 +77,21 @@ from app.engines.spec_types import (
 from app.engines.sync_field_set import (
     COMPANION_STATE,
     CONFIDENCE_SUFFIX,
+    CONFLICT_SUFFIX,
     ENRICHED,
     LINE_PROVENANCE,
+    MARKER_STATE,
+    MARKER_STATES,
     ROW_PROVENANCE_SUFFIX,
+    STATE_SUFFIX,
     SYNC_VERSION,
     as_confidence,
+    conflict_property,
     full_mode,
     provenance_properties,
     provenance_property,
+    state_property,
+    valid_conflict_block,
 )
 
 if TYPE_CHECKING:
@@ -663,6 +672,10 @@ class SyncAckV1:
     """The well-formed ``l9.ceg.sync-ack/v1.1`` extensions block, if any."""
     extensions_malformed: bool = False
     """``ack_extensions`` was present but its block was not well formed (logged, not acted on)."""
+    not_applicable: tuple[SyncAckRow, ...] = ()
+    """Lane N17 (W3): ``not_applicable`` entries, one per field a withdrawal left untouched."""
+    withdrawals: dict[str, Any] | None = None
+    """Lane N17 (W3): the ack's per-field ``withdrawals`` block, as CEG sent it."""
 
     @property
     def writer_node_unmapped(self) -> bool:
@@ -673,13 +686,36 @@ def _optional_version(value: Any) -> bool:
     return value is None or _is_int(value)
 
 
-def _parse_ack_row(entry: Any) -> SyncAckRow | None:
+def conflict_marker_enabled() -> bool:
+    """Whether joint conflict carrier v1 is on (``L9_GRAPH_CONFLICT_MARKER_ENABLED``), per call."""
+    from app.core.config import get_settings
+
+    return bool(getattr(get_settings(), "l9_graph_conflict_marker_enabled", False))
+
+
+def retraction_enabled() -> bool:
+    """Whether joint retraction v1 is on (``L9_GRAPH_RETRACTION_ENABLED``), read per call."""
+    from app.core.config import get_settings
+
+    return bool(get_settings().l9_graph_retraction_enabled)
+
+
+#: Lane N17 (W3, W4): the reasons a ``not_applicable`` row entry may carry.
+_NOT_APPLICABLE_REASONS = frozenset({wire.REASON_NOT_APPLICABLE_OBSERVED, wire.REASON_NOT_NEWER})
+
+
+def _parse_ack_row(entry: Any, *, withdrawal: bool = False) -> SyncAckRow | None:
     if not isinstance(entry, dict) or not entry.keys() >= _SYNC_ACK_ROW_KEYS:
         return None
     row_id, outcome, reason = entry["id"], entry["outcome"], entry["reason"]
     if not isinstance(row_id, str) or not row_id or not isinstance(reason, str):
         return None  # a non-string reason (e.g. [] or {}) is malformed, never a TypeError
-    if outcome == "refused":
+    if withdrawal and reason in _NOT_APPLICABLE_REASONS:
+        # W3/W4: a per-field no-op (an observed value, or an equal version) is
+        # known by its reason; CEG lists one entry per field, so an id may repeat.
+        if not isinstance(outcome, str) or not outcome:
+            return None
+    elif outcome == "refused":
         if not reason:
             return None  # a refusal must say why; an empty reason is malformed
     elif outcome == "stale":
@@ -753,7 +789,39 @@ def _ack_members_permitted(ack: dict[str, Any]) -> bool:
     own transport annotation (:data:`_SYNC_ACK_LOCAL_ANNOTATIONS`), not a CEG
     member.
     """
-    return ack.keys() <= _SYNC_ACK_PERMITTED_MEMBERS
+    if ack.keys() <= _SYNC_ACK_PERMITTED_MEMBERS:
+        return True
+    # Lane N17 (W3): the per-field withdrawals block, only while retraction is on.
+    return (
+        ack.keys() <= _SYNC_ACK_PERMITTED_MEMBERS | {wire.ACK_WITHDRAWALS} and retraction_enabled()
+    )
+
+
+def _parse_ack_withdrawals(ack: dict[str, Any]) -> dict[str, Any] | None | bool:
+    """The ack's ``withdrawals`` block; None when absent, False when malformed (W3).
+
+    Each of ``withdrawn`` and ``not_applicable_observed`` is a list of
+    ``{"id", "field"}`` entries with non-empty string values.
+    """
+    if wire.ACK_WITHDRAWALS not in ack:
+        return None
+    block = ack[wire.ACK_WITHDRAWALS]
+    if not isinstance(block, dict) or not block.keys() <= {
+        wire.ACK_WITHDRAWN,
+        wire.ACK_NOT_APPLICABLE_OBSERVED,
+    }:
+        return False
+    for entries in block.values():
+        if not isinstance(entries, list):
+            return False
+        for entry in entries:
+            if not (
+                isinstance(entry, dict)
+                and entry.keys() == {"id", "field"}
+                and all(isinstance(v, str) and v for v in entry.values())
+            ):
+                return False
+    return block
 
 
 def parse_sync_ack_v1(ack: Any) -> SyncAckV1 | None:
@@ -778,18 +846,36 @@ def parse_sync_ack_v1(ack: Any) -> SyncAckV1 | None:
     if not isinstance(truncated, bool) or not isinstance(lines, dict):
         return None
     rows: dict[str, SyncAckRow] = {}
+    withdrawal = retraction_enabled()
+    not_applicable: list[SyncAckRow] = []
     for entry in entries:
-        parsed = _parse_ack_row(entry)
+        parsed = _parse_ack_row(entry, withdrawal=withdrawal)
+        if parsed is not None and withdrawal and parsed.reason in _NOT_APPLICABLE_REASONS:
+            not_applicable.append(parsed)  # one entry per field: an id may repeat
+            continue
         if parsed is None or parsed.id in rows:
             return None
         rows[parsed.id] = parsed
     extensions, extensions_malformed = _parse_ack_extensions(ack)
+    if not withdrawal:
+        return SyncAckV1(
+            rows=rows,
+            rows_truncated=truncated,
+            lines=dict(lines),
+            extensions=extensions,
+            extensions_malformed=extensions_malformed,
+        )
+    withdrawals = _parse_ack_withdrawals(ack)
+    if withdrawals is False:
+        return None
     return SyncAckV1(
         rows=rows,
         rows_truncated=truncated,
         lines=dict(lines),
         extensions=extensions,
         extensions_malformed=extensions_malformed,
+        not_applicable=tuple(not_applicable),
+        withdrawals=withdrawals if isinstance(withdrawals, dict) else None,
     )
 
 
@@ -823,6 +909,9 @@ def sync_ack_row_outcome(
         return GraphSyncOutcomeKind.RETRYABLE, "unacknowledged"
     if block.writer_node_unmapped:
         return GraphSyncOutcomeKind.REFUSED, f"refused:{SYNC_ACK_WRITER_NODE_UNMAPPED}"
+    untouched = _withdrawal_untouched(block, row_id)
+    if untouched is not None:
+        return GraphSyncOutcomeKind.REFUSED, untouched
     listed = block.rows.get(row_id)
     if listed is not None:
         return GraphSyncOutcomeKind.REFUSED, f"{listed.outcome}:{escape_ack_reason(listed.reason)}"
@@ -832,6 +921,24 @@ def sync_ack_row_outcome(
     if plain >= 1 and graph_sync_acknowledged(ack, entity_type=entity_type, expected_count=plain):
         return GraphSyncOutcomeKind.ACKNOWLEDGED, "acknowledged"
     return GraphSyncOutcomeKind.RETRYABLE, "unacknowledged"
+
+
+def _withdrawal_untouched(block: SyncAckV1, row_id: str) -> str | None:
+    """Lane N17: why a withdrawal row removed nothing, or None when it did (or is no withdrawal).
+
+    A row CEG lists only as ``not_applicable`` (an observed value, or an
+    equal-version replay: W3, W4) withdrew no field. That is recorded as the
+    row's outcome, never taken for a success; a row with any field in
+    ``withdrawals.withdrawn`` is classified as any other row.
+    """
+    mine = [r for r in block.not_applicable if r.id == row_id]
+    if not mine:
+        return None
+    withdrawn = (block.withdrawals or {}).get(wire.ACK_WITHDRAWN) or []
+    if any(entry.get("id") == row_id for entry in withdrawn):
+        return None
+    reasons = sorted({r.reason for r in mine})
+    return f"{wire.ROW_OUTCOME_NOT_APPLICABLE}:{','.join(reasons)}"
 
 
 def sync_ack_settles_row(ack: Any, row_id: str) -> bool:
@@ -863,6 +970,32 @@ def sync_answer_proves_contract(ack: Any) -> bool:
     """
     block = parse_sync_ack_v1(ack)
     return block is not None and not block.writer_node_unmapped
+
+
+def contract_unproven_fix(cause: str) -> str:
+    """The operator hint ``graph_sync_contract_unproven`` logs for ``cause`` (N12 finding).
+
+    Only an answer CEG actually gave (``probe`` or ``sync_answer``) that is not
+    a live v1 ack points at CEG's two-writer flags and writer map. A ``route:``
+    failure is a failure packet or an unreachable node: that can be a flags-off
+    refusal, but it can equally be any other failed write (N12: a Neo4j
+    constraint on a required property surfaced as ``ExecutionError``), so the
+    hint names the logged failure as the evidence and does not claim a cause.
+    """
+    if cause in {"probe", "sync_answer"}:
+        return (
+            "CEG answered without a live l9.ceg.sync-ack/v1 (or refused writer_node_unmapped): "
+            "set CEG's two-writer flags and writer map for this tenant"
+        )
+    if cause == "no_contract":
+        return "no graph sync contract resolves for this tenant's domain spec and node label"
+    if cause == "probe_failed" or cause.startswith("route:"):
+        return (
+            "the sync request failed before CEG answered with an ack; the cause is the "
+            "error of the graph_sync_failed or graph_sync_contract_probe log before this "
+            "one (a flags-off refusal, or any other failed write CEG reports)"
+        )
+    return "unrecognised cause; read the graph sync logs before this one"
 
 
 #: The members every entry of a probe answer's ``rows`` carries (lane L5-GUARD).
@@ -979,7 +1112,15 @@ def _shared_values_withheld(
     no shared value (only ``line_provenance``, or nothing shared): such a row
     loses no shared field and is still sent.
     """
-    if not set(fields) & _shared_fields_of(contract):
+    shared = _shared_fields_of(contract)
+    # Lane N20: a marker of a shared field is shared too (it says the field has
+    # no value to send and why), so a marker-only row is withheld like a value.
+    markers = (
+        {state_property(n) for n in shared} | {conflict_property(n) for n in shared}
+        if conflict_marker_enabled()
+        else set()
+    )
+    if not set(fields) & (shared | markers):
         return ()
     _, withheld = _withhold_shared(fields, contract)
     return withheld
@@ -1025,6 +1166,10 @@ def _withhold_shared(
         | {name + CONFIDENCE_SUFFIX for name in shared}
         | {LINE_PROVENANCE}
     )
+    if conflict_marker_enabled():
+        # Lane N20: a shared field's conflict-carrier markers go with it.
+        held |= {state_property(name) for name in shared}
+        held |= {conflict_property(name) for name in shared}
     kept = {k: v for k, v in fields.items() if k not in held}
     return kept, tuple(sorted(k for k in fields if k in held))
 
@@ -1057,6 +1202,10 @@ EXTENSION_MAX_VALUE_BYTES = 4096
 #: narrowest form any CEG property name takes; anything else is logged, not sent.
 _EXTENSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _EXTENSION_RESERVED_SUFFIXES = (ROW_PROVENANCE_SUFFIX, CONFIDENCE_SUFFIX)
+#: Lane N20: ``_state`` and ``_conflict`` are the conflict carrier's companions;
+#: while the carrier is on, an extension key of such a name could spoof one, so
+#: none is sent. Off, extension names are judged exactly as before.
+_EXTENSION_MARKER_SUFFIXES = (STATE_SUFFIX, CONFLICT_SUFFIX)
 _EXTENSION_RESERVED_NAMES = frozenset({SYNC_VERSION, LINE_PROVENANCE})
 #: CEG's storage prefix for a captured key: never a name EIE sends.
 EXTENSION_CAPTURE_PREFIX = "xenr_"
@@ -1075,6 +1224,7 @@ def extension_key_defect(name: str, value: Any) -> str | None:
         not _EXTENSION_NAME.fullmatch(name)
         or name.startswith(EXTENSION_CAPTURE_PREFIX)
         or name.endswith(_EXTENSION_RESERVED_SUFFIXES)
+        or (name.endswith(_EXTENSION_MARKER_SUFFIXES) and conflict_marker_enabled())
         or name in _EXTENSION_RESERVED_NAMES
     ):
         return "bad_name"
@@ -1124,6 +1274,7 @@ _ROW_METADATA = frozenset(
         LINE_PROVENANCE,
         SYNC_VERSION,
         COMPANION_STATE,
+        MARKER_STATE,
         EXTENSION_ATTESTATION,
         LINE_EXTENSION_ATTESTATION,
         LINE_EXTENSION_HELD,
@@ -1148,8 +1299,14 @@ def carries_row_values(fields: Mapping[str, Any], contract: GraphSyncContract | 
     meta = set(_ROW_METADATA) | set(provenance_properties(schema))
     if contract is not None:
         meta.add(contract.id_property)
+    withdrawing = wire.WITHDRAWN_FIELDS in fields and retraction_enabled()
     for key in fields:
         if key in meta:
+            continue
+        if withdrawing and key == wire.WITHDRAWN_FIELDS:
+            # Lane N17: a withdrawal is a write when it names a field (W2).
+            if fields[key]:
+                return True
             continue
         if key.endswith(CONFIDENCE_SUFFIX):
             base = key[: -len(CONFIDENCE_SUFFIX)]
@@ -1369,6 +1526,54 @@ def _with_sync_version(
     return row
 
 
+#: Lane N17: why EIE does not send a withdrawal (never emitted; CEG's own codes, W3).
+WITHDRAWAL_MALFORMED = "withdrawal_malformed"
+WITHDRAWAL_REQUIRES_SYNC_VERSION = "withdrawal_requires_sync_version"
+
+
+def _split_withdrawal(
+    fields: dict[str, Any], contract: GraphSyncContract
+) -> tuple[dict[str, Any], list[str] | None, str | None]:
+    """``(fields without the list, withdrawn names, refusal)`` of a withdrawal field set.
+
+    A withdrawal is sent only when every name is provenance-governed (the row
+    declares ``<field>_provenance``), the row is the enriched writer's on a
+    two-writer endpoint (``line_provenance: enriched`` declared and set), and
+    the row carries the durable ``sync_version`` (W4: strictly above the source
+    row's, since an intent's version is its ``seq``). Anything else is refused
+    here and never emitted.
+    """
+    names = fields.get(wire.WITHDRAWN_FIELDS)
+    rest = {k: v for k, v in fields.items() if k != wire.WITHDRAWN_FIELDS}
+    if (
+        not isinstance(names, list)
+        or not names
+        or not all(isinstance(n, str) and n for n in names)
+        or len(set(names)) != len(names)
+    ):
+        return rest, None, WITHDRAWAL_MALFORMED
+    schema = contract.row_schema or {}
+    if LINE_PROVENANCE not in schema or rest.get(LINE_PROVENANCE) != ENRICHED:
+        return rest, None, wire.REFUSED_REQUIRES_ENRICHED_ROW
+    if any(provenance_property(n) not in schema or n == contract.id_property for n in names):
+        return rest, None, wire.REFUSED_FIELD_NOT_GOVERNED
+    if not isinstance(rest.get(SYNC_VERSION_PROPERTY), int):
+        return rest, None, WITHDRAWAL_REQUIRES_SYNC_VERSION
+    return rest, list(names), None
+
+
+def _with_withdrawal(
+    projection: GraphSyncRowProjection, withdrawal: list[str] | None
+) -> GraphSyncRowProjection:
+    """Lane N17: a row that withdraws fields carries content, even with no value (W2).
+
+    Without a withdrawal the projection is returned as it is.
+    """
+    if withdrawal is None or projection.row is None:
+        return projection
+    return replace(projection, identity_only=False)
+
+
 def project_graph_sync_row(
     *,
     entity_id: str,
@@ -1442,11 +1647,20 @@ def project_graph_sync_row(
             LINE_EXTENSION_SETTLED,
             EXTENSION_HELD,
             COMPANION_STATE,
+            MARKER_STATE,
         }
         | set(extensions)
         | {provenance_property(name) for name in extensions}
         | {name + CONFIDENCE_SUFFIX for name in extensions}
     )
+    # Lane N20: a conflict-carrier companion of a full-mode field is decided once
+    # the row's values are known (_keep_conflict_markers).
+    markers = {
+        key: value
+        for key, value in fields.items()
+        if key not in schema and key not in deferred and _marker_base(key, schema) is not None
+    }
+    deferred |= set(markers)
     for key, value in fields.items():
         if key in deferred:
             continue
@@ -1475,6 +1689,7 @@ def project_graph_sync_row(
     )
     unkeyed = _drop_unkeyed_items(row, contract.child_identities)
     _keep_confidence_companions(row, fields, companions, dropped, schema)
+    _keep_conflict_markers(row, markers, dropped)
     sent, pending, overflow, rejected = _keep_extension_keys(
         row, fields, extensions, schema, supported=extensions_supported
     )
@@ -1557,6 +1772,52 @@ def _keep_extension_keys(
         budget -= cost
         sent.append(name)
     return tuple(sent), (), tuple(overflow), tuple(rejected)
+
+
+def _marker_base(key: str, schema: Mapping[str, Any]) -> str | None:
+    """The full-mode field a conflict-carrier companion names, or None (lane N20).
+
+    None whenever the carrier is off: such a key is then an undeclared key, as before.
+    """
+    if not conflict_marker_enabled():
+        return None
+    for suffix in (STATE_SUFFIX, CONFLICT_SUFFIX):
+        if key.endswith(suffix):
+            base = key[: -len(suffix)]
+            if base and full_mode(base, schema):
+                return base
+    return None
+
+
+def _keep_conflict_markers(
+    row: dict[str, Any], markers: Mapping[str, Any], dropped: list[str]
+) -> None:
+    """Keep ``F_state`` / ``F_conflict`` in ``row`` only as joint conflict carrier v1 allows.
+
+    Lane N20 (D16 A). Kept only on an enriched row (``line_provenance:
+    enriched``) that does not carry F itself (a marker stands for a value EIE
+    has not got), with ``F_state`` one of ``conflicting`` / ``unknown`` and
+    ``F_conflict`` beside ``F_state: conflicting`` only, in the carrier's bounds
+    (:func:`sync_field_set.valid_conflict_block`). Anything else is dropped; a
+    bad ``F_conflict`` leaves the state to travel alone.
+    """
+    enriched = row.get(LINE_PROVENANCE) == ENRICHED
+    for key, value in markers.items():
+        if not key.endswith(STATE_SUFFIX):
+            continue
+        base = key[: -len(STATE_SUFFIX)]
+        if not enriched or base in row or value not in MARKER_STATES:
+            dropped.append(key)
+            continue
+        row[key] = value
+    for key, value in markers.items():
+        if not key.endswith(CONFLICT_SUFFIX):
+            continue
+        base = key[: -len(CONFLICT_SUFFIX)]
+        if row.get(state_property(base)) == "conflicting" and valid_conflict_block(value):
+            row[key] = value
+        else:
+            dropped.append(key)
 
 
 def _keep_confidence_companions(
@@ -1696,6 +1957,17 @@ class RelationshipAssertion:
     # (provider, fromobjecttype, toobjecttype, associationcategory,
     # associationtypeid). CEG checks it against its own ``observedfrom``.
     observed_association: tuple[str, str, str, str, int] | None = None
+    # Lane N21 (contract v1 acceptance), only while L9_RELATIONSHIP_WITHDRAWAL_ENABLED is on: the
+    # source owner's version, carried unchanged (never synthesized); and, for a
+    # withdrawal, ``op = relwire.OP_WITHDRAW`` and one of relwire.WITHDRAW_REASONS.
+    # All three default None, so every other row is byte-identical.
+    evidence_version: int | None = None
+    op: str | None = None
+    withdraw_reason: str | None = None
+
+    @property
+    def withdraws(self) -> bool:
+        return self.op == relwire.OP_WITHDRAW
 
 
 @dataclass(frozen=True, slots=True)
@@ -1737,6 +2009,7 @@ def relationship_assertion_defects(assertion: RelationshipAssertion) -> list[str
         value = getattr(assertion, name)
         if value is not None and not _non_empty_text(value):
             defects.append(f"{name} must be a non-empty string when present")
+    defects.extend(_withdrawal_defects(assertion))
     association = assertion.observed_association
     if association is not None:
         if assertion.assertion_status != "observed":
@@ -1746,6 +2019,41 @@ def relationship_assertion_defects(assertion: RelationshipAssertion) -> list[str
                 "observed_association must be (provider, fromobjecttype, toobjecttype, "
                 "associationcategory, associationtypeid)"
             )
+    return defects
+
+
+def is_evidence_version(value: Any) -> bool:
+    """CEG M2-L9: an int >= 0, never a bool, within ``relwire.EVIDENCE_VERSION_MAX``."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= relwire.EVIDENCE_VERSION_MAX
+    )
+
+
+def is_withdraw_reason(value: Any) -> bool:
+    """One of ``relwire.WITHDRAW_REASONS``; any non-string (a list, a dict) is not."""
+    return isinstance(value, str) and value in relwire.WITHDRAW_REASONS
+
+
+def _withdrawal_defects(assertion: RelationshipAssertion) -> list[str]:
+    """Lane N21: the version, op and reason rules; empty for a plain assertion."""
+    defects: list[str] = []
+    if assertion.evidence_version is not None and not is_evidence_version(
+        assertion.evidence_version
+    ):
+        defects.append("evidence_version must be an integer in [0, 2**63 - 1] when present")
+    if assertion.op is not None and not (
+        isinstance(assertion.op, str) and assertion.op in relwire.OPS
+    ):
+        defects.append(f"op must be one of {sorted(relwire.OPS)}")
+    if assertion.withdraws:
+        if assertion.evidence_version is None:
+            defects.append("a withdrawal requires evidence_version")
+        if not is_withdraw_reason(assertion.withdraw_reason):
+            defects.append(f"withdraw_reason must be one of {sorted(relwire.WITHDRAW_REASONS)}")
+    elif assertion.withdraw_reason is not None:
+        defects.append("withdraw_reason is sent only with a withdrawal")
     return defects
 
 
@@ -1825,8 +2133,24 @@ def resolve_relationship_sync_contract(
     return contract if _declares_sync_edge(domain_spec, contract) else None
 
 
+def _relationship_withdraw_row(assertion: RelationshipAssertion) -> dict[str, Any]:
+    """Lane N21: the withdraw row, members in relwire.WITHDRAW_ROW_KEYS order."""
+    values = (
+        assertion.relation_type,
+        assertion.evidence_ref,
+        assertion.subject_id,
+        assertion.object_id,
+        assertion.evidence_version,
+        relwire.OP_WITHDRAW,
+        assertion.withdraw_reason,
+    )
+    return dict(zip(relwire.WITHDRAW_ROW_KEYS, values, strict=True))
+
+
 def _relationship_sync_row(assertion: RelationshipAssertion) -> dict[str, Any]:
     """CEG's relationship sync row: endpoint ids and evidence, nothing structural."""
+    if assertion.withdraws:
+        return _relationship_withdraw_row(assertion)
     row: dict[str, Any] = {
         "from_id": assertion.subject_id,
         "to_id": assertion.object_id,
@@ -1844,6 +2168,10 @@ def _relationship_sync_row(assertion: RelationshipAssertion) -> dict[str, Any]:
         row[OBSERVED_ASSOCIATION_KEY] = dict(
             zip(OBSERVED_ASSOCIATION_FIELDS, assertion.observed_association, strict=True)
         )
+    if assertion.evidence_version is not None:
+        row[relwire.EVIDENCE_VERSION] = assertion.evidence_version
+    if assertion.op is not None:
+        row[relwire.OP] = assertion.op
     return row
 
 
@@ -1869,7 +2197,43 @@ def _relationship_idempotency_key(
     digest = hashlib.sha256(
         json.dumps(identity, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()[:16]
-    return f"eie:relsync:{tenant_id}:{row['evidence_ref']}:{digest}"
+    prefix = "eie:relwithdraw" if row.get(relwire.OP) == relwire.OP_WITHDRAW else "eie:relsync"
+    return f"{prefix}:{tenant_id}:{row['evidence_ref']}:{digest}"
+
+
+def relationship_row_outcome(ack: Any, *, entity_type: str, row: dict[str, Any]) -> str | None:
+    """Lane N21: CEG's outcome for the one row EIE sent, else None.
+
+    CEG M2-L9 (``relwire.ACK_SCHEMA``): the ack must answer this endpoint, name
+    the schema, and list in ``relwire.ACK_ROWS`` exactly one entry for batch
+    index 0 whose ``evidence_ref`` and ``op`` are the row's and whose outcome is
+    one of ``relwire.ACK_OUTCOMES``. Anything else is None: not an answer EIE
+    can record.
+    """
+    if not isinstance(ack, dict) or ack.get("entity_type") != entity_type:
+        return None
+    if ack.get(relwire.ACK_SCHEMA_KEY) != relwire.ACK_SCHEMA:
+        return None
+    entries = ack.get(relwire.ACK_ROWS)
+    if not isinstance(entries, list):
+        return None
+    matches = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict)
+        and type(entry.get(relwire.ACK_INDEX)) is int
+        and entry.get(relwire.ACK_INDEX) == 0
+    ]
+    if len(matches) != 1:
+        return None
+    entry = matches[0]
+    if (entry.get(relwire.ACK_EVIDENCE_REF), entry.get(relwire.ACK_OP)) != (
+        row.get("evidence_ref"),
+        row.get(relwire.OP),
+    ):
+        return None
+    outcome = entry.get(relwire.ACK_OUTCOME)
+    return outcome if isinstance(outcome, str) and outcome in relwire.ACK_OUTCOMES else None
 
 
 def relationship_sync_acknowledged(
@@ -1926,10 +2290,75 @@ class RelationshipSyncResult:
     outcome: RelationshipSyncOutcome
     detail: str
     ack: dict[str, Any] | None = None
+    # Lane N21: CEG's outcome for the row (relwire.ACK_OUTCOMES), read only for
+    # a row that carries ``op`` (L9_RELATIONSHIP_WITHDRAWAL_ENABLED on). Only
+    # relwire.ACK_WITHDRAWN and relwire.ACK_REINSTATED are successes.
+    row_outcome: str | None = None
 
     @property
     def acknowledged(self) -> bool:
         return self.outcome is RelationshipSyncOutcome.ACKNOWLEDGED
+
+
+def _withdrawal_result(
+    ack: Any, contract: RelationshipSyncContract, assertion: RelationshipAssertion
+) -> RelationshipSyncResult:
+    """Lane N21: classify CEG's answer to one withdraw row.
+
+    Any recognised outcome is ACKNOWLEDGED with that outcome (EIE records each);
+    only ``relwire.ACK_WITHDRAWN`` is a success, which the caller decides.
+    """
+    outcome = relationship_row_outcome(
+        ack, entity_type=contract.entity_type, row=_relationship_sync_row(assertion)
+    )
+    logger.info(
+        "relationship_withdrawal_answered",
+        evidence_ref=assertion.evidence_ref,
+        evidence_version=assertion.evidence_version,
+        reason=assertion.withdraw_reason,
+        outcome=outcome,
+    )
+    if outcome is None or outcome not in relwire.WITHDRAW_OUTCOMES:
+        return RelationshipSyncResult(
+            RelationshipSyncOutcome.NOT_ACKNOWLEDGED,
+            f"answer does not report this withdrawal on endpoint {contract.entity_type!r}",
+        )
+    return RelationshipSyncResult(
+        RelationshipSyncOutcome.ACKNOWLEDGED, f"CEG answered {outcome}", ack, outcome
+    )
+
+
+def _versioned_assert_result(
+    ack: Any, contract: RelationshipSyncContract, assertion: RelationshipAssertion
+) -> RelationshipSyncResult | None:
+    """Lane N21: an assert row carrying ``op`` -- CEG's row outcome, when it names one.
+
+    ``version_advanced`` (a newer assert of live evidence) and ``reinstated``
+    (withdrawn evidence asserted again) are successes the created/replayed counts
+    do not show; ``created`` and ``replayed`` are left to those counts; a
+    recognised refusal (``assertion_not_newer``, ``stale_evidence_version``,
+    ``withdrawal_row_invalid``, ``withdrawal_not_owner``) is reported with its
+    outcome, so its reason is recorded rather than lost to the counts. None leaves the
+    classification to the counts, as before.
+    """
+    outcome = relationship_row_outcome(
+        ack, entity_type=contract.entity_type, row=_relationship_sync_row(assertion)
+    )
+    if outcome not in relwire.ASSERT_OUTCOMES or outcome in (
+        relwire.ACK_CREATED,
+        relwire.ACK_REPLAYED,
+    ):
+        return None
+    if outcome in relwire.ASSERT_SUCCESS_OUTCOMES:
+        return RelationshipSyncResult(
+            RelationshipSyncOutcome.ACKNOWLEDGED, f"CEG answered {outcome}", ack, outcome
+        )
+    logger.warning(
+        "relationship_assert_refused", evidence_ref=assertion.evidence_ref, outcome=outcome
+    )
+    return RelationshipSyncResult(
+        RelationshipSyncOutcome.NOT_ACKNOWLEDGED, f"CEG answered {outcome}", None, outcome
+    )
 
 
 def relationship_failure_outcome(exc: NodeUnreachableError) -> RelationshipSyncOutcome:
@@ -2052,8 +2481,9 @@ class PacketRouter:
                 "graph_sync_contract_unproven",
                 tenant_id=tenant_id,
                 cause=cause,
-                fix="shared fields are held back and their intents deferred until CEG's "
-                "two-writer flags and writer map are set for this tenant",
+                effect="shared fields are held back and their intents deferred "
+                "until an answer proves the contract live again",
+                fix=contract_unproven_fix(cause),
             )
 
     async def probe_graph_sync_contract(
@@ -2561,14 +2991,31 @@ class PacketRouter:
             )
             return settle(GraphSyncOutcomeKind.REFUSED, "contract_changed")
         fields = _with_sync_version(fields, sync_version, contract)
+        withdrawal: list[str] | None = None
+        if wire.WITHDRAWN_FIELDS in fields and retraction_enabled():
+            fields, withdrawal, refusal = _split_withdrawal(fields, contract)
+            if refusal is not None:
+                logger.warning(
+                    "graph_sync_withdrawal_refused",
+                    tenant_id=tenant_id,
+                    entity_id=entity_id,
+                    entity_type=contract.entity_type,
+                    reason=refusal,
+                    fix="a withdrawal names only provenance-governed fields, on the enriched "
+                    "writer's row, with a sync_version; nothing was sent",
+                )
+                return settle(GraphSyncOutcomeKind.REFUSED, refusal)
         supported = bool(
             extension_keys(fields, contract.row_schema or {}) or attested_line_extensions(fields)
         ) and await self._extensions_supported(tenant_id)
-        projection = project_graph_sync_row(
-            entity_id=entity_id,
-            fields=fields,
-            contract=contract,
-            extensions_supported=supported,
+        projection = _with_withdrawal(
+            project_graph_sync_row(
+                entity_id=entity_id,
+                fields=fields,
+                contract=contract,
+                extensions_supported=supported,
+            ),
+            withdrawal,
         )
         # Lane EMPTY-CONVERGE: a row of the identity alone is never sent, and no
         # probe precedes it. This is the one send of an entity row, so no path
@@ -2610,12 +3057,15 @@ class PacketRouter:
                     settle, tenant_id, entity_id, contract, "shared_fields_withheld", withheld
                 )
                 return None
-            projection = project_graph_sync_row(
-                entity_id=entity_id,
-                fields=fields,
-                contract=contract,
-                extensions_supported=supported,
-                withhold_shared=True,
+            projection = _with_withdrawal(
+                project_graph_sync_row(
+                    entity_id=entity_id,
+                    fields=fields,
+                    contract=contract,
+                    extensions_supported=supported,
+                    withhold_shared=True,
+                ),
+                withdrawal,
             )
         if projection.withheld:
             logger.info(
@@ -2670,6 +3120,9 @@ class PacketRouter:
         if projection.identity_only:
             refuse_identity_only(contract.entity_type)
             return None
+        if withdrawal is not None:
+            # Lane N17 (W2): the row-level list of withdrawn names, never a value.
+            row = {**row, wire.WITHDRAWN_FIELDS: list(withdrawal)}
         batch = [row]
         epoch = self.contract_epoch(tenant_id)  # recorded at send time (design 1)
         try:
@@ -2995,6 +3448,12 @@ class PacketRouter:
                 error=str(exc),
             )
             return RelationshipSyncResult(outcome, str(exc))
+        if assertion.withdraws:
+            return _withdrawal_result(ack, contract, assertion)
+        if assertion.op is not None:
+            versioned = _versioned_assert_result(ack, contract, assertion)
+            if versioned is not None:
+                return versioned
         if not relationship_sync_acknowledged(
             ack, entity_type=contract.entity_type, expected_count=1
         ):

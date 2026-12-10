@@ -230,10 +230,10 @@ def test_native_scanner_waits_for_actual_quality_gate_and_propagates_failure() -
     # Pinned to the full commit SHA of the reviewed v8 release (SonarCloud
     # githubactions:S7637); the trailing comment names the tag it resolves to.
     assert scan["uses"] == (
-        "SonarSource/sonarqube-scan-action@e805d875275f728fac1885b413934be6d7c63f65"
+        "SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16"
     )
     assert (
-        "uses: SonarSource/sonarqube-scan-action@e805d875275f728fac1885b413934be6d7c63f65 # v8.4.1"
+        "uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1"
         in WORKFLOW.read_text(encoding="utf-8")
     )
     assert scan["env"] == {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}

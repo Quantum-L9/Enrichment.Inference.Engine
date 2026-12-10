@@ -32,7 +32,9 @@ never recorded, because one can carry command arguments.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -1450,24 +1452,67 @@ def p23_requirements(
     }
 
 
-def _restart_ceg() -> dict:
-    """Restart the CEG container and prove it: StartedAt moved and Gate is ready again.
+GRAPH_ROUTE_PROBE = {
+    "action": "health-assess",
+    "tenant": "synthneutral",
+    "key_id": "op-gl",
+    "payload": {"subaction": "health_report"},
+}
+GRAPH_ROUTABLE_S = 180.0
 
-    A CEG that does not come back leaves the stack unusable for every later case.
+
+def graph_routed(r: dict) -> bool:
+    """A routed call came back from graph: Gate sent it to a node it holds healthy."""
+    return r.get("ok") is True and (r.get("response") or {}).get("source_node") == "graph"
+
+
+def _wait_graph_routable(budget_s: float) -> tuple[bool, list[dict]]:
+    """Poll an operator health-assess through Gate until it is answered by graph again.
+
+    Gate's /v1/ready reports the seam routable from registrations, not node health: right after a
+    CEG restart it can answer ready while Gate still holds graph unhealthy and refuses every sync to
+    it (NoHealthyNodeError). Only a call Gate actually routed to graph proves the route is back.
     """
+    deadline = time.monotonic() + budget_s
+    tries: list[dict] = []
+    while True:
+        r = drive("execute", GRAPH_ROUTE_PROBE)
+        tries.append({k: r.get(k) for k in ("ok", "elapsed_s", "error")})
+        if graph_routed(r):
+            return True, tries[-5:]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False, tries[-5:]
+        time.sleep(min(5.0, remaining))
+
+
+def _restart_ceg() -> dict:
+    """Restart the CEG container and prove it: StartedAt moved and Gate routes to graph again.
+
+    The route probe must reach graph before the restart, so its success afterwards means the route
+    came back (ProbeError otherwise: the case is NOT_RUN, nothing is restarted). A CEG that does
+    not come back leaves the stack unusable for every later case.
+    """
+    baseline = drive("execute", GRAPH_ROUTE_PROBE)
+    if not graph_routed(baseline):
+        raise ProbeError(f"graph route probe did not reach graph before the restart: {baseline}")
     before = _started_at("l9e2e-ceg")
     restart = sh(["docker", "restart", "l9e2e-ceg"], timeout=180)
     after = _started_at("l9e2e-ceg")
     ready = wait_ready()
-    if restart.returncode != 0 or not ready.get("ready"):
+    routable, tries = _wait_graph_routable(GRAPH_ROUTABLE_S) if ready.get("ready") else (False, [])
+    if restart.returncode != 0 or not ready.get("ready") or not routable:
         raise StackUnusableError(
-            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready})"
+            f"CEG did not come back after the P23 restart (rc {restart.returncode}, {ready}, "
+            f"graph routable {routable}: {tries})"
         )
     return {
         "started_before": before,
         "started_after": after,
         "restarted": bool(before) and bool(after) and before != after,
         "ready": ready,
+        "graph_routable": routable,
+        "route_probes": tries,
     }
 
 
@@ -1505,7 +1550,12 @@ def c_inference_dup(p: str) -> list[Result]:
         raise
     except ProbeError as exc:
         return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
-    restart = _restart_ceg()
+    try:
+        restart = _restart_ceg()
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run("P23", "A8", p, a, str(exc), entity_id=eid)]
     try:
         time.sleep(1.1)
         since2 = stamp()
@@ -2822,6 +2872,442 @@ def c_graph_trigger(p: str) -> list[Result]:
     ]
 
 
+# ── N16: the M2 first proof through Gate (CEG CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE, M2-L1) ──
+# CEG's hand-off: docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L1/EVIDENCE.md
+# at CEG 1ebf9467, pack synthneutral r9. CEG's own proof is
+# tests/integration/m2_first_proof/test_first_proof_real_graph.py.
+M2_OBSERVED_KEY = "obsw-gl"  # the rail observed-writer fixture (stand-in for Odoo)
+M2_LOADS = {"heavy": 900.0, "light": 300.0}
+M2_WEIGHTS = {"w_load": 0.5, "w_region": 0.5}
+M2_REGION = "West"
+M2_US_ZIP = "94105"  # USPS zone West
+M2_NON_US = "SW1A 1AA"  # the rule refuses it (inference_geo_usps_zones_enabled)
+M2_CONTRADICTION = "East"
+M2_SCORE_TOL = 1e-3
+M2_SETTLE_S = 60.0
+M2_GRACE_S = 15.0
+M2_TOP_N = 500
+# Expected per step (EVIDENCE.md "Rail hand-off package"): the light station's region seen by
+# ranking, and the order the two stations must rank in.
+M2_EXPECTED_ORDER = {
+    "M2-FP-1": ("heavy", "light"),
+    "M2-FP-2": ("heavy", "light"),
+    "M2-FP-3": ("light", "heavy"),
+    "M2-FP-4": ("light", "heavy"),
+    "M2-FP-5a": ("heavy", "light"),
+}
+M2_LIGHT_REGION = {
+    "M2-FP-1": None,
+    "M2-FP-2": None,
+    "M2-FP-3": M2_REGION,
+    "M2-FP-4": M2_REGION,
+    "M2-FP-5a": M2_CONTRADICTION,
+}
+M2_NOT_OBSERVABLE = {
+    "M2-FP-5b": {
+        "status": "UNKNOWN",
+        "verdict": "NOT OBSERVABLE ON RAIL",
+        "expected": "enriched region East v3, then an enriched v2 replay refused stale_sync_version",
+        "reason": (
+            "EIE never sends a lower sync_version than one it already sent, so a v2 replay after v3 "
+            "can only be a packet signed with EIE's key by a stand-in, which would prove nothing about "
+            "the real writer. Its proof belongs to the IB-Odoo_19 owner seam; CEG's own "
+            "test_p02_higher_version_enriched_contradiction_and_lower_version_is_refused covers it"
+        ),
+    },
+    "gate keyed dedup": {
+        "status": "UNKNOWN",
+        "verdict": "NOT OBSERVABLE ON RAIL",
+        "expected": "Gate refuses a duplicate graph-inference-result by its idempotency key",
+        "reason": (
+            "CEG never resends an accepted finding set, so no duplicate reaches Gate on this rail; "
+            "the rail can count sends but cannot provoke Gate's dedup"
+        ),
+    },
+}
+
+
+def m2_region_term(candidate: str | None, requested: str | None) -> float:
+    """region_fit (communitymatch): 1.0 same region, 0.2 different, 0.5 either unknown."""
+    if candidate is None or requested is None:
+        return 0.5
+    return 1.0 if candidate == requested else 0.2
+
+
+def m2_oracle(load: float, region: str | None, requested: str | None = M2_REGION) -> float:
+    """CEG's independent oracle (EVIDENCE.md): clamp01(0.5 log(1+load)/log(1001) + 0.5 R)."""
+    raw = M2_WEIGHTS["w_load"] * math.log(1 + load) / math.log(1001) + M2_WEIGHTS[
+        "w_region"
+    ] * m2_region_term(region, requested)
+    return min(1.0, max(0.0, raw))
+
+
+def m2_observed_row(station: str, version: int, **values: object) -> dict:
+    """A system-of-record row: every value with its observed companion, and the observed line."""
+    row: dict = {"station_id": station, "sync_version": version, "line_provenance": "observed"}
+    for name, value in values.items():
+        row[name] = value
+        row[f"{name}_provenance"] = "observed"
+    row["handled_kinds"] = [
+        {"code": "K1", "slot_id": f"{station}-s1", "direction": "in", "provenance": "observed"}
+    ]
+    return row
+
+
+def m2_observed_sync(*rows: dict) -> dict:
+    """The observed writer's sync through Gate, signed by the rail observed-writer fixture."""
+    return drive(
+        "execute",
+        {
+            "action": "sync",
+            "tenant": "synthneutral",
+            "key_id": M2_OBSERVED_KEY,
+            "idempotency_key": f"gl-m2-obs-{uuid.uuid4().hex[:8]}",
+            "payload": {"entity_type": "stations", "batch": list(rows)},
+        },
+    )
+
+
+def m2_rank(ids: dict[str, str]) -> dict:
+    """Consumer match through Gate; the two stations' order and scores (other stations ignored)."""
+    r = drive(
+        "execute",
+        {
+            "action": "match",
+            "tenant": "synthneutral",
+            "payload": {
+                "query": {"kind_code": "K1", "region": M2_REGION},
+                "match_direction": "request_to_station",
+                "top_n": M2_TOP_N,
+                "weights": dict(M2_WEIGHTS),
+            },
+        },
+    )
+    pl = r.get("payload") or {}
+    role_of = {v: k for k, v in ids.items()}
+    order, scores = [], {}
+    for c in pl.get("candidates") or []:
+        sid = (c.get("candidate") or {}).get("station_id")
+        if sid in role_of:
+            order.append(role_of[sid])
+            scores[role_of[sid]] = c.get("score")
+    return {
+        "ok": r.get("ok") is True and pl.get("status") == "success",
+        "order": tuple(order),
+        "scores": scores,
+        "total_candidates": pl.get("total_candidates"),
+        "error": r.get("error"),
+    }
+
+
+def m2_ranking_holds(rank: dict, step: str) -> bool:
+    """The step's expected order, and each score equal to the oracle within tolerance."""
+    if not rank.get("ok") or rank.get("order") != M2_EXPECTED_ORDER[step]:
+        return False
+    regions = {"heavy": None, "light": M2_LIGHT_REGION[step]}
+    for role, load in M2_LOADS.items():
+        got = rank["scores"].get(role)
+        if not isinstance(got, int | float):
+            return False
+        if abs(float(got) - m2_oracle(load, regions[role])) > M2_SCORE_TOL:
+            return False
+    return True
+
+
+def m2_station(station: str) -> dict:
+    keys = (
+        "max_load",
+        "title",
+        "postal_code",
+        "region",
+        "region_provenance",
+        "max_load_provenance",
+    )
+    rows = cypher(
+        "synthneutral",
+        f"MATCH (s:Station {{station_id:'{station}'}}) RETURN " + ", ".join(f"s.{k}" for k in keys),
+    )
+    if not rows:
+        return {}
+    return {k: (v.strip('"') if v != "NULL" else None) for k, v in zip(keys, rows[0], strict=False)}
+
+
+def m2_obligation(station: str) -> dict:
+    """CEG's obligation for one Station: status, decision, pending_key and every accepted_* value.
+
+    cypher() splits plain output on ", ", so the accepted_* values are read one row per key.
+    """
+    match = (
+        "MATCH (o:CegInferenceObligation {tenant:'synthneutral', entity_type:'Station', "
+        f"entity_id:'{station}'}}) "
+    )
+    rows = cypher(
+        "synthneutral",
+        match + "RETURN o.status, o.decision, o.pending_key, o.evidence_revision",
+    )
+    if not rows:
+        return {}
+
+    def _v(cell: str) -> str | None:
+        return cell.strip('"') if cell != "NULL" else None
+
+    status, decision, pending, evidence = (rows[0] + ["NULL"] * 4)[:4]
+    accepted = cypher(
+        "synthneutral",
+        match + "UNWIND [k IN keys(o) WHERE k STARTS WITH 'accepted_'] AS k "
+        "RETURN k, toString(o[k]) ORDER BY k",
+    )
+    return {
+        "status": _v(status),
+        "decision": _v(decision),
+        "pending_key": _v(pending),
+        "evidence_revision": _v(evidence),
+        "accepted": {_v(r[0]): _v(", ".join(r[1:])) for r in accepted if r},
+    }
+
+
+def _m2_wait_obligation(station: str, base_evidence: str | None, budget_s: float) -> dict:
+    """Until CEG recorded a decision on a new evidence revision (not pending), within the budget."""
+    deadline = time.monotonic() + budget_s
+    ob: dict = {}
+    while time.monotonic() < deadline:
+        ob = m2_obligation(station)
+        if ob.get("evidence_revision") not in (None, base_evidence) and ob.get("status") not in (
+            None,
+            "pending",
+        ):
+            return ob
+        time.sleep(min(3.0, max(0.0, deadline - time.monotonic())))
+    return ob
+
+
+def m2_sends(since: str) -> int:
+    """graph-inference-results CEG originated through Gate since a window opened."""
+    return len(graph_ingress(gate_events(since, "graph-inference-result")))
+
+
+def m2_requirements(step: str, **parts: bool) -> dict[str, bool]:
+    """Every requirement of one step by name; a step passes only when all hold."""
+    return {f"{step}: {k.replace('_', ' ')}": bool(v) for k, v in parts.items()}
+
+
+def c_m2_first_proof(p: str) -> list[Result]:
+    """The M2 first proof on the rail: changed and contradicted evidence through Gate.
+
+    Two fresh Stations (heavy max_load 900, light 300). Observed rows come from the rail
+    observed-writer fixture (stand-in for Odoo, node odoo-plasticos-sync); the enriched write-back
+    is EIE's own converge consuming CEG's finding. Ranking is a consumer match through Gate with
+    kind_code K1, region West, w_load 0.5, w_region 0.5, judged on the two stations only.
+    Step 5b and Gate's keyed dedup are not observable on the rail (M2_NOT_OBSERVABLE).
+    """
+    run = uuid.uuid4().hex[:6]
+    ids = {"heavy": f"st-heavy-{run}", "light": f"st-light-{run}"}
+    light = ids["light"]
+    title = {r: f"Station {sid}" for r, sid in ids.items()}
+    a = "M2 first proof through Gate: inference outcome, obligation state and ranking per step"
+    steps: dict[str, dict] = {}
+    req: dict[str, dict[str, bool]] = {}
+    try:
+        operator_step = ceg_init_schema("synthneutral")
+
+        # Step 1: base observed rows, v1.
+        s1 = stamp()
+        ack1 = m2_observed_sync(
+            *(
+                m2_observed_row(ids[r], 1, title=title[r], max_load=M2_LOADS[r])
+                for r in ("heavy", "light")
+            )
+        )
+        ob1 = _m2_wait_obligation(light, None, M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st1, rank1, sends1 = m2_station(light), m2_rank(ids), m2_sends(s1)
+        steps["M2-FP-1"] = {
+            "ack": ack1.get("payload"),
+            "obligation": ob1,
+            "station": st1,
+            "rank": rank1,
+            "sends": sends1,
+        }
+        req["M2-FP-1"] = m2_requirements(
+            "M2-FP-1",
+            observed_sync_acknowledged=node_acked(ack1, "synthneutral", "stations", 2),
+            obligation_no_findings=ob1.get("status") == "no_findings",
+            nothing_sent=sends1 == 0,
+            ranking_heavy_light_at_the_oracle=m2_ranking_holds(rank1, "M2-FP-1"),
+        )
+
+        # Step 2: observed postal_code 94105, v2: one finding, accepted.
+        time.sleep(1.1)
+        s2 = stamp()
+        ack2 = m2_observed_sync(
+            m2_observed_row(
+                light, 2, title=title["light"], max_load=M2_LOADS["light"], postal_code=M2_US_ZIP
+            )
+        )
+        ob2 = _m2_wait_obligation(light, ob1.get("evidence_revision"), M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st2, rank2 = m2_station(light), m2_rank(ids)
+        results2 = gate_events(s2, "graph-inference-result")
+        ingress2 = graph_ingress(results2)
+        targets2 = return_target_citations(light)
+        steps["M2-FP-2"] = {
+            "ack": ack2.get("payload"),
+            "obligation": ob2,
+            "station": st2,
+            "rank": rank2,
+            "gate_graph_inference_results": results2,
+            "eie_return_targets": targets2,
+        }
+        req["M2-FP-2"] = m2_requirements(
+            "M2-FP-2",
+            observed_sync_acknowledged=node_acked(ack2, "synthneutral", "stations", 1),
+            postal_code_stored=st2.get("postal_code") == M2_US_ZIP,
+            exactly_one_send_through_gate=len(ingress2) == 1,
+            send_completed_at_eie=len(graph_result_completions(results2, ingress2)) == 1,
+            obligation_emit_accepted=(ob2.get("status"), ob2.get("decision"))
+            == ("accepted", "emit"),
+            accepted_recorded=bool(ob2.get("accepted")),
+            eie_retained_region_west=any(
+                t["field"] == "region" and t["state"] == "retained" and M2_REGION in t["value"]
+                for t in targets2
+            ),
+            ranking_heavy_light_at_the_oracle=m2_ranking_holds(rank2, "M2-FP-2"),
+        )
+
+        # Step 3: EIE's write-back (enriched region West) by its own converge through Gate.
+        time.sleep(1.1)
+        s3 = stamp()
+        c3 = drive(
+            "execute",
+            converge_payload(
+                light,
+                "synthneutral",
+                schema={**REQUIRED_SCHEMA["synthneutral"], "region": "string"},
+            ),
+        )
+        leg3 = wait_leg_resolved(s3, light, P22_WITNESS_S)
+        ob3 = _m2_wait_obligation(light, ob2.get("evidence_revision"), M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st3, rank3, sends3 = m2_station(light), m2_rank(ids), m2_sends(s3)
+        f3 = (c3.get("payload") or {}).get("fields") or {}
+        steps["M2-FP-3"] = {
+            "converge": {k: c3.get(k) for k in ("ok", "elapsed_s", "error")},
+            "fields": f3,
+            "graph_leg_synced": leg3,
+            "obligation": ob3,
+            "station": st3,
+            "rank": rank3,
+            "sends": sends3,
+        }
+        req["M2-FP-3"] = m2_requirements(
+            "M2-FP-3",
+            converge_consumed_region_west=c3.get("ok") is True and f3.get("region") == M2_REGION,
+            write_back_synced_through_gate=leg3,
+            region_west_enriched_stored=(st3.get("region"), st3.get("region_provenance"))
+            == (M2_REGION, "enriched"),
+            no_new_send=sends3 == 0,
+            accepted_kept=ob3.get("accepted") == ob2.get("accepted"),
+            ranking_light_heavy_at_the_oracle=m2_ranking_holds(rank3, "M2-FP-3"),
+        )
+
+        # Step 4: observed postal_code SW1A 1AA, v3: the premise is superseded; no retraction (F8/F9).
+        time.sleep(1.1)
+        s4 = stamp()
+        ack4 = m2_observed_sync(
+            m2_observed_row(
+                light, 3, title=title["light"], max_load=M2_LOADS["light"], postal_code=M2_NON_US
+            )
+        )
+        ob4 = _m2_wait_obligation(light, ob3.get("evidence_revision"), M2_SETTLE_S)
+        time.sleep(M2_GRACE_S)
+        st4, rank4, sends4 = m2_station(light), m2_rank(ids), m2_sends(s4)
+        steps["M2-FP-4"] = {
+            "ack": ack4.get("payload"),
+            "obligation": ob4,
+            "station": st4,
+            "rank": rank4,
+            "sends": sends4,
+        }
+        req["M2-FP-4"] = m2_requirements(
+            "M2-FP-4",
+            observed_sync_acknowledged=node_acked(ack4, "synthneutral", "stations", 1),
+            postal_code_superseded=st4.get("postal_code") == M2_NON_US,
+            obligation_no_findings=(ob4.get("status"), ob4.get("decision"))
+            == ("no_findings", "no_findings"),
+            accepted_kept=ob4.get("accepted") == ob2.get("accepted"),
+            pending_key_null=ob4.get("pending_key") is None,
+            no_send_no_retraction=sends4 == 0,
+            enriched_region_west_still_stored=(st4.get("region"), st4.get("region_provenance"))
+            == (M2_REGION, "enriched"),
+            ranking_light_heavy_at_the_oracle=m2_ranking_holds(rank4, "M2-FP-4"),
+        )
+
+        # Step 5a: observed region East, v4: observed beats enriched and ranking follows.
+        time.sleep(1.1)
+        ack5 = m2_observed_sync(
+            m2_observed_row(
+                light,
+                4,
+                title=title["light"],
+                max_load=M2_LOADS["light"],
+                postal_code=M2_NON_US,
+                region=M2_CONTRADICTION,
+            )
+        )
+        time.sleep(M2_GRACE_S)
+        st5, rank5 = m2_station(light), m2_rank(ids)
+        steps["M2-FP-5a"] = {"ack": ack5.get("payload"), "station": st5, "rank": rank5}
+        req["M2-FP-5a"] = m2_requirements(
+            "M2-FP-5a",
+            observed_sync_acknowledged=node_acked(ack5, "synthneutral", "stations", 1),
+            region_east_observed_stored=(st5.get("region"), st5.get("region_provenance"))
+            == (M2_CONTRADICTION, "observed"),
+            ranking_heavy_light_at_the_oracle=m2_ranking_holds(rank5, "M2-FP-5a"),
+        )
+        # Observed truth: the light station's observed max_load and title never moved.
+        truth = [m2_station(light)]
+        observed_truth = all(
+            s.get("max_load") in ("300.0", "300") and s.get("title") == title["light"]
+            for s in (st1, st2, st3, st4, st5, *truth)
+        )
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [
+            not_run(rid, "M2", p, a, str(exc), stations=ids, steps=steps)
+            for rid in M2_EXPECTED_ORDER
+        ]
+    obs = {
+        "stations": ids,
+        "observed_writer": f"{M2_OBSERVED_KEY}: rail observed-writer fixture (stand-in for Odoo), "
+        "node odoo-plasticos-sync",
+        "operator_step": {"ceg_admin_init_schema": operator_step},
+        "steps": steps,
+        "observed_truth_unchanged": observed_truth,
+        "not_observable_on_rail": M2_NOT_OBSERVABLE,
+        "requirements": req,
+    }
+    out = []
+    for step in M2_EXPECTED_ORDER:
+        parts = dict(req[step])
+        parts[f"{step}: observed max_load and title unchanged"] = observed_truth
+        ok = all(parts.values())
+        out.append(
+            Result(
+                step,
+                "M2",
+                p,
+                a,
+                verdict(ok, p, signed_claim=True),
+                observed=obs,
+                reason="every expectation of this step held"
+                if ok
+                else "not observed: " + "; ".join(k for k, v in parts.items() if not v),
+            )
+        )
+    return out
+
+
 def sweep_probe_document(stdout: str, stderr: str) -> dict | None:
     """The probe's JSON evidence document from the launcher's output, or None.
 
@@ -2881,6 +3367,1108 @@ def c_sweep_consumer(p: str) -> list[Result]:
     ]
 
 
+# ── N19: joint retraction v1 through Gate (EIE N17/N17b, CEG #660 M2-L3) ─────────────────────
+# CEG's hand-off: docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L3/EVIDENCE.md.
+# Lane SPEC: docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N19_RETRACTION_RAIL.md.
+
+#: The rule CEG's synthneutral pack authorizes; its finding is the one retracted.
+N19_RULE = "infer_geography_from_postal_code"
+#: The governed value EIE's rule derives from the seeded region (SPEC B2). Inside the case's window
+#: only, the cartridge EIE loads is the overlay below: band graph-only, plus the rule.
+N19_DERIVED_FIELD = "band"
+# The stored stale-write guard on CEG's synthneutral Station; every enriched row advances it.
+N19_VERSION_PROPERTY = "sync_version"
+#: EIE's own rule over the region CEG seeds; applied only in the window (n19_overlay).
+N19_EIE_RULE = {
+    "rule_id": "n19-band-from-region-west",
+    "conditions": [{"field": "region", "operator": "EQUALS", "value": "West"}],
+    "outputs": [
+        {"field": N19_DERIVED_FIELD, "value_expr": "west", "derivation_type": "classification"}
+    ],
+    "confidence": 0.9,
+    "priority": 10,
+    "rule_or_model_version": "synthneutral-rail-n19",
+}
+#: The cartridge EIE serves the rail (scripts/rail.sh assemble_domains copies it here at `up`).
+N19_EIE_CARTRIDGE = STATE / "eie_domains" / "synthneutral" / "spec.yaml"
+#: A postal code the rule maps to no region: the premise of the accepted finding is superseded.
+N19_NON_US_POSTAL_CODE = "SW1A 1AA"
+N19_SETTLE_S = 90.0
+N19_WITHDRAWAL_S = 120.0
+
+
+def n19_finding_identity(wire_key: str, entity_id: str, field_name: str, rule: str) -> str:
+    """EIE's internal key of one CEG finding (app/services/graph_return_channel.finding_identity)."""
+    material = "|".join((wire_key, entity_id, field_name, rule))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def n19_target_rows(entity_id: str) -> list[dict]:
+    """EIE's graph-return targets for one synthneutral entity, with their finding keys."""
+    rows = psql(
+        "select field_name, rule, producer_key, coalesce(finding_key, ''), state, coalesce(reason, '') "
+        "from graph_return_targets "
+        f"where tenant_id='synthneutral' and entity_id='{entity_id}' order by created_at"
+    )
+    keys = ("field", "rule", "producer_key", "finding_key", "state", "reason")
+    return [dict(zip(keys, (r.split("|") + [""] * 6)[:6], strict=False)) for r in rows]
+
+
+def n19_intents(entity_id: str) -> list[dict]:
+    """EIE's graph-sync intents for one synthneutral entity, oldest first, lineage included."""
+    rows = psql(
+        "select json_build_object('seq', seq, 'origin', origin, 'state', state, "
+        "'fields', fields, 'field_lineage', field_lineage, 'last_ack', last_ack, "
+        "'last_error', last_error) from graph_sync_intents "
+        f"where tenant_id='synthneutral' and entity_id='{entity_id}' order by seq"
+    )
+    out = []
+    for r in rows:
+        try:
+            out.append(json.loads(r))
+        except ValueError:
+            continue
+    return out
+
+
+def n19_retractions(entity_id: str) -> list[dict]:
+    rows = psql(
+        "select retracts_key, field_name, rule, state, withdrawals from graph_retractions "
+        f"where tenant_id='synthneutral' and entity_id='{entity_id}' order by created_at"
+    )
+    keys = ("retracts_key", "field", "rule", "state", "withdrawals")
+    return [dict(zip(keys, (r.split("|") + [""] * 5)[:5], strict=False)) for r in rows]
+
+
+def rv1_finding_retained(targets: list[dict], wire_key: str, entity_id: str) -> bool:
+    """RV-1: EIE retained CEG's region finding keyed by CEG's wire key (N17b)."""
+    if not wire_key:
+        return False
+    want = n19_finding_identity(wire_key, entity_id, "region", N19_RULE)
+    return any(
+        t["field"] == "region"
+        and t["rule"] == N19_RULE
+        and t["producer_key"] == wire_key
+        and t["finding_key"] == want
+        for t in targets
+    )
+
+
+def rv2_lineage_recorded(intent: dict | None, field_name: str, identity: str) -> bool:
+    """RV-2: the converge sent the derived value, enriched, and recorded it needs the finding."""
+    if not intent or intent.get("origin") != "converge":
+        return False
+    fields = intent.get("fields") or {}
+    entry = (intent.get("field_lineage") or {}).get(field_name) or {}
+    return (
+        fields.get(field_name) is not None
+        and fields.get(f"{field_name}_provenance") == "enriched"
+        and fields.get("line_provenance") == "enriched"
+        and entry.get("findings") == [identity]
+        and entry.get("provider_evidence") is False
+    )
+
+
+def rv3_retraction_recorded(retractions: list[dict], identity: str) -> bool:
+    """RV-3: exactly one retraction of the finding, recorded with a withdrawal queued."""
+    mine = [r for r in retractions if r["retracts_key"] == identity]
+    return len(mine) == 1 and mine[0]["state"] == "withdrawal_queued"
+
+
+def rv4_withdrawal_row(withdrawal: dict | None, source_seq: int, field_name: str) -> bool:
+    """RV-4: one withdrawal intent naming only the field, no value, at a strictly higher version."""
+    if not withdrawal or withdrawal.get("origin") != "retraction":
+        return False
+    fields = withdrawal.get("fields") or {}
+    return (
+        fields == {"withdrawn_fields": [field_name], "line_provenance": "enriched"}
+        and int(withdrawal.get("seq") or 0) > source_seq
+        and all(v is not None for v in fields.values())
+    )
+
+
+def rv5_withdrawn(
+    ack: dict | None,
+    entity_id: str,
+    field_name: str,
+    node: dict,
+    before: dict | None = None,
+) -> bool:
+    """RV-5: CEG's ack reports the field withdrawn, and the graph no longer holds its value.
+
+    With ``before`` (the station as it stood before the withdrawal), R6 holds to CEG's owner
+    contract (M2-L3 SPEC.md:22; engine/sync/generator.py ``_withdrawal_clauses`` at d5493ec9):
+    the value is gone; ``<F>_confidence`` is gone or, when capture is off, untouched;
+    ``<F>_provenance`` is retained and still ``enriched``; every ``sync_version*`` property
+    strictly increases; and every other property is unchanged.
+    """
+    block = (ack or {}).get("withdrawals") or {}
+    reported = {"id": entity_id, "field": field_name} in (block.get("withdrawn") or [])
+    gone = node.get(field_name) is None
+    if before is None:
+        return reported and gone
+    provenance = f"{field_name}_provenance"
+    confidence = f"{field_name}_confidence"
+    retained = node.get(provenance) == "enriched" and before.get(provenance) == "enriched"
+    confidence_ok = node.get(confidence) is None or node.get(confidence) == before.get(confidence)
+    versions = {k for k in {*node, *before} if k.startswith(N19_VERSION_PROPERTY)}
+    advanced = all(_n19_version_advanced(before.get(k), node.get(k)) for k in versions)
+    owned = {field_name, provenance, confidence, *versions}
+    rest_after = {k: v for k, v in node.items() if k not in owned}
+    rest_before = {k: v for k, v in before.items() if k not in owned}
+    return (
+        reported and gone and retained and confidence_ok and advanced and rest_after == rest_before
+    )
+
+
+def _n19_version_advanced(before: object, after: object) -> bool:
+    """The withdrawal row is an enriched row at a strictly higher sync_version (RV-4).
+
+    CEG's synthneutral Station stores ``sync_version`` (its stale-write guard), so R4 and the
+    withdrawal move it between R3's read and the read after: it may only go up. Absent on both
+    sides, there is nothing to compare.
+    """
+    if before is None and after is None:
+        return True
+    try:
+        return int(str(after)) > int(str(before))
+    except (TypeError, ValueError):
+        return False
+
+
+def rv6_kept(withdrawals_for_entity: int, before: object, after: object) -> bool:
+    """RV-6: a value with provider evidence is never withdrawn, and the graph still holds it."""
+    return withdrawals_for_entity == 0 and before is not None and before == after
+
+
+def rv7_not_newer(answer: dict, entity_id: str, before: dict, after: dict) -> bool:
+    """RV-7: an equal-version replay is a no-op CEG reports as withdrawal_not_newer."""
+    payload = answer.get("payload") if isinstance(answer.get("payload"), dict) else answer
+    rows = (payload or {}).get("rows") or []
+    noop = any(
+        isinstance(r, dict)
+        and r.get("id") == entity_id
+        and r.get("reason") == "withdrawal_not_newer"
+        for r in rows
+    )
+    return noop and before == after
+
+
+def n19_station(station: str) -> dict:
+    """One Station's stored scalar properties (synthneutral) as plain strings; {} when absent.
+
+    cypher-shell's plain format prints a string value inside double quotes, so ``toString``
+    reads back ``"enriched"`` and ``"19"``. RV-5 compares these values with unquoted literals
+    (``enriched``, the R4 postal code) and parses the version as an integer, so the quotes are
+    removed here, once, for every key and value.
+    """
+    rows = cypher(
+        "synthneutral",
+        f"MATCH (s:Station {{station_id:'{station}'}}) UNWIND keys(s) AS k "
+        "RETURN k, toString(s[k]) ORDER BY k",
+    )
+    return {r[0].strip('"'): _unquote(", ".join(r[1:])) for r in rows if len(r) >= 2}
+
+
+def _unquote(value: str) -> str:
+    """One cypher-shell plain string value without its surrounding double quotes."""
+    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        return value[1:-1]
+    return value
+
+
+def n19_overlay(spec_text: str) -> str:
+    """The rail cartridge as EIE serves it inside the case's window (declared Rig).
+
+    The derived field becomes graph-only, so the provider is planned for it only when a run turns
+    the toggle on, and EIE gains one rule deriving it from the region CEG seeds. Everything else
+    is the committed cartridge, which stays byte-identical outside the window (and is what CEG's
+    TEST_ONLY.json mirrors).
+    """
+    try:
+        import yaml  # only this case edits YAML; the rail's host interpreter may lack it
+    except ImportError as exc:
+        raise ProbeError("the retraction window needs PyYAML on the rail host") from exc
+    spec = yaml.safe_load(spec_text)
+    (station,) = [n for n in spec["ontology"]["nodes"] if n["label"] == "Station"]
+    for prop in station["properties"]:
+        if prop["name"] == N19_DERIVED_FIELD:
+            prop["graphonly"] = True
+    spec["inference_rules"] = [*(spec.get("inference_rules") or []), dict(N19_EIE_RULE)]
+    return yaml.safe_dump(spec, sort_keys=False)
+
+
+def _n19_window(enabled: bool, committed: bytes | None = None) -> dict:
+    """Recreate EIE and the graph worker with joint retraction v1 on (or back off) and wait ready.
+
+    On: EIE's cartridge is the overlay. Off: the committed bytes are restored first.
+    """
+    if enabled:
+        N19_EIE_CARTRIDGE.write_text(n19_overlay(N19_EIE_CARTRIDGE.read_text(encoding="utf-8")))
+    elif committed is not None:
+        N19_EIE_CARTRIDGE.write_bytes(committed)
+    env = {"GL_RETRACTION": "true" if enabled else "false"}
+    up = rail(
+        "compose",
+        "up",
+        "-d",
+        "--no-deps",
+        "--force-recreate",
+        "graph",
+        "enrichment-engine",
+        extra_env=env,
+    )
+    rec = wait_ready()
+    if up.returncode != 0 or not rec.get("ready"):
+        msg = f"retraction window {'on' if enabled else 'off'}: rc {up.returncode}, {rec}"
+        if enabled:
+            raise ProbeError(msg)
+        raise StackUnusableError(msg)
+    return rec
+
+
+def _n19_wait(
+    read: Callable[[], object], done: Callable[[object], bool], budget_s: float
+) -> object:
+    deadline = time.monotonic() + budget_s
+    value = read()
+    while not done(value) and time.monotonic() < deadline:
+        time.sleep(3.0)
+        value = read()
+    return value
+
+
+def _n19_latest(intents: list[dict], origin: str) -> dict | None:
+    mine = [i for i in intents if i.get("origin") == origin]
+    return mine[-1] if mine else None
+
+
+def _n19_station_flow(eid: str, *, provider_answers_field: bool) -> dict:
+    """R1-R4 for one Station. ``provider_answers_field`` puts the derived field in the schema (K)."""
+    base = {**REQUIRED_SCHEMA["synthneutral"]}
+    with_code = {**base, "postal_code": "string"}
+    # The consuming converge does not name region: the deterministic provider echoes every
+    # value the entity carries, so naming it would list the seeded region as provider
+    # evidence and nothing would be derived purely from CEG's finding. The graph-only
+    # derived field is named only for T, so only T's value has provider evidence.
+    consume = dict(with_code)
+    if provider_answers_field:
+        consume[N19_DERIVED_FIELD] = "string"
+    flow: dict = {}
+    since = stamp()
+    flow["r1"] = drive("execute", converge_payload(eid, "synthneutral", schema=base))
+    flow["r1_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    since = stamp()
+    extra = {"postal_code": P22_POSTAL_CODE}
+    flow["r2"] = drive(
+        "execute", converge_payload(eid, "synthneutral", extra=extra, schema=with_code)
+    )
+    flow["obligation"] = _wait_obligation_settled(eid, N19_SETTLE_S)
+    flow["r2_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    flow["targets_r2"] = n19_target_rows(eid)
+    since = stamp()
+    payload = converge_payload(eid, "synthneutral", extra=extra, schema=consume)
+    payload["payload"]["graph_only_targets"] = True
+    flow["r3"] = drive("execute", payload)
+    flow["r3_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    flow["intents_r3"] = n19_intents(eid)
+    flow["node_r3"] = n19_station(eid)
+    since = stamp()
+    moved = {"postal_code": N19_NON_US_POSTAL_CODE}
+    flow["r4"] = drive(
+        "execute", converge_payload(eid, "synthneutral", extra=moved, schema=with_code)
+    )
+    flow["r4_leg"] = wait_leg_resolved(since, eid, N19_SETTLE_S)
+    flow["retractions"] = _n19_wait(lambda: n19_retractions(eid), bool, N19_SETTLE_S)
+    flow["graph_results_r4"] = gate_events(since, "graph-inference-result")
+    return flow
+
+
+def c_retraction_v1(p: str) -> list[Result]:
+    """RV-1..RV-7: CEG retracts a finding, EIE withdraws only what was derived purely from it.
+
+    Station S: CEG asserts region West from postal code 94105 (RV-1); a consuming converge seeds
+    it and EIE's rail rule derives the governed graph-only field from it, sent enriched with its
+    lineage (RV-2); the postal code moves off the US, CEG sends op: retract for the finding and EIE
+    records it (RV-3); EIE's recovery sends one withdrawal row at a higher version (RV-4); CEG's
+    ack reports the field withdrawn and the graph no longer holds it (RV-5). Station T asks the
+    provider for the field, so its value has provider evidence and is kept (RV-6). Rig: the driver
+    replays S's withdrawal row at the same version, signed as EIE (as P17/P19), and CEG reports a
+    withdrawal_not_newer no-op (RV-7). Joint retraction v1 is on only inside this case's window.
+    """
+    ids = ("RV-1", "RV-2", "RV-3", "RV-4", "RV-5", "RV-6", "RV-7")
+    a = "joint retraction v1: retract, withdraw, keep, and an equal-version no-op through Gate"
+    s_id = f"sn-rt-{uuid.uuid4().hex[:6]}"
+    t_id = f"sn-rk-{uuid.uuid4().hex[:6]}"
+    obs: dict = {"station_withdrawn": s_id, "station_kept": t_id}
+    try:
+        obs["operator_step"] = {"ceg_admin_init_schema": ceg_init_schema("synthneutral")}
+        committed = N19_EIE_CARTRIDGE.read_bytes()
+        obs["window_on"] = _n19_window(True)
+        try:
+            s = _n19_station_flow(s_id, provider_answers_field=False)
+            t = _n19_station_flow(t_id, provider_answers_field=True)
+            withdrawal = _n19_wait(
+                lambda: _n19_latest(n19_intents(s_id), "retraction"),
+                lambda w: bool(w) and w.get("state") in ("acknowledged", "failed_terminal"),
+                N19_WITHDRAWAL_S,
+            )
+            node_after = n19_station(s_id)
+            t_node_after = n19_station(t_id)
+            replay_before = n19_station(s_id)
+            replay = {}
+            if isinstance(withdrawal, dict) and withdrawal.get("state") == "acknowledged":
+                row = {
+                    "station_id": s_id,
+                    "line_provenance": "enriched",
+                    "sync_version": int(withdrawal["seq"]),
+                    "withdrawn_fields": [N19_DERIVED_FIELD],
+                }
+                replay = drive(
+                    "execute",
+                    {
+                        "action": "sync",
+                        "tenant": "synthneutral",
+                        "key_id": "eie-gl",
+                        "idempotency_key": f"gl-rt-replay-{uuid.uuid4().hex[:8]}",
+                        "payload": {"entity_type": "stations", "batch": [row]},
+                    },
+                )
+            replay_after = n19_station(s_id)
+        finally:
+            obs["window_off"] = _n19_window(False, committed)
+    except ProbeError as exc:
+        return [not_run(rid, "N19", p, a, str(exc), **obs) for rid in ids]
+
+    wire_key = s["obligation"].get("wire_key") or s["obligation"].get("accepted_key") or ""
+    identity = n19_finding_identity(wire_key, s_id, "region", N19_RULE)
+    source = _n19_latest(s["intents_r3"], "converge")
+    source_seq = int((source or {}).get("seq") or 0)
+    w = withdrawal if isinstance(withdrawal, dict) else None
+    t_wire_key = t["obligation"].get("wire_key") or t["obligation"].get("accepted_key") or ""
+    t_identity = n19_finding_identity(t_wire_key, t_id, "region", N19_RULE)
+    t_retractions = n19_retractions(t_id)
+    # K: T's finding must itself be retracted, or "kept" proves nothing.
+    t_retracted = any(r.get("retracts_key") == t_identity for r in t_retractions)
+    t_withdrawals = [r for r in t_retractions if r.get("withdrawals") not in ("", "0")]
+    # R6: S before the withdrawal is S after R3 with R4's postal-code move applied.
+    s_before = dict(s["node_r3"])
+    if "postal_code" in s_before:
+        s_before["postal_code"] = N19_NON_US_POSTAL_CODE
+    checks = {
+        "RV-1": rv1_finding_retained(s["targets_r2"], wire_key, s_id),
+        "RV-2": rv2_lineage_recorded(source, N19_DERIVED_FIELD, identity),
+        "RV-3": rv3_retraction_recorded(s["retractions"], identity),
+        "RV-4": rv4_withdrawal_row(w, source_seq, N19_DERIVED_FIELD),
+        "RV-5": rv5_withdrawn(
+            (w or {}).get("last_ack"), s_id, N19_DERIVED_FIELD, node_after, before=s_before
+        ),
+        "RV-6": t_retracted
+        and rv6_kept(
+            len(t_withdrawals),
+            t["node_r3"].get(N19_DERIVED_FIELD),
+            t_node_after.get(N19_DERIVED_FIELD),
+        ),
+        "RV-7": bool(replay) and rv7_not_newer(replay, s_id, replay_before, replay_after),
+    }
+    obs.update(
+        {
+            "S": s,
+            "T": t,
+            "withdrawal_intent": w,
+            "station_after": node_after,
+            "kept_station_after": t_node_after,
+            "replay": replay,
+            "checks": checks,
+        }
+    )
+    return [
+        Result(
+            rid,
+            "N19",
+            p,
+            a,
+            verdict(ok, p, signed_claim=True),
+            observed=obs,
+            reason="observed" if ok else f"not observed: {rid}",
+        )
+        for rid, ok in checks.items()
+    ]
+
+
+# ── IV-R1E: single enrichment (`enrich`, `enrich-and-sync`) through Gate ──────────────────────
+#
+# Campaign IV row 1 proof gap (lanes/IV_R1E_ENRICH_RAIL.md). The consumer odoo-gl calls `enrich`
+# on plasticos; EIE answers on the deterministic provider (L9_ENVIRONMENT=test, D-1): no relay,
+# no key, no paid call.
+
+ENRICH_SCHEMA = {"name": "string", "capacity_tons_month": "float", "tier": "string"}
+# Unauthorized callers: a known consumer whose policy omits `enrich`, and a key Gate does not hold.
+ENRICH_REFUSALS = {
+    "op-gl": (403, "action_not_permitted"),
+    "rogue-gl": (400, "invalid_transport_packet"),
+}
+ENRICH_AND_SYNC_POLICY_GAP = (
+    "Gate refuses enrich-and-sync from odoo-gl: the rail's caller policy "
+    "(compose.gate_loop.yml L9_KEY_ALLOWED_ACTIONS_JSON) grants it to no consumer; "
+    "CTO-QUESTION IV-R1E"
+)
+
+
+def enrich_payload(entity_id: str, action: str = "enrich") -> dict:
+    """One plasticos `enrich` request body (EnrichRequest) for a fresh TEST_ONLY Facility."""
+    return {
+        "entity": {"id": entity_id, "facility_id": entity_id, "name": f"TEST_ONLY {entity_id}"},
+        "entity_id": entity_id,
+        "object_type": "plasticos",
+        "domain": "plasticos",
+        "node_label": "Facility",
+        "objective": f"TEST_ONLY gate_loop {action}",
+        "schema": dict(ENRICH_SCHEMA),
+        "max_variations": 2,
+        "consensus_threshold": 0.8,
+    }
+
+
+def judge_enrich(r: dict, request: dict) -> dict[str, bool]:
+    """IV-R1-E1 checks over one driver `execute` result (pure; no rail).
+
+    Routed and signed: Gate dispatched the consumer's call to enrichment-engine and answered with
+    a response it signed (`gate-gl`, verified by the driver against Gate's key). Enriched: every
+    requested field came back. Provenance: Gate's packet provenance names the consumer origin;
+    `feature_vector` lists each enriched field with a confidence; `enrichment_payload.raw` names
+    the provider and the fields it produced, and each such value is the one returned. A requested
+    field the provider did not produce is the request's own value, echoed unchanged.
+    """
+    resp, pl = r.get("response") or {}, r.get("payload") or {}
+    requested = set(request["schema"])
+    fields = pl.get("fields") or {}
+    fv = pl.get("feature_vector") or {}
+    raw = (pl.get("enrichment_payload") or {}).get("raw") or []
+    conf = fv.get("per_field_confidence") or {}
+    produced: dict[str, object] = {}
+    for item in raw:
+        if isinstance(item, dict):
+            for name in item.get("synthetic_fields") or []:
+                produced[name] = (item.get("fields") or {}).get(name)
+    prov = resp.get("provenance") or {}
+    echoed = requested - set(produced)
+    return {
+        "routed by Gate to enrichment-engine": (
+            r.get("ok") is True
+            and resp.get("source_node") == "enrichment-engine"
+            and resp.get("action") == "enrich"
+            and resp.get("tenant") == "plasticos"
+            and (resp.get("generation") or 0) >= 2
+        ),
+        "response signed by Gate (gate-gl) and verified": (
+            resp.get("signing_key_id") == "gate-gl" and r.get("gate_signature_valid") is True
+        ),
+        "packet provenance names the consumer origin": (
+            prov.get("resolved_by_gate") is True
+            and prov.get("requested_action") == "enrich"
+            and prov.get("original_source_node") == "odoo"
+        ),
+        "state completed": pl.get("state") == "completed",
+        "every requested field returned": all(
+            fields.get(f) not in (None, "", [], {}) for f in requested
+        ),
+        "feature_vector lists each requested field as enriched, with a confidence": (
+            requested <= set(fv.get("fields_enriched") or [])
+            and all(isinstance(conf.get(f), int | float) and 0 <= conf[f] <= 1 for f in requested)
+        ),
+        "enrichment_payload names the deterministic provider": bool(raw)
+        and all(isinstance(i, dict) and i.get("provider") == "deterministic" for i in raw),
+        "each provider-produced field is the value returned": bool(produced)
+        and set(produced) <= requested
+        and all(fields.get(f) == v for f, v in produced.items()),
+        "each field not produced is the request's own value": all(
+            fields.get(f) == request["entity"].get(f) for f in echoed
+        ),
+    }
+
+
+def judge_refusal(cell: dict, expected: tuple[int, str], gate_events: list[dict]) -> bool:
+    """IV-R1-E2: Gate refused the caller with the expected status and code, and dispatched nothing
+    for that request (no gate.completed correlated to its packet id). Pure; no rail."""
+    status, code = expected
+    detail = ((cell.get("body") or {}).get("detail") or {}) if isinstance(cell, dict) else {}
+    return (
+        cell.get("http_status") == status
+        and detail.get("code") == code
+        and "payload" not in cell
+        and not any(e.get("event") == "gate.completed" for e in gate_events)
+    )
+
+
+def c_enrich_single(p: str) -> list[Result]:
+    """IV-R1-E1/E2/E3: single enrichment through real Gate on plasticos (deterministic provider)."""
+    a1 = (
+        "consumer odoo-gl calls enrich on plasticos through Gate: Gate routes it to "
+        "enrichment-engine and returns a response it signed; the response carries every requested "
+        "field and its provenance (Gate origin, per-field enrichment and confidence, provider and "
+        "the fields it produced); EIE persisted the result; plain enrich made no graph write "
+        "(no Facility in Neo4j for the entity)"
+    )
+    a2 = (
+        "unauthorized callers are refused by Gate before dispatch: op-gl (a consumer whose policy "
+        "omits enrich, 403 action_not_permitted) and rogue-gl (a key Gate does not hold, 400); "
+        "neither request reaches EIE"
+    )
+    a3 = (
+        "consumer odoo-gl calls enrich-and-sync through Gate and receives a signed completed "
+        "response; the Facility row takes the documented path: EIE records "
+        "graph_write_requires_converge for the entity (two-writer row: only converge writes it) "
+        "and Neo4j holds no Facility for it"
+    )
+    since = stamp()
+    eid = f"gl-enr-{uuid.uuid4().hex[:6]}"
+    request = enrich_payload(eid)
+    r = drive("execute", {"action": "enrich", "tenant": "plasticos", "payload": request})
+    checks1 = judge_enrich(r, request)
+    try:
+        persisted = psql(f"select count(*) from enrichment_results where entity_id='{eid}'")
+        # Plain `enrich` must not write the graph (two-writer Facility row: only converge
+        # writes it). The graph leg runs detached after the answer, so read Neo4j after the
+        # same window E3 allows it.
+        time.sleep(8)
+        graph1 = facility("plasticos", eid)
+    except ProbeError as exc:
+        return [
+            not_run("IV-R1-E1", "IV-R1", p, a1, str(exc), entity_id=eid),
+            not_run("IV-R1-E2", "IV-R1", p, a2, "positive control not read back", entity_id=eid),
+            not_run("IV-R1-E3", "IV-R1", p, a3, "positive control not read back", entity_id=eid),
+        ]
+    checks1["EIE persisted the result (enrichment_results)"] = persisted == ["1"]
+    checks1["plain enrich made no graph write (no Facility in Neo4j)"] = (
+        graph1["facility_count"] == 0
+    )
+    root = (r.get("response") or {}).get("root_id")
+    e1_events = gate_events_for(since, str(root)) if root else []
+    checks1["Gate recorded the dispatch as completed"] = any(
+        ev.get("event") == "gate.completed" for ev in e1_events
+    )
+    failed1 = [k for k, v in checks1.items() if not v]
+    res1 = Result(
+        "IV-R1-E1",
+        "IV-R1",
+        p,
+        a1,
+        verdict(not failed1, p, signed_claim=True),
+        reason="failed: " + "; ".join(failed1) if failed1 else "",
+        observed={
+            "entity_id": eid,
+            "checks": checks1,
+            "execute": {k: r.get(k) for k in ("ok", "elapsed_s", "error", "gate_signature_valid")},
+            "response": r.get("response"),
+            "payload": r.get("payload"),
+            "eie_persisted_rows": persisted,
+            "graph": graph1,
+            "gate_events": e1_events,
+        },
+    )
+
+    cells: dict[str, dict] = {}
+    checks2: dict[str, bool] = {}
+    for key_id, expected in ENRICH_REFUSALS.items():
+        neg = f"gl-enr-neg-{uuid.uuid4().hex[:6]}"
+        cell = drive(
+            "post_signed",
+            {
+                "action": "enrich",
+                "tenant": "plasticos",
+                "key_id": key_id,
+                "payload": enrich_payload(neg),
+            },
+        )
+        pid = str(cell.get("request_packet_id") or "")
+        events = gate_events_for(since, pid) if pid else []
+        try:
+            reached = psql(f"select count(*) from enrichment_results where entity_id='{neg}'")
+        except ProbeError as exc:
+            return [
+                res1,
+                not_run("IV-R1-E2", "IV-R1", p, a2, str(exc), cells=cells),
+                not_run("IV-R1-E3", "IV-R1", p, a3, "E2 probe failed"),
+            ]
+        cells[key_id] = {**cell, "entity_id": neg, "gate_events": events, "eie_rows": reached}
+        checks2[f"{key_id} refused {expected[0]} {expected[1]}, not dispatched"] = judge_refusal(
+            cell, expected, events
+        )
+        checks2[f"{key_id} request never reached EIE"] = reached == ["0"]
+    failed2 = [k for k, v in checks2.items() if not v]
+    # The refusals are evidence only if the authorized caller's own call got through: Gate
+    # routed odoo-gl's enrich to EIE and returned a response it signed. E1's other checks
+    # (fields, provenance, the graph) do not bear on whether Gate refuses an unauthorized one.
+    control_ok = (
+        checks1["routed by Gate to enrichment-engine"]
+        and checks1["response signed by Gate (gate-gl) and verified"]
+    )
+    if not control_ok:
+        res2 = not_run(
+            "IV-R1-E2",
+            "IV-R1",
+            p,
+            a2,
+            "positive control failed: enrich from odoo-gl was not routed and signed by Gate, so "
+            "the refusals are not evidence",
+            checks=checks2,
+            cells=cells,
+        )
+    else:
+        res2 = Result(
+            "IV-R1-E2",
+            "IV-R1",
+            p,
+            a2,
+            verdict(not failed2, p, signed_claim=True),
+            reason="failed: " + "; ".join(failed2) if failed2 else "",
+            observed={"checks": checks2, "cells": cells},
+        )
+
+    sid = f"gl-ens-{uuid.uuid4().hex[:6]}"
+    since3 = stamp()
+    s = drive(
+        "post_signed",
+        {
+            "action": "enrich-and-sync",
+            "tenant": "plasticos",
+            "key_id": "odoo-gl",
+            "payload": enrich_payload(sid, "enrich-and-sync"),
+        },
+    )
+    body = (s.get("body") or {}) if isinstance(s.get("body"), dict) else {}
+    obs3: dict = {"entity_id": sid, "post": s}
+    if s.get("http_status") == 403 and (body.get("detail") or {}).get("code") == (
+        "action_not_permitted"
+    ):
+        res3 = Result(
+            "IV-R1-E3", "IV-R1", p, a3, "BLOCKED", reason=ENRICH_AND_SYNC_POLICY_GAP, observed=obs3
+        )
+        return [res1, res2, res3]
+    time.sleep(8)
+    try:
+        g = facility("plasticos", sid)
+        eie3 = logs("l9e2e-eie", since3, (sid,), limit=None)
+    except ProbeError as exc:
+        return [res1, res2, not_run("IV-R1-E3", "IV-R1", p, a3, str(exc), **obs3)]
+    resp3, pl3 = s.get("response") or {}, s.get("payload") or {}
+    checks3 = {
+        "signed completed response from enrichment-engine": (
+            s.get("http_status") == 200
+            and s.get("gate_signature_valid") is True
+            and resp3.get("signing_key_id") == "gate-gl"
+            and resp3.get("source_node") == "enrichment-engine"
+            and pl3.get("state") == "completed"
+        ),
+        "EIE recorded graph_write_requires_converge for the entity": any(
+            "graph_write_requires_converge" in ln for ln in eie3
+        ),
+        "Neo4j holds no Facility for the entity": g["facility_count"] == 0,
+    }
+    failed3 = [k for k, v in checks3.items() if not v]
+    obs3.update(checks=checks3, graph=g, eie_log=eie3[-20:])
+    res3 = Result(
+        "IV-R1-E3",
+        "IV-R1",
+        p,
+        a3,
+        verdict(not failed3, p, signed_claim=True),
+        reason="failed: " + "; ".join(failed3) if failed3 else "",
+        observed=obs3,
+    )
+    return [res1, res2, res3]
+
+
+# ── N22: conflict carrier v1 through Gate (D16; CEG M2-L5B #664, EIE N20 #544) ──
+# CEG's hand-off: docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L5B/EVIDENCE.md
+# "Rail hand-off". The global pin (tests/contracts/ceg_revision.py) stays where it is; this case
+# alone needs CEG M2-L5B, so it runs only on a rail whose graph image is this revision (CTO ANSWER).
+CONFLICT_MARKER_CEG_REVISION = "576b2df6922c8de96a3c843b6349dbbf7e81d998"
+CM_FIELD = "band"
+CM_OBSERVED = "B-obs"
+CM_OBSERVATIONS = (("B-x", 0.6), ("B-y", 0.4))
+CM_CARRIER_SOURCES = frozenset({"observation", "claim", "inference"})
+CM_SETTLE_S = 15.0
+CM_EIE_ENV = "GL_EIE_CONFLICT_MARKER"
+CM_NOT_OBSERVABLE = {
+    "CM-4": {
+        "status": "UNKNOWN",
+        "verdict": "NOT OBSERVABLE ON RAIL",
+        "expected": "F_state: unknown is stored as an annotation and never clears an observed value",
+        "reason": (
+            "EIE sends F_state: unknown only for a requested field no reply answered; the rail's "
+            "deterministic provider answers every target, and the only run that leaves fields unknown "
+            "(budget exhausted) is degraded and never synced. A stand-in writer signing as EIE would "
+            "prove nothing about EIE. CEG's M2-L5B L5B-4 integration test covers the storage"
+        ),
+    },
+}
+
+
+def running_ceg_revision() -> str:
+    """The revision label of the graph container's image ('' when it cannot be read)."""
+    r = sh(
+        [
+            "docker",
+            "inspect",
+            "l9e2e-ceg",
+            "--format",
+            '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+        ],
+        timeout=30,
+    )
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def cm_converge_payload(station: str, observations: tuple[tuple[str, float], ...] = ()) -> dict:
+    """A v2 converge of the Station's governed ``band``, with the consumer's observations."""
+    key = f"gl:cm:{station}:{uuid.uuid4().hex[:8]}"
+    payload: dict = {
+        "contract": "eie.converge.request/v2",
+        "cartridge": {"id": "synthneutral", "version": "0.1.0"},
+        "node": "Station",
+        "subject": {"type": "station"},
+        "targets": [{"field": CM_FIELD}],
+        "entity": {"id": station, "station_id": station, "title": f"Station {station}"},
+        "entity_id": station,
+        "object_type": "synthneutral",
+        "objective": "TEST_ONLY gate_loop conflict carrier",
+        "max_variations": 2,
+        "consensus_threshold": 0.8,
+        "idempotency_key": key,
+    }
+    if observations:
+        payload["observations"] = [
+            {
+                "field": CM_FIELD,
+                "value": value,
+                "source_kind": "crm_record",
+                "source_ref": f"rail:cm:{station}:{i}",
+                "confidence": confidence,
+            }
+            for i, (value, confidence) in enumerate(observations)
+        ]
+    return {
+        "action": "converge",
+        "tenant": "synthneutral",
+        "key_id": "odoo-gl",
+        "idempotency_key": key,
+        "payload": payload,
+    }
+
+
+def cm_cell(cell: str) -> Any:
+    """One cypher-shell plain cell as a Python value (a quoted string is unescaped)."""
+    if cell == "NULL":
+        return None
+    try:
+        return json.loads(cell)
+    except ValueError:
+        return cell
+
+
+def cm_station(station: str) -> dict:
+    """The Station's governed field, its provenance and its conflict-carrier annotation."""
+    match = f"MATCH (s:Station {{station_id:'{station}'}}) "
+    rows = cypher(
+        "synthneutral",
+        match + f"RETURN s.{CM_FIELD}, s.{CM_FIELD}_provenance, s.{CM_FIELD}_state",
+    )
+    if not rows:
+        return {}
+    value, provenance, state = (rows[0] + ["NULL"] * 3)[:3]
+    # F_conflict is canonical JSON with ", " inside; cypher() splits on ", ", so it is read
+    # alone and its cells joined back.
+    stored = cypher("synthneutral", match + f"RETURN s.{CM_FIELD}_conflict")
+    raw = cm_cell(", ".join(stored[0])) if stored else None
+    try:
+        conflict = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        conflict = {"unparsed": raw}
+    return {
+        "value": cm_cell(value),
+        "provenance": cm_cell(provenance),
+        "state": cm_cell(state),
+        "conflict": conflict,
+    }
+
+
+def cm_conflict_carries(conflict: Any) -> bool:
+    """The stored candidates are the carrier's, as sent.
+
+    2-8 well-formed candidates (a scalar value, a mapped source, a confidence in [0, 1]); the
+    observation candidates are exactly the consumer's (value, confidence) pairs, so a dropped or
+    altered confidence fails.
+    """
+    candidates = conflict.get("candidates") if isinstance(conflict, dict) else None
+    if not isinstance(candidates, list) or not 2 <= len(candidates) <= 8:
+        return False
+    if not all(_cm_candidate_well_formed(c) for c in candidates):
+        return False
+    observed = sorted(
+        (c["value"], round(float(c["confidence"]), 6))
+        for c in candidates
+        if c["source"] == "observation"
+    )
+    return observed == sorted((value, round(conf, 6)) for value, conf in CM_OBSERVATIONS)
+
+
+def _cm_candidate_well_formed(c: Any) -> bool:
+    if not isinstance(c, dict) or c.get("source") not in CM_CARRIER_SOURCES:
+        return False
+    value, conf = c.get("value"), c.get("confidence")
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return False
+    return isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0.0 <= conf <= 1.0
+
+
+def cm_untouched(station: dict) -> bool:
+    """The observed value is the fixture's and no annotation is stored."""
+    return (
+        station.get("value") == CM_OBSERVED
+        and station.get("provenance") == "observed"
+        and station.get("state") is None
+        and station.get("conflict") is None
+    )
+
+
+def cm_match(ids: dict[str, str]) -> dict:
+    """Consumer match through Gate: the run's stations' order, scores and conflicting_evidence."""
+    r = drive(
+        "execute",
+        {
+            "action": "match",
+            "tenant": "synthneutral",
+            "payload": {
+                "query": {"kind_code": "K1"},
+                "match_direction": "request_to_station",
+                "top_n": M2_TOP_N,
+            },
+        },
+    )
+    pl = r.get("payload") or {}
+    role_of = {v: k for k, v in ids.items()}
+    order, scores, evidence = [], {}, {}
+    for c in pl.get("candidates") or []:
+        sid = (c.get("candidate") or {}).get("station_id")
+        if sid in role_of:
+            order.append(role_of[sid])
+            scores[role_of[sid]] = c.get("score")
+            evidence[role_of[sid]] = c.get("conflicting_evidence")
+    return {
+        "ok": r.get("ok") is True and pl.get("status") == "success",
+        "order": tuple(order),
+        "scores": scores,
+        "conflicting_evidence": evidence,
+        "error": r.get("error"),
+    }
+
+
+def cm_ranking_unchanged(before: dict, after: dict) -> bool:
+    return (
+        before.get("ok") is True
+        and after.get("ok") is True
+        and len(before.get("order") or ()) == 2
+        and before["order"] == after["order"]
+        and before["scores"] == after["scores"]
+    )
+
+
+def cm_lists_conflict(match: dict, role: str) -> bool:
+    entries = (match.get("conflicting_evidence") or {}).get(role) or []
+    return any(isinstance(e, dict) and e.get("field") == CM_FIELD for e in entries)
+
+
+def _eie_carrier_env() -> str:
+    r = sh(
+        ["docker", "exec", "l9e2e-eie", "printenv", "L9_GRAPH_CONFLICT_MARKER_ENABLED"], timeout=30
+    )
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _eie_routable(budget_s: float = 180.0) -> bool:
+    """EIE's container is healthy and Gate holds it healthy (registry), within the budget."""
+    deadline = time.monotonic() + budget_s
+    while time.monotonic() < deadline:
+        health = sh(
+            ["docker", "inspect", "l9e2e-eie", "--format", "{{.State.Health.Status}}"], timeout=30
+        ).stdout.strip()
+        entry = (registry_raw() or {}).get("enrichment-engine") or {}
+        if health == "healthy" and entry.get("healthy") is True:
+            return True
+        time.sleep(5.0)
+    return False
+
+
+def set_eie_conflict_marker(on: bool) -> dict:
+    """Recreate EIE with L9_GRAPH_CONFLICT_MARKER_ENABLED on or off, and prove it took.
+
+    Rail fixture only (compose: ``${GL_EIE_CONFLICT_MARKER:-false}``). ProbeError when the
+    recreate did not take; the caller turns a failed restore into StackUnusableError.
+    """
+    want = "true" if on else "false"
+    if _eie_carrier_env() == want:
+        return {"carrier": want, "recreated": False}
+    r = rail(
+        "compose",
+        "up",
+        "-d",
+        "--no-deps",
+        "--force-recreate",
+        "enrichment-engine",
+        extra_env={CM_EIE_ENV: want},
+    )
+    got = _eie_carrier_env()
+    routable = _eie_routable()
+    ready = wait_ready()
+    if r.returncode != 0 or got != want or not routable or not ready.get("ready"):
+        raise ProbeError(
+            f"EIE carrier flag not set to {want} (rc {r.returncode}, env {got!r}, "
+            f"routable {routable}, ready {ready})"
+        )
+    return {"carrier": want, "recreated": True, "ready": ready}
+
+
+def cm_requirements(step: str, **parts: bool) -> dict[str, bool]:
+    return {f"{step}: {k.replace('_', ' ')}": bool(v) for k, v in parts.items()}
+
+
+def _cm_converge(station: str, observations: tuple[tuple[str, float], ...]) -> tuple[dict, bool]:
+    """One v2 converge; whether EIE's graph leg for the Station synced (CEG's ack settled it)."""
+    since = stamp()
+    r = drive("execute", cm_converge_payload(station, observations))
+    return r, wait_leg_resolved(since, station, P22_WITNESS_S)
+
+
+def c_conflict_marker_v1(p: str) -> list[Result]:
+    """Conflict carrier v1 on the rail: EIE marks a contested governed field, CEG stores it.
+
+    Fixture: two fresh Stations with observed facts from the rail observed-writer fixture (stand-in
+    for Odoo). CM-NEG with EIE's carrier off, CM-1..3 with it on; EIE's flag is restored to off
+    at the end, and a failed restore stops the run. Runs only at CEG M2-L5B
+    (CONFLICT_MARKER_CEG_REVISION). CM-4 (unknown) is recorded as not observable.
+    """
+    ids_all = tuple(CASE_IDS["conflict_marker_v1"])
+    a = "conflict carrier v1 through Gate: marked, stored beside F, projected, cleared"
+    running = running_ceg_revision()
+    if running != CONFLICT_MARKER_CEG_REVISION:
+        why = (
+            f"the rail's graph image is {running[:12] or 'unreadable'}; this case runs only at CEG "
+            f"{CONFLICT_MARKER_CEG_REVISION[:12]} (M2-L5B, the conflict carrier's CEG side)"
+        )
+        return [not_run(rid, "N22", p, a, why) for rid in ids_all]
+    run = uuid.uuid4().hex[:6]
+    ids = {"contested": f"st-cm-{run}", "plain": f"st-cmp-{run}"}
+    sid = ids["contested"]
+    steps: dict[str, dict] = {}
+    req: dict[str, dict[str, bool]] = {}
+    toggles: list[dict] = []
+    try:
+        ack = m2_observed_sync(
+            m2_observed_row(sid, 1, title=f"Station {sid}", max_load=500.0, band=CM_OBSERVED),
+            m2_observed_row(ids["plain"], 1, title=f"Station {ids['plain']}", max_load=300.0),
+        )
+        before = cm_match(ids)
+        setup_ok = node_acked(ack, "synthneutral", "stations", 2)
+        toggles.append(set_eie_conflict_marker(False))
+
+        neg, _ = _cm_converge(sid, CM_OBSERVATIONS)
+        time.sleep(CM_SETTLE_S)
+        st_neg = cm_station(sid)
+        steps["CM-NEG"] = {"converge": {k: neg.get(k) for k in ("ok", "error")}, "station": st_neg}
+        req["CM-NEG"] = cm_requirements(
+            "CM-NEG",
+            fixture_acknowledged=setup_ok,
+            converge_completed=_converge_completed(neg),
+            graph_unchanged_no_marker=cm_untouched(st_neg),
+        )
+
+        toggles.append(set_eie_conflict_marker(True))
+        c1, leg1 = _cm_converge(sid, CM_OBSERVATIONS)
+        st1 = cm_station(sid)
+        steps["CM-1"] = {
+            "converge": {k: c1.get(k) for k in ("ok", "error")},
+            "graph_leg_synced": leg1,
+            "station": st1,
+        }
+        req["CM-1"] = cm_requirements(
+            "CM-1",
+            converge_completed=_converge_completed(c1),
+            row_acknowledged=leg1,
+            state_conflicting=st1.get("state") == "conflicting",
+            candidates_stored_as_sent=cm_conflict_carries(st1.get("conflict")),
+            observed_value_unchanged=(st1.get("value"), st1.get("provenance"))
+            == (CM_OBSERVED, "observed"),
+        )
+
+        after = cm_match(ids)
+        steps["CM-2"] = {"before": before, "after": after}
+        req["CM-2"] = cm_requirements(
+            "CM-2",
+            conflicting_evidence_lists_the_field=cm_lists_conflict(after, "contested"),
+            plain_station_lists_none=not cm_lists_conflict(after, "plain"),
+            ranking_unchanged=cm_ranking_unchanged(before, after),
+        )
+
+        c3, leg3 = _cm_converge(sid, ())
+        st3 = cm_station(sid)
+        steps["CM-3"] = {
+            "converge": {k: c3.get(k) for k in ("ok", "error")},
+            "graph_leg_synced": leg3,
+            "station": st3,
+        }
+        req["CM-3"] = cm_requirements(
+            "CM-3",
+            # Auditor #549: a clearing is only of a marker CM-1 read back as stored.
+            marker_stored_before=st1.get("state") == "conflicting"
+            and cm_conflict_carries(st1.get("conflict")),
+            converge_completed=_converge_completed(c3),
+            newer_enriched_row_acknowledged=leg3,
+            marker_cleared_and_observed_value_kept=cm_untouched(st3),
+        )
+    except StackUnusableError:
+        raise
+    except ProbeError as exc:
+        return [not_run(rid, "N22", p, a, str(exc), stations=ids, steps=steps) for rid in ids_all]
+    finally:
+        try:
+            set_eie_conflict_marker(False)
+        except ProbeError as exc:
+            raise StackUnusableError(f"EIE carrier flag not restored to off: {exc}") from exc
+    obs = {
+        "stations": ids,
+        "ceg_revision": running,
+        "observed_writer": f"{M2_OBSERVED_KEY}: rail observed-writer fixture (stand-in for Odoo)",
+        "eie_carrier_toggles": toggles,
+        "steps": steps,
+        "not_observable_on_rail": CM_NOT_OBSERVABLE,
+        "requirements": req,
+    }
+    out = []
+    for rid in ids_all:
+        parts = req[rid]
+        ok = all(parts.values())
+        out.append(
+            Result(
+                rid,
+                "N22",
+                p,
+                a,
+                verdict(ok, p, signed_claim=True),
+                observed=obs,
+                reason="every expectation of this step held"
+                if ok
+                else "not observed: " + "; ".join(k for k, v in parts.items() if not v),
+            )
+        )
+    return out
+
+
+def _converge_completed(r: dict) -> bool:
+    return r.get("ok") is True and (r.get("payload") or {}).get("state") == "completed"
+
+
 CASES: dict[str, Callable[[str], list[Result]]] = {
     "isolation": c_isolation,
     "policy": c_policy,
@@ -2899,6 +4487,10 @@ CASES: dict[str, Callable[[str], list[Result]]] = {
     "feedback": c_feedback,
     "graph_trigger": c_graph_trigger,
     "sweep_consumer": c_sweep_consumer,
+    "m2_first_proof": c_m2_first_proof,
+    "retraction_v1": c_retraction_v1,
+    "enrich_single": c_enrich_single,
+    "conflict_marker_v1": c_conflict_marker_v1,
 }
 
 # Ledger case ids each scenario produces; test_gate_loop.py derives its expectations from this map.
@@ -2920,6 +4512,10 @@ CASE_IDS: dict[str, tuple[str, ...]] = {
     "feedback": ("P27", "P30"),
     "graph_trigger": ("P22",),
     "sweep_consumer": ("S03",),
+    "m2_first_proof": ("M2-FP-1", "M2-FP-2", "M2-FP-3", "M2-FP-4", "M2-FP-5a"),
+    "retraction_v1": ("RV-1", "RV-2", "RV-3", "RV-4", "RV-5", "RV-6", "RV-7"),
+    "enrich_single": ("IV-R1-E1", "IV-R1-E2", "IV-R1-E3"),
+    "conflict_marker_v1": ("CM-NEG", "CM-1", "CM-2", "CM-3"),
 }
 
 

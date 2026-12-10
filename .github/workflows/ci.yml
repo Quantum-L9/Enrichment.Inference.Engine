@@ -345,6 +345,239 @@ jobs:
             -rfEs \
             -v
 
+  # DEEP-GUARD (docs/ci/CI-DEDUP-EIE.md "Changed integration tests"; spec:
+  # Quantum-L9/l9-ci-core docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md).
+  # A pull request runs the integration test files it changes, with the deep
+  # plan's services and pinned peers; the full integration suite stays deep-only.
+  # changed-select chooses the files (tools/changed_integration.py) and starts no
+  # service; changed-integration (ADVISORY: not in CI Gate) runs only when it chose something. The test
+  # step declares its selection to Core's expense judge (L9_PR_SELECTION*), which
+  # writes the same exact file list and "deep suite not run" in Analyze's
+  # summary. Both steps carry the same declaration;
+  # tests/ci/test_changed_integration.py holds them equal.
+  changed-select:
+    name: Changed integration selection
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    # The declaration is job env here, not step env: Core's judge reads a step's
+    # L9_PR_SELECTION as "this step runs pytest on one directory", which this
+    # selection step does not.
+    env:
+      L9_PR_SELECTION: changed-files
+      L9_PR_SELECTION_DIRECTORY: tests/integration
+      L9_PR_SELECTION_EXCLUDE: "tests/integration/*_pg.py tests/integration/test_l5_guard_seam.py tests/integration/test_two_writer_companion_resync_seam.py"
+      L9_PR_SELECTION_FULL_ON: "tests/conftest.py pyproject.toml uv.lock tools/deps/** tests/contracts/ceg_revision.py"
+      L9_PR_SELECTION_WHERE: "ci.yml:changed-integration:Run the changed integration tests"
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      files: ${{ steps.select.outputs.files }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the changed integration test files
+        id: select
+        run: python3 tools/changed_integration.py
+
+  changed-integration:
+    name: Changed Integration Tests (Redis + Neo4j Enterprise + Gate/CEG peers)
+    needs: [validate, changed-select]
+    if: github.event_name == 'pull_request' && needs.changed-select.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # The deep job's Gate peer pin (job `integration`); the CEG peer is
+      # tests/contracts/ceg_revision.py, read below.
+      GATE_SUBJECT_SHA: 1b599afb19e82d973463f85f999cd690e258bc79
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: eie-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            uv.lock
+            pyproject.toml
+      - name: Read pinned CEG revision
+        id: ceg_pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(python - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("tests/contracts/ceg_revision.py").read_text(encoding="utf-8")
+          found = re.search(r'^CEG_REVISION = "([0-9a-f]{40})"$', text, re.M)
+          if found is None:
+              raise SystemExit("CEG_REVISION is not one 40-character revision")
+          print(found.group(1))
+          PY
+          )
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "CEG_SUBJECT_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Checkout pinned Cognitive.Engine.Graphs peer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: Quantum-L9/Cognitive.Engine.Graphs
+          ref: ${{ steps.ceg_pin.outputs.sha }}
+          path: .ci-subjects/ceg-peer
+          token: ${{ secrets.SDK_TOKEN }}
+          persist-credentials: false
+      - name: Checkout pinned Constellation.Gate peer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: Quantum-L9/Constellation.Gate
+          ref: ${{ env.GATE_SUBJECT_SHA }}
+          path: .ci-subjects/gate-peer
+          token: ${{ secrets.SDK_TOKEN }}
+          persist-credentials: false
+      # Neo4j Enterprise runs from this step, not from `services:`, so its
+      # password is generated per run and masked before first use (SCAN-WF,
+      # code scanning #1772): a service container's env is fixed in the
+      # workflow file. Enterprise: the seam test creates one database per
+      # disposable tenant (CREATE DATABASE), which Community rejects.
+      # Evaluation licence accepted for CI, as Cognitive.Engine.Graphs'
+      # integration job does.
+      - name: Start Neo4j Enterprise (per-run password)
+        shell: bash
+        env:
+          NEO4J_IMAGE: neo4j:5.18-enterprise@sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::${password}"
+          # `--env NEO4J_AUTH` takes the value from this environment, so the
+          # password is on no command line; the health check reads it inside
+          # the container. Same health check and timings the service had.
+          NEO4J_AUTH="neo4j/${password}" docker run --detach --name eie-neo4j \
+            --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes \
+            --env NEO4J_AUTH \
+            --publish 7687:7687 \
+            --health-cmd 'cypher-shell -u neo4j -p "${NEO4J_AUTH#neo4j/}" "RETURN 1"' \
+            --health-interval 10s \
+            --health-timeout 10s \
+            --health-retries 30 \
+            --health-start-period 20s \
+            "$NEO4J_IMAGE"
+          # Later steps: tests/integration/conftest.py neo4j_container and the
+          # Constellation.Gate seam harness (exported again by "Run Integration
+          # Tests" for the seam passes).
+          {
+            echo "NEO4J_TEST_PASSWORD=${password}"
+            echo "L9_SEAM_NEO4J_PASSWORD=${password}"
+          } >> "$GITHUB_ENV"
+          # The runner held job steps until a service was healthy; hold here
+          # the same way. Fail on unhealthy or a stopped container, or after
+          # the health check's own worst case: 20s + 30 x (10s + 10s).
+          deadline=$((SECONDS + 620))
+          while :; do
+            state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' eie-neo4j)"
+            case "$state" in
+              "running healthy") break ;;
+              "running starting") ;;
+              *)
+                docker logs --tail 200 eie-neo4j || true
+                echo "NOT_RUN: Neo4j container is '${state}'"
+                exit 1
+                ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              docker logs --tail 200 eie-neo4j || true
+              echo "NOT_RUN: Neo4j not healthy within 620s ('${state}')"
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Build EIE virtualenv (.venv)
+        env:
+          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
+          python -m venv .venv
+          PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" bash tools/deps/install_locked.sh full
+          git config --global --remove-section "url.https://x-access-token:${SDK_TOKEN}@github.com/"
+          .venv/bin/python -c "import app, pathlib; assert pathlib.Path(app.__file__).is_relative_to(pathlib.Path.cwd())"
+      - name: Build peer virtualenvs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ceg="$GITHUB_WORKSPACE/.ci-subjects/ceg-peer"
+          gate="$GITHUB_WORKSPACE/.ci-subjects/gate-peer"
+          test "$(git -C "$ceg" rev-parse HEAD)" = "$CEG_SUBJECT_SHA"
+          test "$(git -C "$gate" rev-parse HEAD)" = "$GATE_SUBJECT_SHA"
+          # CEG: its own hash-locked runtime profile, as its production image installs it.
+          python -m venv "$ceg/.venv"
+          PATH="$ceg/.venv/bin:$PATH" bash "$ceg/tools/deps/install_locked.sh" runtime
+          (cd "$ceg" && .venv/bin/python -c "import chassis.entrypoint, engine.graph.driver, uvicorn")
+          # Gate: its hash-locked requirements, then the package itself (src layout).
+          python -m venv "$gate/.venv"
+          "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --no-deps -r "$gate/constellation-gate/requirements.lock"
+          "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --no-deps -e "$gate/constellation-gate"
+          "$gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
+          # Gate's seam harness takes its interpreter only from GATE_ROOT/.venv
+          # (harness.py:671, _venv_python), and GATE_ROOT is constellation-gate.
+          ln -sfn "$gate/.venv" "$gate/constellation-gate/.venv"
+          "$gate/constellation-gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
+      - name: Run the changed integration tests
+        env:
+          L9_PR_SELECTION: changed-files
+          L9_PR_SELECTION_EXCLUDE: "tests/integration/*_pg.py tests/integration/test_l5_guard_seam.py tests/integration/test_two_writer_companion_resync_seam.py"
+          L9_PR_SELECTION_FULL_ON: "tests/conftest.py pyproject.toml uv.lock tools/deps/** tests/contracts/ceg_revision.py"
+          L9_CHANGED_INTEGRATION: ${{ needs.changed-select.outputs.files }}
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          REDIS_URL: redis://localhost:6379/0
+          NEO4J_TEST_URI: bolt://localhost:7687
+          NEO4J_TEST_USER: neo4j
+          # NEO4J_TEST_PASSWORD, L9_SEAM_NEO4J_PASSWORD: from "Start Neo4j Enterprise" (GITHUB_ENV).
+          EIE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres
+          L9_SEAM_NEO4J_URI: bolt://127.0.0.1:7687
+          L9_SEAM_NEO4J_USER: neo4j
+          L9_SEAM_EIE_ROOT: ${{ github.workspace }}
+          L9_SEAM_CEG_ROOT: ${{ github.workspace }}/.ci-subjects/ceg-peer
+          L9_SEAM_GATE_ROOT: ${{ github.workspace }}/.ci-subjects/gate-peer/constellation-gate
+          L9_SEAM_GATE_PYTHON: ${{ github.workspace }}/.ci-subjects/gate-peer/.venv/bin/python
+          CEG_REPO: ${{ github.workspace }}/.ci-subjects/ceg-peer
+          CEG_PYTHON: ${{ github.workspace }}/.ci-subjects/ceg-peer/.venv/bin/python
+        run: |
+          # As the deep job: the Gate seam harness takes the job's postgres
+          # service from EIE_TEST_DATABASE_URL, so no credential is declared twice.
+          export L9_SEAM_EIE_DATABASE_URL="$EIE_TEST_DATABASE_URL"
+          PYTHONPATH=. .venv/bin/python -m pytest tests/integration -p tests.deep_guard_selection -p no:xdist --timeout=300 --tb=short -rfEs -v
+
   # SonarCloud analysis. It reads the coverage the Test Suite job above
   # measured, so it runs after it in this workflow (it was a separate
   # workflow with no test run and imported 0% coverage). It stays outside
@@ -457,7 +690,7 @@ jobs:
     env:
       # Gate peer, pinned. The CEG peer is tests/contracts/ceg_revision.py,
       # read in the step below; the checkout verifies HEAD.
-      GATE_SUBJECT_SHA: 9e4d94313c5b715310e4bb0908fd7bce5eeeed91
+      GATE_SUBJECT_SHA: 1b599afb19e82d973463f85f999cd690e258bc79
     services:
       redis:
         image: redis:7-alpine
@@ -964,13 +1197,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Run OpenSSF Scorecard
-        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: true
       - name: Upload SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: scorecard.sarif
 
@@ -1025,6 +1258,7 @@ jobs:
       - semgrep
       - test
       - pg-integration
+      - changed-select
       - scorecard
     permissions:
       contents: read
@@ -1055,6 +1289,10 @@ jobs:
               "lint": {"push", "schedule", "workflow_dispatch"},
               "semgrep": {"schedule", "workflow_dispatch"},
           }
+          # DEEP-GUARD: changed-select runs on pull requests only. Its
+          # changed-integration job is ADVISORY (master ruling, 2026-12-02): it
+          # is not in `needs`, so its result never decides this gate.
+          runs_on["changed-select"] = {"pull_request"}
           event = os.environ["EVENT_NAME"]
           excluded = {job for job, events in runs_on.items() if event not in events}
           print("CI Pipeline Results")

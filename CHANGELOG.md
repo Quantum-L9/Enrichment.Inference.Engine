@@ -9,7 +9,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-09 — First tagged release
+
+First tagged release of the Enrichment Inference Engine (`v3.0.0`), cut from main
+at the close of the EIE-CEG-CONV campaign under a feature freeze. The application
+version moves from 2.3.0 to 3.0.0 by operator decision (2026-12-09: EIE releases
+as 3.0.0, CEG as 2.5.0); 2.3.0 and the dated sections below were never tagged or
+published. The OpenAPI contract keeps its own version, 2.5.0. Compatible peers:
+CEG v2.5.0, Gate_SDK `constellation-node-sdk` 1.3.4 (`v1` @ 5c1cfc20), Gate
+1b599afb. Every feature flag keeps its default; nothing here deploys or
+activates a tenant. `infra/k8s/**` keeps 2.3.0 (K8S-DEFER).
+
+The entries below, up to the next dated heading, are what this release contains.
+
 ### Added
+- **Relationship-evidence withdrawal contract v1 changes (2026-12-05, N21 contract v1
+  acceptance D-2, D-3, D-4), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` (default off:
+  byte-identical).**
+  - D-2: `withdrawal_not_owner` is a recognised refusal of a versioned assert row and
+    answers `refused/WITHDRAWAL_NOT_OWNER`, not the count-based fallback.
+  - D-3: an assert without `evidence_version` of evidence the ledger holds a version for is
+    refused locally as `EVIDENCE_VERSION_REQUIRED`; nothing unversioned is sent for it.
+  - D-4: migration 009 keys `relationship_evidence_ledger` on
+    `(tenant_id, relation_type, evidence_ref)`, CEG's evidence identity.
+- **Relationship-evidence withdrawal v1 (2026-12-04, lane N21, N21 contract v1
+  acceptance; joint with CEG M2-L9), behind `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`
+  (default off: byte-identical).**
+  - The observed-association ingest accepts `op` (`assert`/`withdraw`),
+    `evidence_version` (int >= 0, set by the source owner and carried
+    unchanged) and `reason` (one of five).
+  - An acknowledged assert is recorded in the new `relationship_evidence_ledger`
+    (migration 008).
+  - A withdrawal is sent only for evidence that ledger shows this tenant,
+    provider and attested source carried, at a version strictly above the
+    recorded one; anything else is refused locally.
+  - It travels on the same `notify_relationship_sync` route as the v1 row
+    `{relationship_type, evidence_ref, from_id, to_id, evidence_version,
+    op: "withdraw", reason}`. Flag-on assert rows carry `op: "assert"`.
+    CEG's per-row outcome (`relationship_rows`) is recorded; only `withdrawn`,
+    and `reinstated` for a re-assert, succeed.
+  - Wire names live in `app/engines/relationship_withdrawal_wire.py`, pinned to
+    CEG M2-L9 (Cognitive.Engine.Graphs PR #666, head `054b37f`).
+
+  Contract: `docs/contracts/observed-association-ingest.md` §7.
+- **Declared line shaping: `items.sourcemap` on a childsync list<map> field
+  (2026-12-04, lane N15 (a), operator decision D14).** A cartridge declares how
+  a source record list becomes wire lines:
+  - `detect` keys;
+  - per line key, `from` dotted paths with a closed converter set
+    (`trimmed`, `text`, `decimal_id`) and `optional`;
+  - `on_empty: omit|keep`.
+
+  `app/engines/sourcemap.py` evaluates it with no domain vocabulary. Native
+  spec validation refuses a malformed or misplaced sourcemap, and requires the
+  childsync `targetid` and `edgeidentity` keys to be mapped and required. The
+  key is EIE-only: the `eie-ceg-sync/v2` verdict does not change. The converge
+  graph leg uses a declared sourcemap and otherwise falls back to
+  `polymer_capability`, so no cartridge changes behaviour in this release. A
+  parity oracle proves the PlasticOS declaration that N15 (b) will publish is
+  byte-identical to that module.
 - **An echoed request line list is never sent as EIE's `enriched` lines
   (2026-12-02, lane L5-C-F1, decision L5-C-F1-PREREQ).** On a two-writer row
   (it declares `line_provenance`), `converge_graph_fields` drops each line of a
@@ -120,6 +178,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds its extension values in the intent's own field set
   (`eie:extension_held`), read back as pending, so the next readable sync
   sends them. The three *As built* limits of L10-b are removed.
+- **Joint retraction v1, EIE half (2026-12-04, lane N17, decision D15 v1),
+  behind `L9_GRAPH_RETRACTION_ENABLED` (default off; off is byte-identical).**
+  - A `graph-inference-result` output with `op: retract` is recorded once in
+    `graph_retractions`, and the targets holding its finding become
+    `rejected(retracted)`.
+  - Each converge value EIE derived purely from that finding (lineage stored
+    per intent in `graph_sync_intents.field_lineage`) is withdrawn on the node
+    sync row as `withdrawn_fields`, with a strictly greater `sync_version`.
+  - The ack's `withdrawals` block and `not_applicable` entries are parsed and
+    recorded.
+  - Migration 007 is additive and reversible.
+  - Contracts: `graph_return_intake.md` *Retractions*, `graph_sync_intents.md`
+    *Withdrawal*.
+- **Joint conflict carrier v1, EIE half (2026-12-04, lane N20, decision D16 A),
+  behind `L9_GRAPH_CONFLICT_MARKER_ENABLED` (default off; off is byte-identical).**
+  - Beside a provenance-governed field a converge sends with no value, the node
+    sync row of a `line_provenance` endpoint carries `F_state` (`conflicting`
+    or `unknown`; absent means known), read from the converge's `field_evidence`.
+  - For a field the cartridge declares non-PII, `F_conflict` carries 2-8 scalar
+    candidates with source and confidence; otherwise the state travels alone.
+  - The echo guard settles markers like companions, an extension key may not
+    end in `_state` or `_conflict`, and L5-GUARD withholds a shared field's
+    markers with it.
 
 ### Fixed
 - **An empty converge writes nothing to the graph (2026-12-02, lane

@@ -115,7 +115,6 @@ repos:
           - tests/test_field_classifier.py
           - tests/test_field_confidence.py
           - tests/test_field_evidence_response_v2.py
-          - tests/test_grade_engine.py
           - tests/test_inference_bridge_adapter.py
           - tests/test_kb_resolver.py
           - tests/test_loop_schemas.py
@@ -134,12 +133,9 @@ repos:
           - tests/test_schema_proposer.py
           - tests/test_schema_string_validators.py
           - tests/test_search_optimizer.py
-          - tests/test_simulation_bridge.py
           - tests/test_telemetry.py
           - tests/test_uncertainty_engine.py
           - tests/test_validation_engine.py
-          - tests/test_waterfall_autoregister.py
-          - tests/test_waterfall_enrichment.py
         language: system
         pass_filenames: false
         always_run: true

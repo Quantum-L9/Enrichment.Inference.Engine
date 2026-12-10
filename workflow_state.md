@@ -27,7 +27,7 @@ The Enrichment.Inference.Engine is the Layer 2 ENRICH service in the L9 constell
 | **When to use** | Local/dev smoke tests, Odoo-side validation, plastics multi-pass Perplexity prompt experiments |
 | **Not for** | Production dispatch, CI, SDK `/v1/execute`, or Gate-authored transport |
 | **How it runs** | Direct `perplexity-sdk` calls + YAML super-prompt config (`plastics_recycling_super_prompt.yaml`); `python plastics_enrichment_client.py` from repo root |
-| **Production path** | `app/services/enrichment/waterfall_engine.py`, `app/engines/enrichment_orchestrator.py`, SDK runtime + Gate egress |
+| **Production path** | `app/engines/enrichment_orchestrator.py` (provider selection: `app/services/providers/`, P1), SDK runtime + Gate egress |
 
 Do not delete this file without confirming Odoo-side test workflows no longer depend on it.
 
@@ -39,7 +39,7 @@ Do not delete this file without confirming Odoo-side test workflows no longer de
 
 | Component | Status | Files |
 | --------- | ------ | ----- |
-| Core Enrichment Pipeline | ✅ Production-ready | `waterfall_engine.py`, `enrichment_orchestrator.py` |
+| Core Enrichment Pipeline | ✅ Production-ready | `enrichment_orchestrator.py`, `services/providers/` (WaterfallEngine retired in P1) |
 | Consensus Engine | ✅ Enhanced | `consensus.py` with `synthesize()`, `merge_with_priority()` |
 | Uncertainty Engine | ✅ Enhanced | `uncertainty.py` with `apply_uncertainty()`, risk levels |
 | KB Resolver | ✅ Enhanced | `kb_resolver.py` with `KBContext`, domain fragments |

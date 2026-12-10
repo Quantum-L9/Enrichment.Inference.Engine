@@ -16,7 +16,7 @@ base_url_env: null  # hardcoded in perplexity_client.py
 role: |
   Primary enrichment source. Used in consensus mode — N parallel variations
   of the enrichment prompt are dispatched to sonar-reasoning, then synthesized.
-  Also used by Perplexity adapter in waterfall mode (perplexity_adapter.py).
+  The default primary provider; may also be a fallback (P1, app/services/providers).
 
 endpoints_used:
   - method: POST
@@ -46,4 +46,4 @@ circuit_breaker:
 
 timeout_seconds: 120  # DEFAULT_TIMEOUT_SECONDS
 health_check: null  # no dedicated health endpoint — circuit breaker handles it
-fallback: null  # waterfall falls through to other sources on circuit open
+fallback: null  # L9_ENRICHMENT_FALLBACK_PROVIDERS (operator-ordered, empty by default) on a call that produced no answer

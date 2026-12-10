@@ -56,6 +56,14 @@ case "${1:-}" in
   *) echo "usage: $0 full|runtime|group <name>|uv" >&2; exit 2 ;;
 esac
 
+# A venv created by `uv venv` (or `python -m venv --without-pip`) has no pip,
+# and the uv bootstrap below needs it. Seed pip from the interpreter's own
+# bundled wheel (ensurepip: no network, no resolver); the full profile then
+# replaces it with Core's pinned pip.
+if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
+  "$PYTHON" -m ensurepip --upgrade >/dev/null
+fi
+
 # Keep --require-hashes on this command line. Scorecard's pin probe does not
 # follow a bash array, so a split `pip install "${args[@]}"` is an unpinned pipCommand.
 "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"

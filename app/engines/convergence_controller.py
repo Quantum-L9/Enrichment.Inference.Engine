@@ -46,6 +46,7 @@ from ..services.graph_return_channel import (
     GraphReturnClaim,
 )
 from ..services.idempotency import IdempotencyStore
+from ..services.providers.spend import spend_scope
 from ..services.request_deadline import current_deadline
 from .convergence.acquisition_order import latest_withheld
 from .convergence.confidence_tracker import (
@@ -66,7 +67,12 @@ from .convergence.field_evidence import (
     check_response_v2,
     merge_observation_evidence,
 )
-from .convergence.observation_evidence import observation_evidence
+from .convergence.observation_evidence import (
+    inadmissible_sources,
+    observation_evidence,
+    qualified_observation_evidence,
+)
+from .convergence.observation_premises import Qualification, qualify
 from .field_classifier import DomainClassification, auto_classify_domain
 from .inference.rule_loader import build_unlock_index
 from .inference_bridge_adapter import InferenceBridge, _spec_nodes
@@ -136,6 +142,9 @@ NO_VARIATIONS_AUTHORIZED = "no_variations_authorized"
 # Stop reason when the graph-only toggle is OFF and every field the request named
 # is graph-only (lane L10-e): nothing can be served, and no pass runs.
 NO_TARGETS_PLANNED = "no_targets_planned"
+# L9_OBSERVATION_PREMISES_ENABLED on: a request carrying observations runs one
+# inference pass over its qualified observations and plans no provider pass.
+OBSERVATION_PREMISES_ONLY = "observation_premises_only"
 # Cost attribution (lane L10-e). A pass's tokens go to the target set it was
 # planned for; a pass carrying both sets splits in proportion to its targets.
 ATTRIBUTION_BY_TARGET_SET = "target_set"
@@ -180,6 +189,9 @@ class ConvergenceState:
     """Accumulated state across all passes."""
 
     known_fields: dict[str, Any] = field(default_factory=dict)
+    # L9_OBSERVATION_PREMISES_ENABLED on: the request's qualified observations.
+    # None with the flag off; the answer then states observations unqualified.
+    observation_qualification: Qualification | None = None
     confidence_map: dict[str, float] = field(default_factory=dict)
     inferred_fields: dict[str, Any] = field(default_factory=dict)
     pass_results: list[PassResult] = field(default_factory=list)
@@ -285,7 +297,25 @@ async def run_convergence_loop(
         domain_spec=domain_spec,
         node=node_label,
         admit=_admission(declarations),
+        # E5b (proposed): a rule condition may compare two fields (`value_from`).
+        field_references=bool(getattr(settings, "l9_rule_field_references_enabled", False)),
     )
+    # OD-4 (L9_OBSERVATION_PREMISES_ENABLED, default off): qualified request
+    # observations become inference premises, never facts of the answer. Off,
+    # `qualification` is None and nothing below reads observations.
+    qualification: Qualification | None = None
+    premises: dict[str, Any] = {}
+    if observations and getattr(settings, "l9_observation_premises_enabled", False):
+        qualification = qualify(observations, declarations)
+        state.observation_qualification = qualification
+        premises = _typed_entries(
+            qualification.premises(), declarations, origin="observation", pass_num=0
+        )
+        if qualification.unit_mismatches():
+            logger.info(
+                "observation_premise_unit_mismatch",
+                fields=qualification.unit_mismatches(),
+            )
     # The request's own facts are an origin too. The original request is kept
     # for evidence and identity; everything operational -- state, the planner,
     # each pass request -- reads only its admitted facts. An off-type value is
@@ -317,7 +347,14 @@ async def run_convergence_loop(
     planner = MetaPromptPlanner(
         domain_spec=domain_spec,
         rule_registry=rule_registry,
-        unlock_index=build_unlock_index(rule_registry) if rule_registry is not None else None,
+        unlock_index=(
+            build_unlock_index(
+                rule_registry,
+                bool(getattr(settings, "l9_rule_field_references_enabled", False)),
+            )
+            if rule_registry is not None
+            else None
+        ),
         confidence_threshold=config.confidence_threshold,
         # Lane L10-e: excluded graph-only names never reach the planner, so they
         # cannot take places in its ten-target list (hints, gaps, required).
@@ -416,6 +453,34 @@ async def run_convergence_loop(
                 declarations=declarations,
                 ledger=graph_ledger,
             )
+
+        if qualification is not None:
+            # An observation-bearing request asks no provider: one inference
+            # pass over the request's facts, graph returns and qualified premises.
+            pass_result = PassResult(pass_number=pass_num, graph_seeded_fields=graph_seeded)
+            _inference_pass(
+                pass_result,
+                state,
+                confidence_tracker,
+                bridge,
+                pass_num,
+                premises=premises,
+                qualification=qualification,
+                entity=operational.entity,
+            )
+            state.uncertainty_score = confidence_tracker.uncertainty(required_fields)
+            state.action_uncertainty = confidence_tracker.action_uncertainty(required_fields)
+            pass_result.uncertainty = state.uncertainty_score
+            pass_result.action_uncertainty = state.action_uncertainty
+            state.pass_results.append(pass_result)
+            state.convergence_reason = OBSERVATION_PREMISES_ONLY
+            logger.info(
+                "observation_premises_pass",
+                pass_number=pass_num,
+                premises=sorted(premises),
+                derived=sorted(pass_result.inferred_fields),
+            )
+            break
 
         # --- META-PROMPT PLANNING ---
         # D-9 v2: the planner receives the operational U_action, never U_mean.
@@ -551,13 +616,14 @@ async def run_convergence_loop(
                 # Only a v2 answer needs it; a v1 call is exactly what it was.
                 enrich_kwargs["report_withheld"] = True
 
-        pass_response: EnrichResponse = await enricher(
-            pass_request,
-            settings,
-            kb_resolver,
-            idem_store,
-            **enrich_kwargs,
-        )
+        with spend_scope() as pass_spend:
+            pass_response: EnrichResponse = await enricher(
+                pass_request,
+                settings,
+                kb_resolver,
+                idem_store,
+                **enrich_kwargs,
+            )
         if search_plan is not None:
             search_plan.variation_count = pass_response.variation_count
 
@@ -629,52 +695,16 @@ async def run_convergence_loop(
             )
 
         state.total_tokens += pass_result.tokens_used
-        cost_tracker.record_pass(pass_num, pass_result.tokens_used)
+        cost_tracker.record_pass(
+            pass_num,
+            pass_result.tokens_used,
+            # P1: what the pass spent at non-Perplexity providers, at list price.
+            priced_tokens=min(pass_spend.priced_tokens, pass_result.tokens_used),
+            priced_cost_usd=pass_spend.cost_usd,
+        )
 
         # --- INFERENCE PASS ---
-        # Rules run over facts only — the record's values, provider evidence and
-        # graph-seeded targets — never over this loop's own earlier derivations.
-        # A derivation is a function of its inputs: when a later pass moves an
-        # input across a rule boundary, re-running the rules replaces it (and
-        # re-bounds its confidence by the inputs now in the response); a
-        # derivation whose rule no longer fires is retracted rather than carried
-        # forward beside the evidence that contradicts it.
-        derived_before = _own_derivations(confidence_tracker)
-        facts = {k: v for k, v in state.known_fields.items() if k not in derived_before}
-        inference_result = bridge.run(
-            entity=facts,
-            confidence_map={k: v for k, v in state.confidence_map.items() if k in facts},
-        )
-        # The bridge admitted every derivation at the boundary (EIE-PR-U01), so a
-        # refused value never fed a rule, the unlock map or `rules_fired`. One
-        # this loop held before and that is no longer derived is retracted below.
-        derived = inference_result.derived_fields
-        pass_result.inferred_fields = derived
-        pass_result.inference_fired = inference_result.rules_fired
-        pass_result.inference_provenance = inference_result.provenance
-
-        for field_name in sorted(derived_before - set(derived)):
-            _retract_derivation(field_name, state, confidence_tracker, pass_num)
-
-        for field_name, value in derived.items():
-            state.inferred_fields[field_name] = value
-            state.known_fields[field_name] = value
-            inferred_conf = normalize_confidence(
-                inference_result.confidence_map.get(field_name, 0.7)
-            )
-            state.confidence_map[field_name] = inferred_conf
-
-            # NEW: Update confidence tracker for inferred fields
-            confidence_tracker.update_field(
-                name=field_name,
-                value=value,
-                confidence=inferred_conf,
-                pass_num=pass_num,
-                source=INFERENCE_SOURCE,
-            )
-
-        if hasattr(inference_result, "unlock_map"):
-            state.unlock_map = inference_result.unlock_map
+        inference_result = _inference_pass(pass_result, state, confidence_tracker, bridge, pass_num)
 
         # The planner's next-pass input: what the blocked derivations still lack.
         # A caller-supplied schema is the whole output contract: a prerequisite
@@ -1089,6 +1119,157 @@ def _type_defect(name: str, value: Any, declarations: FieldDeclarations | None) 
     return None
 
 
+def _inference_pass(
+    pass_result: PassResult,
+    state: ConvergenceState,
+    confidence_tracker: ConfidenceTracker,
+    bridge: InferenceBridge,
+    pass_num: int,
+    *,
+    premises: Mapping[str, Any] | None = None,
+    qualification: Qualification | None = None,
+    entity: Mapping[str, Any] | None = None,
+) -> Any:
+    """Run the domain rules once over this pass's facts and fold the result into state.
+
+    Rules run over facts only — the record's values, provider evidence and
+    graph-seeded targets — never over this loop's own earlier derivations.
+    A derivation is a function of its inputs: when a later pass moves an
+    input across a rule boundary, re-running the rules replaces it (and
+    re-bounds its confidence by the inputs now in the response); a
+    derivation whose rule no longer fires is retracted rather than carried
+    forward beside the evidence that contradicts it.
+
+    `premises` (L9_OBSERVATION_PREMISES_ENABLED on only) are qualified request
+    observations. They are read where no fact names the field, are never written
+    to state, and every derivation records where each of its inputs came from.
+    """
+    derived_before = _own_derivations(confidence_tracker)
+    facts = {k: v for k, v in state.known_fields.items() if k not in derived_before}
+    confidence_map = {k: v for k, v in state.confidence_map.items() if k in facts}
+    premise_inputs: dict[str, Any] = {}
+    if premises:
+        premise_inputs = {k: v for k, v in premises.items() if k not in facts}
+        facts = {**premise_inputs, **facts}
+        stated = qualification.stated_confidence() if qualification is not None else {}
+        confidence_map.update({k: c for k, c in stated.items() if k in premise_inputs})
+    inference_result = bridge.run(entity=facts, confidence_map=confidence_map)
+    # The bridge admitted every derivation at the boundary (EIE-PR-U01), so a
+    # refused value never fed a rule, the unlock map or `rules_fired`. One
+    # this loop held before and that is no longer derived is retracted below.
+    derived = inference_result.derived_fields
+    pass_result.inferred_fields = derived
+    pass_result.inference_fired = inference_result.rules_fired
+    pass_result.inference_provenance = inference_result.provenance
+    if qualification is not None:
+        _record_input_sources(
+            inference_result,
+            premise_inputs,
+            qualification,
+            entity or {},
+            confidence_tracker,
+        )
+
+    for field_name in sorted(derived_before - set(derived)):
+        _retract_derivation(field_name, state, confidence_tracker, pass_num)
+
+    for field_name, value in derived.items():
+        state.inferred_fields[field_name] = value
+        state.known_fields[field_name] = value
+        inferred_conf = normalize_confidence(inference_result.confidence_map.get(field_name, 0.7))
+        state.confidence_map[field_name] = inferred_conf
+
+        # NEW: Update confidence tracker for inferred fields
+        confidence_tracker.update_field(
+            name=field_name,
+            value=value,
+            confidence=inferred_conf,
+            pass_num=pass_num,
+            source=INFERENCE_SOURCE,
+        )
+
+    if hasattr(inference_result, "unlock_map"):
+        state.unlock_map = inference_result.unlock_map
+    return inference_result
+
+
+def _record_input_sources(
+    inference_result: Any,
+    premise_inputs: Mapping[str, Any],
+    qualification: Qualification,
+    entity: Mapping[str, Any],
+    confidence_tracker: ConfidenceTracker,
+) -> None:
+    """A8 lineage and the A5 bound for derivations over observation premises.
+
+    Every input of every derivation names where it came from: a premise names
+    its observations' `source_ref` values; another input names the reference its
+    evidence entry already uses.
+
+    A5: an unstated premise confidence is null, never 1.0, in the lineage and in
+    the arithmetic. A derivation resting on one (directly, or through a value
+    derived from one in this run) has a null confidence and
+    `confidence_basis: unstated_premise`; inside the loop it counts as 0.0, so it
+    can never add readiness. A derivation whose premises all state a confidence
+    keeps min(rule, inputs) and `confidence_basis: stated_premises`. A derivation
+    with no premise is left as it was.
+    """
+    provenance: dict[str, dict[str, Any]] = inference_result.provenance
+    premise_refs = qualification.premise_sources()
+    stated = qualification.stated_confidence()
+    unstated_derived: set[str] = set()
+    ordered = sorted(provenance, key=lambda f: (provenance[f].get("cascade_level", 0), f))
+    for field_name in ordered:
+        record = provenance[field_name]
+        inputs = list(record.get("inputs") or {})
+        record["input_sources"] = {
+            name: _input_source(
+                name, premise_inputs, premise_refs, provenance, confidence_tracker, entity
+            )
+            for name in inputs
+        }
+        nulls = [
+            name
+            for name in inputs
+            if (name in premise_inputs and name not in stated)
+            or (name not in premise_inputs and name in unstated_derived)
+        ]
+        for name in nulls:
+            record.setdefault("input_confidence", {})[name] = None
+        if nulls:
+            unstated_derived.add(field_name)
+            record["confidence"] = None
+            record["confidence_basis"] = "unstated_premise"
+            inference_result.confidence_map[field_name] = 0.0
+        elif any(
+            name in premise_inputs
+            or (name in provenance and provenance[name].get("confidence_basis") is not None)
+            for name in inputs
+        ):
+            record["confidence_basis"] = "stated_premises"
+
+
+def _input_source(
+    name: str,
+    premise_inputs: Mapping[str, Any],
+    premise_refs: Mapping[str, list[str]],
+    provenance: Mapping[str, Mapping[str, Any]],
+    confidence_tracker: ConfidenceTracker,
+    entity: Mapping[str, Any],
+) -> list[str]:
+    """Where one derivation input came from, in the reference its evidence uses."""
+    if name in premise_inputs:
+        return list(premise_refs.get(name, []))
+    if name in provenance:
+        return [f"rule:{provenance[name]['rule_id']}"]
+    if name in confidence_tracker.fields:
+        tracked = confidence_tracker.fields[name]
+        return [f"pass:{tracked.pass_number}/{tracked.source_variation}"]
+    if name in entity:
+        return [f"entity.{name}"]
+    return []
+
+
 def _typed_entries(
     values: Mapping[str, Any],
     declarations: FieldDeclarations | None,
@@ -1329,6 +1510,7 @@ def _assemble_convergence_response(
         entity_id,
         observations,
         graph_only_capture=graph_only_capture,
+        qualification=state.observation_qualification,
     )
 
 
@@ -1459,6 +1641,7 @@ def _as_response_v2(
     observations: tuple[Mapping[str, Any], ...] = (),
     *,
     graph_only_capture: dict[str, Any] | None = None,
+    qualification: Qualification | None = None,
 ) -> EnrichResponse:
     """Attach response v2 evidence, or fail the response when it cannot be stated.
 
@@ -1508,8 +1691,13 @@ def _as_response_v2(
         )
         if observations:
             evidence = merge_observation_evidence(
-                evidence, observation_evidence(observations, identity)
+                evidence,
+                observation_evidence(observations, identity)
+                if qualification is None
+                else qualified_observation_evidence(qualification, identity),
             )
+            if qualification is not None:
+                _state_inadmissible(evidence, qualification, identity)
             # A disagreement turns a produced value into a conflict, which is
             # never admitted, so `fields` is rebuilt from what stays admitted.
             fields = {name: e["value"] for name, e in evidence.items() if e["admitted"]}
@@ -1540,6 +1728,33 @@ def _as_response_v2(
             "proposals": proposals,
         }
     )
+
+
+def _state_inadmissible(
+    evidence: dict[str, dict[str, Any]],
+    qualification: Qualification,
+    identity: Mapping[str, Any],
+) -> None:
+    """Report observations a field does not admit, beside that field's own evidence.
+
+    They are never counted as its evidence. A field with no other entry is
+    `unknown`, with the inadmissible sources stated.
+    """
+    for name, refused in qualification.inadmissible().items():
+        entry = evidence.get(name)
+        if entry is None:
+            entry = {
+                "state": "unknown",
+                "admitted": False,
+                "confidence": None,
+                "sources": [],
+                "derivation": None,
+                "conflict": None,
+                "unknown_reason": "no_admissible_evidence",
+                "identity": dict(identity),
+            }
+            evidence[name] = entry
+        entry["inadmissible_sources"] = inadmissible_sources(refused)
 
 
 def _capture_cut(

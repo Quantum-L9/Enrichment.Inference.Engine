@@ -288,3 +288,77 @@ undeclared targets are refused.
   for the whole reply, with `citation_granularity: "reply"`. They support the reply as a
   whole. They are never presented as proof of one specific field, because providers do not
   attribute citations per field.
+
+## 11. Revision 2 (2026-12-05, additive, flag-gated)
+
+Campaign `eie-domain-neutral-dogfood`, lane E5 (OD-4). The constant stays
+`eie.converge.response/v2`.
+
+**Default off.** Every member below appears only while
+`L9_OBSERVATION_PREMISES_ENABLED` is on (`Settings.l9_observation_premises_enabled`,
+default `false`). With it off, a response is byte-identical to Revision 1, and a
+consumer that ignores unknown members reads every response exactly as before.
+
+**Request v2.1 observations become inference premises.** With the flag on, the
+observations of one field are qualified before inference. A qualified value may
+be a rule input (a *premise*). It is never admitted: the field's own entry stays
+`observed`, and section 3's never-admitted rule is unchanged. A value is a premise
+only when all of the following hold:
+
+- its `source_kind` is admitted by the property's `evidence_classes`, when the
+  property declares them (see `docs/contracts/EIE_NATIVE_DOMAIN_SPEC.md`);
+- its stated `unit` equals the property's declared `unit` (no unit on both
+  sides counts as equal; nothing is converted);
+- no fact (request entity, provider or graph return) already names the field.
+
+A field whose values disagree yields a premise only when one value supersedes
+the others (11.2).
+
+### 11.1 `derivation.input_sources`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `input_sources` | object: field name → array of string | Present on every `inferred` entry while the flag is on and the request carries observations. For each name in `inputs`, where that input came from. A premise lists its observations' `source_ref` values; a request value is `entity.<field>`; a provider or graph value is `pass:<n>/<source>`; a value derived in the same run is `rule:<rule_id>`. |
+
+`method`, `rule_or_model_version` and `inputs` are unchanged, so lineage reads
+as rule id, rule version, then each input's sources.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `confidence_basis` | string | Present on an `inferred` entry that rests on at least one premise (directly, or through a value derived from one in the same run), while the flag is on. `stated_premises`: every premise stated a confidence, and the entry's `confidence` is the minimum of the rule's and its inputs'. `unstated_premise`: some premise stated none, and the entry's `confidence` is `null`. |
+
+A5: a premise whose observations stated no confidence has a `null` input
+confidence. It is never read as 1.0, in the lineage or in the arithmetic. A
+derivation resting on one reports `confidence: null`, never the rule's own
+confidence. Inside the loop such a value counts as 0.0, so it never adds
+readiness. A derived confidence never exceeds the rule's own or any stated
+input confidence (section 4). With the flag off, or on a request without
+observations, confidences are exactly as before.
+
+### 11.2 `superseded` on an `observed` entry
+
+| Key | Type | Meaning |
+|---|---|---|
+| `superseded` | object | Present when a field's observations disagree and one value is current: every observation of that value is strictly later (`observed_at`) than every observation of each other value. |
+| `superseded.candidates` | array | The older values, each with `value`, `unit_status`, `unit` (when stated), `confidence` and `sources`. |
+| `superseded.basis` | string | `observed_at`. |
+
+The entry stays `observed`, with the current value and that value's sources only.
+A superseded value is a stale statement, never a contradiction. Equal times, a
+missing time or interleaved times leave the field `conflicting`, exactly as
+section 3 states, with `resolution: null` and no premise.
+
+### 11.3 `inadmissible_sources`
+
+| Key | Type | Meaning |
+|---|---|---|
+| `inadmissible_sources` | array | Present on a field's entry when the property declares `evidence_classes` and some observations of it carry another `source_kind`. Each item is a `request_observation` source (`source_ref`, `method` = the `source_kind`, `independent: null`, `observed_at` when stated) plus `admissible: false` and the stated `value`. These sources are reported, never counted as the field's evidence. |
+
+A field that has only inadmissible observations, and no other evidence, is
+`unknown` with `unknown_reason: no_admissible_evidence`.
+
+### 11.4 `convergence_reason: observation_premises_only`
+
+A request that carries observations, while the flag is on, runs one inference pass
+over its facts, its graph returns and its premises. It plans **no provider pass**,
+and its `convergence_reason` is `observation_premises_only`.

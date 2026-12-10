@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import ast
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -33,6 +35,7 @@ from app.engines.enrichment_sweep import (
 from app.engines.packet_router import NodeOperationFailedError, NodeTarget
 from app.main import (
     ADVERTISED_ACTIONS,
+    OBSERVED_ASSOCIATION_INGEST_ACTIONS,
     RUNTIME_ALLOWED_ACTIONS,
     SWEEP_ACTIONS,
     advertised_actions,
@@ -77,8 +80,12 @@ class CountingStore(MemoryStore):
         return await super().reserve(tenant_id, day, amount, cap)
 
 
-def _flag(value: str) -> Any:
-    return patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_ENABLED": value})
+@contextmanager
+def _flag(value: str) -> Iterator[None]:
+    """The sweep flag set, the observed-association ingest flag unset (its default)."""
+    with patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_ENABLED": value}):
+        os.environ.pop("L9_OBSERVED_ASSOCIATION_INGEST_ENABLED", None)
+        yield
 
 
 # ── S01 / S02: flag off ────────────────────────────────────────────────────
@@ -114,8 +121,9 @@ def test_s01_flag_off_advertises_neither_action_and_converge_stays_registered() 
     assert not set(SWEEP_ACTIONS) & set(advertised)
     assert "converge" in advertised
     handlers = get_handler_map()
+    assert not set(OBSERVED_ASSOCIATION_INGEST_ACTIONS) & set(advertised)
     # Registration is unconditional; only advertisement follows the flag.
-    for action in ("converge", *SWEEP_ACTIONS):
+    for action in ("converge", *SWEEP_ACTIONS, *OBSERVED_ASSOCIATION_INGEST_ACTIONS):
         assert action in handlers
         assert action in RUNTIME_ALLOWED_ACTIONS
 
@@ -131,10 +139,49 @@ def test_s02_flag_on_registration_adds_exactly_the_sweep_pair() -> None:
     with _flag("true"):
         get_settings.cache_clear()
         registration = build_node_registration(get_settings())
-    assert tuple(registration.supported_actions) == ADVERTISED_ACTIONS
+    # The observed-association ingest action has its own flag (off here).
+    assert tuple(registration.supported_actions) == (*CONVERGE_ONLY, *SWEEP_ACTIONS)
     assert set(registration.supported_actions) - set(CONVERGE_ONLY) == set(SWEEP_ACTIONS)
     # advertised ⊆ implemented ⊆ runtime_allowed
     assert set(registration.supported_actions) <= set(RUNTIME_ALLOWED_ACTIONS)
+
+
+def test_s02_both_flags_on_registration_is_every_advertised_action() -> None:
+    with patch.dict(
+        os.environ,
+        {"L9_ENRICHMENT_SWEEP_ENABLED": "true", "L9_OBSERVED_ASSOCIATION_INGEST_ENABLED": "true"},
+    ):
+        get_settings.cache_clear()
+        registration = build_node_registration(get_settings())
+    get_settings.cache_clear()
+    assert tuple(registration.supported_actions) == ADVERTISED_ACTIONS
+    assert set(registration.supported_actions) - set(CONVERGE_ONLY) == set(SWEEP_ACTIONS) | set(
+        OBSERVED_ASSOCIATION_INGEST_ACTIONS
+    )
+    assert set(registration.supported_actions) <= set(RUNTIME_ALLOWED_ACTIONS)
+
+
+def test_the_ingest_flag_alone_adds_exactly_the_ingest_action() -> None:
+    with patch.dict(
+        os.environ,
+        {"L9_ENRICHMENT_SWEEP_ENABLED": "false", "L9_OBSERVED_ASSOCIATION_INGEST_ENABLED": "true"},
+    ):
+        get_settings.cache_clear()
+        registration = build_node_registration(get_settings())
+    get_settings.cache_clear()
+    assert OBSERVED_ASSOCIATION_INGEST_ACTIONS == ("observed-association-ingest",)
+    assert tuple(registration.supported_actions) == (
+        *CONVERGE_ONLY,
+        *OBSERVED_ASSOCIATION_INGEST_ACTIONS,
+    )
+
+
+def test_the_sweep_flag_never_advertises_observed_association_ingest() -> None:
+    with _flag("true"):
+        get_settings.cache_clear()
+        advertised = advertised_actions(get_settings())
+    get_settings.cache_clear()
+    assert not set(OBSERVED_ASSOCIATION_INGEST_ACTIONS) & set(advertised)
 
 
 def test_s01_the_code_default_stays_off() -> None:

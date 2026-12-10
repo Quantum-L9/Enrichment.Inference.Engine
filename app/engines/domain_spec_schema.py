@@ -15,11 +15,19 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from app.engines.inference.rule_loader import RuleDefinition, bound_node
+from app.engines.sourcemap import (
+    CONVERTERS,
+    LINE_KEY_FIELDS,
+    ON_EMPTY,
+    SOURCEMAP_KEYS,
+    childsync_fields,
+)
 from app.engines.spec_types import (
     TypeDeclarationError,
     describe,
     is_container,
     is_scalar_or_scalar_list,
+    shape,
     validate_declaration,
 )
 
@@ -130,8 +138,23 @@ def _properties(value: object, context: str) -> dict[str, dict[str, Any]]:
         # a CRM-mapped field. Read through spec_types.graph_only_properties.
         if "graphonly" in prop and type(prop["graphonly"]) is not bool:
             raise ValueError(f"{context}.{name}.graphonly must be boolean")
+        if "evidence_classes" in prop:
+            _evidence_classes(prop["evidence_classes"], f"{context}.{name}")
         declared[name] = prop
     return declared
+
+
+def _evidence_classes(classes: object, context: str) -> None:
+    """Observation admissibility (L9_OBSERVATION_PREMISES_ENABLED): the source kinds
+    that may evidence a property. Opaque names; none are named here, and the
+    runtime reads them only with the flag on."""
+    if (
+        not isinstance(classes, list)
+        or not classes
+        or any(not isinstance(c, str) or not c.strip() for c in classes)
+        or len(set(classes)) != len(classes)
+    ):
+        raise ValueError(f"{context}.evidence_classes must be a nonempty list of distinct names")
 
 
 def _hints(value: object, fields: set[str]) -> None:
@@ -161,7 +184,12 @@ def _hints(value: object, fields: set[str]) -> None:
             _integer(hints[key], key, 1)
 
 
-def _rules(value: object, nodes: dict[str, set[str]], tenant_id: str) -> None:
+def _rules(
+    value: object,
+    nodes: dict[str, set[str]],
+    tenant_id: str,
+    declarations: dict[str, dict[str, dict[str, Any]]] | None = None,
+) -> None:
     """Each rule belongs to one declared node and references only that node's fields.
 
     A rule names its node with `node`; in a single-node spec it may omit it.
@@ -176,21 +204,56 @@ def _rules(value: object, nodes: dict[str, set[str]], tenant_id: str) -> None:
         node = rule.get("node")
         if node is not None:
             node = _identifier(node, "rule node")
-        fields = nodes[bound_node(rule_id, node, list(nodes))]
+        label = bound_node(rule_id, node, list(nodes))
+        fields = nodes[label]
         _text(rule.get("rule_or_model_version"), "rule_or_model_version")
         _probability(rule.get("confidence"), "rule confidence")
         _integer(rule.get("priority", 10), "rule priority", 0, 100)
         if rule.get("domain") is not None and rule["domain"] != tenant_id:
             raise ValueError("Rule domain must match the tenant")
-        for key in ("conditions", "outputs"):
-            for member in _list(rule.get(key), key, nonempty=True):
-                member = _mapping(member, key)
-                field = _identifier(member.get("field"), f"{key}.field")
-                if field not in fields:
-                    raise ValueError(f"{key} references undeclared field {field}")
+        _rule_members(rule, fields, (declarations or {}).get(label, {}))
         # Reuse the inference owner's operator/output semantics, without replacing
         # reviewed dictionaries with coerced/defaulted model output.
         RuleDefinition.model_validate(rule)
+
+
+def _rule_members(
+    rule: dict[str, Any], fields: set[str], declared: dict[str, dict[str, Any]]
+) -> None:
+    """Every condition and output names a field of the rule's node."""
+    for key in ("conditions", "outputs"):
+        for member in _list(rule.get(key), key, nonempty=True):
+            member = _mapping(member, key)
+            field = _identifier(member.get("field"), f"{key}.field")
+            if field not in fields:
+                raise ValueError(f"{key} references undeclared field {field}")
+            if key == "conditions" and "value_from" in member:
+                _field_reference(member, field, declared)
+
+
+def _field_reference(
+    condition: dict[str, Any], field: str, declared: dict[str, dict[str, Any]]
+) -> None:
+    """A `value_from` operand (proposed; L9_RULE_FIELD_REFERENCES_ENABLED).
+
+    It names another declared field of the same node, so the reference is never
+    ambiguous across entities. Both operands are scalars of the same typed shape
+    and the same declared unit, so a comparison never crosses types or scales.
+    Operator support is the rule model's (`RuleCondition`).
+    """
+    reference = _identifier(condition["value_from"], "conditions.value_from")
+    context = f"conditions.{field}.value_from"
+    if reference == field:
+        raise ValueError(f"{context} must name another field")
+    if reference not in declared:
+        raise ValueError(f"{context} references undeclared field {reference}")
+    left, right = declared[field], declared[reference]
+    if is_container(left) or is_container(right) or "list" in {left["type"], right["type"]}:
+        raise ValueError(f"{context}: only scalar fields can be compared")
+    if {**shape(left), "required": False} != {**shape(right), "required": False}:
+        raise ValueError(f"{context}: {field} and {reference} are not the same type")
+    if left.get("unit") != right.get("unit"):
+        raise ValueError(f"{context}: {field} and {reference} do not share a unit")
 
 
 def _resolution(value: object, nodes: dict[str, set[str]]) -> None:
@@ -276,6 +339,7 @@ def _sync_row_contract(
     _check_wire_shapes(row, children, path)
     for name, child in children.items():
         _check_childsync_field(row.get(name), name, child["targetid"], path)
+        _check_sourcemap(row[name], name, child, path)
     for edge in endpoint.get("taxonomyedges", []):
         _check_taxonomy_field(row.get(edge["field"]), edge["field"], path)
 
@@ -303,6 +367,85 @@ def _check_childsync_field(
     element = container["items"] if container["type"] == "list" else container
     if targetid not in {p["name"] for p in element["properties"]}:
         raise ValueError(f"{path}: childsync field {name} items must declare {targetid}")
+
+
+def _check_sourcemap(
+    container: dict[str, Any], name: str, child: dict[str, Any], path: str
+) -> None:
+    """A childsync field's declared line shaping (``items.sourcemap``, lane N15)."""
+    if "sourcemap" in container:
+        raise ValueError(f"{path}: {name}.sourcemap belongs on the items of a list<map> field")
+    element = container["items"] if container["type"] == "list" else container
+    if any(_carries_sourcemap(prop) for prop in element["properties"]):
+        raise ValueError(f"{path}: {name} declares a sourcemap below its items")
+    if "sourcemap" not in element:
+        return
+    context = f"{path}: {name}.items.sourcemap"
+    sourcemap = _mapping(element["sourcemap"], context)
+    if sourcemap.keys() - SOURCEMAP_KEYS:
+        raise ValueError(f"{context}: unsupported keys {sorted(sourcemap.keys() - SOURCEMAP_KEYS)}")
+    detect: set[str] = set()
+    for key in _list(sourcemap.get("detect"), f"{context}.detect", nonempty=True):
+        _unique(_identifier(key, f"{context}.detect"), detect, "sourcemap detect key")
+    if sourcemap.get("on_empty", "keep") not in ON_EMPTY:
+        raise ValueError(f"{context}.on_empty must be one of {sorted(ON_EMPTY)}")
+    keys = _sourcemap_keys(sourcemap, {p["name"] for p in element["properties"]}, context)
+    _check_identity_keys(keys, child, context)
+
+
+def _sourcemap_keys(sourcemap: dict[str, Any], declared: set[str], context: str) -> dict[str, Any]:
+    keys = _mapping(sourcemap.get("keys"), f"{context}.keys")
+    if not keys:
+        raise ValueError(f"{context}.keys must not be empty")
+    for key, raw in keys.items():
+        _identifier(key, f"{context}.keys")
+        if key not in declared:
+            raise ValueError(f"{context}.keys.{key} is not a declared item property")
+        _check_line_key(_mapping(raw, f"{context}.keys.{key}"), f"{context}.keys.{key}")
+    return keys
+
+
+def _check_identity_keys(keys: dict[str, Any], child: dict[str, Any], context: str) -> None:
+    """The childsync targetid and edgeidentity must be mapped and required."""
+    identities = {child["targetid"]}
+    if isinstance(child.get("edgeidentity"), str):
+        identities.add(child["edgeidentity"])
+    for identity in sorted(identities):
+        if identity not in keys or keys[identity].get("optional") is True:
+            raise ValueError(f"{context}: identity key {identity} must be mapped and required")
+
+
+def _check_line_key(rule: dict[str, Any], context: str) -> None:
+    if rule.keys() - LINE_KEY_FIELDS:
+        raise ValueError(f"{context}: unsupported keys {sorted(rule.keys() - LINE_KEY_FIELDS)}")
+    for source in _list(rule.get("from"), f"{context}.from", nonempty=True):
+        text = _text(source, f"{context}.from")
+        for part in text.split("."):
+            _identifier(part, f"{context}.from")
+    if "as" in rule and rule["as"] not in CONVERTERS:
+        raise ValueError(f"{context}.as must be one of {sorted(CONVERTERS)}")
+    if "optional" in rule and type(rule["optional"]) is not bool:
+        raise ValueError(f"{context}.optional must be boolean")
+
+
+def _sourcemap_placements(declarations: dict[str, dict[str, dict[str, Any]]], sync: object) -> None:
+    """A sourcemap is valid only on the items of a synced childsync field."""
+    allowed = childsync_fields({"sync": sync})
+    for label, props in declarations.items():
+        for name, prop in props.items():
+            if _carries_sourcemap(prop) and (label, name) not in allowed:
+                raise ValueError(
+                    f"{label}.{name}: a sourcemap is valid only on a childsync field's items"
+                )
+
+
+def _carries_sourcemap(decl: object) -> bool:
+    if not isinstance(decl, dict):
+        return False
+    if "sourcemap" in decl:
+        return True
+    nested = [decl.get("items")] + list(decl.get("properties") or [])
+    return any(_carries_sourcemap(item) for item in nested)
 
 
 def _check_taxonomy_field(decl: dict[str, Any] | None, name: str, path: str) -> None:
@@ -367,7 +510,7 @@ def validate_spec(raw: object, tenant_id: str) -> dict[str, Any]:
         query = _mapping(spec["queryschema"], "queryschema")
         _properties(query.get("fields"), "queryschema.fields")
     if "inference_rules" in spec:
-        _rules(spec["inference_rules"], nodes, tenant_id)
+        _rules(spec["inference_rules"], nodes, tenant_id, declarations)
     if "inference_rules_path" in spec:
         path = _text(spec["inference_rules_path"], "inference_rules_path")
         if (
@@ -384,4 +527,5 @@ def validate_spec(raw: object, tenant_id: str) -> dict[str, Any]:
         _subjects(spec["subjects"], nodes)
     if "sync" in spec:
         _sync(spec["sync"], declarations)
+    _sourcemap_placements(declarations, spec.get("sync"))
     return deepcopy(spec)

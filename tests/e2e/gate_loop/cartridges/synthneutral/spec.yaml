@@ -44,6 +44,9 @@ ontology:
 queryschema:
   fields:
   - {name: kind_code, type: string}
+  # CEG pack r9 (M2-L1): the request's region, read by CEG's region_fit. EIE does not
+  # own ranking, so r9's region_fit dimension and feedbackloop label are not mirrored.
+  - {name: region, type: string}
 gates: []
 scoring:
   dimensions: []
@@ -73,3 +76,9 @@ subjects:
     fields: [title, max_load, band, postal_code, region, handled_kinds, note]
     ceg_owned: []
 inference_rules: []
+# N22 (rail fixture, conflict carrier v1 / D16): no Station field is PII-class, so
+# EIE may send a governed field's conflict candidates (F_conflict), not only its
+# state. CEG's TEST_ONLY synthneutral pack declares no PII either.
+compliance:
+  pii:
+    fields: []

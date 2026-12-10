@@ -105,6 +105,166 @@ variables:
     validation: "development | staging | production"
 
   # ── Enrichment source selection ─────────────────────────────
+  - name: L9_ENRICHMENT_FALLBACK_PROVIDERS
+    type: json-list
+    required: false
+    default: "[]"
+    description: "Ordered llm providers (perplexity, openai, anthropic, deepseek_pro, deepseek_flash) tried when the primary call produces no answer. Empty keeps single-provider behavior. An unconfigured fallback is skipped with a logged reason (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_ENRICHMENT_LOOKUP_PROVIDERS
+    type: json-list
+    required: false
+    default: "[]"
+    description: "Vendor lookups (clearbit, zoominfo, apollo, hunter) asked once per enrich, each one extra reply (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_PROVIDER_MODEL_CLAMPS
+    type: json-object
+    required: false
+    default: "{}"
+    description: "Operator model clamp per llm provider, e.g. {\"openai\": \"gpt-6-luna\", \"deepseek_pro\": \"deepseek-flash\"}. Perplexity keeps L9_SONAR_MODEL_CLAMP (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_OPENAI_MODEL
+    type: string
+    required: false
+    default: gpt-6-luna
+    description: "Model the openai provider sends; must have a recorded list price (app/services/providers/catalog.py)."
+    sensitive: false
+    source: env
+
+  - name: L9_ANTHROPIC_MODEL
+    type: string
+    required: false
+    default: claude-haiku-5-5
+    description: "Model the anthropic provider sends; must have a recorded list price."
+    sensitive: false
+    source: env
+
+  - name: L9_DEEPSEEK_THINKING
+    type: bool
+    required: false
+    default: false
+    description: "Send DeepSeek requests with thinking enabled (billed reasoning tokens). Off by default."
+    sensitive: false
+    source: env
+
+  - name: L9_GRAPH_RETRACTION_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Joint retraction v1 (N17, D15): record CEG retractions and withdraw converge values derived purely from the retracted finding (withdrawn_fields on the node sync row). Off: byte-identical to before."
+    sensitive: false
+    source: env
+
+  - name: L9_RELATIONSHIP_WITHDRAWAL_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Relationship-evidence withdrawal v1 (N21, contract v1 acceptance): the observed-association ingest accepts op/evidence_version/reason, records the relationship evidence it carried, and withdraws only that evidence above the recorded version. Off: byte-identical to before."
+    sensitive: false
+    source: env
+
+  - name: L9_GRAPH_CONFLICT_MARKER_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Joint conflict carrier v1 (N20, D16 A): beside a provenance-governed field sent with no value, the node sync row carries F_state (conflicting | unknown) and, when allowed, F_conflict (2-8 candidates). Off: byte-identical to before."
+    sensitive: false
+    source: env
+
+  - name: L9_OBSERVATION_PREMISES_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Observation premises (EIE domain-neutral dogfood E5, OD-4): qualified request v2.1 observations become inference premises with per-input source lineage; per-field evidence_classes admissibility; observed_at supersession kept distinct from conflict; an observation-bearing request plans no provider pass. Off: byte-identical to before."
+    sensitive: false
+    source: env
+
+  - name: L9_RULE_FIELD_REFERENCES_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Rule field references (EIE domain-neutral dogfood E5b, proposed): a rule condition may compare two declared fields of the same node (value_from) with EQUALS, GT, LT, GTE or LTE; both operands must be present, same type and unit; both count in triggers, unlock targeting and provenance. Off: a value_from condition never holds; literal rules byte-identical."
+    sensitive: false
+    source: env
+
+  - name: L9_LOOKUP_ASSERTED_CONFIDENCE
+    type: float
+    required: false
+    default: null
+    description: "Confidence a lookup reply votes with, 0..1. Unset: none (counts 0, never inflates a field)."
+    sensitive: false
+    source: env
+
+  - name: L9_CLEARBIT_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Clearbit API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_CLEARBIT_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Clearbit call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_ZOOMINFO_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Zoominfo API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_ZOOMINFO_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Zoominfo call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_APOLLO_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Apollo API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_APOLLO_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Apollo call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_HUNTER_BASE_URL
+    type: string
+    required: false
+    default: ""
+    description: "Hunter API base URL. No endpoint is guessed; unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
+  - name: L9_HUNTER_COST_USD_PER_CALL
+    type: float
+    required: false
+    default: null
+    description: "Operator price per Hunter call, charged to the cost tracker and sweep ledger. Unset means the lookup is unconfigured (P1)."
+    sensitive: false
+    source: env
+
   - name: L9_ENRICHMENT_PROVIDER
     type: string
     required: false
@@ -285,7 +445,7 @@ variables:
     type: secret
     required: false
     default: ""
-    description: OpenAI API key (e.g. consensus / GPT clients via OpenAIClient).
+    description: OpenAI API key; the openai provider (app/services/providers/transport.py, P1).
     sensitive: true
     source: env
 
@@ -293,7 +453,15 @@ variables:
     type: secret
     required: false
     default: ""
-    description: Anthropic API key (e.g. Claude via AnthropicClient).
+    description: Anthropic API key; the anthropic provider (app/services/providers/transport.py, P1).
+    sensitive: true
+    source: env
+
+  - name: DEEPSEEK_API_KEY
+    type: secret
+    required: false
+    default: ""
+    description: "DeepSeek API key; the deepseek_pro and deepseek_flash providers (P1, D14)."
     sensitive: true
     source: env
 

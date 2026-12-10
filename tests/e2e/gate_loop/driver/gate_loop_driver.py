@@ -42,6 +42,8 @@ PRIV = {
     "rogue-gl": os.environ["GL_PRIV_ROGUE"],
     "eie-gl": os.environ["GL_PRIV_EIE"],
     "ceg-gl": os.environ["GL_PRIV_CEG"],
+    # N16: the rail observed-writer fixture (stand-in for Odoo); scripts/gen_keys.py.
+    "obsw-gl": os.environ["GL_PRIV_OBSW"],
 }
 NODE_OF = {
     "odoo-gl": "odoo",
@@ -49,6 +51,7 @@ NODE_OF = {
     "rogue-gl": "odoo",
     "eie-gl": "enrichment-engine",
     "ceg-gl": "graph",
+    "obsw-gl": "odoo-plasticos-sync",
 }
 SIGNING = os.environ.get("GL_SIGNING", "ed25519")
 HMAC = json.loads(os.environ.get("GL_HMAC_ALL_JSON") or "{}")

@@ -37,3 +37,8 @@ c81cabb64aefc566eded0800ec9ddfeed2acac44:tests/unit/test_sweep_refusal_codes.py:
 #
 # S10 sweep replay label "s10-live-<UTC timestamp>", renamed at bf745d38; not a credential (#525). Exact commit only.
 c2d9ed46be5d7ec15953a8a79f35f1f706644993:docs/campaigns/eie-capability-realization-12-02-26/receipts/s10/s10_live_receipt.json:generic-api-key:56
+#
+# sha256("pass"): the public test-key digest tests/test_pr22_converge_endpoint.py also
+# carries, in a commit of R2-RET (#534) whose test was rewritten in the next
+# commit to carry no credential-shaped value. Not a credential. None is at HEAD.
+b6ab309af1c9c60425b937b2e08029928183ed4f:tests/unit/test_converge_run_cost.py:generic-api-key:25

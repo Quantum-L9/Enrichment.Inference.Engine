@@ -1,5 +1,5 @@
 """
-Domain Enrichment API v2.3.0 — Constellation-wired
+Domain Enrichment API v3.0.0 — Constellation-wired
 ===================================================
 POST /api/v1/enrich         single entity (Salesforce + Odoo)
 POST /api/v1/enrich/batch   batch up to 50
@@ -185,7 +185,7 @@ class EnrichmentLifecycle(LifecycleHook):
             interval_seconds=settings.l9_gate_reregistration_interval_seconds,
         )
 
-        logger.info("api_started", version="2.3.0")
+        logger.info("api_started", version="3.0.0")
 
     async def shutdown(self) -> None:
         global _kb, _idem, _gate_registered, _domain_registry_state
@@ -213,7 +213,7 @@ class EnrichmentLifecycle(LifecycleHook):
 # *permits* an action is not a claim that the node serves it well enough to be
 # routed one. The invariant is advertised ⊆ implemented ⊆ runtime_allowed.
 NODE_NAME = "enrichment-engine"
-NODE_VERSION = "2.3.0"
+NODE_VERSION = "3.0.0"
 NODE_TYPE = "enrichment"
 NODE_OWNER = "eie"
 HEALTH_ENDPOINT = "/api/v1/health"
@@ -223,6 +223,8 @@ HEALTH_ENDPOINT = "/api/v1/health"
 READINESS_ENDPOINT = "/api/v1/ready"
 # The enrichment sweep's two consumer actions (docs/contracts/enrichment-sweep.md).
 SWEEP_ACTIONS: tuple[str, ...] = ("enrichment-sweep", "enrichment-sweep-results")
+# Observed-association ingest (docs/contracts/observed-association-ingest.md).
+OBSERVED_ASSOCIATION_INGEST_ACTIONS: tuple[str, ...] = ("observed-association-ingest",)
 # Everything EIE can serve. advertised_actions() decides what a given
 # deployment actually advertises to Gate.
 ADVERTISED_ACTIONS: tuple[str, ...] = (
@@ -231,6 +233,7 @@ ADVERTISED_ACTIONS: tuple[str, ...] = (
     "enrich",
     "enrich-and-sync",
     *SWEEP_ACTIONS,
+    *OBSERVED_ASSOCIATION_INGEST_ACTIONS,
 )
 
 
@@ -243,10 +246,17 @@ def advertised_actions(settings: Settings) -> tuple[str, ...]:
     deployment must not advertise the sweep before its Gate owns those
     actions; with the sweep off (the default) the registration is exactly the
     one Gate already accepts.
+
+    Observed-association ingest follows the same rule under its own flag,
+    ``l9_observed_association_ingest_enabled`` (never the sweep's): it is
+    advertised only where the deployment's Gate owns the action.
     """
-    if settings.l9_enrichment_sweep_enabled:
-        return ADVERTISED_ACTIONS
-    return tuple(a for a in ADVERTISED_ACTIONS if a not in SWEEP_ACTIONS)
+    withheld: set[str] = set()
+    if not settings.l9_enrichment_sweep_enabled:
+        withheld.update(SWEEP_ACTIONS)
+    if not settings.l9_observed_association_ingest_enabled:
+        withheld.update(OBSERVED_ASSOCIATION_INGEST_ACTIONS)
+    return tuple(a for a in ADVERTISED_ACTIONS if a not in withheld)
 
 
 # Cluster-internal service address, reached over the container network rather
@@ -363,8 +373,8 @@ async def stop_reregistration_loop() -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
-# PREVIEW-01: `simulate` is not a runtime action. app/services/simulation_bridge.py
-# is a demo/test fixture whose output is synthetic; the SDK runtime refuses a
+# PREVIEW-01: `simulate` is not a runtime action. Its demo fixture
+# (app/services/simulation_bridge.py) was retired after N14; the SDK runtime refuses a
 # `simulate` packet (TransportAuthorizationError) because it is absent here, and
 # Gate holds no route for it (Gate PR #29).
 RUNTIME_ALLOWED_ACTIONS: tuple[str, ...] = (
@@ -377,6 +387,7 @@ RUNTIME_ALLOWED_ACTIONS: tuple[str, ...] = (
     "enrichment-sweep",
     "enrichment-sweep-results",
     "graph-inference-result",
+    "observed-association-ingest",
     "schema-proposal",
     "writeback",
 )
@@ -499,7 +510,7 @@ def _fallback_loop_store():
 _runtime_config = _build_runtime_config()
 app = create_node_app(
     service_name="enrichment-engine",
-    version="2.3.0",
+    version="3.0.0",
     lifecycle_hook=EnrichmentLifecycle(),
     config=_runtime_config,
     auto_register_with_gate=False,
@@ -572,7 +583,7 @@ async def health_check(settings: Annotated[Settings, Depends(get_settings)]):
     return HealthCheckResponse(
         status=status,
         gate_registration=registration,
-        version="2.3.0",
+        version="3.0.0",
         kb_loaded=kb.index.is_loaded,
         kb_polymers=len(kb.index.polymers),
         kb_grades=kb.index.total_grades,

@@ -1,0 +1,68 @@
+{
+  "schema": "eie.l9-dogfood.source-manifest/v1",
+  "repositories": {
+    "synthetic/alpha": "@REV:synthetic/alpha@",
+    "synthetic/beta": "@REV:synthetic/beta@",
+    "synthetic/records": "@REV:synthetic/records@",
+    "synthetic/topology": "@REV:synthetic/topology@"
+  },
+  "sources": [
+    {
+      "subject": "alpha-beta",
+      "field": "declared_ref",
+      "source_kind": "l9.declared.contract",
+      "repo": "synthetic/alpha",
+      "path": "contracts/dependencies.yaml",
+      "lines": [4, 5],
+      "value": {"regex": "ref: (\\S+)"}
+    },
+    {
+      "subject": "alpha-beta",
+      "field": "declared_ref",
+      "source_kind": "l9.observed.topology",
+      "repo": "synthetic/topology",
+      "path": "extract/records.jsonl",
+      "lines": [1, 1],
+      "record_id": "rec-0001",
+      "value": {"regex": "\"ref\":\"([^\"]+)\""}
+    },
+    {
+      "subject": "alpha-beta",
+      "field": "implemented_ref",
+      "source_kind": "l9.configured.ci",
+      "repo": "synthetic/alpha",
+      "path": "ci/workflow.yml",
+      "lines": [7, 8],
+      "value": {"regex": "ref: ([0-9a-f]{40})"}
+    },
+    {
+      "subject": "alpha-beta",
+      "field": "ci_witness_revision",
+      "source_kind": "l9.executed.ci",
+      "repo": "synthetic/records",
+      "path": "run.json",
+      "lines": [1, 8],
+      "run_record": {"workflow_repo": "synthetic/alpha", "sha256": "@SHA256:synthetic/records:run.json@"},
+      "value": {"regex": "\"peer_sha\": \"([0-9a-f]{40})\""}
+    },
+    {
+      "subject": "beta-gamma",
+      "field": "implemented_ref",
+      "source_kind": "l9.implemented.code",
+      "repo": "synthetic/beta",
+      "path": "src/client.py",
+      "lines": [3, 3],
+      "value": {"regex": "# pinned: (\\S+)"}
+    },
+    {
+      "subject": "beta-gamma",
+      "field": "declared_ref",
+      "source_kind": "l9.observed.topology",
+      "repo": "synthetic/topology",
+      "path": "extract/records.jsonl",
+      "lines": [2, 2],
+      "record_id": "rec-0002",
+      "value": {"regex": "\"ref\":\"([^\"]+)\""}
+    }
+  ]
+}

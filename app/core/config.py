@@ -15,14 +15,20 @@ Integration fix applied (PR#21 merge pass):
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 
+import structlog
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .sonar_clamp import SONAR_CONTEXT_SIZES, SONAR_MODEL_IDS, validate_clamp_value
 
-ENRICHMENT_PROVIDERS: frozenset[str] = frozenset({"perplexity", "deterministic"})
+_logger = structlog.get_logger("config")
+
+ENRICHMENT_PROVIDERS: frozenset[str] = frozenset(
+    {"perplexity", "openai", "anthropic", "deepseek_pro", "deepseek_flash", "deterministic"}
+)
 # EIE-212-F002: the deterministic source invents numeric and boolean values that
 # carry no marker, so the only place it can run is one that serves no real
 # tenant. The set matches the SDK's unsigned `dev_mode` environments in
@@ -82,6 +88,40 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     anthropic_api_key: str = ""
+    # P1 (D14): DeepSeek serves two providers, deepseek_pro and deepseek_flash.
+    deepseek_api_key: str = ""
+    # Models the llm providers send (app/services/providers/catalog.py). Each must
+    # have a recorded list price; settings refuse one that has none.
+    l9_openai_model: str = "gpt-6-luna"
+    l9_anthropic_model: str = "claude-haiku-5-5"
+    # DeepSeek's thinking mode (on by default at the vendor) bills reasoning
+    # tokens. EIE sends it disabled unless the operator turns it on.
+    l9_deepseek_thinking: bool = False
+    # Generic operator model clamp, per provider: L9_PROVIDER_MODEL_CLAMPS as JSON,
+    # e.g. {"openai": "gpt-6-luna", "deepseek_pro": "deepseek-flash"}. Pins what
+    # that provider sends, whatever the setting above says. Perplexity keeps its
+    # own clamp, L9_SONAR_MODEL_CLAMP / L9_SONAR_CONTEXT_CLAMP.
+    l9_provider_model_clamps: dict[str, str] = Field(default_factory=dict)
+    # Ordered llm providers tried when the primary (L9_ENRICHMENT_PROVIDER) fails a
+    # call outright: transport error, retryable status after retries, open circuit.
+    # Empty (the default) keeps single-provider behavior exactly. A listed provider
+    # with no key is skipped with a recorded reason.
+    l9_enrichment_fallback_providers: list[str] = Field(default_factory=list)
+    # Vendor lookups (clearbit, zoominfo, apollo, hunter) asked once per enrich,
+    # each contributing one reply. Empty by default.
+    l9_enrichment_lookup_providers: list[str] = Field(default_factory=list)
+    # A lookup is callable only with its base URL and per-call price set by the
+    # operator (no endpoint or price is guessed; lanes/P1_MULTI_PROVIDER.md).
+    l9_clearbit_base_url: str = ""
+    l9_zoominfo_base_url: str = ""
+    l9_apollo_base_url: str = ""
+    l9_hunter_base_url: str = ""
+    l9_clearbit_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_zoominfo_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_apollo_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    l9_hunter_cost_usd_per_call: float | None = Field(default=None, ge=0)
+    # The confidence a lookup reply votes with. None: it carries none (counts 0).
+    l9_lookup_asserted_confidence: float | None = Field(default=None, ge=0, le=1)
 
     # ── Constellation (Gate-only egress; seam audit 2026-09-02) ──────────
     # Gate is the only peer EIE addresses. There is no direct CEG / GRAPH /
@@ -147,6 +187,36 @@ class Settings(BaseSettings):
     # synced. Off restores the converge path with no graph sync at all. Env
     # CONVERGE_GRAPH_SYNC_ENABLED.
     converge_graph_sync_enabled: bool = True
+    # Lane N17, joint retraction v1 (D15): a graph-inference-result output that
+    # retracts a finding is recorded, and the converge values EIE derived purely
+    # from that finding are withdrawn on the node sync row (`withdrawn_fields`;
+    # app/engines/retraction_wire.py). Off: no retraction is read, no lineage is
+    # stored and no withdrawal is sent; behaviour is byte-identical to before.
+    # Env L9_GRAPH_RETRACTION_ENABLED.
+    l9_graph_retraction_enabled: bool = False
+    # Lane N20, joint conflict carrier v1 (D16 A): beside a provenance-governed
+    # field F sent with no value, the node sync row carries F_state
+    # (conflicting | unknown) and, when allowed, F_conflict (the candidates),
+    # read from the converge's field_evidence (app/engines/sync_field_set.py).
+    # Off: no marker key is built or sent; behaviour is byte-identical to before.
+    # Env L9_GRAPH_CONFLICT_MARKER_ENABLED.
+    l9_graph_conflict_marker_enabled: bool = False
+    # Campaign eie-domain-neutral-dogfood E5 (OD-4): request v2.1 observations
+    # are qualified (per-field `evidence_classes` admissibility; a value every
+    # other value precedes in `observed_at` supersedes them, anything else stays
+    # conflicting) and become inference premises; each derivation names every
+    # input's source (A8), and an observation-bearing request runs one inference
+    # pass with no provider pass. Off: byte-identical to before.
+    # Env L9_OBSERVATION_PREMISES_ENABLED.
+    l9_observation_premises_enabled: bool = False
+    # Campaign eie-domain-neutral-dogfood E5b (proposed, not yet a contract): a
+    # rule condition may compare two fields of the same entity (`value_from`)
+    # with EQUALS, GT, LT, GTE or LTE. Its own flag, not the observation one:
+    # the comparator is generic, works with or without observations, and is
+    # verified and rolled out on its own. Off: a `value_from` condition never
+    # holds, and a literal-only rule set is byte-identical.
+    # Env L9_RULE_FIELD_REFERENCES_ENABLED.
+    l9_rule_field_references_enabled: bool = False
     graph_sync_entity_type: str = ""
     graph_sync_id_property: str = ""
     # Lane L5-GUARD bounds (values only; the guard itself has no switch). While
@@ -180,6 +250,25 @@ class Settings(BaseSettings):
     l9_sweep_max_candidates_per_request: int = Field(default=500, gt=0)
     l9_sweep_result_ttl_hours: float = Field(default=72.0, gt=0)
     l9_sweep_results_page_size: int = Field(default=50, gt=0)
+
+    # Observed-association ingest (docs/contracts/observed-association-ingest.md).
+    # Off by default: with the flag off the action is not advertised to Gate and
+    # a direct call answers `refused/DISABLED`. It is a separate advertise flag
+    # (not the sweep's): turn it on only where Gate owns the action
+    # (GATE-OWN-01). The action also requires observed_association_send_enabled.
+    # C-09: L9_ names.
+    l9_observed_association_ingest_enabled: bool = False
+    # Provider -> the Gate-attested source nodes allowed to claim it, as JSON,
+    # e.g. {"odoo": ["odoo"]}. Empty by default: no provider is bound and every
+    # call answers `refused/PROVIDER_NOT_BOUND`. Read through
+    # `observed_association_ingest_sources`; anything malformed reads as {}.
+    l9_observed_association_ingest_sources_json: str = ""
+    # Relationship-evidence withdrawal v1 (lane N21, N21 contract v1 acceptance;
+    # docs/contracts/observed-association-ingest.md *Withdrawal*). Off by
+    # default: the ingest action refuses `op`, `evidence_version` and `reason` as
+    # unknown keys, no row carries them and nothing is recorded, byte-identical
+    # to before.
+    l9_relationship_withdrawal_enabled: bool = False
 
     cb_failure_threshold: int = 5
     cb_cooldown_seconds: int = 60
@@ -230,6 +319,94 @@ class Settings(BaseSettings):
             "L9_SONAR_CONTEXT_CLAMP", self.l9_sonar_context_clamp, SONAR_CONTEXT_SIZES
         )
         return self
+
+    @model_validator(mode="after")
+    def validate_provider_selection(self) -> Settings:
+        """Refuse a fallback or lookup that names no provider entry."""
+        from ..services.providers.catalog import LLM_PROVIDERS, LOOKUP_PROVIDERS
+
+        fallbacks = self.l9_enrichment_fallback_providers
+        for name in fallbacks:
+            if name not in LLM_PROVIDERS:
+                msg = (
+                    f"L9_ENRICHMENT_FALLBACK_PROVIDERS names {name!r}, not one of "
+                    f"{sorted(LLM_PROVIDERS)} (the deterministic source is never a fallback)"
+                )
+                raise ValueError(msg)
+        if len(set(fallbacks)) != len(fallbacks) or self.l9_enrichment_provider in fallbacks:
+            msg = "L9_ENRICHMENT_FALLBACK_PROVIDERS repeats a provider or names the primary"
+            raise ValueError(msg)
+        for name in self.l9_enrichment_lookup_providers:
+            if name not in LOOKUP_PROVIDERS:
+                msg = (
+                    f"L9_ENRICHMENT_LOOKUP_PROVIDERS names {name!r}, "
+                    f"not one of {sorted(LOOKUP_PROVIDERS)}"
+                )
+                raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_provider_models(self) -> Settings:
+        """Refuse a model or model clamp that has no recorded price."""
+        from ..services.providers.catalog import LLM_PROVIDERS, PROVIDERS
+
+        for setting, provider in (
+            ("l9_openai_model", "openai"),
+            ("l9_anthropic_model", "anthropic"),
+        ):
+            value = getattr(self, setting)
+            if value not in PROVIDERS[provider].models:
+                msg = (
+                    f"{setting.upper()}={value!r} has no recorded price; "
+                    f"one of {sorted(PROVIDERS[provider].models)}"
+                )
+                raise ValueError(msg)
+        for provider, model in self.l9_provider_model_clamps.items():
+            if provider not in LLM_PROVIDERS:
+                msg = f"L9_PROVIDER_MODEL_CLAMPS names unknown provider {provider!r}"
+                raise ValueError(msg)
+            if provider == "perplexity":
+                # Perplexity's requests pass its own clamp only (D11); an entry
+                # here would be accepted and never applied.
+                msg = "L9_PROVIDER_MODEL_CLAMPS cannot clamp perplexity; use L9_SONAR_MODEL_CLAMP"
+                raise ValueError(msg)
+            if model not in PROVIDERS[provider].models:
+                msg = (
+                    f"L9_PROVIDER_MODEL_CLAMPS[{provider!r}]={model!r} is not one of "
+                    f"{sorted(PROVIDERS[provider].models)}"
+                )
+                raise ValueError(msg)
+        return self
+
+    @property
+    def observed_association_ingest_sources(self) -> dict[str, list[str]]:
+        """``L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON`` parsed; malformed reads as {}.
+
+        The only accepted shape is an object mapping a non-blank provider to a
+        list of non-blank source node names. Anything else binds no provider and
+        is logged as an error, so a typo fails closed instead of refusing startup.
+        """
+        raw = self.l9_observed_association_ingest_sources_json.strip()
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and all(
+            isinstance(provider, str)
+            and provider.strip()
+            and isinstance(nodes, list)
+            and all(isinstance(node, str) and node.strip() for node in nodes)
+            for provider, nodes in parsed.items()
+        ):
+            return {provider: list(nodes) for provider, nodes in parsed.items()}
+        _logger.error(
+            "observed_association_ingest_sources_malformed",
+            setting="L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON",
+            fix='a JSON object of provider -> list of source node names, e.g. {"odoo": ["odoo"]}',
+        )
+        return {}
 
     @model_validator(mode="after")
     def align_legacy_token_budget(self) -> Settings:

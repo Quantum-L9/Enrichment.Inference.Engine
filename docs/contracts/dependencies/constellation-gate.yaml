@@ -4,9 +4,18 @@
 #           app/engines/graph_sync_client.py, app/main.py,
 #           app/services/graph_return_channel.py,
 #           app/engines/convergence_controller.py,
-#           app/engines/observed_association_contract.py
-# Version:  2.1.0
-# Updated:  2026-11-11 (D-9 verified label: a SYNCED observed-relationship result whose row
+#           app/engines/observed_association_contract.py,
+#           app/engines/observed_association_ingest.py
+# Version:  2.2.0
+# Updated:  2026-12-04 (observed-association-ingest, campaign III W3: a new Gate-only ingress
+#           action owned by `eie`, class CONSUMER_ACTIONS, in WORKER_OWNED_RETRY_ACTIONS (Gate
+#           makes one attempt; the caller re-sends; replay safety is CEG's evidence_ref).
+#           Gate routing is Constellation.Gate PR #117 -- PENDING, NOT MERGED; its route doc is
+#           docs/contracts/observed-association-ingest-route.md on that branch. Advertised only
+#           while L9_OBSERVED_ASSOCIATION_INGEST_ENABLED is on (default off). Egress is the
+#           existing relationship `sync`; no new action toward CEG and no new client.
+#           docs/contracts/observed-association-ingest.md)
+#           2026-11-11 (D-9 verified label: a SYNCED observed-relationship result whose row
 #           carried `observed_association` is `mapping_verification =
 #           ceg_verified_observedfrom` -- CEG refuses an association its own observedfrom
 #           does not declare (Cognitive.Engine.Graphs#422, closing #386), so its
@@ -65,7 +74,11 @@ usages:
 
   - purpose: Gate-only egress — relationship evidence sync (CEG action `sync`, targetedge endpoint)
     source_file: app/engines/packet_router.py
-    pattern: GateClient.execute(action="sync", payload={entity_type, batch:[{from_id, to_id, evidence_ref, source_ref, confidence, assertion_status, polarity, source_revision?, expires_at?, observed_association?}]})
+    pattern: GateClient.execute(action="sync", payload={entity_type, batch:[{from_id, to_id, evidence_ref, source_ref, confidence, assertion_status, polarity, source_revision?, expires_at?, observed_association?, evidence_version?, op?}]})
+
+  - purpose: Gate-only egress — relationship evidence withdrawal (lane N21, contract v1 acceptance; CEG action `sync`, the same targetedge endpoint; only with L9_RELATIONSHIP_WITHDRAWAL_ENABLED on)
+    source_file: app/engines/packet_router.py
+    pattern: GateClient.execute(action="sync", payload={entity_type, batch:[{relationship_type, evidence_ref, from_id, to_id, evidence_version, op:"withdraw", reason}]}); ack relationship_ack_schema "ceg.relationship_withdrawal_ack.v1", relationship_rows:[{index, evidence_ref, op, outcome, stored_version, incoming_version, detail?}] (CEG M2-L9 PR #666 @054b37f)
 
   - purpose: Gate-only egress — graph match / outcomes (CEG actions `match`, `outcomes`)
     source_file: app/engines/graph_sync_client.py
@@ -78,6 +91,16 @@ usages:
   - purpose: Gate-only ingress consumption — graph-inference-result targets feed convergence
     source_file: app/engines/convergence_controller.py
     pattern: GraphReturnChannel.take_for_entity(tenant_id, entity_id) at the start of each run_convergence_loop pass
+
+  - purpose: Gate-only ingress — observed-association-ingest (one CRM-pushed association -> relationship `sync`)
+    source_file: app/engines/observed_association_ingest.py
+    pattern: >-
+      SDK handler (tenant, payload, packet) behind create_node_app; Gate re-authors and
+      re-signs the child with provenance.original_source_node = the attested caller and the
+      payload untouched; EIE binds payload.provider to that node, takes the tenant from the
+      packet only, and proposes through PacketRouter.notify_relationship_sync. Gate route:
+      Constellation.Gate PR #117 (pending, not merged), owner `eie`, CONSUMER_ACTIONS,
+      WORKER_OWNED_RETRY_ACTIONS.
 
   - purpose: Node registration (control plane)
     source_file: app/main.py
@@ -275,6 +298,17 @@ invariants:
     when CEG acknowledged a row carrying the association (CEG's observedfrom declares
     it; this says nothing about relevance), else `eie_mirror_unverified_by_ceg`.
     `mirror_drift(mirror, ceg_spec)` lists every divergence of the mapping declarations.
+  - observed-association-ingest (docs/contracts/observed-association-ingest.md) is Gate-only
+    ingress. Gate does not bind any payload field to the envelope tenant; EIE does -- the
+    payload contract forbids a tenant key and the handler uses the packet's tenant only.
+    `payload.provider` is admitted only when `packet.provenance.original_source_node` is
+    listed for it in L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON (empty by default), before
+    any mapping resolution or send. The action refuses `DISABLED` unless
+    L9_OBSERVED_ASSOCIATION_INGEST_ENABLED and observed_association_send_enabled are both
+    on, and it is advertised to Gate only under its own flag (GATE-OWN-01) -- turn it on only
+    where the deployed Gate carries Constellation.Gate#117 routing (pending, not
+    merged). Gate makes one attempt (WORKER_OWNED_RETRY_ACTIONS); a re-sent request carries
+    the same evidence_ref and CEG replays it.
   - No live EIE producer of typed relationships exists as of 1.8.0; nothing on the
     enrichment path calls `notify_relationship_sync` (SOURCE_NOT_AVAILABLE).
 

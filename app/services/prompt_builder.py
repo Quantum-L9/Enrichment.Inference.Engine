@@ -20,6 +20,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from app.core.config import get_settings
+
 SYSTEM_TEMPLATE = """You are a domain research analyst. Your task is to research
 the given entity and extract structured data matching the requested schema.
 
@@ -35,7 +37,7 @@ RULES:
 7. Never fabricate data. Absence is better than hallucination.
 
 EXAMPLE OUTPUT FORMAT:
-{{"confidence": 0.82, "fields": {{"Industry": "Plastics Recycling", "employee_count": 150}}}}
+{{"confidence": 0.82, "fields": {{"<field_name>": "<value>", "employee_count": 150}}}}
 {kb_context}
 TARGET SCHEMA:
 {schema_block}"""
@@ -69,7 +71,7 @@ def build_prompt(
     objective: str,
     target_schema: Mapping[str, str | Mapping[str, Any]] | None = None,
     kb_context_text: str = "",
-    model: str = "sonar-reasoning",
+    model: str | None = None,
     sonar_config=None,
 ) -> dict:
     """Build a Perplexity chat completion payload tailored to this entity.
@@ -133,7 +135,9 @@ def build_prompt(
                 messages.append({"role": "assistant", "content": assistant_ctx})
 
     return {
-        "model": model,
+        # None means the configured model (settings.perplexity_model); the engine
+        # hard-codes no model of its own.
+        "model": model or get_settings().perplexity_model,
         "messages": messages,
         "temperature": 0.7,
         "max_tokens": 4000,
@@ -158,9 +162,8 @@ def unwrap_envelope(raw: dict[str, Any]) -> dict[str, Any]:
 
     This lives beside ``build_prompt`` deliberately: the module that defines
     the envelope owns reading it, so a new consumer does not have to
-    rediscover the shape. ``validation_engine.validate_response`` and
-    ``simulation_bridge`` predate this helper and each implement the same
-    unwrap inline.
+    rediscover the shape. ``validation_engine.validate_response`` predates
+    this helper and implements the same unwrap inline.
     """
     fields = raw.get("fields")
     return fields if isinstance(fields, dict) else raw
@@ -214,7 +217,7 @@ def build_variation_prompts(
     objective: str = "enrich",
     target_schema: Mapping[str, str | Mapping[str, Any]] | None = None,
     kb_context_text: str = "",
-    model: str = "sonar-reasoning",
+    model: str | None = None,
     n: int = 3,
     sonar_config=None,
 ) -> list[dict]:
@@ -236,8 +239,8 @@ def build_variation_prompts(
         Target schema for structured output
     kb_context_text : str
         Knowledge base context to inject
-    model : str
-        Perplexity model to use
+    model : str | None
+        Perplexity model to use; None means settings.perplexity_model
     n : int
         Number of variations to generate (max 5)
     sonar_config : SonarConfig | None

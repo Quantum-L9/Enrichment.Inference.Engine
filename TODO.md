@@ -94,7 +94,7 @@ this section that has not been started.
 | **HANDOFF** | Automated handoff orchestration | `app/handoff/` (4 files) | not started |
 
 ### GRAPH Engine Gaps
-- [x] Outcome recording endpoint (`POST /v1/outcomes`) — live in `app/api/v1/chassis_endpoint.py`; `app/services/outcome_delegator.py` is 100% covered
+- [x] Outcome recording endpoint (`POST /v1/outcomes`) — retired 2026-09-02 (EIE-SIDE-DOOR-04): outcome feedback is a CEG-owned Gate action and never enters EIE. The unwired `app/services/outcome_delegator.py` was retired in Realization II (A-1).
 - [ ] CO-OCCURRED_WITH edge generation — collaborative filtering
 - [ ] Entity resolution pre-match hook — deduplication before matching
 - [ ] Graph→enrichment feedback channel — tell ENRICH which entities need work
@@ -109,7 +109,8 @@ this section that has not been started.
 
 Several components previously tracked as BLOCKED in `gap-fixes/` now exist under
 `app/` and are covered by tests — `contract_enforcement.py` (100%),
-`graph_return_channel.py` (92.6%), `inference_rule_registry.py` (61.9%),
+`graph_return_channel.py` (92.6%), `inference_rule_registry.py` (61.9%; retired
+by N14, 2026-12-03: no runtime caller, domain logic),
 `schema_proposer.py` (89.9%). Re-audit this table against `app/` before treating
 any row as outstanding; the `gap-fixes/` staging directory is no longer the
 source of truth for them.
@@ -189,6 +190,13 @@ shapes, and two of them have zero readers. Reconciling them onto one schema is
 the first real task; the tests in `tests/test_waterfall_autoregister.py:18-39`
 are the closest thing to a spec for the shape the loader expects.
 
+**Disposed by P1 (2026-12-03, D14; `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/P1_MULTI_PROVIDER.md`).**
+The waterfall was retired, not activated. Selection and fallback were added to
+the active owner (`app/engines/enrichment_orchestrator.py`, catalog in
+`app/services/providers/`). The three config files, `WaterfallEngine`, the
+second consensus, uncertainty, quality scorer and KB resolver were deleted. Each
+blocker above has its disposition recorded in the lane spec, section 4.
+
 Blockers 1-4 and 7 must be fixed before activation is even testable. Activation
 itself changes enrichment behaviour for every request, including the live
 Perplexity one, so it needs its own PR and review.
@@ -236,7 +244,7 @@ did not:
 | Consumer | Before | Reachable from `app/` |
 |---|---|---|
 | `validation_engine.validate_response` | unwrapped | yes — `enrichment_orchestrator`, the live path |
-| `simulation_bridge._sonar_entity_for_name` | unwrapped | yes — via `engines/handlers.py` |
+| `simulation_bridge._sonar_entity_for_name` | unwrapped | retired after N14 (2026-12-03) with the demo |
 | `perplexity_adapter` | **not** unwrapped | no — `WaterfallEngine` only |
 | `waterfall_engine` consensus variations | **not** unwrapped | no — `WaterfallEngine` only |
 
@@ -253,9 +261,9 @@ waterfall from trying another source.
 
 `unwrap_envelope()` now lives in `prompt_builder.py`, beside the prompt that
 creates the envelope, so a new consumer does not have to rediscover the shape.
-`validate_response` and `simulation_bridge` keep their own inline unwraps —
-both work, both are on live paths, and rewriting them would be risk without
-behavioural gain.
+`validate_response` keeps its own inline unwrap — it works, it is on the live
+path, and rewriting it would be risk without behavioural gain
+(`simulation_bridge`, the other inline unwrap, was retired after N14).
 
 
 ### Transport / chassis router
@@ -347,8 +355,9 @@ derivation_chains, inference_confidence, cascade_depth}`, and
 over `FieldInferenceResult`. **Zero field overlap with either.** The docstring's
 claim of compatibility was never true against the consumers it names.
 
-**There is no n-ary data.** The entire KB is `kb/plastics_recycling.yaml`, whose
-only top-level key is `inference_rules`. `NAryFact` requires `relation` +
+**There is no n-ary data.** The entire KB was `kb/plastics_recycling.yaml`, whose
+only top-level key was `inference_rules` (removed by N14, 2026-12-03; `kb/` now
+holds no YAML, and the engine's own default n-ary rules were removed too). `NAryFact` requires `relation` +
 `participants: {role -> entity_id}` + `qualifiers`. Nothing in the KB has that
 shape, and `load_kb_facts()` takes pre-built objects — there is no loader.
 
