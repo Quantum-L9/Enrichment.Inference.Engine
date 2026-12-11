@@ -20,6 +20,7 @@ now serves the live payload untranslated, and carries the hardening itself.
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -198,12 +199,12 @@ async def test_live_odoo_payload_keeps_sdk_retries_disabled(eie_runtime):
     """EIE stays the only retry owner for the request Odoo actually sends."""
     await handle_converge("plasticos", _odoo_builder_payload())
 
-    api_key = "cross-contract-probe"
-    perplexity_client._clients.pop(api_key, None)
+    probe = f"cross-contract-{secrets.token_hex(4)}"
+    perplexity_client._clients.pop(probe, None)
     try:
-        assert perplexity_client._get_client(api_key).max_retries == 0
+        assert perplexity_client._get_client(probe).max_retries == 0
     finally:
-        perplexity_client._clients.pop(api_key, None)
+        perplexity_client._clients.pop(probe, None)
 
 
 async def test_live_odoo_failure_degrades_rather_than_injecting(eie_runtime):

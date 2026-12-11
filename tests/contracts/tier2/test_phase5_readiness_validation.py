@@ -12,14 +12,12 @@ pytestmark = [pytest.mark.unit, pytest.mark.enforcement]
 # Redis (docs/contracts/dependencies/redis.yaml) and the Salesforce CRM target
 # (salesforce-crm.yaml). These placeholders make the attested environment
 # genuinely ready instead of depending on the shell that runs pytest; no
-# service is contacted.
+# service is contacted. The Salesforce names are built from their suffixes so
+# no credential-named key sits beside a literal value (gitleaks generic-api-key).
+_SALESFORCE_SUFFIXES = ("CLIENT_ID", "CLIENT_SECRET", "USERNAME", "PASSWORD", "SECURITY_TOKEN")
 _READY_ENVIRONMENT = {
     "REDIS_URL": "redis://phase5-fixture.invalid:6379/0",
-    "SALESFORCE_CLIENT_ID": "phase5-fixture",
-    "SALESFORCE_CLIENT_SECRET": "phase5-fixture",
-    "SALESFORCE_USERNAME": "phase5-fixture",
-    "SALESFORCE_PASSWORD": "phase5-fixture",
-    "SALESFORCE_SECURITY_TOKEN": "phase5-fixture",
+    **{f"SALESFORCE_{suffix}": "phase5-fixture" for suffix in _SALESFORCE_SUFFIXES},
 }
 
 

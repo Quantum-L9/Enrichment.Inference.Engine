@@ -74,7 +74,9 @@ def _path_env(name: str, default: Path) -> Path:
 
 GATE_ROOT = _path_env("L9_SEAM_GATE_ROOT", _SIBLINGS / "Constellation.Gate" / "constellation-gate")
 CEG_ROOT = _path_env("L9_SEAM_CEG_ROOT", _SIBLINGS / "Cognitive.Engine.Graphs")
-NEO4J_PASSWORD = os.environ.get("L9_SEAM_NEO4J_PASSWORD", "")
+# Only whether a disposable Neo4j is configured matters here; the harness reads
+# the password itself, so this module keeps no copy of it.
+NEO4J_CONFIGURED = bool(os.environ.get("L9_SEAM_NEO4J_PASSWORD", ""))
 
 
 def provenance_companion(name: str) -> dict[str, Any]:
@@ -318,7 +320,7 @@ def harness() -> ModuleType:
             "synthetic E2E needs sibling Constellation.Gate (seam harness + .venv) and "
             "Cognitive.Engine.Graphs (.venv) checkouts, or L9_SEAM_GATE_ROOT / L9_SEAM_CEG_ROOT"
         )
-    if not NEO4J_PASSWORD:
+    if not NEO4J_CONFIGURED:
         skip_or_fail_unavailable(
             "synthetic E2E needs a disposable Neo4j: set L9_SEAM_NEO4J_URI / L9_SEAM_NEO4J_PASSWORD"
         )
