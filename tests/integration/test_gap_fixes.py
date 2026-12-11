@@ -16,6 +16,7 @@ Run: pytest tests/integration/test_gap_fixes.py -v
 
 from __future__ import annotations
 
+import secrets
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -127,9 +128,10 @@ class TestPerplexityApiKeySafeDefault:
     def test_key_set_via_env(self, monkeypatch) -> None:
         from app.core.config import Settings
 
-        monkeypatch.setenv("PERPLEXITY_API_KEY", "pplx-test-key-abc123")
+        expected = f"pplx-{secrets.token_hex(16)}"
+        monkeypatch.setenv("PERPLEXITY_API_KEY", expected)
         s = Settings()
-        assert s.perplexity_api_key == "pplx-test-key-abc123"
+        assert s.perplexity_api_key == expected
 
 
 class TestCriticalImportPaths:
