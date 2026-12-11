@@ -163,7 +163,12 @@ jobs:
     timeout-minutes: 10
     needs: build
     if: github.event_name != 'pull_request'
-    # Pulls the pushed image from GHCR to catalog it.
+    # Pulls the pushed image from GHCR to catalog it. The SBOM is kept as a
+    # workflow artifact only (lane REM-4): on a tag, sbom-action's default
+    # upload-release-assets: true tried to attach it to the GitHub Release
+    # with this read-only token and got 403 (v3.0.0, run 48481059618).
+    # release.yml publishes the release assets (dist/*); supply-chain.yml's
+    # SBOM is likewise artifact-only. Do not grant contents: write here.
     permissions:
       contents: read
       packages: read
@@ -191,6 +196,7 @@ jobs:
           format: spdx-json
           output-file: container-sbom.spdx.json
           upload-artifact: true
+          upload-release-assets: false
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # END OF DOCKER BUILD
