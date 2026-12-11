@@ -751,8 +751,9 @@ github_actions:
 
     # ── Repo-specific deploy secrets ─────────────────────────────────────
     # No active deploy secrets are required for standard CI operation.
-    # K8s deploy workflow (k8s-deploy.yml) is manual-dispatch only and
-    # requires out-of-band infrastructure configuration.
+    # The sole deploy path is Quantum-L9/l9-deploy, reached through
+    # l9-release.yml (organization secret GH_TOKEN for its repository_dispatch);
+    # runtime secrets come from Infisical per .l9/deployment.yaml.
 
   variables_non_secret:
     - name: SONAR_ORG_KEY
