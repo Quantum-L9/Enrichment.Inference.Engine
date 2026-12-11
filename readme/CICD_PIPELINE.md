@@ -53,15 +53,13 @@ The local validation counterpart is `make pr-check` (agent-check plus the `local
 | `supply-chain.yml` | PR, push, weekly | License compliance, dependency review | Partial |
 | `codeql.yml` | PR, push, weekly | GitHub CodeQL semantic analysis | No |
 | `docker-build.yml` | Push to main, tags | Build, scan, sign Docker images | No |
-| `k8s-deploy.yml` | Manual dispatch | Helm-based K8s deployment with auto-rollback | No |
 | `pr-review-enforcement.yml` | PR opened/sync | PR size limits and review policy | Yes (>1000 lines) |
 | `refactoring-validation.yml` | refactor/* branches | Hard gate for refactoring PRs | Yes |
-| `release-drafter.yml` | Push to main | Auto-draft release notes | No |
 | `docs-sync.yml` | Docs changes | Validate documentation links | No |
 | `docs-consistency.yml` | Docs / governance | ADR + INVARIANTS + governance markdown | Yes (if required) |
 | `l9-constitution-gate.yml` | PR | Constitution + tier2 contract tests + optional PR-bound diff | Yes (if required) |
 | `l9-contract-control.yml` | PR | `l9_contract_control.py` verify / select-gates | Yes (if required) |
-| `release.yml` | Tags / manual | Releases | Varies |
+| `l9-release.yml` | Manual dispatch on a `v*.*.*` tag | Core release analysis + immutable image, then `l9.release.requested.v2` to `Quantum-L9/l9-deploy` (the sole deploy path) | No |
 | `perplexity-code-review.yml` | PR (optional) | Perplexity-assisted review | No |
 | `sonarcloud.yml` | Push, PR | SonarQube Cloud analysis + coverage | No (skips if unset) |
 | `gitguardian.yml` | Push, PR | GitGuardian ggshield secret scan | Fails with `NOT_EXECUTED` when the API key is missing or rejected, or the API is unreachable |
@@ -216,17 +214,34 @@ This pipeline is structurally identical to `Cognitive.Engine.Graphs` with engine
 
 ## Deployment
 
-### Kubernetes (Production)
+EIE has one release path and one deploy path, both centralized. This repository
+carries no bespoke release or deploy pipeline.
 
-```bash
-# Trigger via GitHub Actions UI
-# Workflow: Kubernetes Deployment
-# Select environment: staging or production
-```
+### Release (Core)
+
+`Quantum-L9/l9-repo-template`'s Release schedule runs Core's release engine
+(`Quantum-L9/l9-ci-core` `tools/l9_release`) for every repository that commits
+`.l9/release.json`. It derives the version from `pyproject.toml`, takes the
+release notes from the dated `CHANGELOG.md` section, creates the annotated
+`v<MAJOR.MINOR.PATCH>` tag and the GitHub Release, and uploads the reproducible
+wheel, sdist and `SHA256SUMS`. To release, merge a dated `CHANGELOG.md` section
+with the new `pyproject.toml` version; nothing in this repository tags or
+publishes.
+
+### Deploy (l9-deploy)
+
+`Quantum-L9/l9-deploy` is the sole deploy path. Dispatch **L9 Release**
+(`.github/workflows/l9-release.yml`) on a `v<MAJOR.MINOR.PATCH>` tag: it runs
+Core's release analysis, publishes one immutable image from `Dockerfile.prod`,
+and sends `l9.release.requested.v2` to l9-deploy, which validates the request
+against `.l9/deployment.yaml` (`l9.deployment-profile/v2`) and still requires
+its protected-environment approval.
 
 ### Docker Build
 
-Docker images are automatically built on push to `main` and tagged releases. Images are pushed to `ghcr.io` with multi-tag strategy (branch, SHA, semver, latest).
+`docker-build.yml` builds and scans images on push to `main` and on tags, and
+pushes them to `ghcr.io` (branch, SHA, semver, latest). These images are CI
+artifacts; deployment uses only the image `l9-release.yml` publishes.
 
 ---
 

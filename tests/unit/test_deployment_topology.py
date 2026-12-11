@@ -18,9 +18,7 @@ the topology tests below are still required.
 
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -171,92 +169,52 @@ def test_helm_deployment_template_uses_recreate() -> None:
     )
 
 
-# EIE-POST-F002: checking only the fallback defaults left the override open —
-# PROD_REPLICAS=2 as a repository variable reached `--set replicaCount=2`. These
-# tests pin the *effective* count, including for configured non-1 variables.
+# EIE-POST-F002, re-pinned (conv1210 RETIRE-EIE). The override hole was the
+# retired k8s-deploy.yml: a PROD_REPLICAS repository variable reached
+# `--set replicaCount=2`. That workflow is deleted; the sole deploy path is
+# l9-deploy, driven by .l9/deployment.yaml (dispatched by l9-release.yml). These
+# tests pin the single-process topology on that path, and keep a Helm/kubectl
+# deploy workflow from quietly coming back as a second path.
 
-TOPOLOGY_STEP = "Enforce Single-Replica Topology"
-DEPLOY_STEP = "Deploy with Helm"
-
-
-def _deploy_steps() -> list[dict[str, Any]]:
-    steps: list[dict[str, Any]] = _load(DEPLOY_WORKFLOW)["jobs"]["deploy"]["steps"]
-    return steps
-
-
-def _step(name: str) -> dict[str, Any]:
-    matches = [s for s in _deploy_steps() if s.get("name") == name]
-    assert len(matches) == 1, f"k8s-deploy.yml must have exactly one {name!r} step"
-    return matches[0]
+DEPLOYMENT_PROFILE = ROOT / ".l9" / "deployment.yaml"
+WORKFLOWS = ROOT / ".github" / "workflows"
+# Any profile key that could ask l9-deploy for more than one process.
+SCALE_KEY_RE = re.compile(r"replica|scal|instances|autoscal", re.IGNORECASE)
+# An executed Helm or kubectl invocation, not prose that mentions them.
+CLUSTER_DEPLOY_RE = re.compile(r"^\s*(?:-\s*)?(?:run:\s*)?(?:helm|kubectl)\s", re.MULTILINE)
 
 
-def _run_topology_guard(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Execute the guard step's run body verbatim, as Actions would (bash -e)."""
-    script = _step(TOPOLOGY_STEP)["run"]
-    assert "${{" not in script, "the guard must read env only so it runs unmodified here"
-    return subprocess.run(
-        ["bash", "-e", "-c", script],
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env},
-        capture_output=True,
-        text=True,
-        check=False,
+def _keys(node: Any) -> list[str]:
+    if isinstance(node, dict):
+        return [str(k) for k in node] + [k for v in node.values() for k in _keys(v)]
+    if isinstance(node, list):
+        return [k for item in node for k in _keys(item)]
+    return []
+
+
+def test_deployment_profile_releases_one_container_by_replacement() -> None:
+    """Replace stops the old container before the new one starts — Recreate, not a surge."""
+    profile = _load(DEPLOYMENT_PROFILE)
+    assert profile["schema"] == "l9.deployment-profile/v2"
+    assert profile["project"]["runtime_profile"] == "stateful-container"
+    assert profile["release"]["strategy"] == "replace", (
+        "any strategy that overlaps old and new containers runs two GraphReturnChannels"
     )
 
 
-def test_deploy_workflow_pins_helm_replica_count_to_one() -> None:
-    """The Helm step sets replicaCount to a literal 1 — no expression can raise it."""
-    run = _step(DEPLOY_STEP)["run"]
-    settings = re.findall(r"--set\s+replicaCount=(\S+)", run)
-    assert settings == ["1"], f"k8s-deploy.yml sets replicaCount to {settings}"
-    assert not re.search(r"replicaCount\s*[=:]\s*\$\{\{", run)
+def test_deployment_profile_declares_no_scale_out_key() -> None:
+    keys = [k for k in _keys(_load(DEPLOYMENT_PROFILE)) if SCALE_KEY_RE.search(k)]
+    assert keys == [], f".l9/deployment.yaml declares scale-out keys {keys}"
 
 
-def test_deploy_workflow_has_no_replica_override_expression() -> None:
-    text = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
-    assert not re.search(r"vars\.\w*REPLICAS\w*\s*\|\|", text), (
-        "a vars.*REPLICAS fallback expression is an override path; replica count is pinned"
-    )
-    assert "outputs.replicas" not in text
-
-
-def test_topology_guard_runs_before_helm() -> None:
-    names = [s.get("name") for s in _deploy_steps()]
-    assert names.index(TOPOLOGY_STEP) < names.index(DEPLOY_STEP)
-    guard = _step(TOPOLOGY_STEP)
-    assert "if" not in guard, "the guard must run unconditionally"
-    assert "continue-on-error" not in guard
-    assert guard["env"] == {
-        "PROD_REPLICAS": "${{ vars.PROD_REPLICAS }}",
-        "STAGING_REPLICAS": "${{ vars.STAGING_REPLICAS }}",
-    }
-
-
-@pytest.mark.parametrize(
-    "env",
-    [
-        {"PROD_REPLICAS": "2"},
-        {"PROD_REPLICAS": "3"},
-        {"STAGING_REPLICAS": "2"},
-        {"PROD_REPLICAS": "1", "STAGING_REPLICAS": "10"},
-        {"PROD_REPLICAS": "0"},
-        {"PROD_REPLICAS": " 2"},
-    ],
-    ids=["prod-2", "prod-3", "staging-2", "staging-10", "prod-0", "prod-padded"],
-)
-def test_topology_guard_fails_closed_on_configured_non_one(env: dict[str, str]) -> None:
-    result = _run_topology_guard(env)
-    assert result.returncode != 0, f"guard accepted {env}"
-    assert "::error::" in result.stdout
-
-
-@pytest.mark.parametrize(
-    "env",
-    [{}, {"PROD_REPLICAS": "", "STAGING_REPLICAS": ""}, {"PROD_REPLICAS": "1"}],
-    ids=["unset", "empty", "prod-1"],
-)
-def test_topology_guard_allows_unset_or_one(env: dict[str, str]) -> None:
-    result = _run_topology_guard(env)
-    assert result.returncode == 0, result.stdout + result.stderr
+def test_no_workflow_deploys_to_a_cluster() -> None:
+    """l9-deploy is the only deploy path; a Helm/kubectl workflow is a second one."""
+    offenders = [
+        wf.name
+        for wf in sorted(WORKFLOWS.glob("*.y*ml"))
+        if CLUSTER_DEPLOY_RE.search(wf.read_text(encoding="utf-8"))
+    ]
+    assert offenders == [], f"workflows invoke helm/kubectl: {offenders}"
 
 
 # --------------------------------------------------------------------------
