@@ -123,16 +123,30 @@ Confirm; if this prints anything but `t`, stop and ask the operator who provisio
 docker exec eie-postgres psql -U enrich -d postgres -tAc "select rolsuper from pg_roles where rolname = 'enrich'"
 ```
 
-Then, with the container from Step 2 gone:
+Then, with the container from Step 2 gone, run the block as one unit. `ON_ERROR_STOP` stops only
+the `psql` that failed, not the shell, so the subshell runs with `set -euo pipefail`. A failed
+rename stops everything before `CREATE DATABASE` or the load can touch the original `enrich`:
 
 ```bash
 ts=$(date -u +%Y%m%d%H%M)
-docker exec eie-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
-  -c "ALTER DATABASE enrich RENAME TO enrich_failed_${ts}"
-docker exec eie-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
-  -c "CREATE DATABASE enrich OWNER enrich"
-gzip -dc "$f" | docker exec -i eie-postgres psql -v ON_ERROR_STOP=1 -q -U enrich -d enrich >/dev/null
+(
+  set -euo pipefail
+  docker exec eie-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
+    -c "ALTER DATABASE enrich RENAME TO enrich_failed_${ts}"
+  docker exec eie-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
+    -c "CREATE DATABASE enrich OWNER enrich"
+  gzip -dc "$f" | docker exec -i eie-postgres psql -v ON_ERROR_STOP=1 -q -U enrich -d enrich >/dev/null
+) && echo "RESTORED: failed database kept as enrich_failed_${ts}" \
+  || echo "STOPPED: see the first error above"
 ```
+
+Only `RESTORED` means the load completed. On `STOPPED`, list the databases before acting, to see
+which statement failed:
+`docker exec eie-postgres psql -U enrich -d postgres -tAc "select datname from pg_database where datname like 'enrich%'"`.
+
+- Only `enrich`: the rename failed and nothing changed.
+- `enrich_failed_${ts}` and no `enrich`: the create failed. Rename it back.
+- Both: the load failed. Use the recovery below.
 
 - **The load line** is the restore test's (`.l9/deployment.yaml:203`) with the target changed from
   the throwaway container's `postgres` database to the live `enrich`. It runs through the
