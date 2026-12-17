@@ -1,0 +1,359 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: enrichment
+# layer: [ci]
+# tags: [node-mesh, acceptance, ceg]
+# owner: platform
+# status: active
+# --- /L9_META ---
+#
+# Producer side of the EIE <-> CEG link (NODE-MESH). Cognitive.Engine.Graphs
+# calls this from its release, pinned by commit, and passes `eie_revision`.
+# The `github` context of a called workflow is the caller's, so the CEG under
+# test is exactly the calling commit (github.repository @ github.sha).
+#
+# It adds no test logic. It runs EIE's existing tests that are written to read
+# a live CEG checkout through L9_SEAM_CEG_ROOT, with EIE at `eie_revision`:
+#   - tests/contracts/test_observed_association_mirror_contract.py
+#   - the two seam passes of ci.yml job `integration`, with the same case lists
+#     and the same exact-count guards.
+# The Constellation.Gate peer is the one EIE pins at `eie_revision`
+# (GATE_SUBJECT_SHA in that revision's ci.yml). EIE's pin-bound native-domain
+# tests (tests/contracts/test_native_yaml_integrity.py) assert the CEG checkout
+# is CEG_REVISION and validate EIE's snapshot of that revision, so they cannot
+# run against another commit by construction; they stay in EIE's own CI.
+#
+# Secrets: one named secret, SDK_TOKEN, passed explicitly by the caller, for
+# the private EIE and Gate checkouts. Never `secrets: inherit`.
+name: Accept EIE against CEG
+
+on:
+  workflow_call:
+    inputs:
+      eie_revision:
+        description: Exact 40-hex Enrichment.Inference.Engine revision under test
+        required: true
+        type: string
+    secrets:
+      SDK_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  accept:
+    name: EIE contract and seam tests against the calling CEG commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      PYTHON_VERSION: '3.12'
+      EIE_REVISION: ${{ inputs.eie_revision }}
+      CEG_SUBJECT_REPOSITORY: ${{ github.repository }}
+      CEG_SUBJECT_SHA: ${{ github.sha }}
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: eie-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Require a full EIE revision and a CEG caller
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$EIE_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::eie_revision must be one 40-hex revision, got '$EIE_REVISION'"
+            exit 1
+          fi
+          caller="$(printf '%s' "$CEG_SUBJECT_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          if [ "$caller" != "quantum-l9/cognitive.engine.graphs" ]; then
+            echo "::error::this workflow accepts EIE against Cognitive.Engine.Graphs; called from '$CEG_SUBJECT_REPOSITORY'"
+            exit 1
+          fi
+      - name: Checkout EIE at eie_revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Quantum-L9/Enrichment.Inference.Engine
+          ref: ${{ inputs.eie_revision }}
+          token: ${{ secrets.SDK_TOKEN }}
+          persist-credentials: false
+      - name: Read EIE's pinned Gate revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EIE_REVISION"
+          mapfile -t pins < <(grep -oE '^ +GATE_SUBJECT_SHA: [0-9a-f]{40}$' .github/workflows/ci.yml | awk '{print $2}' | sort -u)
+          if [ "${#pins[@]}" -ne 1 ]; then
+            echo "::error::EIE ${EIE_REVISION} ci.yml does not pin exactly one GATE_SUBJECT_SHA (found ${#pins[@]})"
+            exit 1
+          fi
+          echo "GATE_SUBJECT_SHA=${pins[0]}" >> "$GITHUB_ENV"
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            uv.lock
+            pyproject.toml
+      - name: Checkout the calling Cognitive.Engine.Graphs commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: .ci-subjects/ceg-peer
+          persist-credentials: false
+      - name: Checkout EIE's pinned Constellation.Gate peer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Quantum-L9/Constellation.Gate
+          ref: ${{ env.GATE_SUBJECT_SHA }}
+          path: .ci-subjects/gate-peer
+          token: ${{ secrets.SDK_TOKEN }}
+          persist-credentials: false
+      # As ci.yml job `integration`: Neo4j Enterprise runs from this step so its
+      # password is generated per run and masked before first use. Enterprise:
+      # the seam test creates one database per disposable tenant.
+      - name: Start Neo4j Enterprise (per-run password)
+        shell: bash
+        env:
+          NEO4J_IMAGE: neo4j:5.18-enterprise@sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::${password}"
+          NEO4J_AUTH="neo4j/${password}" docker run --detach --name eie-neo4j \
+            --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes \
+            --env NEO4J_AUTH \
+            --publish 7687:7687 \
+            --health-cmd 'cypher-shell -u neo4j -p "${NEO4J_AUTH#neo4j/}" "RETURN 1"' \
+            --health-interval 10s \
+            --health-timeout 10s \
+            --health-retries 30 \
+            --health-start-period 20s \
+            "$NEO4J_IMAGE"
+          echo "L9_SEAM_NEO4J_PASSWORD=${password}" >> "$GITHUB_ENV"
+          deadline=$((SECONDS + 620))
+          while :; do
+            state="$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' eie-neo4j)"
+            case "$state" in
+              "running healthy") break ;;
+              "running starting") ;;
+              *)
+                docker logs --tail 200 eie-neo4j || true
+                echo "NOT_RUN: Neo4j container is '${state}'"
+                exit 1
+                ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              docker logs --tail 200 eie-neo4j || true
+              echo "NOT_RUN: Neo4j not healthy within 620s ('${state}')"
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Require Redis, Neo4j, and both peers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in 6379:Redis 7687:Neo4j; do
+            port="${target%%:*}"; label="${target#*:}"
+            if ! timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}"; then
+              echo "NOT_RUN: ${label} is not accepting connections at 127.0.0.1:${port}"
+              exit 1
+            fi
+          done
+          ceg="$GITHUB_WORKSPACE/.ci-subjects/ceg-peer"
+          gate="$GITHUB_WORKSPACE/.ci-subjects/gate-peer"
+          test -d "$gate/constellation-gate" || { echo "NOT_RUN: Gate peer is missing"; exit 1; }
+          test "$(git -C "$ceg" rev-parse HEAD)" = "$CEG_SUBJECT_SHA"
+          test "$(git -C "$gate" rev-parse HEAD)" = "$GATE_SUBJECT_SHA"
+      - name: Build EIE virtualenv (.venv)
+        env:
+          SDK_TOKEN: ${{ secrets.SDK_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config --global url."https://x-access-token:${SDK_TOKEN}@github.com/".insteadOf "https://github.com/"
+          python -m venv .venv
+          PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" bash tools/deps/install_locked.sh full
+          git config --global --remove-section "url.https://x-access-token:${SDK_TOKEN}@github.com/"
+          .venv/bin/python -c "import app, pathlib; assert pathlib.Path(app.__file__).is_relative_to(pathlib.Path.cwd())"
+      - name: Build peer virtualenvs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ceg="$GITHUB_WORKSPACE/.ci-subjects/ceg-peer"
+          gate="$GITHUB_WORKSPACE/.ci-subjects/gate-peer"
+          python -m venv "$ceg/.venv"
+          PATH="$ceg/.venv/bin:$PATH" bash "$ceg/tools/deps/install_locked.sh" runtime
+          (cd "$ceg" && .venv/bin/python -c "import chassis.entrypoint, engine.graph.driver, uvicorn")
+          python -m venv "$gate/.venv"
+          "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --require-hashes --no-deps -r "$gate/constellation-gate/requirements.lock"
+          "$gate/.venv/bin/python" -m pip install --disable-pip-version-check --no-deps -e "$gate/constellation-gate"
+          ln -sfn "$gate/.venv" "$gate/constellation-gate/.venv"
+          "$gate/constellation-gate/.venv/bin/python" -c "import constellation_gate.api.main, uvicorn"
+      - name: Export seam harness inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "L9_SEAM_NEO4J_URI=bolt://127.0.0.1:7687"
+            echo "L9_SEAM_NEO4J_USER=neo4j"
+            echo "L9_SEAM_EIE_ROOT=$GITHUB_WORKSPACE"
+            echo "L9_SEAM_CEG_ROOT=$GITHUB_WORKSPACE/.ci-subjects/ceg-peer"
+            echo "L9_SEAM_GATE_ROOT=$GITHUB_WORKSPACE/.ci-subjects/gate-peer/constellation-gate"
+            echo "L9_SEAM_GATE_PYTHON=$GITHUB_WORKSPACE/.ci-subjects/gate-peer/.venv/bin/python"
+            echo "L9_SEAM_EIE_DATABASE_URL=postgresql+asyncpg://postgres:eie-test-password@localhost:5432/postgres"
+          } >> "$GITHUB_ENV"
+      - name: Contract test against the calling CEG commit
+        env:
+          TESTING: "true"
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. .venv/bin/python -m pytest tests/contracts/test_observed_association_mirror_contract.py \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "Seam pass: default (L9_SEAM_CONFIGURATION=default)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          L9_SEAM_CONFIGURATION: default
+        run: |
+          set -euo pipefail
+          echo "Seam pass: default (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD flags-off"
+          L9_SEAM_EIE_DATABASE_URL="$(.venv/bin/python - "$L9_SEAM_EIE_DATABASE_URL" eie_seam_default <<'PY'
+          import asyncio, sys
+
+          import asyncpg
+          from sqlalchemy.engine import make_url
+
+          base, name = make_url(sys.argv[1]), sys.argv[2]
+          admin = base.set(drivername="postgresql").render_as_string(hide_password=False)
+
+          async def create() -> None:
+              conn = await asyncpg.connect(admin)
+              try:
+                  await conn.execute(f'CREATE DATABASE "{name}"')
+              finally:
+                  await conn.close()
+
+          asyncio.run(create())
+          print(base.set(database=name).render_as_string(hide_password=False))
+          PY
+          )"
+          export L9_SEAM_EIE_DATABASE_URL
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[flags-off]"
+          )
+          PYTHONPATH=. .venv/bin/python - 1 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+              ids: list[str] = []
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::Seam pass default collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"Seam pass default: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
+      - name: "Seam pass: two-writer (L9_SEAM_CONFIGURATION=two-writer)"
+        env:
+          EIE_REQUIRE_INTEGRATION: '1'
+          TESTING: "true"
+          L9_SEAM_CONFIGURATION: two-writer
+        run: |
+          set -euo pipefail
+          echo "Seam pass: two-writer (L9_SEAM_CONFIGURATION=$L9_SEAM_CONFIGURATION): L5-GUARD unmapped, live; L10-c4 companion resync"
+          L9_SEAM_EIE_DATABASE_URL="$(.venv/bin/python - "$L9_SEAM_EIE_DATABASE_URL" eie_seam_two_writer <<'PY'
+          import asyncio, sys
+
+          import asyncpg
+          from sqlalchemy.engine import make_url
+
+          base, name = make_url(sys.argv[1]), sys.argv[2]
+          admin = base.set(drivername="postgresql").render_as_string(hide_password=False)
+
+          async def create() -> None:
+              conn = await asyncpg.connect(admin)
+              try:
+                  await conn.execute(f'CREATE DATABASE "{name}"')
+              finally:
+                  await conn.close()
+
+          asyncio.run(create())
+          print(base.set(database=name).render_as_string(hide_password=False))
+          PY
+          )"
+          export L9_SEAM_EIE_DATABASE_URL
+          cases=(
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[unmapped]"
+            "tests/integration/test_l5_guard_seam.py::test_the_probe_reads_the_ceg_state_and_writes_nothing[live]"
+            "tests/integration/test_two_writer_companion_resync_seam.py"
+          )
+          PYTHONPATH=. .venv/bin/python - 5 "${cases[@]}" <<'PY'
+          import sys
+
+          import pytest
+
+          class Count:
+              items = -1
+              ids: list[str] = []
+
+              def pytest_collection_finish(self, session):
+                  Count.items = len(session.items)
+                  Count.ids = [item.nodeid for item in session.items]
+
+          expected, cases = int(sys.argv[1]), sys.argv[2:]
+          rc = pytest.main(["--collect-only", "-p", "no:xdist", *cases], plugins=[Count()])
+          if rc != 0 or Count.items != expected:
+              print(f"::error::Seam pass two-writer collected {Count.items} case(s), expected {expected} (pytest exit {rc})")
+              sys.exit(1)
+          print(f"Seam pass two-writer: collected {Count.items} case(s)")
+          for nodeid in Count.ids:
+              print(f"  selected: {nodeid}")
+          PY
+          PYTHONPATH=. .venv/bin/python -m pytest "${cases[@]}" \
+            -p no:xdist \
+            --timeout=300 \
+            --tb=short \
+            -rfEs \
+            -v
