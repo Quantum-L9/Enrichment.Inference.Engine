@@ -61,14 +61,14 @@ def test_deep_dispatch_run_name_is_cores_title() -> None:
         "mode": "apply",
         "utc_slot": "2026-12-17",
         "deep_contract": "eie-deep/v1",
-        "dispatch_key": "nd1-741b56fe8e33ced65ba9d95d9f67fe6dce6c927b",
+        "dispatch_key": "nd1-0000000000000000000000000000000000000000",
     }
     title = _render(run_name, "workflow_dispatch", inputs)
     assert _parse_run_name(title) == (
         "apply",
         "2026-12-17",
         "eie-deep/v1",
-        "nd1-741b56fe8e33ced65ba9d95d9f67fe6dce6c927b",
+        "nd1-0000000000000000000000000000000000000000",
     )
 
 
