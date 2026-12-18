@@ -219,11 +219,10 @@ targets:
   # (only 80 and 443 public; 22 from the private network or C1). Deploy order:
   # Gate live first, then CEG, then EIE.
   #
-  # host_key: UNKNOWN until Provision Apply creates C2; the key is then read
-  # over a trusted channel and pinned here. UNKNOWN does not match the
-  # profile's host-key pattern, so l9-deploy refuses every release to this
-  # target until the real key replaces it (fail closed). Never hand-copy a
-  # key from a first-contact scan.
+  # host_key: C2's ed25519 host key after it was recreated and hardened
+  # (Provision Apply), as delivered by the CTO (2026-12-18), not taken from a
+  # first-contact scan. l9-deploy verifies the host against exactly this key;
+  # a changed key refuses the release.
   #
   # docker: verify never changes the host's Docker. ingress: none publishes no
   # host port at all (nothing binds 0.0.0.0 on C2); only Gate reaches EIE, over
@@ -242,7 +241,7 @@ targets:
       ssh:
         user: l9deploy
         port: 22
-      host_key: UNKNOWN
+      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv
     host:
       docker: verify
       backup_tools: postgres

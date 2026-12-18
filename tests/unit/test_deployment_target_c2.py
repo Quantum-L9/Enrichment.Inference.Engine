@@ -11,8 +11,8 @@
 
 C1 stays the internal platform and hosts the deployment runner; EIE, CEG and
 Constellation.Gate run on C2, server ``c2`` at 10.90.20.10. These tests pin the
-contract's target so it cannot drift back to C1 or open a port, and pin that
-the host key fails closed until Provision Apply supplies the real one.
+contract's target so it cannot drift back to C1 or open a port, and pin C2's
+host key as delivered after Provision Apply.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE = ROOT / ".l9" / "deployment.yaml"
 C1_ADDRESS = "46.62.243.82"
 C2_PRIVATE_ADDRESS = "10.90.20.10"
+C2_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv"
 # The v2 profile's host-key pattern (l9-deploy schemas/v2/deployment-profile.schema.json).
 HOST_KEY_PATTERN = re.compile(
     r"^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa)"
@@ -51,16 +52,16 @@ def test_no_target_names_c1() -> None:
     assert C1_ADDRESS not in PROFILE.read_text(encoding="utf-8")
 
 
-def test_host_key_fails_closed_until_it_is_pinned() -> None:
-    """UNKNOWN never matches the v2 host-key pattern, so l9-deploy refuses the target.
-
-    When Provision Apply supplies C2's key, it replaces UNKNOWN and must match the
-    pattern; a key that is neither is refused here.
-    """
+def test_host_key_is_c2s_pinned_key() -> None:
+    """The recreated, hardened C2's ed25519 host key, delivered after Provision Apply."""
     host_key = _profile()["targets"]["production"]["server"]["host_key"]
-    assert host_key == "UNKNOWN" or HOST_KEY_PATTERN.fullmatch(host_key)
-    if host_key == "UNKNOWN":
-        assert not HOST_KEY_PATTERN.fullmatch(host_key)
+    assert HOST_KEY_PATTERN.fullmatch(host_key)
+    assert host_key == C2_HOST_KEY
+
+
+def test_unknown_never_satisfies_the_host_key_pattern() -> None:
+    """The placeholder this target held before Provision Apply was refused by l9-deploy."""
+    assert not HOST_KEY_PATTERN.fullmatch("UNKNOWN")
 
 
 def test_ingress_publishes_no_port() -> None:
