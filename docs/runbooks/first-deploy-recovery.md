@@ -3,8 +3,10 @@
 **Scope.** Recovering `enrichment-inference-engine` after its **first** production deploy through
 l9-deploy fails (founder decision A4, 2026-12-11; lane spec
 `docs/campaigns/conv1210/lanes/A4-RECOVERY.md`). This document runs nothing and authorizes nothing:
-every host step is a protected-host action on C1 that the operator runs under its own explicit
-approval (Cursor-Governance `rules/93-c1-server-protection`). No agent runs them.
+every host step is a protected-host action on C2, the host EIE deploys to (l9-deploy ADR 0013;
+`.l9/deployment.yaml` `targets.production`), that the operator runs under its own explicit
+approval (the same protection Cursor-Governance `rules/93-c1-server-protection` gives C1). No agent
+runs them.
 
 The cross-service procedure, and why rollback cannot apply, are in Quantum-L9/Constellation.Gate
 `docs/runbooks/l9-deploy-go-live.md`, section 6. l9-deploy paths below are at
@@ -75,7 +77,7 @@ Then decide:
 
 l9-deploy has no teardown capability (Gate runbook, section 6.4: no CLI command, Compose helper or
 workflow stops a release; `ansible/playbooks/decommission.yml:21-28` stops every project on the host
-and must not be used). The operator, on C1, under explicit approval:
+and must not be used). The operator, on C2, under explicit approval:
 
 ```bash
 docker inspect --format '{{.Config.Image}} {{.Image}}' enrichment-inference-engine-app-1   # record for the incident
