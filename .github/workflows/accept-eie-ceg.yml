@@ -157,7 +157,11 @@ jobs:
       - name: Prove the calling CEG revision is trusted
         id: trusted_ceg
         env:
-          PROOF_REPOSITORY: Quantum-L9/Cognitive.Engine.Graphs
+          # The caller, already required to be Cognitive.Engine.Graphs above;
+          # named from github.repository so this file names no CEG coordinate
+          # (tests/contracts/test_native_yaml_integrity.py: a workflow naming
+          # CEG reads its pin, and this one tests the calling commit instead).
+          PROOF_REPOSITORY: ${{ github.repository }}
           PROOF_REVISION: ${{ github.sha }}
           GH_TOKEN: ${{ secrets.SDK_TOKEN }}
         shell: bash
@@ -188,7 +192,7 @@ jobs:
       - name: Checkout the calling Cognitive.Engine.Graphs commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Quantum-L9/Cognitive.Engine.Graphs
+          repository: ${{ github.repository }}
           ref: ${{ steps.trusted_ceg.outputs.revision }}
           path: .ci-subjects/ceg-peer
           persist-credentials: false
