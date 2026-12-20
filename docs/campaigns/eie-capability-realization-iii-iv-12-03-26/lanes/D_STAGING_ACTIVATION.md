@@ -9,8 +9,8 @@ operator sets deployment values.
 | # | Precondition | How to check | Known today |
 |---|---|---|---|
 | 1 | CEG #807, EIE #606 and IB-Odoo_19 #827 are merged and deployed to staging | deployed revisions | all three open |
-| 2 | The staging CEG pack declares the mapping: Facility `refnamespace: res.partner`, the `/v1/sync/transacted-with` endpoint, the Odoo `observedfrom` key | the pack the staging CEG serves | not in any spec file yet (CEG #804 and EIE #603 own the files) |
-| 3 | EIE's `domains/plasticos/spec.yaml` carries the same declaration | `tests/contracts/test_observed_association_mirror_contract.py` | not yet |
+| 2 | The staging CEG pack declares the mapping: Facility `refnamespace: res.partner`, the `/v1/sync/transacted-with` endpoint, the Odoo `observedfrom` key | the pack the staging CEG serves | in CEG's design pack 1.7.0 (CEG #821, open, stacked on #804); the operator publishes the staging pack from it |
+| 3 | EIE's published `domains/plasticos` cartridge carries the same declaration | `python -m scripts.domain_spec_operator show-effective`; `tests/contracts/test_observed_association_mirror_contract.py` | **BLOCKED (BLOCKERS D-7):** EIE's publication refuses a relationship endpoint, so no published cartridge can declare it yet |
 | 4 | Staging Neo4j is Enterprise 5.7+ with GDS | `CALL dbms.components()` | UNKNOWN |
 | 5 | Gate's staging caller policy lists `observed-association-ingest` for the Odoo consumer key, with idempotency required | Gate staging config | UNKNOWN |
 | 6 | Odoo publishes Facility nodes to staging (`plasticos.gate.graph_sync_mode`, the three pack-name parameters) | Odoo system parameters | UNKNOWN |

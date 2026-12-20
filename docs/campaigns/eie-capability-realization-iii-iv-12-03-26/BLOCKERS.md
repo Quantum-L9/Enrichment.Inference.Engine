@@ -50,3 +50,16 @@ The rows above are kept as written. This table says where each one stands after 
 repositories, and a CEG peer pin that contains #807. R11, R12 and R13 are recorded from CEG's own real-graph
 witness instead (CEG `tests/integration/test_plasticos_relationship_intelligence.py`), which starts at CEG's `sync`
 handler, not at Gate.
+
+## Finding of 2026-12-20, second pass: W3-M cannot be published (D-7)
+
+The rows above are kept as written. This is a new blocker, found when the mirror edit was tried.
+
+| Id | Blocker | Evidence | What clears it |
+|---|---|---|---|
+| D-7 | **A published EIE cartridge cannot carry a relationship endpoint.** EIE's native schema requires `targetnode` and `idproperty` on every `sync.endpoints[]` entry, so the admitted `/v1/sync/transacted-with` endpoint (`targetedge`, `fromnode`, `tonode`, `observedfrom`) is refused at publication. The run-time resolver does read it: in `local`, `dev` and `test`, where an unpublished spec is allowed, the same file loads and the mapping resolves, which is how the synthetic-tenant proof passed. Staging and production require a published spec. | `app/engines/domain_spec_schema.py` `_sync`; `python -m scripts.domain_spec_operator publish` on `domains/plasticos/spec.yaml` plus the UP-9 text, in an isolated scratch store: `{"status": "refused", "error": "sync.targetnode must be a nonempty string"}`. `scripts/check_domain_compatibility.py` against CEG #821's pack reports `eie_native: Failed` with the same reason. `packet_router.requires_published_specs`, `UNPUBLISHED_SPEC_ENVIRONMENTS`. | An EIE change, not yet authorized: the native schema admits the grammar `app/engines/observed_association_contract.py` already resolves (relationship endpoints, `observedfrom`, `refnamespace`), and the pair rule set (`eie-ceg-sync/v2`, hash-pinned in `tests/fixtures/ceg/plasticos.pair.json`) says how a relationship endpoint is compared with CEG's. Both sit on #603's files. Then W3-M (cartridge 0.6.5, CEG pin moved to the pack change) and W5-P. |
+
+**Consequences.** W3-M is not done and W5-P is not written. The CEG side of the mapping is published as CEG #821
+(pack 1.7.0, stacked on CEG #804). Staging activation ([lanes/D_STAGING_ACTIVATION.md](lanes/D_STAGING_ACTIVATION.md))
+stops at its precondition 3 until D-7 is cleared: EIE in staging would skip every Odoo association with
+`observed_association_skipped_*`, because its published cartridge declares no mapping.
