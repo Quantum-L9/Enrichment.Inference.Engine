@@ -251,25 +251,16 @@ def _envelope(payload: object) -> tuple[str, Decimal, list[Any]]:
     return key, money(budget), candidates
 
 
-def _candidate(
-    raw: object, config: DomainEnrichmentConfig, focus_fields_enabled: bool
-) -> tuple[str, dict[str, Any] | None]:
-    if not isinstance(raw, Mapping):
-        return "invalid_candidate", None
-    known = _CANDIDATE_KEYS | {FOCUS_FIELDS} if focus_fields_enabled else _CANDIDATE_KEYS
-    if raw.keys() - known:
-        return "invalid_candidate", None
-    focus: list[str] | None = None
-    if FOCUS_FIELDS in raw:
-        focus = _focus_fields(raw[FOCUS_FIELDS])
-        if focus is None:
-            return "invalid_candidate", None
-    entity_id = raw.get("entity_id")
-    if not isinstance(entity_id, str) or not entity_id.strip() or len(entity_id) > _MAX_ID_LENGTH:
-        return "invalid_entity_id", None
-    entity = raw.get("entity")
-    if not isinstance(entity, Mapping):
-        return "invalid_entity", None
+def _candidate_focus(raw: Mapping[str, Any]) -> tuple[list[str] | None, bool]:
+    """`(focus, malformed)`. Absent `focus_fields` is `(None, False)`."""
+    if FOCUS_FIELDS not in raw:
+        return None, False
+    focus = _focus_fields(raw[FOCUS_FIELDS])
+    return focus, focus is None
+
+
+def _field_confidences(raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The candidate's confidence map, or None when any entry is malformed."""
     confidences = raw.get("field_confidences", {})
     if confidences is None:
         confidences = {}
@@ -280,21 +271,54 @@ def _candidate(
         and 0.0 <= value <= 1.0
         for name, value in confidences.items()
     ):
-        return "invalid_field_confidences", None
+        return None
+    return dict(confidences)
+
+
+def _candidate_node_label(
+    raw: Mapping[str, Any], config: DomainEnrichmentConfig
+) -> tuple[str | None, str]:
+    """`(node_label, "")` when the cartridge declares the node, else `(None, reason)`."""
     node_label = raw.get("node_label")
     if node_label is None:
         node_label = default_node_label(config)
         if node_label is None:
-            return "node_label_required", None
+            return None, "node_label_required"
     if not isinstance(node_label, str) or node_label not in config.node_schemas:
-        return "node_not_declared", None
+        return None, "node_not_declared"
     if node_properties(config.raw_spec, node_label) is None:
-        return "node_not_declared", None
+        return None, "node_not_declared"
+    return node_label, ""
+
+
+def _candidate(
+    raw: object, config: DomainEnrichmentConfig, focus_fields_enabled: bool
+) -> tuple[str, dict[str, Any] | None]:
+    if not isinstance(raw, Mapping):
+        return "invalid_candidate", None
+    known = _CANDIDATE_KEYS | {FOCUS_FIELDS} if focus_fields_enabled else _CANDIDATE_KEYS
+    if raw.keys() - known:
+        return "invalid_candidate", None
+    focus, malformed_focus = _candidate_focus(raw)
+    if malformed_focus:
+        return "invalid_candidate", None
+    entity_id = raw.get("entity_id")
+    if not isinstance(entity_id, str) or not entity_id.strip() or len(entity_id) > _MAX_ID_LENGTH:
+        return "invalid_entity_id", None
+    entity = raw.get("entity")
+    if not isinstance(entity, Mapping):
+        return "invalid_entity", None
+    confidences = _field_confidences(raw)
+    if confidences is None:
+        return "invalid_field_confidences", None
+    node_label, node_error = _candidate_node_label(raw, config)
+    if node_error or node_label is None:
+        return node_error or "node_not_declared", None
     candidate: dict[str, Any] = {
         "entity_id": entity_id,
         "node_label": node_label,
         "entity": dict(entity),
-        "field_confidences": dict(confidences),
+        "field_confidences": confidences,
     }
     if focus is not None:
         # Stored with the candidate, as received: the run reads its focus from
@@ -614,23 +638,30 @@ class SweepRunner:
             stats=run.stats,
         )
 
-    async def _run(self, record: SweepRecord, run: _Run) -> None:
+    def _load_for_run(self, record: SweepRecord, run: _Run) -> DomainEnrichmentConfig | None:
         try:
-            config = self._load(record.tenant_id)
+            return self._load(record.tenant_id)
         except Exception as exc:
             logger.warning(
                 "enrichment_sweep.cartridge_unavailable", tenant=record.tenant_id, error=str(exc)
             )
             for candidate in record.candidates:
                 run.skip(candidate["entity_id"], "cartridge_unavailable")
-            return
+            return None
 
-        assessed = await self._assess_all(record, run)
+    @staticmethod
+    def _skip_without_gaps(assessed: Sequence[Readiness], run: _Run) -> None:
         for readiness in assessed:
             if not readiness.has_gaps:
                 run.skip(readiness.entity_id, "no_readiness_gaps")
-        ranked = rank(assessed)
 
+    async def _enrich_ranked(
+        self,
+        record: SweepRecord,
+        config: DomainEnrichmentConfig,
+        ranked: Sequence[Readiness],
+        run: _Run,
+    ) -> None:
         candidates = {c["entity_id"]: c for c in record.candidates}
         estimate = reservation_estimate(self._settings)
         for index, readiness in enumerate(ranked):
@@ -649,6 +680,15 @@ class SweepRunner:
                     run.skip(remaining.entity_id, stop)
                 return
             await self._save(record, run)
+
+    async def _run(self, record: SweepRecord, run: _Run) -> None:
+        config = self._load_for_run(record, run)
+        if config is None:
+            return
+
+        assessed = await self._assess_all(record, run)
+        self._skip_without_gaps(assessed, run)
+        await self._enrich_ranked(record, config, rank(assessed), run)
 
     async def _assess_all(self, record: SweepRecord, run: _Run) -> list[Readiness]:
         """CEG readiness for every candidate, batch by batch; the rest are skipped."""
