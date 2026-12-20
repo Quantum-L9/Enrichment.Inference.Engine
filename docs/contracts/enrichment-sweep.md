@@ -43,17 +43,23 @@ Rollout precondition: the deployed Gate is at or after `142dec4`.
 | Action | Top-level members | Required |
 | --- | --- | --- |
 | `enrichment-sweep` | `candidates`, `daily_budget_usd`, `idempotency_key` | all three |
-| `enrichment-sweep` candidate | `entity_id`, `entity`, `node_label`, `field_confidences` | `entity_id`, `entity` |
+| `enrichment-sweep` candidate | `entity_id`, `entity`, `node_label`, `field_confidences`, `focus_fields` (revision 1) | `entity_id`, `entity` |
 | `enrichment-sweep-results` | `sweep_id`, `cursor` | `sweep_id` |
 
 Any other member is refused (`invalid_request` for the envelope, `invalid_candidate`
 for a candidate). `enrichment-sweep-results` takes no `idempotency_key`.
+
+`focus_fields` is revision 1 (2026-12-20, section 8): optional, and known to the
+server only while `L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED` is true. With that
+setting false (the default) it is "any other member": the candidate that carries
+it is rejected `invalid_candidate`, as before the revision.
 
 ## 2. Settings
 
 | Setting (env) | Default | Meaning |
 | --- | --- | --- |
 | `L9_ENRICHMENT_SWEEP_ENABLED` | `false` | Feature flag. |
+| `L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED` | `false` | Accept the candidate member `focus_fields` (revision 1, section 8). Off: the member is unknown and its candidate is rejected `invalid_candidate`. |
 | `L9_SWEEP_MAX_DAILY_BUDGET_USD` | `5.0` | Deployment ceiling on any requested daily budget. |
 | `L9_SWEEP_MAX_CANDIDATES_PER_REQUEST` | `500` | Candidates accepted per request; the rest are rejected. |
 | `L9_SWEEP_RESULT_TTL_HOURS` | `72` | How long a sweep is kept after it completes. |
@@ -77,7 +83,8 @@ turns the flag on only after its Gate owns `enrichment-sweep` and
       "entity_id": "<consumer record id>",
       "node_label": "<optional: a node the tenant's cartridge declares>",
       "entity": {"...": "the record's current values"},
-      "field_confidences": {"<field>": 0.7}
+      "field_confidences": {"<field>": 0.7},
+      "focus_fields": ["<optional, revision 1: a field name>"]
     }
   ],
   "daily_budget_usd": 2.5,
@@ -87,6 +94,9 @@ turns the flag on only after its Gate owns `enrichment-sweep` and
 
 * `node_label` may be omitted only when the cartridge declares exactly one node.
 * `field_confidences` is optional; values are numbers in [0, 1].
+* `focus_fields` is optional (revision 1, section 8): a nonempty list of unique,
+  nonblank field-name strings. It only narrows the targets CEG's readiness
+  names for that candidate. Off by default on the server (section 2).
 * Unknown members are refused.
 
 ### 3.2 Response (immediate)
@@ -111,6 +121,10 @@ per tenant (the chassis-resolved tenant, never a payload field):
   invalid is refused `invalid_request`, as the original would have been.
 * The mapping lives as long as the sweep (section 6.3). A key reused after its
   sweep has been deleted starts a new sweep.
+* `focus_fields` (revision 1) is part of the replayed `candidates` this rule
+  ignores: each accepted candidate is stored with the `focus_fields` it was
+  first sent with, the run reads its focus from that stored candidate, and a
+  replay that sends another focus, or none, changes nothing.
 
 Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
 `invalid_field_confidences`, `node_label_required`, `node_not_declared`,
@@ -153,7 +167,12 @@ Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
 4. **Targets.** CEG's `critical_gaps` then `enrichment_targets`, deduplicated.
    Names the cartridge does not declare on the candidate's node are dropped and
    counted (`stats.targets_dropped_undeclared`). A candidate left with no
-   target is skipped (`no_declared_targets`).
+   target is skipped (`no_declared_targets`). Revision 1 (section 8): for a
+   candidate that sent `focus_fields`, the targets that remain are then
+   narrowed to the names its `focus_fields` lists, in the order above; the
+   others are dropped and counted (`stats.targets_dropped_unfocused`), and a
+   candidate left with no target is skipped (`no_focus_targets`). A candidate
+   that sent no `focus_fields` is not narrowed.
 5. **Converge.** Each selected candidate runs the canonical converge path
    (`handlers.handle_converge`) with a request v2 body
    (`docs/contracts/converge/request.v2.md`): the tenant's cartridge pinned to
@@ -199,7 +218,9 @@ Rejection reasons: `invalid_candidate`, `invalid_entity_id`, `invalid_entity`,
 ## 5. Failure rule
 
 Nothing is enriched without CEG's readiness for that candidate, and nothing
-stands in for it: there is no local readiness estimate.
+stands in for it: there is no local readiness estimate. A candidate's
+`focus_fields` (revision 1, section 8) is not readiness and never stands in for
+it: a field is enriched only when CEG's readiness named it.
 
 | Condition | Skip reason (per candidate) |
 | --- | --- |
@@ -241,7 +262,15 @@ stands in for it: there is no local readiness estimate.
   effective budget. `remaining_usd` also subtracts reservations in flight.
 * `stats` is additive to the lane's response shape: counters by skip reason
   plus `enriched`, `targets_dropped_undeclared` and the
-  `converge_state_<state>` counters of section 3.4 step 5.
+  `converge_state_<state>` counters of section 3.4 step 5. Revision 1
+  (section 8) adds `targets_dropped_unfocused`, present only in a sweep in
+  which an accepted candidate sent `focus_fields`.
+* `skipped[].reason` is one of: `readiness_disabled`, `readiness_refused`,
+  `readiness_failed`, `readiness_malformed`, `readiness_absent`,
+  `cartridge_unavailable`, `no_readiness_gaps`, `no_declared_targets`,
+  `no_focus_targets` (revision 1; only for a candidate that sent
+  `focus_fields`), `budget_exhausted`, `budget_ledger_unavailable`,
+  `converge_failed`, `sweep_failed`.
 
 ### 6.3 Read-only and retention
 
@@ -268,3 +297,58 @@ begins with the code:
 | `cartridge_unavailable` | The tenant's cartridge cannot be loaded. |
 | `sweep_store_unavailable` | The database cannot record or read the sweep. |
 | `sweep_not_found` | No such sweep for this tenant (or it has expired). |
+
+## 8. Revision 1 (2026-12-20, additive)
+
+Campaign closed-loop enrichment, work package WP2.4 (ADR-014). The two actions,
+their envelopes, their replies and every rule above are unchanged; the revision
+adds one optional candidate member, one skip reason and one counter. The server
+accepts the member only while `L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED` is true
+(default `false`), so a deployment that has not turned it on behaves exactly as
+before the revision, and so does any request that sends no `focus_fields`.
+
+### 8.1 `focus_fields` (optional candidate member)
+
+The fields the consumer wants researched for that candidate, for example the
+fields CEG's match response named as affecting an active match, carried
+verbatim.
+
+| Member | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `focus_fields` | nonempty list of unique, nonblank strings | no | Field names. A filter on the candidate's readiness targets. |
+
+Rules:
+
+- **A filter, never a replacement.** The candidate's targets are the targets of
+  section 3.4 step 4 (named by CEG's readiness for that candidate and declared
+  by the cartridge on its node) that `focus_fields` also lists. A focus name
+  CEG's readiness did not name, or that the cartridge does not declare, is
+  never enriched. `focus_fields` is not sent to CEG and does not change
+  readiness, ranking (section 3.4 step 3), the budget rule (section 4) or the
+  converge body's shape: only its `targets` list is shorter.
+- **Order.** The kept targets keep the order of section 3.4 step 4. The order of
+  `focus_fields` means nothing.
+- **Empty intersection.** A candidate whose targets share no name with its
+  `focus_fields` is skipped `no_focus_targets`. Nothing is reserved or spent
+  for it. A candidate with no declared target at all is still
+  `no_declared_targets`, whether or not it sent `focus_fields`.
+- **Malformed.** A `focus_fields` that is not a list, is empty, or holds an entry
+  that is not a string, is blank, or repeats an earlier entry rejects that
+  candidate `invalid_candidate`. The other candidates go on.
+- **Setting off.** `focus_fields` is an unknown member: the candidate is
+  rejected `invalid_candidate` (section 1.1). The setting is read when the
+  request is accepted. A sweep already accepted keeps the focus stored with
+  its candidates whatever the setting says later.
+- **Replay.** Section 3.3 holds: the focus that applies is the one stored with
+  the candidate when the sweep was first accepted.
+
+### 8.2 What a consumer sees
+
+| Where | New value | When |
+| --- | --- | --- |
+| `enrichment-sweep` reply | none. `rejected[].reason` stays in the list of section 3.3; a refused `focus_fields` is `invalid_candidate`. | — |
+| `enrichment-sweep-results` `skipped[].reason` | `no_focus_targets` | Only for a candidate that sent `focus_fields`. |
+| `enrichment-sweep-results` `stats` | `no_focus_targets` (count of those skips) | Only when at least one such skip happened. |
+| `enrichment-sweep-results` `stats` | `targets_dropped_unfocused` (integer >= 0): declared readiness targets that `focus_fields` filtered out, summed over the sweep's candidates. Targets counted in `targets_dropped_undeclared` are not counted again. | Only in a sweep in which at least one accepted candidate sent `focus_fields`; from the run's first saved progress, `0` included. |
+
+A consumer that never sends `focus_fields` sees none of these.
