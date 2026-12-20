@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -126,3 +127,28 @@ async def test_results_and_progress_survive_a_restart(store: PgSweepStore) -> No
     rows = await restarted.results_page(record.sweep_id, 0, 10)
     assert [r.entity_id for r in rows] == ["rec-1"]
     assert await restarted.get_sweep("othertenant", record.sweep_id) is None
+
+
+@pytest.mark.asyncio
+async def test_a_candidates_focus_is_stored_as_received_and_a_replay_keeps_the_first(
+    store: PgSweepStore,
+) -> None:
+    """Contract sections 3.3 and 8.1: the focus that applies is the one first stored."""
+    focus = ["zone_count", "dock_doors"]  # as received: not sorted, not deduplicated here
+    with_focus = {"entity_id": "rec-1", "node_label": "Depot", "entity": {}, "focus_fields": focus}
+    without = {"entity_id": "rec-2", "node_label": "Depot", "entity": {}}
+    first = replace(_record("k-3"), candidates=(with_focus, without))
+    _, created = await store.create_sweep(first)
+    assert created
+
+    other = {**with_focus, "focus_fields": ["something_else"]}
+    replayed, created_again = await PgSweepStore().create_sweep(
+        replace(_record("k-3"), candidates=(other, {**without, "focus_fields": focus}))
+    )
+    assert not created_again
+    assert replayed.candidates == (with_focus, without)
+
+    stored = await PgSweepStore().get_sweep(TENANT, first.sweep_id)
+    assert stored is not None
+    assert stored.candidates[0]["focus_fields"] == focus
+    assert "focus_fields" not in stored.candidates[1]

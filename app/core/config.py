@@ -246,6 +246,12 @@ class Settings(BaseSettings):
     # bounds whatever daily budget a consumer requests; the effective daily
     # budget per tenant per UTC day is min(request, ceiling). C-09: L9_ names.
     l9_enrichment_sweep_enabled: bool = False
+    # Candidate member `focus_fields` (contract section 8, revision 1). Off by
+    # default: the member is then an unknown candidate member and that
+    # candidate is rejected `invalid_candidate`, as before the revision. On: a
+    # candidate may name the fields it wants researched; they only narrow the
+    # targets CEG's readiness named, never add one.
+    l9_enrichment_sweep_focus_fields_enabled: bool = False
     l9_sweep_max_daily_budget_usd: float = Field(default=5.0, gt=0)
     l9_sweep_max_candidates_per_request: int = Field(default=500, gt=0)
     l9_sweep_result_ttl_hours: float = Field(default=72.0, gt=0)
