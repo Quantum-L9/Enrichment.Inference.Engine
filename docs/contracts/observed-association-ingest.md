@@ -38,8 +38,9 @@ and listed in `app.main.RUNTIME_ALLOWED_ACTIONS`. It is in
 by its own flag. Gate refuses a whole registration that names an action it does
 not own (GATE-OWN-01), so turn the flag on only where the deployed Gate owns the
 action: owner `eie`, class `CONSUMER_ACTIONS`, in `WORKER_OWNED_RETRY_ACTIONS`
-(Constellation.Gate PR #117, **pending, not merged**;
-`docs/contracts/observed-association-ingest-route.md` on that branch).
+(Constellation.Gate PR #117, merged; this repository's Gate peer pin is `1b599afb`,
+`.github/workflows/ci.yml` `GATE_SUBJECT_SHA`; the route contract is
+`docs/contracts/observed-association-ingest-route.md` in Constellation.Gate).
 
 ## 2. Request `l9.observed_association_ingest/v1`
 

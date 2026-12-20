@@ -196,9 +196,9 @@ UP marked **rejected** or **superseded** is not in force.
 | UP-4 | Odoo structural translation rule in EIE's adapter: model `a.b.c` → object type `a_b_c`; category = the source model token in upper snake; type id `1`; direction = the payload's `from`/`to`. No model list, business word or direction logic in the adapter. | **Confirmed (OD-21).** Earlier reading of OD-3 and OD-14 §2 (provider-specific structural translation at the adapter boundary) as implementation. The **values** it produces for a given source model are mapping data, admitted at G3 (UP-9 (c)). | G3 (values only) | W1 payload builder, W3 adapter |
 | UP-5 | No time field in v1. | **Confirmed (OD-21).** Earlier reading of OD-9 + IC-5. `source_revision` is not a verified revision contract, so Odoo `write_date` is never carried there. `expires_at` stays unused unless G3 confirms a meaning (only CEG scoring honours `expires_at`, never a gate or GDS: BLOCKERS P-7). | G3 (expiry meaning only) | W1, W3 |
 | UP-6 | EIE ingress provider binding: admit `provider` only when the Gate-attested `packet.provenance.original_source_node` is on that provider's allow-list (default empty); require `observed_association_send_enabled` so CEG cross-checks every row. No CEG-side writer binding. | **Confirmed (OD-21).** Earlier reading of OD-8 + OD-3. This is existing enforcement reused. | — | W3 |
-| UP-7 | Odoo publisher shape: a dedicated association outbox model, an `ir.cron` created `active=False`, a new root ADR-023, module version bumps. These are "Ask" items under Odoo `AGENTS.md:94-96`. Publishing uses an explicit company allow-list and an `is_private = False` filter, never superuser visibility alone. | **Open**, part of **G2-Odoo**, which is requested only after G3 answers UP-9. OD-6 already covers the isolation rule. | G2-Odoo | W1 |
+| UP-7 | Odoo publisher shape: a dedicated association outbox model, an `ir.cron` created `active=False`, a new root ADR-023, module version bumps. These are "Ask" items under Odoo `AGENTS.md:94-96`. Publishing uses an explicit company allow-list and an `is_private = False` filter, never superuser visibility alone. | **Authorized 2026-12-20 (OD-29, §G), as amended there** (a bridge module, withdrawal v1, the next free ADR number). Before that: open, part of **G2-Odoo**. OD-6 already covers the isolation rule. | G2-Odoo | W1 |
 | UP-8 | No retraction in v1; recorded as a production blocker. | **Superseded by OD-16.** Withdrawal is a production blocker with a defined direction, coordinated with the CEG CTO (BLOCKERS P-7). Development proceeds. | — | None in development |
-| UP-9 | **First fixture, smallest viable alternative under OD-15:** a facility-pair aggregate on the existing `TRANSACTED_WITH`, sourced from closed `plasticos.load` rows. Detail in §D.1. | **Not admitted (OD-25); preferred candidate.** G3 waits on CEG coordination (OD-25 questions, BLOCKERS P-11/P-12). Introduces no node type, edge type or semantic primitive. Synthetic acceptance proceeds without it. | G3 | W1, W4-M, W3-M, W5-P |
+| UP-9 | **First fixture, smallest viable alternative under OD-15:** a facility-pair aggregate on the existing `TRANSACTED_WITH`, sourced from closed `plasticos.load` rows. Detail in §D.1. | **Admitted for staging qualification 2026-12-20 (OD-28, OD-29, §G); production activation not decided.** Before that: not admitted (OD-25); preferred candidate. Introduces no node type, edge type or semantic primitive. | G3 | W1, W4-M, W3-M, W5-P |
 
 ### D.1 UP-9: why not per-transaction, and the load-pair aggregate
 
@@ -265,6 +265,46 @@ Resumption prerequisites are in [lanes/IV_RESIDUALS.md](lanes/IV_RESIDUALS.md) �
   Neo4j (OD-12, OD-14 §6).
 - Writing to Gate, Odoo or CEG, or EIE product code, outside a work unit **G2** authorized (OD-12; OD-24 authorizes
   W2, W3, W4-S, W5-S and IV rows 23–25 only; Odoo W1 is deferred).
-- Changing a tenant spec before **G3** (UP-9, not admitted: OD-25).
+- Changing a tenant spec before **G3** (UP-9, not admitted: OD-25). **Since 2026-12-20 (§G):** G3 is admitted for
+  staging qualification only; the production send and ingest flags stay off.
 - Recording any CEG decision (D3, D4) or any N16 status in another repository's ledger (OD-17).
 - Treating any UP or CU entry as authority before its gate.
+
+## G. Lane D records of 2026-12-20 (relationship intelligence)
+
+Governed session `session_013kCcgPP2Bbx3AofceiaLqc`, 2026-12-20. Lane D runs beside lanes A (enrichment) and B
+(learning) and joins them at one combined qualification. The classes are those of the table at the top of this file.
+
+| Id | Class | Decision (index) | Operator words (exact extract) |
+|---|---|---|---|
+| OD-28 | OP | Lane D starts now. G3 is to be closed on the UP-9 values: the existing `TRANSACTED_WITH`, Facility to Facility, sourced from the closed-load facility pair, one relationship per ordered pair. W1 is to be implemented, with withdrawals. Results reach live matching only after the combined qualification. | "Start D now, concurrently with A and B." / "integrate its results into live matching only after the three lanes pass a combined qualification." / "complete G3 and the associated UP-9 decision for the existing directed relationship:" / "The first source should remain the previously proposed closed-load facility pair." / "One relationship per ordered facility pair, not one per load." / "Both facilities must have verified identities." / "Repeated transactions must not produce duplicate relationships." / "A reopened or invalidated load must not erase a relationship still supported by other valid loads." / "No new relationship vocabulary is necessary." / "Implement the previously deferred W1 work unit." / "Reuse existing outbox and publisher patterns." / "Emit the existing observed-association-ingest contract." / "Preserve stable evidence identity across delivery retries." / "Support corrections and withdrawals." / "Prove the projection consumes only qualified evidence, and close any remaining filtering gap before admission." / "facilities without trading history must remain unknown, not automatically become poor candidates." / "Test cold-start facilities independently and ensure genuinely better new buyers can outrank historical partners." |
+| OD-29 | AR | The operator approved the assistant's Lane D plan in that session. The plan recorded three decisions, listed below. The content is assistant-authored; the approval is the operator's. | Plan approval in session `session_013kCcgPP2Bbx3AofceiaLqc` (plan section "Decisions approving this plan records"). |
+
+**OD-29, as approved:**
+
+1. **G3, scoped.** UP-9 is admitted for **staging qualification**, with the values of §D.1 unchanged: Facility
+   `refnamespace: res.partner`; a `TRANSACTED_WITH` sync endpoint (`fromnode: Facility`, `tonode: Facility`);
+   `observedfrom {provider: odoo, fromobjecttype: res_partner, toobjecttype: res_partner, associationcategory:
+   PLASTICOS_LOAD, associationtypeid: 1}`; direction pickup site to delivery site. This supersedes OD-25's "not yet"
+   for the spec files. The production send and ingest flags stay off. Production activation is decided at the combined
+   A+B+D qualification.
+2. **G2-ODOO.** W1 is authorized with these Odoo `AGENTS.md` "Ask" items: one new bridge module, one new model (the
+   association outbox), one new `ir.cron` created `active=False`, one Gate integration change (the consumer action
+   `observed-association-ingest`), and one new ADR.
+3. **OD-25 question 4** (whether `TRANSACTED_WITH` should influence matching, and under which policy) stays open
+   until the combined qualification, on the measured evidence below.
+
+**The five OD-25 questions, as they stand on 2026-12-20.** Evidence is in Cognitive.Engine.Graphs: PR #807 (open, not
+merged), `docs/evidence/p11-p12-louvain-disposition.md` and `docs/evidence/lane-d-relationship-intelligence.md`.
+
+| # | Question | Status | Evidence |
+|---|---|---|---|
+| 1 | Tenant isolation in Louvain projections and community persistence | Answered: opt-in `gds_tenant_scoped_projection_enabled` projects and writes per tenant. Observed on the PlasticOS pack: two tenants in one database share no community. | CEG `engine/gds/scheduler.py` `louvain_projection_cypher`; CEG `tests/integration/test_plasticos_relationship_intelligence.py` (R12) |
+| 2 | Exclusion of withdrawn, expired, negative or invalid evidence | Answered once CEG #807 merges: withdrawn and expired were already opt-in; negative, reported and inferred evidence are left out by the new default-off `gds_projection_qualified_evidence_enabled`. | CEG #807; CEG `tests/integration/m2_gds/test_qualified_evidence.py` |
+| 3 | Scoring for facilities with and without transaction history | Measured on the PlasticOS pack (bias 0.92, weight 0.1): a trading buyer scores 0.92 on `community_match`; a facility with no qualified relationship scores 0.5 with `communitymatch_singleton_as_unknown_enabled` and 0.2 without it. | CEG `docs/evidence/lane-d-relationship-intelligence.md` (R11, R13) |
+| 4 | Whether `TRANSACTED_WITH` should influence matching, and under which policy | **Open** (OD-29 item 3). Measured bound: the historical partner leads an otherwise equal new buyer by 0.042; a better-placed new buyer ranks first. Odoo sends no `community_id` in a match request today, so no live ranking moves until one is supplied. | Same evidence; IB-Odoo_19 `plasticos_gate`, `plasticos_matching` (no `community_id`) |
+| 5 | Stable identity and correct retraction when facilities or their eligibility change | Answered in design: one `evidence_ref` per ordered pair; withdrawal v1 exists (EIE #548, CEG #666); the Odoo publisher withdraws a pair only when an endpoint stops being eligible, never while the pair is still supported. Proven end to end only when W1 and W5-P exist. | EIE `app/services/crm/observed_association_core.py`; W1 amendment |
+
+**What this section does not authorize:** merging any PR; any production flag; any deploy; activating the Odoo cron;
+a transaction-based history source (rejected in §D.1; the legacy ERP import creates no `plasticos.load` rows, so the
+backfill covers Odoo-native closed loads only).
