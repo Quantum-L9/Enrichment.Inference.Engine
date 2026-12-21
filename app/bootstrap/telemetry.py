@@ -27,13 +27,27 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 logger = structlog.get_logger(__name__)
 
+_SDK_DISABLED_VALUES = frozenset({"1", "true", "yes"})
+
+
+def _sdk_disabled() -> bool:
+    """True when the OpenTelemetry SDK disable flag is set."""
+    return os.getenv("OTEL_SDK_DISABLED", "").strip().lower() in _SDK_DISABLED_VALUES
+
 
 def setup_telemetry(app: FastAPI, service_name: str | None = None) -> None:
     """Configure OpenTelemetry at the FastAPI composition boundary.
 
     Sets up distributed tracing, metrics collection, and context propagation
     across service boundaries. Instruments HTTPX and Redis clients automatically.
+
+    ``OTEL_SDK_DISABLED`` skips exporter and instrumentor setup so a process
+    with no collector does not start OTLP gRPC threads.
     """
+    if _sdk_disabled():
+        logger.info("otel_disabled", reason="OTEL_SDK_DISABLED")
+        return
+
     resolved_name = service_name or os.getenv("OTEL_SERVICE_NAME", "enrichment-engine")
     environment = os.getenv("ENVIRONMENT", "development")
 
