@@ -20,7 +20,7 @@
 #
 # FastAPI allowlist (imports from fastapi / import fastapi allowed only here):
 #   app/api/**, app/middleware/**, app/main.py, app/core/auth.py,
-#   app/score/score_api.py (router not mounted in main — still API surface),
+#   app/score/score_api.py (router mounted in app/main.py),
 #   any **/handlers.py. All other app/*.py and engine/*.py must stay FastAPI-free.
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 

@@ -37,6 +37,16 @@ from typing import Any
 
 from app.utils.safe_convert import safe_float
 
+
+def _clamp_unit(value: float) -> float:
+    """Clamp to [0, 1] with no dependency: numpy is not declared in ``uv.lock``.
+
+    Matches ``numpy.clip(value, 0.0, 1.0)`` for finite values and passes NaN
+    through unchanged, so ``safe_float`` still decides what NaN becomes.
+    """
+    return min(max(value, 0.0), 1.0)
+
+
 logger = logging.getLogger(__name__)
 
 # Certainty factor decay per chain hop (mirrors hoprag multi-hop decay convention)
@@ -235,10 +245,8 @@ class NAryInferenceEngine:
 
                 # Certainty factor model
                 cf = safe_float(
-                    np.clip(
-                        rule.certainty_factor * fact.confidence * (rule.hop_decay**hop_count),
-                        0.0,
-                        1.0,
+                    _clamp_unit(
+                        rule.certainty_factor * fact.confidence * (rule.hop_decay**hop_count)
                     )
                 )
 
@@ -298,7 +306,7 @@ class NAryInferenceEngine:
             if f.confidence < min_confidence:
                 continue
             qa_score = _qualifier_alignment_score(query_quals, f.qualifiers)
-            relevance = safe_float(np.clip(f.confidence * qa_score, 0.0, 1.0))
+            relevance = safe_float(_clamp_unit(f.confidence * qa_score))
             scored.append((f, relevance))
         scored.sort(key=lambda x: -x[1])
         return scored[:top_k]
@@ -352,6 +360,3 @@ class NAryInferenceEngine:
                 matched.append((fact, hop))
                 break
         return matched
-
-
-import numpy as np  # noqa: E402 — placed here to avoid circular in type stubs
