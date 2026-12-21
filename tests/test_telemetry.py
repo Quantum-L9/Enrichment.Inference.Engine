@@ -10,6 +10,12 @@ from fastapi import FastAPI
 otel_available = pytest.importorskip("opentelemetry", reason="opentelemetry not installed")
 
 
+@pytest.fixture(autouse=True)
+def _enable_otel_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests exercise setup_telemetry; the session default disables the SDK."""
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+
+
 class TestSetupTelemetry:
     @patch.dict(
         "os.environ",
@@ -56,3 +62,23 @@ class TestSetupTelemetry:
             app = FastAPI()
             setup_telemetry(app)
             mock_fastapi.instrument_app.assert_called_once()
+
+    def test_sdk_disabled_skips_exporters_and_instrumentors(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+        with (
+            patch("app.bootstrap.telemetry.FastAPIInstrumentor") as mock_fastapi,
+            patch("app.bootstrap.telemetry.HTTPXClientInstrumentor") as mock_httpx,
+            patch("app.bootstrap.telemetry.RedisInstrumentor") as mock_redis,
+            patch("app.bootstrap.telemetry.OTLPSpanExporter") as mock_span,
+            patch("app.bootstrap.telemetry.OTLPMetricExporter") as mock_metric,
+        ):
+            from app.core.telemetry import setup_telemetry
+
+            setup_telemetry(FastAPI())
+            mock_fastapi.instrument_app.assert_not_called()
+            mock_httpx.assert_not_called()
+            mock_redis.assert_not_called()
+            mock_span.assert_not_called()
+            mock_metric.assert_not_called()
