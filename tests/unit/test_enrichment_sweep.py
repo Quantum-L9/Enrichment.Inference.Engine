@@ -11,6 +11,7 @@ Its tenant id, node labels and field names are read from it, never spelled here.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Iterator
@@ -34,6 +35,7 @@ from app.engines.enrichment_sweep import (
     assessment_payload,
     converge_idempotency_key,
     effective_budget,
+    focused_targets,
     parse_assessment,
     rank,
 )
@@ -882,3 +884,235 @@ def test_a_well_formed_entry_wins_over_a_malformed_one_for_the_same_candidate(
     found, skipped = parse_assessment({"entities": entries}, batch, 0)
     assert found["rec-0000"].critical_gaps == ("a",)
     assert skipped == []
+
+
+# ── focus_fields (contract section 8, revision 1) ──────────────────────────
+
+UNDECLARED = "not_a_declared_field"
+# Names CEG's readiness reports below, and one declared name it never reports.
+GAP, WANTED, UNREPORTED = FIELDS[-1], FIELDS[-2], FIELDS[0]
+
+
+@pytest.fixture
+def focus_on() -> Iterator[None]:
+    """The deployment setting that makes `focus_fields` a known candidate member."""
+    with patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED": "true"}):
+        get_settings.cache_clear()
+        try:
+            yield
+        finally:
+            get_settings.cache_clear()
+
+
+def reports(gaps: list[str], targets: list[str]) -> Graph:
+    """CEG reports the same gaps and targets for every candidate."""
+    return Graph(
+        lambda payload: {
+            "entities": [
+                healthy(e["entity_id"], gaps=gaps, targets=targets, score=0.4)
+                for e in payload["entities"]
+            ]
+        }
+    )
+
+
+def focused(n: int, focus: object) -> list[dict[str, Any]]:
+    return [{**candidate, "focus_fields": focus} for candidate in candidates(n)]
+
+
+async def sweep_rows(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    reply = await sweep_handlers.handle_enrichment_sweep(
+        TENANT, {"candidates": rows, "daily_budget_usd": 50, "idempotency_key": key}
+    )
+    await sweep_handlers.wait_for_background_sweeps()
+    return reply
+
+
+def test_focus_flag_is_off_by_default() -> None:
+    with patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED", None)
+        get_settings.cache_clear()
+        assert get_settings().l9_enrichment_sweep_focus_fields_enabled is False
+
+
+async def test_focus_fields_is_an_unknown_candidate_member_while_the_flag_is_off() -> None:
+    store, converge = MemoryStore(), Converge()
+    wire(store, reports([GAP], [WANTED]), converge)
+    rows = [{**candidates(2)[0], "focus_fields": [WANTED]}, candidates(2)[1]]
+    reply = await sweep_rows(rows, "focus-off")
+    assert reply["accepted"] == ["rec-0001"]
+    assert reply["rejected"] == [{"entity_id": "rec-0000", "reason": "invalid_candidate"}]
+    # The candidate that went on is enriched on every readiness target, as before.
+    assert [[t["field"] for t in b["targets"]] for b in converge.bodies] == [[GAP, WANTED]]
+    assert all("focus_fields" not in c for c in store.sweeps[reply["sweep_id"]].candidates)
+
+
+def test_focused_targets_is_a_filter_that_keeps_the_targets_own_order() -> None:
+    assert focused_targets(["a", "b", "c"], ["c", "a", "zzz"]) == (["a", "c"], ["b"])
+    assert focused_targets(["a"], ["b"]) == ([], ["a"])
+    assert focused_targets([], ["a"]) == ([], [])
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_focus_narrows_the_readiness_targets_and_never_adds_one() -> None:
+    converge = Converge()
+    wire(MemoryStore(), reports([GAP, UNDECLARED], [WANTED]), converge)
+    # WANTED is a readiness target. UNREPORTED is declared but CEG did not name
+    # it; UNDECLARED is named by CEG but not declared. Neither is ever a target.
+    out = await sweep_rows(focused(1, [UNREPORTED, WANTED, UNDECLARED]), "focus-narrow")
+    assert [t["field"] for t in converge.bodies[0]["targets"]] == [WANTED]
+    assert resolve_converge_request_v2(TENANT, converge.bodies[0], READER) is not None
+    page = await fetch_all(out["sweep_id"])
+    assert page["skipped"] == []
+    assert page["stats"]["targets_dropped_undeclared"] == 1  # UNDECLARED
+    assert page["stats"]["targets_dropped_unfocused"] == 1  # GAP
+    assert page["stats"]["enriched"] == 1
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_focus_order_means_nothing_the_readiness_order_is_kept() -> None:
+    converge = Converge()
+    wire(MemoryStore(), reports([GAP], [WANTED]), converge)
+    out = await sweep_rows(focused(1, [WANTED, GAP]), "focus-order")
+    assert [t["field"] for t in converge.bodies[0]["targets"]] == [GAP, WANTED]
+    # A focus was used and dropped nothing: the counter is present, at zero.
+    assert (await fetch_all(out["sweep_id"]))["stats"]["targets_dropped_unfocused"] == 0
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_an_empty_intersection_is_skipped_no_focus_targets_and_spends_nothing() -> None:
+    store, converge = MemoryStore(), Converge()
+    wire(store, reports([GAP], [WANTED]), converge)
+    out = await sweep_rows(focused(2, [UNREPORTED]), "focus-empty")
+    assert converge.bodies == []
+    assert store.ledgers == {}, "nothing is reserved for a candidate with no focus target"
+    page = await fetch_all(out["sweep_id"])
+    assert page["results"] == []
+    assert page["skipped"] == [
+        {"entity_id": "rec-0000", "reason": "no_focus_targets"},
+        {"entity_id": "rec-0001", "reason": "no_focus_targets"},
+    ]
+    assert page["stats"]["no_focus_targets"] == 2
+    assert page["stats"]["targets_dropped_unfocused"] == 4
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_no_declared_target_stays_no_declared_targets_even_with_a_focus() -> None:
+    converge = Converge()
+    wire(MemoryStore(), reports([UNDECLARED], []), converge)
+    out = await sweep_rows(focused(1, [UNDECLARED]), "focus-undeclared")
+    assert converge.bodies == []
+    page = await fetch_all(out["sweep_id"])
+    assert page["skipped"] == [{"entity_id": "rec-0000", "reason": "no_declared_targets"}]
+    assert "no_focus_targets" not in page["stats"]
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_only_the_candidates_that_sent_a_focus_are_narrowed() -> None:
+    converge = Converge()
+    wire(MemoryStore(), reports([GAP], [WANTED]), converge)
+    rows = candidates(3)
+    rows[1] = {**rows[1], "focus_fields": [WANTED]}
+    rows[2] = {**rows[2], "focus_fields": [UNREPORTED]}
+    out = await sweep_rows(rows, "focus-mixed")
+    targets = {b["entity_id"]: [t["field"] for t in b["targets"]] for b in converge.bodies}
+    assert targets == {"rec-0000": [GAP, WANTED], "rec-0001": [WANTED]}
+    page = await fetch_all(out["sweep_id"])
+    assert page["skipped"] == [{"entity_id": "rec-0002", "reason": "no_focus_targets"}]
+
+
+@pytest.mark.usefixtures("focus_on")
+@pytest.mark.parametrize(
+    "focus",
+    [None, "name", {}, {"name": True}, [], [7], [None], [""], ["   "], [GAP, GAP], [[GAP]]],
+    ids=[
+        "null",
+        "string",
+        "empty-object",
+        "object",
+        "empty-list",
+        "number-entry",
+        "null-entry",
+        "empty-entry",
+        "blank-entry",
+        "duplicate-entry",
+        "nested-list",
+    ],
+)
+async def test_a_malformed_focus_rejects_that_candidate_and_the_rest_go_on(focus: object) -> None:
+    converge = Converge()
+    wire(MemoryStore(), reports([GAP], [WANTED]), converge)
+    rows = [{**candidates(2)[0], "focus_fields": focus}, candidates(2)[1]]
+    reply = await sweep_rows(rows, "focus-malformed")
+    assert reply["accepted"] == ["rec-0001"]
+    assert reply["rejected"] == [{"entity_id": "rec-0000", "reason": "invalid_candidate"}]
+    assert [b["entity_id"] for b in converge.bodies] == ["rec-0001"]
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_the_focus_is_stored_as_received_and_is_not_sent_to_ceg() -> None:
+    store, graph = MemoryStore(), reports([GAP], [WANTED])
+    wire(store, graph, Converge())
+    focus = [WANTED, UNDECLARED, UNREPORTED]
+    rows = [{**candidates(2)[0], "focus_fields": focus}, candidates(2)[1]]
+    out = await sweep_rows(rows, "focus-stored")
+    with_focus, without = store.sweeps[out["sweep_id"]].candidates
+    assert with_focus["focus_fields"] == focus
+    assert "focus_fields" not in without
+    # The stored candidates are the JSON document the sweep record holds.
+    assert json.loads(json.dumps([with_focus, without])) == [with_focus, without]
+    for entity in graph.calls[0]["entities"]:
+        assert set(entity) == {"entity_id", "node_label", "data", "field_confidences"}
+
+
+async def _unfocused_run(key: str) -> tuple[Any, ...]:
+    """Everything a sweep without `focus_fields` produces, for comparison."""
+    store, graph, converge = MemoryStore(), reports([GAP, UNDECLARED], [WANTED]), Converge()
+    wire(store, graph, converge)
+    reply = await sweep_rows(candidates(3), key)
+    page = await fetch_all(reply["sweep_id"])
+    record = store.sweeps[reply["sweep_id"]]
+    return reply, page, converge.bodies, graph.calls, record, store.results, store.ledgers
+
+
+async def test_a_request_without_focus_fields_is_the_same_with_the_flag_on_or_off() -> None:
+    assert get_settings().l9_enrichment_sweep_focus_fields_enabled is False
+    off = await _unfocused_run("no-focus")
+    with patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED": "true"}):
+        get_settings.cache_clear()
+        assert get_settings().l9_enrichment_sweep_focus_fields_enabled is True
+        on = await _unfocused_run("no-focus")
+    assert on == off
+    reply, page, bodies, _, record, _, _ = on
+    # And it is today's answer: every readiness target, no focus member anywhere.
+    assert [[t["field"] for t in b["targets"]] for b in bodies] == [[GAP, WANTED]] * 3
+    assert all(
+        set(c) == {"entity_id", "node_label", "entity", "field_confidences"}
+        for c in record.candidates
+    )
+    assert set(page["stats"]) == {"enriched", "targets_dropped_undeclared"}
+    assert page["skipped"] == [] and reply["rejected"] == []
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_a_replay_cannot_change_the_focus_of_an_accepted_sweep() -> None:
+    store, graph, converge = MemoryStore(), reports([GAP], [WANTED]), Converge()
+    wire(store, graph, converge)
+    first = await sweep_rows(focused(2, [WANTED]), "focus-replay")
+    assert [[t["field"] for t in b["targets"]] for b in converge.bodies] == [[WANTED]] * 2
+    before = (_snapshot(store), len(graph.calls), len(converge.bodies))
+
+    wider = focused(2, [GAP, WANTED])
+    for replay in (wider, candidates(2), focused(2, "malformed")):
+        again = await sweep_handlers.handle_enrichment_sweep(
+            TENANT,
+            {"candidates": replay, "daily_budget_usd": 50, "idempotency_key": "focus-replay"},
+        )
+        assert sweep_handlers._background == set(), "a replay starts no work"
+        assert again == first
+    # With the setting turned off afterwards, the replay still answers as first accepted.
+    with patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED": "false"}):
+        get_settings.cache_clear()
+        assert await sweep_rows(focused(2, [WANTED]), "focus-replay") == first
+    assert (_snapshot(store), len(graph.calls), len(converge.bodies)) == before
+    assert [c["focus_fields"] for c in store.sweeps[first["sweep_id"]].candidates] == [[WANTED]] * 2

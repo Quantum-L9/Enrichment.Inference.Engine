@@ -131,7 +131,8 @@ class SweepStore(Protocol):
 
 CONVERGE_STATES: frozenset[str] = frozenset({"completed", "degraded", "failed"})
 # Counters a stored converge reply adds to (see `outcome_counter`); every other
-# key of `stats` is a skip reason or `targets_dropped_undeclared`.
+# key of `stats` is a skip reason, `targets_dropped_undeclared` or (in a sweep
+# where a candidate sent `focus_fields`) `targets_dropped_unfocused`.
 OUTCOME_COUNTER_PREFIX = "converge_state_"
 ENRICHED = "enriched"
 

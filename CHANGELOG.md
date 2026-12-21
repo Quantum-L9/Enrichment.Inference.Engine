@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Enrichment sweep revision 1: optional candidate member `focus_fields`
+  (2026-12-20, closed-loop campaign WP2.4, ADR-014), behind
+  `L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED` (default off: unchanged).**
+  - A candidate may name the fields it wants researched. They only narrow the
+    targets CEG's readiness named and the cartridge declares; a focus name
+    outside them is never enriched.
+  - A candidate whose targets share no name with its focus is skipped
+    `no_focus_targets`; the dropped targets are counted in
+    `stats.targets_dropped_unfocused`. Both appear only for a sweep that used
+    `focus_fields`.
+  - With the setting off the member is unknown and its candidate is rejected
+    `invalid_candidate`, as before. A request without `focus_fields` produces
+    the same targets, results and stored rows as before.
+  - Contract: `docs/contracts/enrichment-sweep.md` section 8, pinned by
+    `tests/contracts/tier2/test_enrichment_sweep_focus_fields_contract.py`.
+
 ## [3.0.0] - 2026-12-09 — First tagged release
 
 First tagged release of the Enrichment Inference Engine (`v3.0.0`), cut from main

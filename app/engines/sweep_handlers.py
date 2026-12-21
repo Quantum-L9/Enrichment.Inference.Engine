@@ -336,7 +336,12 @@ async def handle_enrichment_sweep(
     settings = get_settings()
     _require_enabled(settings)
     config = _load_cartridge(tenant)
-    request = validate_request(payload, config, settings.l9_sweep_max_candidates_per_request)
+    request = validate_request(
+        payload,
+        config,
+        settings.l9_sweep_max_candidates_per_request,
+        focus_fields_enabled=settings.l9_enrichment_sweep_focus_fields_enabled,
+    )
     sweep_id = sweep_id_for(tenant, request.idempotency_key)
     accepted_ids = [c["entity_id"] for c in request.accepted]
     now = _wiring.clock()
