@@ -59,7 +59,7 @@ jobs:
   analysis:
     name: Canonical release analysis
     needs: source
-    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@eeb257988b7193e6eb4a60462a29a98506648e56
+    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@b10ed38df27ff068054ed6014378071c8a304b09
     # analyze-semgrep.yml at this pin has one job, `analyze`, and it declares
     # only contents: read. It writes SARIF to an artifact and publishes no
     # check run and no code-scanning upload, so no write scope is granted.
@@ -90,7 +90,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Publish and request deployment
-        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@eeb257988b7193e6eb4a60462a29a98506648e56
+        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@b10ed38df27ff068054ed6014378071c8a304b09
         with:
           deployment-profile: .l9/deployment.yaml
           image-repository: ghcr.io/quantum-l9/enrichment.inference.engine
