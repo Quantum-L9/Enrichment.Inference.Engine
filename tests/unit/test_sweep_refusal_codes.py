@@ -23,11 +23,14 @@ from constellation_node_sdk.transport import create_transport_packet
 from app.engines import sweep_handlers
 from app.engines.enrichment_sweep import SweepRefusedError
 from tests.unit.test_enrichment_sweep import (
+    FIELDS,
     TENANT,
     Converge,
     Graph,
     MemoryStore,
     _env,  # noqa: F401 -- the autouse settings fixture (flag on)
+    candidates,
+    focus_on,  # noqa: F401 -- the focus_fields setting, on
     sweep,
     wire,
 )
@@ -83,3 +86,41 @@ def test_internal_failure_detail_never_reaches_the_caller(code: str) -> None:
     assert payload["error"] == code
     assert payload["message"] == code
     assert "sentinel-7f3a" not in str(payload)
+
+
+async def _submit(body: dict[str, Any]) -> dict[str, Any]:
+    reply = await sweep_handlers.handle_enrichment_sweep(TENANT, body)
+    await sweep_handlers.wait_for_background_sweeps()
+    return reply
+
+
+@pytest.mark.parametrize("focus", [[FIELDS[-1]], "not-a-list"], ids=["well-formed", "malformed"])
+async def test_a_refused_candidate_focus_is_a_rejection_not_a_section_7_refusal(
+    focus: object,
+) -> None:
+    """Contract section 8.1: setting off, `focus_fields` rejects its candidate only.
+
+    The request is still accepted and answered; no failure packet is sent.
+    """
+    wire(MemoryStore(), Graph(), Converge())
+    rows = [{**candidates(2)[0], "focus_fields": focus}, candidates(2)[1]]
+    reply = await _submit({"candidates": rows, "daily_budget_usd": 5, "idempotency_key": "focus"})
+    assert reply["accepted"] == ["rec-0001"]
+    assert reply["rejected"] == [{"entity_id": "rec-0000", "reason": "invalid_candidate"}]
+
+
+@pytest.mark.usefixtures("focus_on")
+async def test_focus_fields_on_the_envelope_is_invalid_request_even_with_the_setting_on() -> None:
+    """`focus_fields` is a candidate member. On the envelope it is an unknown member."""
+    wire(MemoryStore(), Graph(), Converge())
+    body = {
+        "candidates": candidates(1),
+        "daily_budget_usd": 5,
+        "idempotency_key": "focus-envelope",
+        "focus_fields": [FIELDS[-1]],
+    }
+    with pytest.raises(SweepRefusedError) as refused:
+        await _submit(body)
+    payload = _failure(refused.value, "enrichment-sweep", TENANT)
+    assert payload["error"] == "invalid_request"
+    assert str(payload["message"]).startswith("invalid_request: unknown members")

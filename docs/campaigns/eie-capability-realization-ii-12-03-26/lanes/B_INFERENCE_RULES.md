@@ -270,3 +270,5 @@ Gap: no test covers admission on the direct-access HTTP converge route (B-ADM).
 - **U:** whether any external operator script imports the registry outside this repository. Inside the repository: none.
 - **I:** the B-ADM consequence (off-type derived values kept on direct-access HTTP converge) is inferred from the missing arguments and `_admission`. B03(c) at D4 measures it. It applies only in local/dev/test (EIE-SEC-03).
 - Proposed CTO-QUESTION for D3: may B-R4/R5 be sent to the PlasticOS cartridge owner as rule proposals, or are they withdrawn with the registry?
+
+> **2026-12-19 correction (additive).** Row R4 cites `tier-1-high-capacity` as `capacity_tons_month` >= 416.67 **t/month**. That was the unit of PlasticOS 0.6.0 to 0.6.3. From 0.6.4 the property is US short tons per month and 416.67 means 5000 short tons per year / 12, by operator decision: `docs/adr/ADR-013-capacity-unit-short-tons.md`.
