@@ -9,6 +9,7 @@ Also proves the router is mounted (not orphaned) and respects tenant_id isolatio
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -20,14 +21,9 @@ import pytest
 from app.core.config import get_settings
 
 _TEST_API_KEY = "pass"
-# Precomputed sha256(_TEST_API_KEY) — the same literal digest already used by
-# tests/test_api.py, tests/test_rate_limiter.py and tests/services/
-# test_gate_registration.py. Stored rather than computed so no hashing call
-# exists here at all: hashing a fixture key inline is what CodeQL flags as
-# py/weak-sensitive-data-hashing (SHA-256 is not a computationally expensive
-# password hash), and usedforsecurity=False does not suppress that query.
-# app/core/auth.py still does the real comparison via hmac.compare_digest.
-_TEST_API_KEY_HASH = "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1"
+# Derived from the bytes, as tests/test_api.py and tests/services/
+# test_gate_registration.py do. app/core/auth.py does the real comparison.
+_TEST_API_KEY_HASH = hashlib.sha256(b"pass").hexdigest()
 AUTH = {"X-API-Key": _TEST_API_KEY}
 
 

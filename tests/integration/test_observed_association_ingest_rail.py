@@ -550,7 +550,9 @@ async def _create_database(base_url: str, name: str) -> None:
     admin = _admin_url(base_url).set(drivername="postgresql").render_as_string(hide_password=False)
     conn = await asyncpg.connect(admin)
     try:
-        await conn.execute(f'CREATE DATABASE "{name}"')
+        # DDL takes no bind parameters, so PostgreSQL quotes the identifier itself.
+        statement = await conn.fetchval("SELECT format('CREATE DATABASE %I', $1::text)", name)
+        await conn.execute(statement)
     finally:
         await conn.close()
 
@@ -561,7 +563,10 @@ async def _drop_database(base_url: str, name: str) -> None:
     admin = _admin_url(base_url).set(drivername="postgresql").render_as_string(hide_password=False)
     conn = await asyncpg.connect(admin)
     try:
-        await conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        statement = await conn.fetchval(
+            "SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', $1::text)", name
+        )
+        await conn.execute(statement)
     finally:
         await conn.close()
 
