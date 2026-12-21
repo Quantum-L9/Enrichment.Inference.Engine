@@ -1,5 +1,5 @@
 name: plasticos
-version: "0.6.3"
+version: "0.6.4"
 description: >
   PlasticOS evidence and inference domain for EIE.
   Candidate ranking, matching gates, and scoring dimensions are owned by CEG
@@ -55,8 +55,9 @@ ontology:
     - {name: max_mfi_provenance, type: enum, values: [observed, enriched]}
     - {name: contamination_tolerance, type: float, unit: percent, syncobserved: false}
     - {name: contamination_tolerance_provenance, type: enum, values: [observed, enriched]}
-    # t = metric tonne (1000 kg), per the operator's decision of 2026-11-13.
-    - {name: capacity_tons_month, type: float, unit: t/month, syncobserved: false}
+    # US short tons (2000 lb) per month, per the operator's decision of 2026-12-19 (ADR-013);
+    # supersedes the metric tonne of 2026-11-13. CEG's Facility.capacity_tons_month declares the same.
+    - {name: capacity_tons_month, type: float, unit: short_ton/month, syncobserved: false}
     - {name: capacity_tons_month_provenance, type: enum, values: [observed, enriched]}
     - {name: tier, type: string, syncobserved: false}
     - {name: tier_provenance, type: enum, values: [observed, enriched]}
@@ -328,7 +329,8 @@ inference_rules:
 
 - rule_id: tier-1-high-capacity
   conditions:
-  # 5000 t/year expressed in CEG's monthly capacity unit (5000 / 12).
+  # 5000 short tons/year expressed in CEG's monthly capacity unit (5000 / 12), per the
+  # operator's decision of 2026-12-19.
   - {field: capacity_tons_month, operator: GTE, value: 416.67}
   - {field: material_grade, operator: IN, value: ["A", "A+"]}
   outputs:
