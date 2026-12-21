@@ -13,6 +13,14 @@ from app.models.loop_schemas import ConvergeRequest
 
 REPO_ROOT = Path(__file__).parent.parent
 
+# Pytest processes have no collector. Importing app.main calls setup_telemetry,
+# which otherwise starts OTLP gRPC exporter threads against otel-collector:4317.
+# Those threads plus pytest-xdist have segfaulted workers. setdefault keeps an
+# explicit caller override, and tests/test_telemetry.py clears the flag.
+# Set after imports: this module does not import app.main, and pytest loads
+# conftest before collecting test modules.
+os.environ.setdefault("OTEL_SDK_DISABLED", "true")
+
 
 # ── Integration requirement guard ──────────────────────────────────────────────
 # CI's `integration` job (ci.yml) sets EIE_REQUIRE_INTEGRATION=1 next to real

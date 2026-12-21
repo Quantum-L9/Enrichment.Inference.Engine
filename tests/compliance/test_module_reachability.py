@@ -27,7 +27,10 @@ cheap; leaving it undeclared is what this rule prevents.
 from __future__ import annotations
 
 import ast
+import importlib
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 APP_DIR = REPO_ROOT / "app"
@@ -49,13 +52,6 @@ OPERATOR_ENTRY_POINTS = {
 # Modules that exist but are deliberately not wired yet. Each needs a reason
 # and a tracking reference so this never becomes a silent dumping ground.
 STAGED_ARTIFACTS = {
-    "app.engines.convergence.observation_evidence": (
-        "Campaign B lane B1. Evidence semantics of request v2.1 observations. Its "
-        "caller is the response v2 evidence builder (app/engines/convergence/"
-        "field_evidence.py), which lives on the B2 stack (PR #344), not on this "
-        "one; the handler seam that passes ResolvedConvergeRequest.observations "
-        "to it is wired at integration. Remove this entry in that change."
-    ),
     "app.engines.inference.nary_inference_engine": (
         "N-ary inference engine. Wiring needs a KB n-ary fact schema, "
         "hand-authored domain facts, a YAML->NAryFact loader, and reconciliation "
@@ -194,6 +190,30 @@ def test_staged_artifacts_all_exist() -> None:
     assert stale == [], (
         f"STAGED_ARTIFACTS names modules that no longer exist: {stale}. Remove the entries."
     )
+
+
+def test_staged_artifacts_are_not_imported() -> None:
+    """A staged module that another app/ module imports is wired: drop its entry.
+
+    Without this, an entry outlives the wiring it waits for and keeps exempting
+    a module that no longer needs it, as UNREACHABLE_BASELINE would without
+    test_baseline_is_shrink_only.
+    """
+    _, imported = _build_import_graph()
+    wired = sorted(m for m in STAGED_ARTIFACTS if m in imported)
+    assert wired == [], (
+        f"STAGED_ARTIFACTS names modules that app/ now imports: {wired}. Remove the entries."
+    )
+
+
+@pytest.mark.parametrize("module", sorted(STAGED_ARTIFACTS))
+def test_staged_artifacts_import(module: str) -> None:
+    """Nothing imports a staged module, so no other test catches it failing to load.
+
+    An undeclared dependency (numpy in the n-ary engine) stays hidden until the
+    module is wired; importing each one here surfaces it while it is staged.
+    """
+    importlib.import_module(module)
 
 
 def test_staged_artifacts_have_reasons() -> None:
