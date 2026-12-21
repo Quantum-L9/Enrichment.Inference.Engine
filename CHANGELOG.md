@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A native cartridge may declare a relationship sync endpoint and `refnamespace`
+  (2026-12-21, Lane D, BLOCKERS D-7 and W3-M). No flag changes.**
+  - The validator admits the grammar the observed-association resolver already
+    reads, and refuses a malformed mapping. Cartridge schema 1.1.0.
+  - `eie-ceg-sync/v2` compares a relationship endpoint, and a node endpoint's
+    `refnamespace`, for exact equality with CEG's.
+  - PlasticOS cartridge 0.6.5 mirrors CEG's pack 1.7.0. A caller that pins the
+    0.6.4 cartridge gets `cartridge_pin_mismatch` until it moves its pin.
 - **Enrichment sweep revision 1: optional candidate member `focus_fields`
   (2026-12-20, closed-loop campaign WP2.4, ADR-014), behind
   `L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED` (default off: unchanged).**

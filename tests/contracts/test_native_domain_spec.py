@@ -107,6 +107,105 @@ def test_hostile_native_variant_is_rejected(
         validate_native_spec(native, "plasticos")
 
 
+NODE, EDGE = 0, 1  # PlasticOS's node and relationship sync endpoints
+SOURCE = {
+    "provider": "odoo",
+    "fromobjecttype": "res_partner",
+    "toobjecttype": "res_partner",
+    "associationcategory": "PLASTICOS_LOAD",
+    "associationtypeid": 1,
+}
+DELETE = object()
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        # Neither a node nor a relationship endpoint, or half of both.
+        ((EDGE, "targetedge"), DELETE),
+        ((EDGE, "fromnode"), DELETE),
+        ((EDGE, "tonode"), DELETE),
+        ((EDGE, "targetedge"), "bad edge"),
+        ((EDGE, "fromnode"), None),
+        ((EDGE, "tonode"), ["Facility"]),
+        ((EDGE, "targetnode"), "Facility"),
+        ((EDGE, "idproperty"), "facility_id"),
+        ((EDGE, "childsync"), []),
+        ((EDGE, "taxonomyedges"), []),
+        ((EDGE, "refnamespace"), "res.partner"),
+        ((EDGE, "properties"), ["volume_tons"]),
+        ((EDGE, "batchstrategy"), DELETE),
+        ((EDGE, "batchstrategy"), "CREATE"),
+        ((EDGE, "method"), "DELETE"),
+        ((NODE, "targetedge"), "TRANSACTED_WITH"),
+        ((NODE, "observedfrom"), [SOURCE]),
+        # An endpoint no declared edge backs, or a label without a stable id.
+        ((EDGE, "targetedge"), "PURCHASED_FROM"),
+        ((EDGE, "tonode"), "PolymerFamily"),
+        # observedfrom: CEG's grammar, all or nothing.
+        ((EDGE, "observedfrom"), None),
+        ((EDGE, "observedfrom"), []),
+        ((EDGE, "observedfrom"), SOURCE),
+        ((EDGE, "observedfrom"), [SOURCE, SOURCE]),
+        ((EDGE, "observedfrom"), [{**SOURCE, "provider": "Odoo"}]),
+        ((EDGE, "observedfrom"), [{**SOURCE, "fromobjecttype": "res.partner"}]),
+        ((EDGE, "observedfrom"), [{**SOURCE, "associationcategory": "load"}]),
+        ((EDGE, "observedfrom"), [{**SOURCE, "associationtypeid": 0}]),
+        ((EDGE, "observedfrom"), [{**SOURCE, "associationtypeid": True}]),
+        ((EDGE, "observedfrom"), [{**SOURCE, "weight": 1}]),
+        ((EDGE, "observedfrom"), [{k: v for k, v in SOURCE.items() if k != "provider"}]),
+        # refnamespace: a record id must have one graph identity.
+        ((NODE, "refnamespace"), DELETE),
+        ((NODE, "refnamespace"), "res partner"),
+        ((NODE, "refnamespace"), ["res.partner"]),
+    ],
+)
+def test_a_malformed_relationship_mapping_is_rejected(
+    native: dict[str, Any], path: tuple[int, str], value: object
+) -> None:
+    index, key = path
+    endpoint = native["sync"]["endpoints"][index]
+    if value is DELETE:
+        del endpoint[key]
+    else:
+        endpoint[key] = value
+    with pytest.raises(ValueError):
+        validate_native_spec(native, "plasticos")
+
+
+@pytest.mark.parametrize(
+    "edges",
+    [
+        None,
+        [],
+        [{"direction": "UNDIRECTED"}],
+        [{"managedby": "gds"}],
+        [{"from": "PolymerFamily"}],
+        [{}, {}],
+    ],
+)
+def test_a_relationship_endpoint_needs_its_one_directed_sync_edge(
+    native: dict[str, Any], edges: list[dict[str, str]] | None
+) -> None:
+    (edge,) = native["ontology"]["edges"]
+    native["ontology"]["edges"] = None if edges is None else [{**edge, **e} for e in edges]
+    with pytest.raises(ValueError, match="sync relationship mapping"):
+        validate_native_spec(native, "plasticos")
+
+
+def test_two_endpoints_may_not_write_one_relationship(native: dict[str, Any]) -> None:
+    second = {**native["sync"]["endpoints"][EDGE], "path": "/v1/sync/transacted-again"}
+    second["observedfrom"] = [{**SOURCE, "associationtypeid": 2}]
+    native["sync"]["endpoints"].append(second)
+    with pytest.raises(ValueError, match="sync relationship mapping"):
+        validate_native_spec(native, "plasticos")
+
+
+def test_a_relationship_endpoint_without_observations_is_admitted(native: dict[str, Any]) -> None:
+    del native["sync"]["endpoints"][EDGE]["observedfrom"]
+    assert validate_native_spec(native, "plasticos") == native
+
+
 @pytest.mark.parametrize("section", ["nodes", "properties", "rules", "endpoints", "entities"])
 def test_duplicate_declarations_fail(native: dict[str, Any], section: str) -> None:
     declarations = {

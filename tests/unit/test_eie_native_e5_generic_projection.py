@@ -239,8 +239,11 @@ def test_s01_s02_published_pointer_is_the_only_accepted_revision(tmp_path: Path)
 
 def test_s03_plasticos_declares_exactly_facility_and_processes_childsync() -> None:
     endpoints = PLASTICOS["sync"]["endpoints"]
-    assert [(e["path"], e["targetnode"], e["idproperty"]) for e in endpoints] == [
-        ("/v1/sync/facilities", "Facility", "facility_id")
+    # The second endpoint writes a relationship (0.6.5): it names no node, so it
+    # is never a usable node endpoint and no node row can reach it.
+    assert [(e["path"], e.get("targetnode"), e.get("idproperty")) for e in endpoints] == [
+        ("/v1/sync/facilities", "Facility", "facility_id"),
+        ("/v1/sync/transacted-with", None, None),
     ]
     assert [
         (c["field"], c["targetnode"], c["targetid"], c["edgetype"])

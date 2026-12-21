@@ -319,7 +319,8 @@ def stack(harness: ModuleType, ctx: Any) -> Iterator[Stack]:
 
 
 def _facility() -> str:
-    return f"L10C4-{uuid.uuid4().hex[:8]}"
+    # CEG's PlasticOS pack 1.7.0 refuses a Facility id outside its refnamespace.
+    return f"res.partner:L10C4-{uuid.uuid4().hex[:8]}"
 
 
 def test_sequence_a_an_unscored_repeat_clears_the_stored_companion(stack: Stack) -> None:

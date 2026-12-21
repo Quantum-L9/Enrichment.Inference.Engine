@@ -1,5 +1,5 @@
 name: plasticos
-version: "0.6.4"
+version: "0.6.5"
 description: >
   PlasticOS evidence and inference domain for EIE.
   Candidate ranking, matching gates, and scoring dimensions are owned by CEG
@@ -152,6 +152,16 @@ ontology:
       - capacity_tons_month
       - certifications
       min_confidence: 0.75
+  # The relationship /v1/sync/transacted-with writes, as CEG's pack 1.7.0
+  # declares it (type, from, to, direction, managedby). EIE never reads its
+  # relevance, which CEG owns.
+  edges:
+  - type: TRANSACTED_WITH
+    from: Facility
+    to: Facility
+    direction: DIRECTED
+    category: transaction
+    managedby: sync
 
 queryschema:
   fields:
@@ -191,12 +201,16 @@ chassisbinding:
 # against tests/fixtures/ceg/plasticos.spec.yaml; CEG's other endpoints
 # (polymerfamilies, materialforms, supply-opportunities, buyer-demands) target
 # nodes EIE does not enrich, so EIE declares and sends none of them.
+#
+# refnamespace: a Facility id is the graph ref res.partner:<record id>; CEG's
+# pack 1.7.0 refuses any other id on this endpoint.
 sync:
   endpoints:
   - path: /v1/sync/facilities
     targetnode: Facility
     idproperty: facility_id
     batchstrategy: UNWINDMERGE
+    refnamespace: res.partner
     childsync:
     - field: processed_polymers
       targetnode: PolymerFamily
@@ -211,6 +225,23 @@ sync:
       - direction
       - form
       - provenance
+  # EIE's mirror of CEG's observed-association mapping (gate G3, UP-9; OD-29
+  # item 1, admitted for staging qualification): one observed trade relationship
+  # per ordered facility pair, pickup site -> delivery site. Only the
+  # association named here is accepted; any other is skipped as undeclared.
+  # Nothing is sent while L9_OBSERVED_ASSOCIATION_INGEST_ENABLED and
+  # OBSERVED_ASSOCIATION_SEND_ENABLED are off (both default off).
+  - path: /v1/sync/transacted-with
+    targetedge: TRANSACTED_WITH
+    fromnode: Facility
+    tonode: Facility
+    batchstrategy: UNWINDMERGE
+    observedfrom:
+    - provider: odoo
+      fromobjecttype: res_partner
+      toobjecttype: res_partner
+      associationcategory: PLASTICOS_LOAD
+      associationtypeid: 1
 
 # Subject vocabulary for converge request v2 (docs/contracts/converge/request.v2.md
 # `subject.type` / `subject.role`). The names are this cartridge's own; shared

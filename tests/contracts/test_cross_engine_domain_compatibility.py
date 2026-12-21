@@ -32,12 +32,15 @@ from app.engines.domain_spec_compatibility import (
     row_contract_summary,
     verify_pair_record,
 )
+from app.engines.observed_association_contract import mirror_drift
 from tests.contracts.ceg_revision import CEG_REVISION, CEG_SPECIMEN
 
 ROOT = Path(__file__).resolve().parents[2]
 EIE_SPEC = ROOT / "domains/plasticos/spec.yaml"
 CEG_SNAPSHOT = ROOT / "tests/fixtures/ceg/plasticos.spec.yaml"
 CEG_PROVENANCE = ROOT / "tests/fixtures/ceg/plasticos.spec.provenance.json"
+FACILITIES = "/v1/sync/facilities"
+TRANSACTED_WITH = "/v1/sync/transacted-with"
 
 pytestmark = pytest.mark.unit
 
@@ -80,7 +83,7 @@ def test_snapshot_is_pinned_to_its_source_commit_and_digest() -> None:
 def test_checked_in_plasticos_spec_matches_cegs_typed_row_contract() -> None:
     result = check_compatibility(_eie(), _ceg())
     assert result["verdict"] == "pass", result["defects"]
-    assert result["endpoints_checked"] == 1
+    assert result["endpoints_checked"] == 2
     # Endpoints whose target nodes EIE does not enrich receive no EIE rows.
     assert "/v1/sync/facilities" not in result["ceg_endpoints_not_produced"]
 
@@ -101,8 +104,33 @@ def test_row_contract_carries_the_typed_childsync_field() -> None:
     assert "community_id" in ceg and "community_id" not in summary
 
 
+def test_the_plasticos_mapping_mirrors_cegs_pack() -> None:
+    """The mirror resolves as CEG's pack does; CEG's ``fromrow`` is the one known difference.
+
+    ``fromrow`` is how CEG fills a line from its row (CEG pack 1.5.0) and was
+    never part of EIE's childsync declaration; it decides no relationship.
+    """
+    eie, ceg = _eie(), _ceg()
+    (childsync,) = next(e for e in ceg["sync"]["endpoints"] if e["path"] == FACILITIES)["childsync"]
+    assert childsync.pop("fromrow") == ["direction", "form"]
+    assert mirror_drift(eie, ceg) == []
+
+
 def _rename(spec: dict[str, Any], old: str, new: str) -> None:
     _prop(spec, old)["name"] = new
+
+
+def _transacted_with(spec: dict[str, Any]) -> dict[str, Any]:
+    return next(e for e in spec["sync"]["endpoints"] if e["path"] == TRANSACTED_WITH)
+
+
+def _edge(spec: dict[str, Any]) -> dict[str, Any]:
+    return next(e for e in spec["ontology"]["edges"] if e["type"] == "TRANSACTED_WITH")
+
+
+def _source(spec: dict[str, Any]) -> dict[str, Any]:
+    (entry,) = _transacted_with(spec)["observedfrom"]
+    return entry
 
 
 DRIFTS = {
@@ -168,6 +196,30 @@ DRIFTS = {
         }
     ),
     "ceg_target_missing": lambda eie, ceg: ceg["ontology"]["nodes"].pop(0),
+    "refnamespace": lambda eie, ceg: eie["sync"]["endpoints"][0].update(
+        {"refnamespace": "res.company"}
+    ),
+    "refnamespace_missing": lambda eie, ceg: eie["sync"]["endpoints"][0].pop("refnamespace"),
+    # A relationship endpoint: exact equality, both ways.
+    "relationship_edge": lambda eie, ceg: _transacted_with(eie).update({"targetedge": "OTHER"}),
+    "relationship_node": lambda eie, ceg: _transacted_with(ceg).update({"tonode": "PolymerFamily"}),
+    "relationship_method": lambda eie, ceg: _transacted_with(eie).update({"method": "PATCH"}),
+    "relationship_batchstrategy": lambda eie, ceg: _transacted_with(ceg).pop("batchstrategy"),
+    "relationship_not_in_ceg": lambda eie, ceg: ceg["sync"]["endpoints"].remove(
+        _transacted_with(ceg)
+    ),
+    "relationship_is_a_node_in_ceg": lambda eie, ceg: ceg["sync"]["endpoints"].__setitem__(
+        ceg["sync"]["endpoints"].index(_transacted_with(ceg)),
+        {**ceg["sync"]["endpoints"][0], "path": TRANSACTED_WITH},
+    ),
+    "association_type": lambda eie, ceg: _source(eie).update({"associationtypeid": 2}),
+    "association_added_by_ceg": lambda eie, ceg: _transacted_with(ceg)["observedfrom"].append(
+        {**_source(ceg), "associationtypeid": 2}
+    ),
+    "association_missing": lambda eie, ceg: _transacted_with(eie).pop("observedfrom"),
+    "edge_direction_eie": lambda eie, ceg: _edge(eie).update({"direction": "UNDIRECTED"}),
+    "edge_managedby_ceg": lambda eie, ceg: _edge(ceg).update({"managedby": "gds"}),
+    "edge_missing_eie": lambda eie, ceg: eie["ontology"].pop("edges"),
 }
 
 
@@ -213,6 +265,33 @@ def test_an_eie_property_ceg_does_not_declare_fails() -> None:
     assert result["defects"] == [
         "/v1/sync/facilities: Facility.plant_area_m2: sent by EIE, not declared by CEG"
     ]
+
+
+def test_relationship_defects_name_the_key_and_both_sides() -> None:
+    eie, ceg = _eie(), _ceg()
+    _source(ceg)["associationcategory"] = "PLASTICOS_OFFER"
+    _edge(ceg)["direction"] = "UNDIRECTED"
+    defects = check_compatibility(eie, ceg)["defects"]
+    assert len(defects) == 2
+    assert all(d.startswith(f"{TRANSACTED_WITH}: ") for d in defects)
+    assert any("observedfrom EIE" in d and "PLASTICOS_OFFER" in d for d in defects)
+    assert any("CEG mapping:" in d and "DIRECTED" in d for d in defects)
+
+
+def test_the_order_of_accepted_associations_is_not_a_difference() -> None:
+    eie, ceg = _eie(), _ceg()
+    for spec in (eie, ceg):
+        _transacted_with(spec)["observedfrom"].append({**_source(spec), "associationtypeid": 2})
+    _transacted_with(ceg)["observedfrom"].reverse()
+    assert check_compatibility(eie, ceg)["verdict"] == "pass"
+
+
+def test_a_relationship_eie_does_not_mirror_is_reported_not_produced() -> None:
+    eie = _eie()
+    eie["sync"]["endpoints"].remove(_transacted_with(eie))
+    result = check_compatibility(eie, _ceg())
+    assert result["verdict"] == "pass", result["defects"]
+    assert TRANSACTED_WITH in result["ceg_endpoints_not_produced"]
 
 
 def test_field_mappings_are_refused_not_honoured() -> None:
