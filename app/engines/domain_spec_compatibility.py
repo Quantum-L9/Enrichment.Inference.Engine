@@ -8,16 +8,23 @@ are separate release obligations.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any
 
+from app.engines.domain_spec_schema import is_relationship_endpoint
 from app.engines.domain_yaml_reader import declared_spec_identity
+from app.engines.observed_association_contract import (
+    declared_ref_namespaces,
+    mapping_declaration_defect,
+)
 from app.engines.spec_types import describe, node_properties, row_properties, shape
 
 RULE_SET = "eie-ceg-sync/v2"
 _HASH = re.compile(r"[0-9a-f]{64}")
-_ENDPOINT_KEYS = ("method", "targetnode", "idproperty", "batchstrategy")
+_ENDPOINT_KEYS = ("method", "targetnode", "idproperty", "batchstrategy", "refnamespace")
+_RELATIONSHIP_KEYS = ("method", "targetedge", "fromnode", "tonode", "batchstrategy")
 _CHILDSYNC_KEYS = ("field", "targetnode", "targetid", "edgetype", "edgedirection")
 _TAXONOMY_KEYS = ("field", "edgetype", "targetlabel", "targetid")
 
@@ -69,14 +76,19 @@ def _all_properties(spec: Mapping[str, Any], label: str) -> dict[str, dict[str, 
     return None if props is None else {p["name"]: p for p in props}
 
 
-def _endpoint_key_defects(path: str, endpoint: dict, owner: dict) -> list[str]:
-    """Endpoint keys, childsync and taxonomyedges must be identical on both sides."""
+def _key_defects(path: str, endpoint: dict, owner: dict, keys: tuple[str, ...]) -> list[str]:
     defects: list[str] = []
-    for key in _ENDPOINT_KEYS:
+    for key in keys:
         default = "POST" if key == "method" else None
         ours, theirs = endpoint.get(key, default), owner.get(key, default)
         if ours != theirs:
             defects.append(f"{path}: {key} EIE {ours!r} != CEG {theirs!r}")
+    return defects
+
+
+def _endpoint_key_defects(path: str, endpoint: dict, owner: dict) -> list[str]:
+    """Endpoint keys, childsync and taxonomyedges must be identical on both sides."""
+    defects = _key_defects(path, endpoint, owner, _ENDPOINT_KEYS)
     for key, fields in (("childsync", _CHILDSYNC_KEYS), ("taxonomyedges", _TAXONOMY_KEYS)):
         ours_entries, theirs_entries = _entries(endpoint, key, fields), _entries(owner, key, fields)
         if ours_entries != theirs_entries:
@@ -101,7 +113,51 @@ def _row_property_defects(path: str, target: str, evidence_row: dict, graph_row:
     return defects
 
 
+def _observed_sources(endpoint: dict) -> list[str] | str | None:
+    """``observedfrom`` as an order-free set of exact entries; None when not declared."""
+    entries = endpoint.get("observedfrom")
+    if entries is None:
+        return None
+    if not isinstance(entries, list):
+        return "<malformed>"
+    return sorted(json.dumps(entry, sort_keys=True, default=str) for entry in entries)
+
+
+def _relationship_defects(
+    path: str, endpoint: dict, owner: dict, eie: dict, ceg: dict
+) -> list[str]:
+    """Exact equality: a relationship endpoint carries no row properties to compare.
+
+    Both sides must declare a relationship with the same keys, accept the same
+    provider associations, and give both node labels the same ref namespace. Each
+    side's own declaration must also resolve (its DIRECTED sync-managed ontology
+    edge, stable node ids, namespaces), by the rules EIE admits a cartridge with.
+    """
+    if not (is_relationship_endpoint(endpoint) and is_relationship_endpoint(owner)):
+        return [f"{path}: a relationship endpoint on one side only"]
+    defects = _key_defects(path, endpoint, owner, _RELATIONSHIP_KEYS)
+    ours, theirs = _observed_sources(endpoint), _observed_sources(owner)
+    if ours != theirs:
+        defects.append(f"{path}: observedfrom EIE {ours} != CEG {theirs}")
+    for side, spec in (("EIE", eie), ("CEG", ceg)):
+        defect = mapping_declaration_defect(spec)
+        if defect is not None:
+            defects.append(f"{path}: {side} mapping: {defect}")
+    eie_namespaces = declared_ref_namespaces(eie) or {}
+    ceg_namespaces = declared_ref_namespaces(ceg) or {}
+    for key in ("fromnode", "tonode"):
+        label = str(owner.get(key))
+        if eie_namespaces.get(label) != ceg_namespaces.get(label):
+            defects.append(
+                f"{path}: {key} {label} refnamespace EIE {eie_namespaces.get(label)!r} "
+                f"!= CEG {ceg_namespaces.get(label)!r}"
+            )
+    return defects
+
+
 def _endpoint_defects(path: str, endpoint: dict, owner: dict, eie: dict, ceg: dict) -> list[str]:
+    if is_relationship_endpoint(endpoint) or is_relationship_endpoint(owner):
+        return _relationship_defects(path, endpoint, owner, eie, ceg)
     defects = _endpoint_key_defects(path, endpoint, owner)
     target = owner.get("targetnode")
     graph_row = _row_contract(ceg, target, eie=False)
@@ -161,8 +217,8 @@ def check_compatibility(
     """Compare the typed row contract of every sync endpoint EIE declares.
 
     For each EIE endpoint, CEG must declare exactly one endpoint at the same
-    path with the same method, target node, id property, batch strategy,
-    childsync (field, targetnode, targetid, edgetype, edgedirection) and
+    path with the same method, target node, id property, batch strategy, ref
+    namespace, childsync (field, targetnode, targetid, edgetype, edgedirection) and
     taxonomyedges (field, edgetype, targetlabel, targetid). Row properties use
     SUBSET semantics: every property EIE can send (its declarations that are
     not ``evidenceonly``) must be declared by CEG's target node with the
@@ -170,6 +226,9 @@ def check_compatibility(
     ``items``, map ``properties``, recursively). An EIE-sent property CEG does
     not declare, or declares with any other shape, fails; a CEG property EIE
     never sends passes and is listed in ``ceg_properties_not_produced``.
+
+    A relationship endpoint carries no declared row, so it is compared for exact
+    equality instead (``_relationship_defects``).
 
     There are no synonyms: ``field_mappings`` (a v1 notion) is refused when
     supplied, because no row is ever renamed between the engines. CEG

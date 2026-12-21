@@ -171,6 +171,40 @@ def test_a_rule_with_a_null_node_in_a_single_node_spec_passes_both(tmp_path: Pat
     assert result["ok"] is True, result
 
 
+PLASTICOS = ROOT / "domains/plasticos/spec.yaml"
+
+
+def test_a_relationship_endpoint_passes_both(tmp_path: Path) -> None:
+    document = parse_native_yaml(PLASTICOS.read_bytes())
+    assert "targetedge" in document["sync"]["endpoints"][1]
+    assert _schema_errors(document) == []
+    result = contract.validate_file(_write_cartridge(tmp_path, document))
+    assert result["ok"] is True, result
+
+
+@pytest.mark.parametrize(
+    ("index", "change"),
+    [
+        (0, {"targetedge": "TRANSACTED_WITH"}),
+        (0, {"refnamespace": "res partner"}),
+        (1, {"targetnode": "Facility"}),
+        (1, {"idproperty": "facility_id"}),
+        (1, {"refnamespace": "res.partner"}),
+        (1, {"tonode": None}),
+        (1, {"batchstrategy": None}),
+        (1, {"observedfrom": []}),
+        (1, {"observedfrom": [{"provider": "odoo"}]}),
+    ],
+)
+def test_a_malformed_relationship_endpoint_fails_both(
+    index: int, change: dict[str, Any], tmp_path: Path
+) -> None:
+    document = parse_native_yaml(PLASTICOS.read_bytes())
+    document["sync"]["endpoints"][index].update(change)
+    assert _schema_errors(document), f"{change}: the schema accepted a bad endpoint"
+    assert contract.validate_file(_write_cartridge(tmp_path, document))["ok"] is False
+
+
 def test_an_unhashable_sync_method_is_a_typed_failure_in_both(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -204,7 +238,9 @@ def test_the_drift_check_fails_on_any_difference(tmp_path: Path) -> None:
     contract.write(tmp_path)
     assert contract.check(tmp_path) == []
     schema = tmp_path / contract.SCHEMA_FILE
-    schema.write_text(schema.read_text("utf-8").replace('"1.0.0"', '"1.0.1"', 1), "utf-8")
+    schema.write_text(
+        schema.read_text("utf-8").replace(f'"{contract.SCHEMA_VERSION}"', '"0.0.0"', 1), "utf-8"
+    )
     assert contract.check(tmp_path) == [contract.SCHEMA_FILE.as_posix()]
 
 
