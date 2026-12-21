@@ -120,14 +120,19 @@ def test_native_fixtures_pass_with_two_distinct_hashes_but_approvals_unknown(tmp
     assert proof["approvals"]["eie"]["status"] == "Unknown"
 
 
-@pytest.mark.parametrize("conflict", ["path", "targetnode"])
+@pytest.mark.parametrize("conflict", ["path", "targetnode", "association"])
 def test_both_native_specs_valid_yet_transport_pair_refused(tmp_path, conflict):
     eie, ceg = _inputs(tmp_path)
     raw = yaml.safe_load(eie.read_text())
-    raw["sync"]["endpoints"][0][conflict] = {
-        "path": "/v1/sync/absent",
-        "targetnode": "Other",
-    }[conflict]
+    node, relationship = raw["sync"]["endpoints"]
+    if conflict == "association":
+        relationship["observedfrom"][0]["associationtypeid"] = 2
+    else:
+        node[conflict] = {"path": "/v1/sync/absent", "targetnode": "Other"}[conflict]
+        # The relationship maps Facility ids through the node endpoint: without
+        # it EIE's own validation refuses the retargeted spec before any pair
+        # check, so it is dropped to keep both specs valid.
+        raw["sync"]["endpoints"] = [node]
     eie.write_text(yaml.safe_dump(raw))
     code, proof = _run(tmp_path, eie, ceg)
     assert code == 1

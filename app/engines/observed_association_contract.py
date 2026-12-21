@@ -228,6 +228,60 @@ def _declared_associations(
     return declared
 
 
+def _endpoint_relationship(
+    domain_spec: dict[str, Any], endpoint: dict[str, Any]
+) -> RelationshipSyncContract | None:
+    """The one DIRECTED sync-managed relationship this endpoint writes, else None."""
+    sync = resolve_relationship_sync_contract(
+        domain_spec,
+        relation_type=endpoint.get("targetedge"),  # type: ignore[arg-type]
+        from_label=endpoint.get("fromnode"),  # type: ignore[arg-type]
+        to_label=endpoint.get("tonode"),  # type: ignore[arg-type]
+    )
+    if sync is None or not all(
+        _has_stable_id(domain_spec, label) for label in (sync.from_label, sync.to_label)
+    ):
+        return None
+    return sync
+
+
+def _invalid_relationship(endpoint: dict[str, Any]) -> str:
+    return f"endpoint {endpoint.get('path')!r} is not one valid DIRECTED sync-managed relationship"
+
+
+def mapping_declaration_defect(domain_spec: dict[str, Any]) -> str | None:
+    """Why this spec's relationship mapping is refused, or None when every declaration resolves.
+
+    The cartridge validator's and the pair check's view of the rules above: the
+    ``refnamespace`` declarations agree, every declared association resolves to
+    its relationship, and a relationship endpoint without ``observedfrom`` still
+    writes one valid relationship.
+    """
+    declared = _declared_associations(domain_spec)
+    if declared is None or declared_ref_namespaces(domain_spec) is None:
+        return "malformed observedfrom or refnamespace"
+    for key, _endpoint in declared:
+        provider, from_object_type, to_object_type, category, type_id = key
+        resolution = resolve_observed_association_contract(
+            domain_spec,
+            provider=provider,
+            from_object_type=from_object_type,
+            to_object_type=to_object_type,
+            association_category=category,
+            association_type_id=type_id,
+        )
+        if resolution.contract is None:
+            return resolution.detail
+    for endpoint in _endpoints(domain_spec) or []:
+        if (
+            isinstance(endpoint, dict)
+            and "targetedge" in endpoint
+            and _endpoint_relationship(domain_spec, endpoint) is None
+        ):
+            return _invalid_relationship(endpoint)
+    return None
+
+
 def resolve_observed_association_contract(
     domain_spec: dict[str, Any],
     *,
@@ -275,19 +329,10 @@ def resolve_observed_association_contract(
             None, ResolutionFailure.UNDECLARED, f"{key} not declared"
         )
     endpoint = owners[0]
-    sync = resolve_relationship_sync_contract(
-        domain_spec,
-        relation_type=endpoint.get("targetedge"),  # type: ignore[arg-type]
-        from_label=endpoint.get("fromnode"),  # type: ignore[arg-type]
-        to_label=endpoint.get("tonode"),  # type: ignore[arg-type]
-    )
-    if sync is None or not all(
-        _has_stable_id(domain_spec, label) for label in (sync.from_label, sync.to_label)
-    ):
+    sync = _endpoint_relationship(domain_spec, endpoint)
+    if sync is None:
         return ObservedAssociationResolution(
-            None,
-            ResolutionFailure.INVALID_ENDPOINT,
-            f"endpoint {endpoint.get('path')!r} is not one valid DIRECTED sync-managed relationship",
+            None, ResolutionFailure.INVALID_ENDPOINT, _invalid_relationship(endpoint)
         )
     subject_namespace = namespaces.get(sync.from_label)
     object_namespace = namespaces.get(sync.to_label)

@@ -63,3 +63,16 @@ The rows above are kept as written. This is a new blocker, found when the mirror
 (pack 1.7.0, stacked on CEG #804). Staging activation ([lanes/D_STAGING_ACTIVATION.md](lanes/D_STAGING_ACTIVATION.md))
 stops at its precondition 3 until D-7 is cleared: EIE in staging would skip every Odoo association with
 `observed_association_skipped_*`, because its published cartridge declares no mapping.
+
+## Disposition of 2026-12-21: D-7 cleared in this repository, W3-M done
+
+The rows above are kept as written.
+
+| Id | Disposition | Observed |
+|---|---|---|
+| D-7 | **Cleared in EIE.** The native schema admits a relationship endpoint and `refnamespace`, and refuses a malformed one. It parses nothing itself: `observed_association_contract.mapping_declaration_defect` applies the resolver's own rules. `eie-ceg-sync/v2` compares a relationship endpoint by exact equality: method, `targetedge`, `fromnode`, `tonode`, `batchstrategy`, the set of `observedfrom` entries and both labels' `refnamespace`, and each side's mapping must resolve. No document settled that comparison, so the strictest rule was taken. | `python -m scripts.domain_spec_operator publish` on `domains/plasticos/spec.yaml` 0.6.5: `published_local_store_only`, sha256 `4c5e27e4`. That is the repository's own store, not an environment. |
+| W3-M | **Done.** Cartridge 0.6.5 mirrors CEG's pack 1.7.0. The CEG peer pin and the vendored pack moved to CEG main `596284db`. | `scripts/check_domain_compatibility.py` against that CEG checkout: verdict `pass`, `endpoints_checked: 2`, no defects, EIE native `Passed`, CEG native `Passed` ("Domain 'plasticos' admitted (1.7.0)"). Exit 2, as for every earlier pair: CEG's approval receipt is `Unknown`. |
+
+**Still open.** W5-P is not run. No environment serves cartridge 0.6.5 until EIE is deployed with it, and every
+flag stays off. CEG's pack 1.7.0 refuses a Facility id that is not `res.partner:<id>`, on node sync as well, so P-4
+(ids written by another writer) must be settled before a deployment serves that pack.
