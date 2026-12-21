@@ -169,6 +169,14 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED
+    type: boolean
+    required: false
+    default: false
+    description: "Enrichment sweep revision 1 (docs/contracts/enrichment-sweep.md section 8, ADR-014): accept the optional candidate member focus_fields, a filter on the targets CEG's readiness named. Off: the member is unknown and its candidate is rejected invalid_candidate, as before."
+    sensitive: false
+    source: env
+
   - name: L9_GRAPH_CONFLICT_MARKER_ENABLED
     type: boolean
     required: false

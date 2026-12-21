@@ -295,3 +295,5 @@ TEST_ONLY packs r3:
 | EIE synthneutral cartridge | `65f68382b5c5143dfe36683daac0f1a582b86f514646d62d1c721e0f59ff805b` |
 
 C-18 L9_META headers are at the top of each pack. The r3 compatibility probe passes for both tenants (`receipts/a1/eie_projection_r3.json`).
+
+> **2026-12-19 correction (additive).** The row above that gives `capacity_tons_month` as `float (t/month)` records the unit of PlasticOS 0.6.0 to 0.6.3. From 0.6.4 the unit is US short tons per month (`short_ton/month`), by operator decision: `docs/adr/ADR-013-capacity-unit-short-tons.md`.

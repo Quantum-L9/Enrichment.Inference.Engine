@@ -133,8 +133,9 @@ async def _sent(
     return ex.await_args.args[0]
 
 
-def test_published_revision_is_0_6_3_and_declares_the_two_writer_row() -> None:
-    assert PLASTICOS["version"] == "0.6.3"
+def test_published_revision_declares_the_two_writer_row() -> None:
+    # The two-writer row arrived in 0.6.3; 0.6.4 changes only the capacity unit (ADR-013).
+    assert PLASTICOS["version"] == "0.6.4"
     facility = next(n for n in PLASTICOS["ontology"]["nodes"] if n["label"] == "Facility")
     props = {p["name"]: p for p in facility["properties"]}
     assert props["sync_version"]["type"] == "int"

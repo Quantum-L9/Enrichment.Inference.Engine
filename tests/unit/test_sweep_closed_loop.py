@@ -265,6 +265,53 @@ async def test_spend_is_the_actual_cost_and_every_reservation_is_released(live: 
     assert Decimal(0) < ledger.spent_usd <= Decimal(3)
 
 
+@pytest.mark.asyncio
+async def test_a_focus_spends_real_converges_only_on_the_readiness_targets_it_names(
+    live: Any,
+) -> None:
+    """Contract section 8: `focus_fields` narrows CEG's targets and never adds one."""
+    _, store, persisted = live
+    other = FIELDS[1]
+    _wire(store, _gaps(DECLARED, other, UNDECLARED))
+    rows = candidates(3)
+    rows[0]["focus_fields"] = [DECLARED]
+    # Neither name is a readiness target the cartridge declares: nothing to research.
+    rows[1]["focus_fields"] = [UNDECLARED, FIELDS[2]]
+    bodies: list[dict[str, Any]] = []
+    real_converge = eie_handlers.handle_converge
+
+    async def _spy(tenant: str, body: dict[str, Any]) -> dict[str, Any]:
+        bodies.append(body)
+        return await real_converge(tenant, body)
+
+    with (
+        patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED": "true"}),
+        patch("app.engines.handlers.handle_converge", _spy),
+    ):
+        get_settings.cache_clear()
+        reply = await sweep_handlers.handle_enrichment_sweep(
+            TENANT, {"candidates": rows, "daily_budget_usd": 10.0, "idempotency_key": "s-8"}
+        )
+        await sweep_handlers.wait_for_background_sweeps()
+    assert reply["accepted"] == ["rec-0000", "rec-0001", "rec-0002"]
+    assert reply["rejected"] == []
+    targets = {b["entity_id"]: [t["field"] for t in b["targets"]] for b in bodies}
+    assert targets == {"rec-0000": [DECLARED], "rec-0002": [DECLARED, other]}
+    results = await fetch_all(reply["sweep_id"])
+    assert [r["entity_id"] for r in results["results"]] == ["rec-0000", "rec-0002"]
+    assert results["skipped"] == [{"entity_id": "rec-0001", "reason": "no_focus_targets"}]
+    assert results["stats"]["enriched"] == 2
+    assert results["stats"]["no_focus_targets"] == 1
+    assert results["stats"]["targets_dropped_unfocused"] == 3  # one, then both
+    assert results["stats"]["targets_dropped_undeclared"] == 3
+    # One converge, one persisted result and one settled reservation per enriched
+    # candidate; the skipped one reserved nothing.
+    assert len(persisted) == 2
+    ledger = store.ledgers[(TENANT, NOW.date())]
+    assert ledger.reserved_usd == Decimal(0)
+    assert Decimal(0) < ledger.spent_usd <= Decimal(2)
+
+
 def test_the_sweep_stays_off_by_default() -> None:
     with patch.dict(os.environ, {"L9_ENRICHMENT_SWEEP_ENABLED": ""}, clear=False):
         os.environ.pop("L9_ENRICHMENT_SWEEP_ENABLED", None)

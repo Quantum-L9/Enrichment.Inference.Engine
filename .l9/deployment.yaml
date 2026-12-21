@@ -211,22 +211,37 @@ secrets:
   # differs, this value changes to match.
   project_slug: enrichment-inference-engine
 targets:
-  # PROPOSAL, not yet operator-confirmed: the shared host C1 named by
-  # Quantum-L9/l9-graphiti-memory's production target (protected; host key is
-  # an evidence lead to re-verify over a trusted channel before any release).
-  # docker: verify never changes the host's Docker. ingress: none publishes
-  # nothing; only Gate reaches EIE, over l9-runtime. backup_tools: postgres
+  # C2 (Quantum-L9/l9-deploy ADR 0013, C2-PROVISION #157; Founder direction
+  # 2026-12-18): EIE, CEG and Constellation.Gate all run on C2, so Gate reaches
+  # EIE over the l9-runtime network on that one host. C1 stays the internal
+  # platform and hosts the deployment runner, which deploys here. C2 is server
+  # `c2`, private address 10.90.20.10 on l9-management, behind c2-firewall
+  # (only 80 and 443 public; 22 from the private network or C1). Deploy order:
+  # Gate live first, then CEG, then EIE.
+  #
+  # host_key: C2's ed25519 host key after it was recreated and hardened
+  # (Provision Apply), as delivered by the CTO (2026-12-18), not taken from a
+  # first-contact scan. l9-deploy verifies the host against exactly this key;
+  # a changed key refuses the release.
+  #
+  # docker: verify never changes the host's Docker. ingress: none publishes no
+  # host port at all (nothing binds 0.0.0.0 on C2); only Gate reaches EIE, over
+  # l9-runtime, and Caddy on C2 fronts Gate, not EIE. backup_tools: postgres
   # installs /usr/local/sbin/l9-backup-verify, which the backup commands call.
-  # staging: not declared. l9-deploy names the Compose project after
-  # project.id alone, so staging and production of one project cannot share a
-  # host; the staging server is a human decision.
+  #
+  # staging: not declared. l9-deploy now gives a non-production environment
+  # its own Compose project (<project.id>-<environment>), but this profile's
+  # health and service probes name the production container
+  # (enrichment-inference-engine-app-1) and the shared eie-postgres and
+  # eie-redis, and a v2 target cannot override them. A staging target here
+  # would probe production's container and share production's database.
   production:
     server:
-      address: 46.62.243.82
+      address: 10.90.20.10
       ssh:
-        user: actions
+        user: l9deploy
         port: 22
-      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICMwpLXB2J962/OrrUqXNGwiHb39e7f9jSKixo97xJxU
+      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv
     host:
       docker: verify
       backup_tools: postgres

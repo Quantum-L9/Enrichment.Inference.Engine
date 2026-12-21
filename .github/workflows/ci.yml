@@ -1,4 +1,9 @@
 name: CI Pipeline
+# A Core deep dispatch is titled `deep <mode> <slot> <contract> <key>`: Core reads
+# that title to find the last successful apply (l9-ci-core tools/nightly_apply.py
+# parse_run_name), so without it an unchanged head is re-dispatched every night.
+# Any other event gets whitespace, which GitHub replaces with its default title.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('deep {0} {1} {2} {3}', inputs.mode, inputs.utc_slot, inputs.deep_contract, inputs.dispatch_key) || ' ' }}
 
 on:
   push:

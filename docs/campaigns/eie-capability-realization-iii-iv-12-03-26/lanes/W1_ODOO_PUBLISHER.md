@@ -105,3 +105,28 @@ Report each as PASS, FAIL or NOT RUN with the reason.
 ## PUBLISH
 Use the [EXECUTION.md](../EXECUTION.md) §4 publication steps. Report `CTO-STATUS: ready-to-merge <pr> <head sha>` and
 never merge.
+
+## AMENDMENT 2026-12-20 (OD-28, OD-29; this section governs where it differs from the text above)
+
+- **Gates.** G3 and G2-ODOO are recorded (OPERATOR_DECISIONS §G). The unit may start.
+- **Owning module.** A new bridge module, `plasticos_relationship_publisher`, depending on `plasticos_gate` and
+  `plasticos_security_base`. No existing module has both `plasticos.load` and the Gate client, and
+  `plasticos_logistics` must not depend on `plasticos_gate`. No upstream module depends on the bridge.
+- **ADR.** The next free root ADR number at publication time, not ADR-023 (numbers have moved on).
+- **SPEC §6 is replaced: withdrawal v1 is in scope** ("Support corrections and withdrawals", OD-28). The contract is
+  `docs/contracts/observed-association-ingest.md` §7.
+  - The outbox row keeps a monotonic `evidence_version`, starting at 1 and sent with every request once the
+    deployment's withdrawal flag is on.
+  - A closed load cannot reopen (`"closed": []`), so support for a pair never shrinks through loads. A published pair
+    is withdrawn only when an endpoint stops being eligible: facility deactivated or archived, partner merged,
+    `is_facility` changed, or the record became private. The reason is one of CEG's `facility_deactivated`,
+    `partner_archived`, `partner_merged`, `facility_flag_changed`, `source_invalidated`.
+  - A pair is never withdrawn while it still has a closed load and both endpoints are eligible.
+  - A pair that becomes eligible again is re-asserted with a newer `evidence_version`.
+  - The drain re-evaluates published pairs; no `res.partner` field, hook or record rule is added.
+- **Backfill.** A reconcile parameter pages closed loads by id and enqueues their pairs, as
+  `plasticos.gate.graph_sync_reconcile` does for facilities. In `shadow` mode the run stores counts (closed loads,
+  eligible pairs, skip reasons) and sends nothing. The legacy ERP import creates no `plasticos.load` rows, so the
+  backfill covers Odoo-native closed loads only.
+- **Unchanged:** eligibility (SPEC §1), the request (§2), the idempotency header (§3), result handling (§4), the modes
+  (§5), the regression list and STOP AND ASK.

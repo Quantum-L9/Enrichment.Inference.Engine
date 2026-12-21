@@ -37,7 +37,7 @@ from __future__ import annotations
 import hashlib
 import math
 import uuid
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -73,6 +73,13 @@ _MONEY = Decimal("0.000001")
 # is read as an answer: the reply is then judged by its `entities` list alone.
 _ANSWER_STATUSES = frozenset({"success", "ok", "completed", "partial"})
 _CANDIDATE_KEYS = frozenset({"entity_id", "node_label", "entity", "field_confidences"})
+# Contract section 8 (revision 1). The candidate member is accepted only while
+# the deployment's focus-fields flag is on; with it off the member is unknown,
+# like any other. The skip reason and the counter exist only for a candidate
+# that sent the member, so a consumer that never sends it never sees either.
+FOCUS_FIELDS = "focus_fields"
+NO_FOCUS_TARGETS = "no_focus_targets"
+TARGETS_DROPPED_UNFOCUSED = "targets_dropped_unfocused"
 _REQUEST_KEYS = frozenset({"candidates", "daily_budget_usd", "idempotency_key"})
 _SWEEP_OBJECTIVE = "Close the readiness gaps the graph engine reported for this record"
 
@@ -183,11 +190,14 @@ def validate_request(
     payload: Mapping[str, Any],
     config: DomainEnrichmentConfig,
     max_candidates: int,
+    *,
+    focus_fields_enabled: bool = False,
 ) -> ValidatedRequest:
     """Validate a sweep request against the tenant's cartridge.
 
     The request as a whole is refused (`SweepRefusedError`) when its envelope is
     wrong. Individual candidates are rejected with a reason and the rest go on.
+    The candidate member `focus_fields` is known only when `focus_fields_enabled`.
     """
     key, budget, candidates = _envelope(payload)
     accepted: list[dict[str, Any]] = []
@@ -199,7 +209,7 @@ def validate_request(
         if len(accepted) >= max_candidates:
             rejected.append({"entity_id": label, "reason": "candidate_cap_exceeded"})
             continue
-        reason, candidate = _candidate(raw, config)
+        reason, candidate = _candidate(raw, config, focus_fields_enabled)
         if candidate is not None and candidate["entity_id"] in seen:
             reason, candidate = "duplicate_entity_id", None
         if candidate is None:
@@ -241,17 +251,16 @@ def _envelope(payload: object) -> tuple[str, Decimal, list[Any]]:
     return key, money(budget), candidates
 
 
-def _candidate(raw: object, config: DomainEnrichmentConfig) -> tuple[str, dict[str, Any] | None]:
-    if not isinstance(raw, Mapping):
-        return "invalid_candidate", None
-    if raw.keys() - _CANDIDATE_KEYS:
-        return "invalid_candidate", None
-    entity_id = raw.get("entity_id")
-    if not isinstance(entity_id, str) or not entity_id.strip() or len(entity_id) > _MAX_ID_LENGTH:
-        return "invalid_entity_id", None
-    entity = raw.get("entity")
-    if not isinstance(entity, Mapping):
-        return "invalid_entity", None
+def _candidate_focus(raw: Mapping[str, Any]) -> tuple[list[str] | None, bool]:
+    """`(focus, malformed)`. Absent `focus_fields` is `(None, False)`."""
+    if FOCUS_FIELDS not in raw:
+        return None, False
+    focus = _focus_fields(raw[FOCUS_FIELDS])
+    return focus, focus is None
+
+
+def _field_confidences(raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The candidate's confidence map, or None when any entry is malformed."""
     confidences = raw.get("field_confidences", {})
     if confidences is None:
         confidences = {}
@@ -262,22 +271,77 @@ def _candidate(raw: object, config: DomainEnrichmentConfig) -> tuple[str, dict[s
         and 0.0 <= value <= 1.0
         for name, value in confidences.items()
     ):
-        return "invalid_field_confidences", None
+        return None
+    return dict(confidences)
+
+
+def _candidate_node_label(
+    raw: Mapping[str, Any], config: DomainEnrichmentConfig
+) -> tuple[str | None, str]:
+    """`(node_label, "")` when the cartridge declares the node, else `(None, reason)`."""
     node_label = raw.get("node_label")
     if node_label is None:
         node_label = default_node_label(config)
         if node_label is None:
-            return "node_label_required", None
+            return None, "node_label_required"
     if not isinstance(node_label, str) or node_label not in config.node_schemas:
-        return "node_not_declared", None
+        return None, "node_not_declared"
     if node_properties(config.raw_spec, node_label) is None:
-        return "node_not_declared", None
-    return "", {
+        return None, "node_not_declared"
+    return node_label, ""
+
+
+def _candidate(
+    raw: object, config: DomainEnrichmentConfig, focus_fields_enabled: bool
+) -> tuple[str, dict[str, Any] | None]:
+    if not isinstance(raw, Mapping):
+        return "invalid_candidate", None
+    known = _CANDIDATE_KEYS | {FOCUS_FIELDS} if focus_fields_enabled else _CANDIDATE_KEYS
+    if raw.keys() - known:
+        return "invalid_candidate", None
+    focus, malformed_focus = _candidate_focus(raw)
+    if malformed_focus:
+        return "invalid_candidate", None
+    entity_id = raw.get("entity_id")
+    if not isinstance(entity_id, str) or not entity_id.strip() or len(entity_id) > _MAX_ID_LENGTH:
+        return "invalid_entity_id", None
+    entity = raw.get("entity")
+    if not isinstance(entity, Mapping):
+        return "invalid_entity", None
+    confidences = _field_confidences(raw)
+    if confidences is None:
+        return "invalid_field_confidences", None
+    node_label, node_error = _candidate_node_label(raw, config)
+    if node_error or node_label is None:
+        return node_error or "node_not_declared", None
+    candidate: dict[str, Any] = {
         "entity_id": entity_id,
         "node_label": node_label,
         "entity": dict(entity),
-        "field_confidences": dict(confidences),
+        "field_confidences": confidences,
     }
+    if focus is not None:
+        # Stored with the candidate, as received: the run reads its focus from
+        # the sweep record, so a replay cannot change what was researched.
+        candidate[FOCUS_FIELDS] = focus
+    return "", candidate
+
+
+def _focus_fields(value: object) -> list[str] | None:
+    """A candidate's `focus_fields` as received, or None when it is malformed.
+
+    Well-formed is a nonempty list of unique, nonblank field-name strings. The
+    names are not checked against the cartridge here: a name the cartridge does
+    not declare, or that CEG's readiness does not name, is simply never a target.
+    """
+    if not isinstance(value, list) or not value:
+        return None
+    names: list[str] = []
+    for name in value:
+        if not isinstance(name, str) or not name.strip() or name in names:
+            return None
+        names.append(name)
+    return names
 
 
 # ── Readiness (graph engine, through Gate) ─────────────────────────────────
@@ -468,6 +532,16 @@ def targets_for(readiness: Readiness, declared: set[str]) -> tuple[list[str], li
     return targets, dropped
 
 
+def focused_targets(targets: Sequence[str], focus: Collection[str]) -> tuple[list[str], list[str]]:
+    """The targets `focus` names, in their own order, and the ones it drops.
+
+    A filter only: `targets` are what CEG's readiness named and the cartridge
+    declares, and a focus name outside them adds nothing.
+    """
+    kept = [name for name in targets if name in focus]
+    return kept, [name for name in targets if name not in focus]
+
+
 def converge_body(
     tenant: str,
     config: DomainEnrichmentConfig,
@@ -538,6 +612,9 @@ class SweepRunner:
 
     async def run(self, record: SweepRecord) -> None:
         run = _Run()
+        if any(c.get(FOCUS_FIELDS) is not None for c in record.candidates):
+            # Present, from zero, only in a sweep where a candidate sent a focus.
+            run.stats[TARGETS_DROPPED_UNFOCUSED] = 0
         try:
             await self._run(record, run)
         except Exception as exc:  # the sweep must still end, and say why
@@ -561,23 +638,30 @@ class SweepRunner:
             stats=run.stats,
         )
 
-    async def _run(self, record: SweepRecord, run: _Run) -> None:
+    def _load_for_run(self, record: SweepRecord, run: _Run) -> DomainEnrichmentConfig | None:
         try:
-            config = self._load(record.tenant_id)
+            return self._load(record.tenant_id)
         except Exception as exc:
             logger.warning(
                 "enrichment_sweep.cartridge_unavailable", tenant=record.tenant_id, error=str(exc)
             )
             for candidate in record.candidates:
                 run.skip(candidate["entity_id"], "cartridge_unavailable")
-            return
+            return None
 
-        assessed = await self._assess_all(record, run)
+    @staticmethod
+    def _skip_without_gaps(assessed: Sequence[Readiness], run: _Run) -> None:
         for readiness in assessed:
             if not readiness.has_gaps:
                 run.skip(readiness.entity_id, "no_readiness_gaps")
-        ranked = rank(assessed)
 
+    async def _enrich_ranked(
+        self,
+        record: SweepRecord,
+        config: DomainEnrichmentConfig,
+        ranked: Sequence[Readiness],
+        run: _Run,
+    ) -> None:
         candidates = {c["entity_id"]: c for c in record.candidates}
         estimate = reservation_estimate(self._settings)
         for index, readiness in enumerate(ranked):
@@ -586,12 +670,25 @@ class SweepRunner:
             if not targets:
                 run.skip(readiness.entity_id, "no_declared_targets")
                 continue
+            targets = self._focused_targets(record, candidate, targets, run)
+            if not targets:
+                run.skip(readiness.entity_id, NO_FOCUS_TARGETS)
+                continue
             stop = await self._enrich_one(record, config, candidate, targets, estimate, run)
             if stop is not None:
                 for remaining in ranked[index:]:
                     run.skip(remaining.entity_id, stop)
                 return
             await self._save(record, run)
+
+    async def _run(self, record: SweepRecord, run: _Run) -> None:
+        config = self._load_for_run(record, run)
+        if config is None:
+            return
+
+        assessed = await self._assess_all(record, run)
+        self._skip_without_gaps(assessed, run)
+        await self._enrich_ranked(record, config, rank(assessed), run)
 
     async def _assess_all(self, record: SweepRecord, run: _Run) -> list[Readiness]:
         """CEG readiness for every candidate, batch by batch; the rest are skipped."""
@@ -649,6 +746,27 @@ class SweepRunner:
                 dropped=dropped,
             )
         return targets
+
+    @staticmethod
+    def _focused_targets(
+        record: SweepRecord, candidate: Mapping[str, Any], targets: list[str], run: _Run
+    ) -> list[str]:
+        """`targets` narrowed to the candidate's `focus_fields`; unchanged without one."""
+        focus = candidate.get(FOCUS_FIELDS)
+        if focus is None:
+            return targets
+        kept, dropped = focused_targets(targets, focus)
+        if dropped:
+            run.stats[TARGETS_DROPPED_UNFOCUSED] = run.stats.get(
+                TARGETS_DROPPED_UNFOCUSED, 0
+            ) + len(dropped)
+            logger.info(
+                "enrichment_sweep.targets_dropped_unfocused",
+                sweep_id=record.sweep_id,
+                entity_id=candidate["entity_id"],
+                dropped=dropped,
+            )
+        return kept
 
     async def _enrich_one(
         self,
@@ -737,6 +855,9 @@ __all__ = [
     "CONVERGE_STATES",
     "ASSESS_ACTION",
     "ASSESS_BATCH_LIMIT",
+    "FOCUS_FIELDS",
+    "NO_FOCUS_TARGETS",
+    "TARGETS_DROPPED_UNFOCUSED",
     "Readiness",
     "SweepRefusedError",
     "SweepRunner",
@@ -747,6 +868,7 @@ __all__ = [
     "converge_body",
     "converge_idempotency_key",
     "effective_budget",
+    "focused_targets",
     "money",
     "outcome_counter",
     "parse_assessment",

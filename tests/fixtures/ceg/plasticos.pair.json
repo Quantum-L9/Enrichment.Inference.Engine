@@ -5,9 +5,9 @@
       "status": "Unknown"
     },
     "eie": {
-      "approval_ref": "CTO DIRECTIVE eie-l5-01 (master session_017xwbxvaCHZNqUUPmnzzuNf, operator 'approve all' 2026-11-30)",
+      "approval_ref": "Operator decisions 2026-12-19 in session_01X2K62JQgpYm13WuJF2coc2: capacity_tons_month is US short tons per month; tier-1-high-capacity is 5000 short tons per year (416.67). docs/adr/ADR-013-capacity-unit-short-tons.md",
       "authentication": "operator-supplied; not cryptographically authenticated",
-      "reviewed_by": "CTO session session_017xwbxxkx1LzX997zwHp12i",
+      "reviewed_by": "Claude Code session session_01X2K62JQgpYm13WuJF2coc2",
       "status": "Passed"
     }
   },
@@ -21,7 +21,7 @@
           "status": "PASS"
         }
       ],
-      "spec_path": "/tmp/native-domain-pair-eh4zi6ix/plasticos/spec.yaml"
+      "spec_path": "/tmp/native-domain-pair-z6jkji0p/plasticos/spec.yaml"
     },
     "status": "Passed"
   },
@@ -57,7 +57,7 @@
     },
     "ceg_version": "1.6.0",
     "defects": [],
-    "eie_version": "0.6.3",
+    "eie_version": "0.6.4",
     "endpoints_checked": 1,
     "field_mappings": {},
     "rule_set": "eie-ceg-sync/v2",
@@ -67,8 +67,8 @@
   "eie_native": {
     "status": "Passed"
   },
-  "eie_sha256": "55e337c916c0abd48220311fda4a11ce30dbdfb1a75ed517ddcd835343b81dea",
-  "observed_at": "2026-12-10T00:27:10.157597+00:00",
+  "eie_sha256": "05a57812981b3386e8c476247976c985fab42eeef7afec9ad4efb70b9f3bc42d",
+  "observed_at": "2026-12-20T00:13:42.888411+00:00",
   "release_ready": false,
   "rule_set": "eie-ceg-sync/v2",
   "rule_set_sha256": "775642aeeeedb99bb73704f6bae4cca08047e6705d0863b8effcddedd5f47a61",
