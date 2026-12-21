@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-21 — Post-convergence maintenance release
+
+Patch release of the current merged main line after v3.0.0. This release aligns
+the application, node, response, and inference version authorities at 3.0.1; it
+contains no new feature, provider, or activation change.
+
+
 ### Added
 - **A native cartridge may declare a relationship sync endpoint and `refnamespace`
   (2026-12-21, Lane D, BLOCKERS D-7 and W3-M). No flag changes.**
