@@ -479,3 +479,8 @@ Durable, non-obvious notes for running this service in the Cursor Cloud VM. The 
 > named `lead_router` and `deal_risk` in `app/agents/mcp_server.py` are
 > different symbols that route to `enrich`; they, their tool schemas and their
 > contract tests are unchanged, as is the `HANDOFF` packet type.
+
+> **2026-12-21 correction (additive; append-only), 3.1.0 release preparation:**
+> the `"version":"3.0.0"` in the `GET /api/v1/health` sample above is an old
+> sample. The route answers the current release version, `NODE_VERSION` in
+> `app/main.py`; `tests/test_api.py` pins it.

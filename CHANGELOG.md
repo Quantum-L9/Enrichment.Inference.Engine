@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-21 — PlasticOS relationship endpoint
+
+Minor release: cartridges gain an additive relationship grammar. `v3.0.1` was
+tagged, but its release run stopped at the SDK release gate on five findings in
+tests; this release clears them. The application, node, response and inference
+versions move to 3.1.0. The OpenAPI contract keeps its own version.
+
+Peers: CEG v2.5.2 with design pack 1.7.0, PlasticOS cartridge 0.6.5, Gate main
+11a482b3, `constellation-node-sdk` 1.3.4 (`v1` @ 5c1cfc20). Do not use CEG v2.5.1
+for the closed loop: with its PacketStore on, it loses every Gate-routed match
+(fixed by CEG #844).
+
+EIE's own cross-repository tests run CEG 596284db, which carries the same pack,
+and Gate 1b599afb.
+
+Nothing is activated: every feature flag keeps its default, no cartridge is
+published to an environment, and nothing is deployed.
+
 ### Added
 - **A native cartridge may declare a relationship sync endpoint and `refnamespace`
   (2026-12-21, Lane D, BLOCKERS D-7 and W3-M). No flag changes.**
