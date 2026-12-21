@@ -544,13 +544,19 @@ def _admin_url(database_url: str) -> Any:
     return make_url(database_url)
 
 
+def _quote_database_identifier(name: str) -> str:
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", name):
+        raise ValueError(f"invalid database identifier: {name!r}")
+    return '"' + name.replace('"', '""') + '"'
+
+
 async def _create_database(base_url: str, name: str) -> None:
     import asyncpg
 
     admin = _admin_url(base_url).set(drivername="postgresql").render_as_string(hide_password=False)
     conn = await asyncpg.connect(admin)
     try:
-        await conn.execute(f'CREATE DATABASE "{name}"')
+        await conn.execute("CREATE DATABASE " + _quote_database_identifier(name))
     finally:
         await conn.close()
 
@@ -561,7 +567,11 @@ async def _drop_database(base_url: str, name: str) -> None:
     admin = _admin_url(base_url).set(drivername="postgresql").render_as_string(hide_password=False)
     conn = await asyncpg.connect(admin)
     try:
-        await conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await conn.execute(
+            "DROP DATABASE IF EXISTS "
+            + _quote_database_identifier(name)
+            + " WITH (FORCE)"
+        )
     finally:
         await conn.close()
 
