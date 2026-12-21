@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-21 — Post-convergence maintenance release
+
+Patch release of the current merged main line after v3.0.0. This release aligns
+the application, node, response, and inference version authorities at 3.0.1; it
+contains no new feature, provider, or activation change.
+
+
 ### Added
 - **Enrichment sweep revision 1: optional candidate member `focus_fields`
   (2026-12-20, closed-loop campaign WP2.4, ADR-014), behind
