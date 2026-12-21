@@ -31,3 +31,35 @@ campaign. No production activation is authorized here (OD-12), so they are recor
 | P-11 | **CEG Louvain is not tenant-scoped.** `_run_louvain` projects every `Facility` node and `TRANSACTED_WITH` edge in the domain database, with no `_tenant` and no evidence-state filter, and writes `community_id` unweighted. Several tenants in one database share communities, and withdrawn, expired or negative evidence still counts. Whether the job runs in any deployment is UNKNOWN. Must be verified with the CEG CTO before G3 admits UP-9. | CEG `engine/gds/scheduler.py:735-797`, :775-779 | CEG CTO (finding routed, not changed here) |
 | P-12 | **Publishing any `TRANSACTED_WITH` edge changes scores for facilities with none.** `community_match` scores null 0.5, equal 0.92 (bias), else 0.2. After Louvain runs, an edgeless facility is a singleton community (I, GDS default) and scores 0.2 instead of 0.5 when the query supplies `community_id`; a null query side still scores 0.5. The size of the delta must be **observed** (ACCEPTANCE R13), not assumed. | CEG plasticos pack :506-515; `engine/scoring/assembler.py:674-725` | CEG CTO, domain owner at G3 |
 | P-13 | **CEG ledger discrepancy (OD-17).** CEG's `CENSUS.md` still records D3 as pending and has no D4 (only M2-L7 "obligation recovery", `:468-482`, :572). The operator's coordination inputs "CEG D3: JOINT" and "CEG D4: A" are routed to the CEG CTO to reconcile and record. This pack records nothing in CEG. | CEG `docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md` | CEG CTO |
+
+## Dispositions of 2026-12-20 (Lane D; OPERATOR_DECISIONS §G)
+
+The rows above are kept as written. This table says where each one stands after OD-28 and OD-29.
+
+| Id | Disposition | What is still open |
+|---|---|---|
+| D-1 | **Cleared for staging qualification.** G3 admits UP-9 (OD-29 item 1). | The mapping is proven on CEG's PlasticOS pack in memory (CEG #807). The spec files do not carry it yet: CEG's design pack is owned by CEG #804 and EIE's `domains/plasticos/spec.yaml` by EIE #603, so each edit stacks on that PR. W3-M and W5-P follow those edits. |
+| D-2 | **Cleared.** G2-ODOO answered (OD-29 item 2). | W1 is being built in IB-Odoo_19. |
+| P-3 | Unchanged: the operator-published production pack still needs the declaration. | Operator. |
+| P-7 | **Narrowed.** Withdrawal v1 exists in EIE (#548) and CEG (#666), both default off. | The Odoo side (W1 amendment) and an end-to-end withdraw case on the rail. Activation order: CEG's flag before EIE's. |
+| P-8 | Unchanged: the cron ships `active=False`. | Odoo operator. |
+| P-11 | **Answered in code, default off.** Tenant scope and expiry were opt-in already; CEG #807 adds `gds_projection_qualified_evidence_enabled` for negative, reported and inferred evidence. Edges stay unweighted. | CEG #807 is open. Deployed flag values are UNKNOWN. |
+| P-12 | **Measured on the PlasticOS pack.** 0.5 before Louvain, 0.2 after with defaults, 0.5 after with `communitymatch_singleton_as_unknown_enabled`. | Whether the signal should count in live matching (OD-25 question 4). |
+
+**W5-P is not run.** The rail needs the Constellation.Gate seam harness, which is not among this session's
+repositories, and a CEG peer pin that contains #807. R11, R12 and R13 are recorded from CEG's own real-graph
+witness instead (CEG `tests/integration/test_plasticos_relationship_intelligence.py`), which starts at CEG's `sync`
+handler, not at Gate.
+
+## Finding of 2026-12-20, second pass: W3-M cannot be published (D-7)
+
+The rows above are kept as written. This is a new blocker, found when the mirror edit was tried.
+
+| Id | Blocker | Evidence | What clears it |
+|---|---|---|---|
+| D-7 | **A published EIE cartridge cannot carry a relationship endpoint.** EIE's native schema requires `targetnode` and `idproperty` on every `sync.endpoints[]` entry, so the admitted `/v1/sync/transacted-with` endpoint (`targetedge`, `fromnode`, `tonode`, `observedfrom`) is refused at publication. The run-time resolver does read it: in `local`, `dev` and `test`, where an unpublished spec is allowed, the same file loads and the mapping resolves, which is how the synthetic-tenant proof passed. Staging and production require a published spec. | `app/engines/domain_spec_schema.py` `_sync`; `python -m scripts.domain_spec_operator publish` on `domains/plasticos/spec.yaml` plus the UP-9 text, in an isolated scratch store: `{"status": "refused", "error": "sync.targetnode must be a nonempty string"}`. `scripts/check_domain_compatibility.py` against CEG #821's pack reports `eie_native: Failed` with the same reason. `packet_router.requires_published_specs`, `UNPUBLISHED_SPEC_ENVIRONMENTS`. | An EIE change, not yet authorized: the native schema admits the grammar `app/engines/observed_association_contract.py` already resolves (relationship endpoints, `observedfrom`, `refnamespace`), and the pair rule set (`eie-ceg-sync/v2`, hash-pinned in `tests/fixtures/ceg/plasticos.pair.json`) says how a relationship endpoint is compared with CEG's. Both sit on #603's files. Then W3-M (cartridge 0.6.5, CEG pin moved to the pack change) and W5-P. |
+
+**Consequences.** W3-M is not done and W5-P is not written. The CEG side of the mapping is published as CEG #821
+(pack 1.7.0, stacked on CEG #804). Staging activation ([lanes/D_STAGING_ACTIVATION.md](lanes/D_STAGING_ACTIVATION.md))
+stops at its precondition 3 until D-7 is cleared: EIE in staging would skip every Odoo association with
+`observed_association_skipped_*`, because its published cartridge declares no mapping.
