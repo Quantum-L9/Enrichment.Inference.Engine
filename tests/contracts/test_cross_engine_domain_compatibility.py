@@ -112,7 +112,8 @@ def test_the_plasticos_mapping_mirrors_cegs_pack() -> None:
     """
     eie, ceg = _eie(), _ceg()
     (childsync,) = next(e for e in ceg["sync"]["endpoints"] if e["path"] == FACILITIES)["childsync"]
-    assert childsync.pop("fromrow") == ["direction", "form"]
+    fromrow = childsync.pop("fromrow")
+    assert fromrow == ["direction", "form"]
     assert mirror_drift(eie, ceg) == []
 
 
