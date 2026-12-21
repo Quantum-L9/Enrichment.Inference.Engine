@@ -1082,10 +1082,13 @@ def test_every_converge_schema_names_the_candidates_required_properties(tenant: 
     request entity, so EIE's sync row carries it (P05, P22, P30 failed without `title`)."""
     import yaml
 
+    from app.engines.domain_spec_schema import is_relationship_endpoint
+
     spec = yaml.safe_load(rail.EIE_SPECS[tenant].read_text(encoding="utf-8"))
     label = rail.CANDIDATE_NODE[tenant]
     node = next(n for n in spec["ontology"]["nodes"] if n["label"] == label)
-    (endpoint,) = [e for e in spec["sync"]["endpoints"] if e["targetnode"] == label]
+    nodes = [e for e in spec["sync"]["endpoints"] if not is_relationship_endpoint(e)]
+    (endpoint,) = [e for e in nodes if e["targetnode"] == label]
     required = {p["name"] for p in node["properties"] if p.get("required")} - {
         endpoint["idproperty"]
     }
