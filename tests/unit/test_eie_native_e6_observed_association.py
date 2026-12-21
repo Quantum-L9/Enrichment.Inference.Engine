@@ -238,34 +238,62 @@ async def _produce(
 # ── O01: no approved mapping => no relationship obligation ────────────────────
 
 
-def test_o01_shipped_tenant_spec_declares_no_observed_association() -> None:
-    """Regression witness: the one shipped tenant (PlasticOS) has no approved mapping.
+ADMITTED = {
+    "provider": "odoo",
+    "from_object_type": "res_partner",
+    "to_object_type": "res_partner",
+    "association_category": "PLASTICOS_LOAD",
+    "association_type_id": 1,
+}
 
-    So no tenant can have a relationship produced today, and live E6 is blocked on
-    an owner declaring ``observedfrom`` in CEG's tenant spec (and its EIE mirror).
+
+def test_o01_shipped_tenant_spec_declares_only_the_admitted_association() -> None:
+    """Regression witness: PlasticOS maps exactly the association OD-29 item 1 admits.
+
+    No revision before 0.6.5 declares any mapping, and every other association,
+    a reversed or renumbered one included, still resolves to nothing.
     """
     domains = REPO_ROOT / "domains"
     specs = sorted(domains.glob("*/spec.yaml")) + sorted(domains.glob("*/revisions/**/*.yaml"))
     assert specs, "expected at least one shipped tenant spec"
+    declaring = set()
     for path in specs:
-        assert "observedfrom" not in path.read_text(encoding="utf-8"), path
+        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        entries = [
+            entry
+            for endpoint in spec["sync"]["endpoints"]
+            for entry in endpoint.get("observedfrom", [])
+        ]
+        if entries:
+            declaring.add((spec["name"], spec["version"]))
+            assert entries == [{k.replace("_", ""): v for k, v in ADMITTED.items()}], path
+    assert declaring == {("plasticos", "0.6.5")}
 
     shipped = PacketRouter(
         gate_url="https://gate-node:8080", domain_reader=DomainYamlReader(domains)
     )
+    contract = shipped.observed_association_contract("plasticos", **ADMITTED)
+    assert contract is not None
+    assert (
+        contract.sync.entity_type,
+        contract.sync.relation_type,
+        contract.sync.from_label,
+        contract.sync.to_label,
+    ) == ("transacted-with", "TRANSACTED_WITH", "Facility", "Facility")
+    assert contract.subject_ref_namespace == contract.object_ref_namespace == "res.partner"
+
+    hubspot = {"provider": "hubspot", "association_category": "HUBSPOT_DEFINED"}
+    undeclared = (
+        {**hubspot, "from_object_type": "companies", "to_object_type": "deals"},
+        {**hubspot, "from_object_type": "companies", "to_object_type": "contacts"},
+        {"provider": "odoo_test"},
+        {"association_type_id": 2},
+        {"association_category": "PLASTICOS_OFFER"},
+        {"to_object_type": "res_company"},
+    )
     for tenant in sorted(p.name for p in domains.iterdir() if p.is_dir()):
-        for from_type, to_type in (("companies", "deals"), ("companies", "contacts")):
-            assert (
-                shipped.observed_association_contract(
-                    tenant,
-                    provider="hubspot",
-                    from_object_type=from_type,
-                    to_object_type=to_type,
-                    association_category="HUBSPOT_DEFINED",
-                    association_type_id=1,
-                )
-                is None
-            )
+        for change in undeclared:
+            assert shipped.observed_association_contract(tenant, **{**ADMITTED, **change}) is None
 
 
 async def test_o01_an_edge_without_observedfrom_creates_no_obligation(

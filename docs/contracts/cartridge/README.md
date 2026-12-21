@@ -2,7 +2,7 @@
 # EIE cartridge contract
 
 [`eie-cartridge.schema.json`](eie-cartridge.schema.json) (schema version
-`1.0.0`, `urn:l9:eie:cartridge-schema:1.0.0`) is the structural contract of an EIE native
+`1.1.0`, `urn:l9:eie:cartridge-schema:1.1.0`) is the structural contract of an EIE native
 cartridge (`spec.yaml`). It is generated from the validator EIE already runs,
 `app/engines/domain_spec_schema.py:validate_spec`, and the domain reader's
 loader contract. It does not replace that validator: a cartridge is valid only
@@ -36,6 +36,7 @@ the schema accepts can still be refused for them.
 | value_from: another field, both scalars of the same typed shape and unit; a value_from condition takes no value and a comparison operator | validate_spec (_field_reference), RuleCondition |
 | canonical entity types, subject nodes and sync targets refer to declared nodes; a subject's ceg_owned names are not declared by its node | validate_spec (_resolution, _subjects, _sync) |
 | sync row contract: idproperty is a declared scalar; a map shape only as a childsync field whose items declare targetid; a taxonomy field is a scalar or list of scalars | validate_spec (_sync_row_contract) |
+| sync relationship mapping: a relationship endpoint matches exactly one DIRECTED ontology edge with managedby sync, and no other endpoint writes it; both its nodes have one stable id; with observedfrom, both nodes declare a refnamespace and a provider association is declared at most once; a label has one refnamespace on all its endpoints, no other label shares it, and no childsync or taxonomy edge writes that label | validate_spec (_sync_mapping), observed_association_contract |
 | sourcemap: only on the items of a synced childsync field; keys name declared item properties; the targetid and edgeidentity keys are mapped and required | validate_spec (_check_sourcemap, _sourcemap_placements) |
 | integers are exact (a bool or an integral float is refused) and numbers are finite | validate_spec (_integer, _probability) |
 | inline inference_rules and inference_rules_path are not both declared with rules (an empty inline list beside a path is allowed) | validate_spec |

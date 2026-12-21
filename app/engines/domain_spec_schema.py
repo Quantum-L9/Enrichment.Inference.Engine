@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import PurePosixPath
 from typing import Any
@@ -37,6 +38,9 @@ _SEMVER = re.compile(
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
 _EDGE_DIRECTIONS = {"parenttochild", "childtoparent"}
+# A sync endpoint that declares any of these writes a relationship, not a node.
+RELATIONSHIP_KEYS = ("targetedge", "fromnode", "tonode", "observedfrom")
+_RELATIONSHIP_ENDPOINT_KEYS = {"path", "method", "batchstrategy", *RELATIONSHIP_KEYS}
 
 
 def _mapping(value: object, context: str) -> dict[str, Any]:
@@ -453,6 +457,42 @@ def _check_taxonomy_field(decl: dict[str, Any] | None, name: str, path: str) -> 
         raise ValueError(f"{path}: taxonomy field {name} must be a declared scalar or list<scalar>")
 
 
+def is_relationship_endpoint(endpoint: Mapping[str, Any]) -> bool:
+    """Whether a ``sync.endpoints[]`` entry declares a relationship rather than a node."""
+    return any(key in endpoint for key in RELATIONSHIP_KEYS)
+
+
+def _relationship_endpoint(endpoint: dict[str, Any], path: str) -> None:
+    """The structure of a relationship endpoint; ``_sync_mapping`` owns what it declares."""
+    for key in ("targetedge", "fromnode", "tonode"):
+        _identifier(endpoint.get(key), f"{path}: sync.{key}")
+    if endpoint.get("batchstrategy") != "UNWINDMERGE":
+        raise ValueError(f"{path}: a relationship endpoint declares batchstrategy UNWINDMERGE")
+    # A node key here would make the entry both a node and a relationship write.
+    unknown = sorted(endpoint.keys() - _RELATIONSHIP_ENDPOINT_KEYS)
+    if unknown:
+        raise ValueError(f"{path}: not a relationship endpoint key: {', '.join(unknown)}")
+
+
+def _sync_mapping(spec: dict[str, Any]) -> None:
+    """Refuse a relationship mapping the observed-association resolver would refuse.
+
+    ``observed_association_contract`` owns the grammar and the all-or-nothing
+    rules, which are CEG's; nothing is parsed a second time here.
+    """
+    if not any(
+        is_relationship_endpoint(endpoint) or "refnamespace" in endpoint
+        for endpoint in spec["sync"]["endpoints"]
+    ):
+        return
+    # Imported here: that module imports packet_router, whose spec reader imports this one.
+    from app.engines.observed_association_contract import mapping_declaration_defect
+
+    defect = mapping_declaration_defect(spec)
+    if defect is not None:
+        raise ValueError(f"sync relationship mapping: {defect}")
+
+
 def _sync(value: object, nodes: dict[str, dict[str, dict[str, Any]]]) -> None:
     sync = _mapping(value, "sync")
     seen: set[str] = set()
@@ -462,12 +502,15 @@ def _sync(value: object, nodes: dict[str, dict[str, dict[str, Any]]]) -> None:
         if not re.fullmatch(r"/v1/sync/[A-Za-z0-9_-]+", path):
             raise ValueError("sync.path must be a local /v1/sync/<endpoint> path")
         _unique(path, seen, "sync endpoint path")
-        target = _identifier(endpoint.get("targetnode"), "sync.targetnode")
-        _identifier(endpoint.get("idproperty"), "sync.idproperty")
         if "batchstrategy" in endpoint and endpoint["batchstrategy"] != "UNWINDMERGE":
             raise ValueError("Unsupported sync.batchstrategy")
         if "method" in endpoint and endpoint["method"] not in {"POST", "PATCH"}:
             raise ValueError("Unsupported sync.method")
+        if is_relationship_endpoint(endpoint):
+            _relationship_endpoint(endpoint, path)
+            continue
+        target = _identifier(endpoint.get("targetnode"), "sync.targetnode")
+        _identifier(endpoint.get("idproperty"), "sync.idproperty")
         _sync_children(endpoint, path)
         # CEG owns target/id vocabulary. A target this ontology declares carries
         # the row contract EIE projects every row onto (packet_router); one it
@@ -527,5 +570,6 @@ def validate_spec(raw: object, tenant_id: str) -> dict[str, Any]:
         _subjects(spec["subjects"], nodes)
     if "sync" in spec:
         _sync(spec["sync"], declarations)
+        _sync_mapping(spec)
     _sourcemap_placements(declarations, spec.get("sync"))
     return deepcopy(spec)

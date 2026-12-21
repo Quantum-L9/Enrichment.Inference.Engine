@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -35,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.engines.domain_spec_schema import _SEMVER  # noqa: E402
+from app.engines.domain_spec_schema import _SEMVER, RELATIONSHIP_KEYS  # noqa: E402
 from app.engines.domain_yaml_reader import (  # noqa: E402
     TENANT_ID_PATTERN,
     TENANT_ID_RESERVED_PREFIX,
@@ -44,6 +45,13 @@ from app.engines.domain_yaml_reader import (  # noqa: E402
 )
 from app.engines.inference.rule_loader import RuleDefinition  # noqa: E402
 from app.engines.native_yaml import NativeYamlError, parse_native_yaml  # noqa: E402
+from app.engines.observed_association_contract import (  # noqa: E402
+    _ENTRY_KEYS,
+    PROVIDER_ASSOCIATION_CATEGORY,
+    PROVIDER_OBJECT_TYPE,
+    PROVIDER_TOKEN,
+    REF_NAMESPACE,
+)
 from app.engines.sourcemap import (  # noqa: E402
     CONVERTERS,
     LINE_KEY_FIELDS,
@@ -52,7 +60,7 @@ from app.engines.sourcemap import (  # noqa: E402
 )
 from app.engines.spec_types import _RETIRED, SCALAR_ALIASES, SCALAR_TYPES  # noqa: E402
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 SCHEMA_ID = f"urn:l9:eie:cartridge-schema:{SCHEMA_VERSION}"
 CONTRACT_DIR = Path("docs/contracts/cartridge")
 SCHEMA_FILE = CONTRACT_DIR / "eie-cartridge.schema.json"
@@ -113,6 +121,15 @@ VALIDATOR_ONLY: tuple[tuple[str, str], ...] = (
         "validate_spec (_sync_row_contract)",
     ),
     (
+        "sync relationship mapping: a relationship endpoint matches exactly one "
+        "DIRECTED ontology edge with managedby sync, and no other endpoint writes it; "
+        "both its nodes have one stable id; with observedfrom, both nodes declare a "
+        "refnamespace and a provider association is declared at most once; a label has "
+        "one refnamespace on all its endpoints, no other label shares it, and no "
+        "childsync or taxonomy edge writes that label",
+        "validate_spec (_sync_mapping), observed_association_contract",
+    ),
+    (
         "sourcemap: only on the items of a synced childsync field; keys name declared "
         "item properties; the targetid and edgeidentity keys are mapped and required",
         "validate_spec (_check_sourcemap, _sourcemap_placements)",
@@ -135,6 +152,11 @@ VALIDATOR_ONLY: tuple[tuple[str, str], ...] = (
 
 
 # ── schema ──────────────────────────────────────────────────────────────────
+
+
+def _whole(pattern: re.Pattern[str]) -> str:
+    """A grammar the validator applies with ``fullmatch``, as an anchored schema pattern."""
+    return f"^(?:{pattern.pattern})$"
 
 
 def _string(pattern: str = NONBLANK) -> dict[str, Any]:
@@ -372,15 +394,25 @@ def build_schema() -> dict[str, Any]:
             "enrichment_hints": _hints(),
         },
     }
-    endpoint = {
+    common = {
+        "path": _string("^/v1/sync/[A-Za-z0-9_-]+$"),
+        "batchstrategy": {"const": "UNWINDMERGE"},
+        "method": {"enum": ["PATCH", "POST"]},
+    }
+    # A key only a relationship endpoint declares is refused here (`False`), so
+    # an endpoint is a node endpoint or a relationship endpoint, never both.
+    node_endpoint = {
         "type": "object",
         "required": ["path", "targetnode", "idproperty"],
         "properties": {
-            "path": _string("^/v1/sync/[A-Za-z0-9_-]+$"),
+            **common,
+            **dict.fromkeys(RELATIONSHIP_KEYS, False),
             "targetnode": _string(IDENTIFIER),
             "idproperty": _string(IDENTIFIER),
-            "batchstrategy": {"const": "UNWINDMERGE"},
-            "method": {"enum": ["PATCH", "POST"]},
+            "refnamespace": {
+                "type": ["string", "null"],
+                "pattern": _whole(REF_NAMESPACE),
+            },
             "childsync": {
                 "type": "array",
                 "items": {
@@ -403,6 +435,31 @@ def build_schema() -> dict[str, Any]:
                     "properties": {
                         key: _string(IDENTIFIER)
                         for key in ("field", "edgetype", "targetlabel", "targetid")
+                    },
+                },
+            },
+        },
+    }
+    relationship_endpoint = {
+        "type": "object",
+        "required": ["path", "targetedge", "fromnode", "tonode", "batchstrategy"],
+        "additionalProperties": False,
+        "properties": {
+            **common,
+            **{key: _string(IDENTIFIER) for key in ("targetedge", "fromnode", "tonode")},
+            "observedfrom": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "required": sorted(_ENTRY_KEYS),
+                    "additionalProperties": False,
+                    "properties": {
+                        "provider": _string(_whole(PROVIDER_TOKEN)),
+                        "fromobjecttype": _string(_whole(PROVIDER_OBJECT_TYPE)),
+                        "toobjecttype": _string(_whole(PROVIDER_OBJECT_TYPE)),
+                        "associationcategory": _string(_whole(PROVIDER_ASSOCIATION_CATEGORY)),
+                        "associationtypeid": {"type": "integer", "minimum": 1},
                     },
                 },
             },
@@ -500,7 +557,13 @@ def build_schema() -> dict[str, Any]:
             "sync": {
                 "type": "object",
                 "required": ["endpoints"],
-                "properties": {"endpoints": {"type": "array", "minItems": 1, "items": endpoint}},
+                "properties": {
+                    "endpoints": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"anyOf": [node_endpoint, relationship_endpoint]},
+                    }
+                },
             },
         },
         "$defs": dict(sorted(defs.items())),
