@@ -274,7 +274,10 @@ class DomainYamlReader:
         return self._require_published
 
     def invalidate(self, domain_id: str | None = None) -> None:
-        """Evict parsed snapshots; publication integrity is checked on every load."""
+        """Evict parsed snapshots; publication integrity is checked on every load.
+
+        The next load of an evicted tenant parses and validates its bytes afresh.
+        """
         with self._lock:
             if domain_id is None:
                 self._cache.clear()
@@ -413,9 +416,24 @@ class DomainYamlReader:
         if hashlib.sha256(content).hexdigest() != sha:
             raise DomainPublicationError("Published spec digest mismatch")
         receipt = _json_object(receipt_bytes)
-        # Even cache hits validate native shape and receipt against these exact
-        # bytes. No mtime-only or TTL-only trust of mutable filesystem content.
-        raw = validate_native_spec(parse_native_yaml(content), domain_id)
+        fingerprint = (
+            "published",
+            sha,
+            hashlib.sha256(receipt_bytes).hexdigest(),
+            hashlib.sha256(pointer_bytes).hexdigest(),
+        )
+        cached = self._cache.get(domain_id)
+        # Every load reads the pointer, the receipt and the spec, binds the spec
+        # bytes to the pointer's digest and judges the receipt against them. No
+        # mtime-only or TTL-only trust of mutable filesystem content. Only the
+        # parse and native-shape validation are reused, and only for the
+        # identity already admitted: this tenant's bytes with this sha256 are
+        # the document that was parsed, so parsing them again answers the same.
+        # The cached snapshot is never handed out (`_snapshot` returns copies).
+        if cached is not None and cached[0] == fingerprint:
+            raw = cached[1].raw_spec
+        else:
+            raw = validate_native_spec(parse_native_yaml(content), domain_id)
         _validate_receipt(receipt, domain_id, sha, raw["version"])
         if "inference_rules_path" in raw:
             raise DomainPublicationError(
@@ -432,13 +450,6 @@ class DomainYamlReader:
             raise DomainPublicationError(
                 "Published pointer or receipt changed during admission; retry"
             )
-        fingerprint = (
-            "published",
-            sha,
-            hashlib.sha256(receipt_bytes).hexdigest(),
-            hashlib.sha256(pointer_bytes).hexdigest(),
-        )
-        cached = self._cache.get(domain_id)
         if cached and cached[0][:2] == fingerprint[:2] and cached[0][2] != fingerprint[2]:
             raise DomainPublicationError("Immutable approval receipt changed for this revision")
 
