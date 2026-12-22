@@ -836,7 +836,7 @@ on the unlabelled path (`graph_fields` not supplied); `converge` (labelled,
 `graph_origin: "converge"`) never consults it.
 
 **Visibility.** The `enrich` and `enrich-and-sync` answers are unchanged and
-the stored `EnrichResponse` is byte-identical: until 3.0.0 the skip is visible in logs and metrics only; the enrich response does not carry it.
+the stored `EnrichResponse` is byte-identical: the skip is visible in logs and metrics only; the enrich response does not carry it (still so at application version 3.1.0, API contract 2.5.0).
 The Gate SDK takes a handler's return as the packet payload only
 (`constellation_node_sdk.runtime.execution._extract_payload`), so there is no
 envelope field to carry it either.

@@ -37,8 +37,7 @@ def test_the_contract_states_the_rule_the_signals_and_logs_only_visibility() -> 
     section = _section()
     assert "no intent row is recorded and nothing is sent" in section
     assert (
-        "until 3.0.0 the skip is visible in logs and metrics only; "
-        "the enrich response does not carry it"
+        "the skip is visible in logs and metrics only; the enrich response does not carry it"
     ) in section
     assert "`eie_graph_write_skipped_total` {`tenant`, `reason`}" in section
     assert "production never ran two-writer" in section

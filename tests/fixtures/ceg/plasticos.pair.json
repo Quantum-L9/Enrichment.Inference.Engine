@@ -21,12 +21,12 @@
           "status": "PASS"
         }
       ],
-      "spec_path": "/tmp/native-domain-pair-yknu40uh/plasticos/spec.yaml"
+      "spec_path": "/tmp/native-domain-pair-ibkeuf65/plasticos/spec.yaml"
     },
     "status": "Passed"
   },
   "ceg_sha256": "82e571a72f170684ba515620e7309dc44432fccc5b815935bb76103e0a85cf31",
-  "ceg_source_revision": "596284db73417c409b602085e4f9c920eab66a99",
+  "ceg_source_revision": "7d8a01fad665bce884bdda4edcd2d8807efe62b7",
   "ceg_validator_sha256": "3e7972f3b9081b22c52445e19c885d642342d6476202fc80fea56702d81d55d6",
   "compatibility": {
     "ceg_endpoints_not_produced": [
@@ -68,7 +68,7 @@
     "status": "Passed"
   },
   "eie_sha256": "4c5e27e4229e1163106b1e16e3628e88008054ccbe835c8ea3dfe93fce229f8c",
-  "observed_at": "2026-12-21T21:18:34.200234+00:00",
+  "observed_at": "2026-12-22T21:02:42.465576+00:00",
   "release_ready": false,
   "rule_set": "eie-ceg-sync/v2",
   "rule_set_sha256": "426b0259eebe7dc562002dcc8911611f956bb3e5ea011d333662d2425b9ff50c",
