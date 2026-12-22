@@ -1,6 +1,6 @@
 # --- EIE TEST SNAPSHOT of a Cognitive.Engine.Graphs tenant spec ---
 # source:   Quantum-L9/Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
-# commit:   7f157a8862ea261f3ececa78dcaf9de28308bcb3 (CEG main, #858 merged 2026-12-22; pack 1.7.0 since 47ae56e9)
+# commit:   7d8a01fad665bce884bdda4edcd2d8807efe62b7 (CEG main, #860 merged 2026-12-22; pack 1.7.0 since 47ae56e9)
 # source sha256: 82e571a72f170684ba515620e7309dc44432fccc5b815935bb76103e0a85cf31
 # overlay:  none -- the bytes below this header are the source commit's, unmodified.
 # REFRESH REQUIRED whenever the pinned CEG revision moves: replace the bytes below
