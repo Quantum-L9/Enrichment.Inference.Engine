@@ -52,7 +52,8 @@ async def test_a_plasticos_row_that_would_lose_a_shared_field_is_never_sent() ->
         tenant="plasticos",
         fields=fields,
         node_label="Facility",
-        entity_id="fac-1",
+        # A PlasticOS Facility id is the graph ref its endpoint's refnamespace declares.
+        entity_id="res.partner:1",
     )
     _only_the_probe(batches)
     assert not any("facility_id" in row for batch in batches for row in batch), (

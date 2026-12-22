@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A node row whose id is outside its endpoint's ref namespace is no longer
+  sent or retried (2026-12-22, work package CIC01-A5). No flag.**
+  - CEG refuses such an id every time (pack 1.7.0) and answers a generic
+    `ValidationError` failure packet. Before this fix the row was sent up to
+    eight times, with 2 s to 300 s backoff, before ending `failed_terminal`.
+  - `notify_graph_sync` now applies CEG's rule to the row it is about to send:
+    a string of at most 256 characters that starts with `<refnamespace>:`,
+    with a non-empty remainder and no whitespace. A row whose id is not one is
+    never sent. The outcome is refused, reason `id_outside_ref_namespace`,
+    logged as `graph_sync_refused_id_namespace`.
+  - An endpoint that declares no `refnamespace` is unconstrained. PlasticOS
+    declares `res.partner` on `/v1/sync/facilities`, so a Facility id must be
+    `res.partner:<record id>`.
+  - Unchanged: the two-writer guard. An unproven tenant is still probed, and
+    an intent that would lose a shared field is still deferred, whatever its
+    id. How a worker failure packet is classified is also unchanged.
+  - Contract: `docs/contracts/data/graph_sync_intents.md` (*Ref namespace*)
+    and `docs/contracts/dependencies/constellation-gate.yaml` (`sync.refusal`).
+
 ## [3.1.0] - 2026-12-21 — PlasticOS relationship endpoint
 
 Minor release: cartridges gain an additive relationship grammar. `v3.0.1` was

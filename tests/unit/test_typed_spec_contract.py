@@ -195,6 +195,12 @@ def _ack(entity_type: str = "facilities") -> object:
     )
 
 
+#: A PlasticOS Facility id: the cartridge's endpoint declares ``refnamespace:
+#: res.partner``, so its ids are graph refs (any other id is refused before
+#: sending, tests/unit/test_graph_sync_ref_namespace.py).
+FACILITY_ID = "res.partner:1"
+
+
 def _router() -> PacketRouter:
     # L5-GUARD: the send path under test needs the tenant's contract live.
     return make_contract_live(
@@ -209,7 +215,7 @@ async def _sync(fields: dict[str, Any]) -> tuple[dict[str, Any] | None, AsyncMoc
     ) as execute:
         result = await router.notify_graph_sync(
             tenant_id="plasticos",
-            entity_id="fac-1",
+            entity_id=FACILITY_ID,
             fields=copy.deepcopy(fields),
             domain="plasticos",
             node_label="Facility",
@@ -234,7 +240,7 @@ async def test_list_of_maps_is_sent_as_a_list_of_maps() -> None:
     assert result is not None
     row = execute.await_args.kwargs["payload"]["batch"][0]
     assert row == {
-        "facility_id": "fac-1",
+        "facility_id": FACILITY_ID,
         "name": "Acme Recycling",
         "processed_polymers": [
             {"code": "HDPE", "line_id": "411"},
@@ -296,7 +302,7 @@ async def test_undeclared_and_evidence_only_fields_are_dropped_and_counted() -> 
         )
     assert result is not None
     assert execute.await_args.kwargs["payload"]["batch"] == [
-        {"facility_id": "fac-1", "name": "Acme"}
+        {"facility_id": FACILITY_ID, "name": "Acme"}
     ]
     dropped = next(e for e in logs if e["event"] == "graph_sync_undeclared_fields_dropped")
     assert dropped["dropped_count"] == 4

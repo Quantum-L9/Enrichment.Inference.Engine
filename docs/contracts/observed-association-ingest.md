@@ -100,8 +100,8 @@ Keys: `contract`, `outcome`, `status`, `evidence_ref`, `source_ref`, `mapping_ve
 | `refused` | `INVALID_INPUT` | Permanent. No automatic retry. |
 | `refused` | `CONTRACT_NOT_DECLARED` | Permanent. No automatic retry. |
 | `refused` | `MAPPING_REJECTED_BY_CEG` | Permanent. No automatic retry. |
-| `retryable` | `TRANSPORT_UNAVAILABLE` | Retry with backoff, same idempotency header. |
-| `retryable` | `NOT_ACKNOWLEDGED` | Retry with backoff, same idempotency header. |
+| `retryable` | `TRANSPORT_UNAVAILABLE` | Retry with backoff, under a new idempotency header (*Retry and the idempotency header*). |
+| `retryable` | `NOT_ACKNOWLEDGED` | Retry with backoff, under a new idempotency header (*Retry and the idempotency header*). |
 | `synced` | `WITHDRAWN` | Withdrawal only (§7). Mark withdrawn. The only withdrawal success. |
 | `refused` | `WITHDRAWAL_NOT_NEWER` | Withdrawal only. Permanent: the version is not above the recorded one. |
 | `refused` | `STALE_EVIDENCE_VERSION` | Withdrawal only. Permanent. |
@@ -113,7 +113,37 @@ Keys: `contract`, `outcome`, `status`, `evidence_ref`, `source_ref`, `mapping_ve
 | `refused` | `ASSERTION_NOT_NEWER` | Flag on only: an equal-or-lower assert of withdrawn evidence; nothing changed. Permanent. |
 | `refused` | `EVIDENCE_VERSION_NOT_RECORDED` | Withdrawal only. Permanent: EIE recorded no version for this evidence and does not guess. |
 | `refused` | `EVIDENCE_VERSION_REQUIRED` | Flag on only: an assert without `evidence_version` of evidence EIE recorded a version for (contract v1 D-3). Nothing is sent. Permanent: resend with `evidence_version`. |
-| `retryable` | `LEDGER_UNAVAILABLE` | Flag on only: a withdrawal, or an assert without `evidence_version`. Retry: EIE could not read the evidence it carried. |
+| `retryable` | `LEDGER_UNAVAILABLE` | Flag on only: a withdrawal, or an assert without `evidence_version`. Retry under a new idempotency header: EIE could not read the evidence it carried. |
+
+### Retry and the idempotency header
+
+**Correction (2026-12-22).** This table previously told the caller to retry a
+`retryable` answer "with backoff, same idempotency header". Against Gate that
+retry is never evaluated: it is answered from Gate's cache.
+
+Every answer in the table is an ordinary response, not a failure packet
+(`handle_observed_association_ingest` never raises for a refusal). Gate caches
+every answer that is not a transport `failure` packet, whatever its payload
+says: for 24 hours by default (`GATE_IDEMPOTENCY_TTL_SECONDS`), in a
+process-local cache keyed on the tenant, the tenant actor, the action and
+`header.idempotency_key`. The payload is not part of the key
+(Constellation.Gate `services/execute_service.py` `_is_terminal_success`,
+`resilience/idempotency.py` `idempotency_namespace_key`). A request repeated
+under the same header inside that window is answered with the cached answer
+and never reaches EIE, whether that answer was `synced`, `retryable` or
+`refused`.
+
+- **Same header: only to repeat the same attempt when its answer was never
+  received** (a timeout, a dropped connection). If the attempt completed, Gate
+  returns its answer; if it did not, the request runs.
+- **New header: to have the request evaluated again** after a `retryable` or
+  `refused` answer, for example the first header with the attempt number
+  appended. A corrected request after a refusal needs one too: Gate does not
+  compare payloads.
+- A new header cannot duplicate evidence. EIE does not read the header key for
+  this action, and CEG keeps one row per `evidence_ref` (§4): a repeat that
+  reaches CEG is answered as a replay (`synced`, `replayed: true`), never as a
+  second row.
 
 `PROVIDER_UNAVAILABLE` and `SOURCE_NOT_AVAILABLE` belong to the HubSpot pull
 path; this handler never emits them. A `SYNCED` core answer whose ack does not

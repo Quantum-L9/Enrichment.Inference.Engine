@@ -86,7 +86,10 @@ dispatching, lease expired, attempts spent ──────▶ failed_terminal
 3. **Pinned contract.** The digest covers the endpoint's entity type, id
    property, target node and typed row schema. When it differs from the
    tenant's current contract nothing is sent (`refused:contract_changed`); a
-   row with no digest is never sent (`refused:unpinned`).
+   row with no digest is never sent (`refused:unpinned`). The endpoint's
+   `refnamespace` is not in the digest: the id is checked at every send
+   against the namespace the tenant's spec declares then (*Ref namespace*),
+   so an existing pin stays valid.
 4. **Leases and fencing.** A claim is `FOR UPDATE SKIP LOCKED` and stamps a new
    fencing token; only that claim settles the row. A claim whose lease expired
    and was re-claimed -- by another worker or the same process -- settles
@@ -535,8 +538,47 @@ answer as before.
 | Outcome | Settles as | Cause |
 |---|---|---|
 | ACKNOWLEDGED | `acknowledged` | GRAPH_ACKNOWLEDGED: `status == "success"`, `entity_type` is the endpoint, `synced_count == len(batch)`, `rejected_count` absent or 0 (A1 F-A1-01). A node ack carries no created/replayed counts. |
-| REFUSED | `failed_terminal` | `no_contract`, `contract_changed`, `unpinned`, `row_type` (value off its declared type; nothing sent), `all_rejected` naming this endpoint with `synced_count == 0`, `rows_rejected` (a success answer for this endpoint with `rejected_count` > 0, F-A1-01), or a Gate 4xx. |
+| REFUSED | `failed_terminal` | `no_contract`, `contract_changed`, `unpinned`, `row_type` (value off its declared type; nothing sent), `id_outside_ref_namespace` (the id is not a graph ref in the endpoint's declared `refnamespace`; the row is never sent, *Ref namespace*), `all_rejected` naming this endpoint with `synced_count == 0`, `rows_rejected` (a success answer for this endpoint with `rejected_count` > 0, F-A1-01), or a Gate 4xx. |
 | RETRYABLE | `pending` (backoff) | Gate unreachable, timeout or 5xx; a worker `failure` packet; an answer that does not confirm this row. |
+
+### Ref namespace (`id_outside_ref_namespace`)
+
+A node sync endpoint may declare `refnamespace` (`sync.endpoints[].refnamespace`;
+PlasticOS: `res.partner` on `/v1/sync/facilities`). Its rows' ids are then graph
+refs `<namespace>:<id>`. CEG refuses any other id on that endpoint every time
+(pack 1.7.0; `engine/sync/generator.py` `_ref_defect`), and answers a generic
+`ValidationError` failure packet. EIE reads no worker class name for it (GAR
+A5), so before this check the intent was retried to its attempt bound.
+
+`notify_graph_sync` applies CEG's rule (`packet_router.graph_ref_defect`) to
+the id of the row it is about to send. It is the one send of an entity row, so
+no path reaches Gate with such an id. A graph ref is:
+
+- a string,
+- of at most 256 characters (`GRAPH_REF_MAX_LENGTH`),
+- that starts with `<namespace>:`,
+- with a non-empty remainder,
+- and no whitespace character anywhere.
+
+An id that is not one refuses the row: it is never sent, and the outcome is
+REFUSED, reason `id_outside_ref_namespace`, logged as
+`graph_sync_refused_id_namespace` with the namespace and the rule (the defect
+never repeats the id). The intent settles `failed_terminal` and is not retried.
+The row was not sent, so the tenant's two-writer liveness is not re-decided.
+
+**Order.** The refusals that precede the send keep their place and their
+reasons: `row_type` (an id that is not a string is refused there when the id
+is declared `string`), `identity_only_row`, and the two-writer guard. For an
+unproven tenant the probe is still sent, and an intent that would lose a
+shared field is still deferred (`contract_unproven`), whatever its id; its
+replay, once the tenant is live, is refused here before the row is sent.
+
+An endpoint that declares no `refnamespace` is unconstrained, as in CEG. Only
+a non-empty string is a declaration; publication refuses any other value
+(`domain_spec_schema._sync_mapping`). The id is passed through unchanged: EIE
+never adds or rewrites a namespace, so the caller sends the graph ref as the
+entity id (`docs/contracts/converge/v1.md`: `entity.id` is `res.partner:<n>`).
+The endpoint's `refnamespace` is not in the pinned contract digest (rule 3).
 
 ### Versioned sync result (`l9.ceg.sync-ack/v1`, CEG two-writer contract v1, FROZEN)
 
