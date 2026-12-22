@@ -158,6 +158,7 @@ repo-test-fast:  ## Bounded PR selection: tests/unit, tests/contracts, tests/ci 
 	  tests/compliance/test_module_reachability.py \
 	  tests/compliance/test_mypy_ratchet.py \
 	  tests/compliance/test_retired_ratchet_invariants.py \
+	  tests/e2e/gate_loop/test_rail_graph_refs.py \
 	  tests/e2e/gate_loop/test_rail_harness.py \
 	  tests/engines/convergence/test_corrective_retrieval.py \
 	  tests/engines/convergence/test_hierarchical_synthesis.py \
