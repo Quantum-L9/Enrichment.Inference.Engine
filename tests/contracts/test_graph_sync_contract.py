@@ -40,6 +40,7 @@ from constellation_node_sdk.transport import create_transport_packet
 from app.core.config import Settings
 from app.engines.domain_yaml_reader import DomainYamlReader
 from app.engines.packet_router import (
+    GRAPH_SYNC_ID_OUTSIDE_REF_NAMESPACE,
     GRAPH_SYNC_SOURCE_DOMAIN_SPEC,
     GRAPH_SYNC_SOURCE_SETTINGS_FALLBACK,
     PacketRouter,
@@ -458,6 +459,31 @@ def test_shipped_plasticos_spec_declares_the_facilities_endpoint_with_its_typed_
     assert contract.row_schema is not None
     assert contract.row_schema["processed_polymers"]["items"]["type"] == "map"
     assert "city" not in contract.row_schema  # evidenceonly: never on a row
+
+
+@pytest.mark.unit
+def test_shipped_plasticos_endpoint_carries_its_declared_ref_namespace() -> None:
+    """A Facility id is the graph ref the endpoint's ``refnamespace`` declares.
+
+    The contract carries the declaration, a row with any other id is refused
+    before sending (tests/unit/test_graph_sync_ref_namespace.py), and the
+    dependency contract documents that refusal (C-13 lockstep).
+    """
+    spec = DomainYamlReader(REPO_DOMAINS).load("plasticos").raw_spec
+    declared = spec["sync"]["endpoints"][0]["refnamespace"]
+    assert declared == "res.partner"
+    router = PacketRouter(gate_url=GATE, domain_reader=DomainYamlReader(REPO_DOMAINS))
+    contract = router.graph_sync_contract("plasticos", node_label="Facility")
+    assert contract is not None
+    assert contract.ref_namespace == declared
+    document = yaml.safe_load(
+        (REPO_DOMAINS.parent / "docs/contracts/dependencies/constellation-gate.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    refusals = " ".join(document["sync"]["refusal"])
+    assert "graph_sync_refused_id_namespace" in refusals
+    assert GRAPH_SYNC_ID_OUTSIDE_REF_NAMESPACE in refusals
 
 
 @pytest.mark.unit

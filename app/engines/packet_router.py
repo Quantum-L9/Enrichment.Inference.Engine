@@ -24,6 +24,10 @@ Seam contract (seam audit 2026-09-02):
   never a JSON string); a value that does not match its declaration refuses the
   row before anything is sent; an undeclared field is dropped and counted. CEG
   validates the same rows against its own tenant spec at ingress.
+* Ref namespace: an endpoint that declares ``refnamespace`` writes only ids that
+  are graph refs ``<namespace>:<id>`` (:func:`graph_ref_defect`, CEG's rule). A
+  row whose id is not one is refused at the one send, never sent: CEG refuses
+  it every time. An endpoint that declares none is unconstrained.
 * GRAPH-IDENT-02: the endpoint and its id property are read per tenant from
   the tenant's own spec (tenant id == domain spec id: ``domains/<tenant>/spec.yaml``
   ``sync.endpoints[]``, CEG's owner-native ``path`` / ``targetnode`` /
@@ -150,6 +154,11 @@ class GraphSyncContract:
     # (every shipped spec today): the projection is then unchanged. In the
     # pinned contract digest only when non-empty, so existing pins stay valid.
     child_identities: tuple[tuple[str, str], ...] = field(default=(), compare=False)
+    # The endpoint's declared ``refnamespace``; None when it declares none (the
+    # id is then unconstrained, as in CEG). Not in the pinned contract digest:
+    # the id is checked at every send against the namespace declared then
+    # (:func:`graph_ref_defect`), so existing pins stay valid.
+    ref_namespace: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,10 +241,10 @@ def _usable_sync_endpoints(domain_spec: dict[str, Any]) -> list[tuple[str, str, 
     return usable
 
 
-def _child_identities(
+def _chosen_endpoint(
     domain_spec: dict[str, Any], entity_type: str, id_property: str, target: str | None
-) -> tuple[tuple[str, str], ...]:
-    """``(field, edgeidentity)`` of the chosen endpoint's childsync entries that declare one."""
+) -> dict[str, Any] | None:
+    """The first ``sync.endpoints[]`` entry with this entity type, id property and target node."""
     sync = domain_spec.get("sync")
     endpoints = sync.get("endpoints") if isinstance(sync, dict) else None
     for endpoint in endpoints if isinstance(endpoints, list) else []:
@@ -248,16 +257,37 @@ def _child_identities(
             endpoint.get("targetnode") if isinstance(endpoint.get("targetnode"), str) else None
         ) != target:
             continue
-        children = endpoint.get("childsync")
-        return tuple(
-            (child["field"], child["edgeidentity"])
-            for child in (children if isinstance(children, list) else [])
-            if isinstance(child, dict)
-            and isinstance(child.get("field"), str)
-            and isinstance(child.get("edgeidentity"), str)
-            and child["edgeidentity"].strip()
-        )
-    return ()
+        return endpoint
+    return None
+
+
+def _child_identities(
+    domain_spec: dict[str, Any], entity_type: str, id_property: str, target: str | None
+) -> tuple[tuple[str, str], ...]:
+    """``(field, edgeidentity)`` of the chosen endpoint's childsync entries that declare one."""
+    endpoint = _chosen_endpoint(domain_spec, entity_type, id_property, target)
+    children = endpoint.get("childsync") if endpoint is not None else None
+    return tuple(
+        (child["field"], child["edgeidentity"])
+        for child in (children if isinstance(children, list) else [])
+        if isinstance(child, dict)
+        and isinstance(child.get("field"), str)
+        and isinstance(child.get("edgeidentity"), str)
+        and child["edgeidentity"].strip()
+    )
+
+
+def _ref_namespace(
+    domain_spec: dict[str, Any], entity_type: str, id_property: str, target: str | None
+) -> str | None:
+    """The chosen endpoint's declared ``refnamespace``; None when it declares none.
+
+    Only a non-empty string is a declaration. Publication refuses any other
+    value (``domain_spec_schema._sync_mapping``), as CEG's spec loader does.
+    """
+    endpoint = _chosen_endpoint(domain_spec, entity_type, id_property, target)
+    namespace = endpoint.get("refnamespace") if endpoint is not None else None
+    return namespace if isinstance(namespace, str) and namespace else None
 
 
 def resolve_graph_sync_contract(
@@ -308,6 +338,7 @@ def resolve_graph_sync_contract(
         row_schema=row_properties(domain_spec, target) if target else None,
         target_node=target,
         child_identities=_child_identities(domain_spec, entity_type, id_property, target),
+        ref_namespace=_ref_namespace(domain_spec, entity_type, id_property, target),
     )
 
 
@@ -361,7 +392,8 @@ class GraphSyncOutcomeKind(StrEnum):
       the same row is a ``MERGE`` on the same id with the same idempotency key.
     * ``REFUSED`` -- the same input can never succeed: no endpoint resolves,
       the endpoint's row contract changed since the input was pinned, a value
-      does not match its declared type, CEG rejected the batch in full, or Gate
+      does not match its declared type, the id is not a graph ref in the
+      endpoint's declared namespace, CEG rejected the batch in full, or Gate
       refused the packet (4xx). Terminal: sending the same input again cannot succeed.
     * ``DEFERRED`` -- lane L5-GUARD: the tenant's CEG two-writer contract is not
       proven live (reason ``contract_unproven``), so the row's shared fields
@@ -384,11 +416,41 @@ GRAPH_SYNC_CONTRACT_UNPROVEN = "contract_unproven"
 #: flags-off CEG such a row creates a stub node; on Enterprise it fails the
 #: required-property constraints for a subject CEG has not seen.
 GRAPH_SYNC_IDENTITY_ONLY_ROW = "identity_only_row"
+#: The outcome reason of a row refused because its id is not a graph ref in the
+#: namespace its endpoint declares (``sync.endpoints[].refnamespace``). The row
+#: is never sent: CEG refuses such an id on that endpoint every time.
+GRAPH_SYNC_ID_OUTSIDE_REF_NAMESPACE = "id_outside_ref_namespace"
+#: CEG's bound on a graph ref (Cognitive.Engine.Graphs
+#: ``engine/sync/generator.py`` ``MAX_GRAPH_REF_LENGTH``).
+GRAPH_REF_MAX_LENGTH = 256
 #: CEG's refusal of an enriched batch while its two-writer contract is not live
 #: (CEG guard, default on): the failure packet's payload ``error``, frozen. The
 #: one worker class name entity sync reads (GAR A5 carve-out, see
 #: :func:`graph_sync_failure_kind`).
 TWO_WRITER_CONTRACT_NOT_LIVE = "TwoWriterContractNotLiveError"
+
+
+def graph_ref_defect(value: Any, namespace: str) -> str | None:
+    """Why ``value`` is not a graph ref ``<namespace>:<id>``, else None.
+
+    CEG's rule for a node id on an endpoint that declares ``refnamespace``
+    (Cognitive.Engine.Graphs ``engine/sync/generator.py`` ``_ref_defect``): a
+    string of at most :data:`GRAPH_REF_MAX_LENGTH` characters that starts with
+    ``<namespace>:``, has a non-empty remainder and holds no whitespace. The
+    defect names the namespace and the rule, never the value.
+    """
+    if (
+        not isinstance(value, str)
+        or len(value) > GRAPH_REF_MAX_LENGTH
+        or not value.startswith(f"{namespace}:")
+        or not value[len(namespace) + 1 :]
+        or any(char.isspace() for char in value)
+    ):
+        return (
+            f"not a graph ref {namespace}:<id> "
+            f"(a string, max {GRAPH_REF_MAX_LENGTH} chars, no whitespace)"
+        )
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2892,7 +2954,10 @@ class PacketRouter:
         ``graph_sync_domain_is_not_tenant``. The row is projected onto the
         endpoint's typed declaration (:func:`project_graph_sync_row`): a type
         mismatch is ``graph_sync_refused_row_type`` -- nothing is sent, None is
-        returned -- and undeclared fields are dropped and counted. A tenant that resolves
+        returned -- and undeclared fields are dropped and counted. A row whose
+        id is not a graph ref in the endpoint's declared ``refnamespace`` is
+        ``graph_sync_refused_id_namespace``: the row is never sent and the
+        attempt is refused as ``id_outside_ref_namespace``. A tenant that resolves
         no contract is skipped -- nothing is sent and
         ``graph_sync_skipped_no_contract`` names it -- rather than addressed
         to an endpoint another tenant owns.
@@ -3120,6 +3185,32 @@ class PacketRouter:
         if projection.identity_only:
             refuse_identity_only(contract.entity_type)
             return None
+        id_defect = (
+            graph_ref_defect(row[contract.id_property], contract.ref_namespace)
+            if contract.ref_namespace is not None
+            else None
+        )
+        if id_defect is not None:
+            # CEG refuses this id on this endpoint every time, as a failure
+            # packet the durable intent would retry to its bound. Checked here,
+            # on the row about to be sent: this is the one send of an entity
+            # row, so no path reaches Gate with such an id. The two-writer guard
+            # above is unchanged: an unproven tenant is still probed, and an
+            # intent that would lose a shared field is still deferred, first.
+            logger.warning(
+                "graph_sync_refused_id_namespace",
+                tenant_id=tenant_id,
+                entity_id=entity_id,
+                entity_type=contract.entity_type,
+                id_property=contract.id_property,
+                ref_namespace=contract.ref_namespace,
+                reason=GRAPH_SYNC_ID_OUTSIDE_REF_NAMESPACE,
+                defect=id_defect,
+                fix="send the endpoint's graph ref <refnamespace>:<record id> as the entity id "
+                "(domains/<tenant>/spec.yaml sync.endpoints[].refnamespace); the row was not "
+                "sent and nothing is recorded as synced",
+            )
+            return settle(GraphSyncOutcomeKind.REFUSED, GRAPH_SYNC_ID_OUTSIDE_REF_NAMESPACE)
         if withdrawal is not None:
             # Lane N17 (W2): the row-level list of withdrawn names, never a value.
             row = {**row, wire.WITHDRAWN_FIELDS: list(withdrawal)}

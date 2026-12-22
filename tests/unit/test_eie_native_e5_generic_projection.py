@@ -140,6 +140,16 @@ class Case:
         assert contract is not None
         return contract
 
+    @property
+    def entity_id(self) -> str:
+        """A valid id for this cartridge's endpoint: a graph ref when it declares ``refnamespace``.
+
+        A row with any other id on such an endpoint is never sent
+        (tests/unit/test_graph_sync_ref_namespace.py).
+        """
+        namespace = self.contract().ref_namespace
+        return f"{namespace}:1" if namespace else "E-1"
+
     def child(self, ident: str, line: str | None = None, **extra: Any) -> dict[str, Any]:
         element: dict[str, Any] = {self.child_id: ident}
         if line is not None:
@@ -181,8 +191,8 @@ def case(request: pytest.FixtureRequest) -> Case:
     return CASES[request.param]
 
 
-def _project(case: Case, fields: dict[str, Any], entity_id: str = "E-1") -> Any:
-    return project_graph_sync_row(entity_id=entity_id, fields=fields, contract=case.contract())
+def _project(case: Case, fields: dict[str, Any]) -> Any:
+    return project_graph_sync_row(entity_id=case.entity_id, fields=fields, contract=case.contract())
 
 
 def _ceg() -> dict[str, Any]:
@@ -330,7 +340,7 @@ def test_s11_g08_g15_undeclared_evidenceonly_and_ceg_owned_fields_are_dropped(
         "surprise": "x",
     }
     projection = _project(case, fields)
-    assert projection.row == {case.id_property: "E-1", case.scalar_field: 2.5}
+    assert projection.row == {case.id_property: case.entity_id, case.scalar_field: 2.5}
     assert set(projection.dropped) == {
         case.evidence_field,
         "community_id",
@@ -344,7 +354,7 @@ def test_s12_converge_path_omits_null_so_the_graph_is_not_cleared(case: Case) ->
     result = {"fields": {case.scalar_field: None, case.child_field: None, "title": None}}
     fields = admitted_fields(result)
     assert fields == {}
-    assert _project(case, fields).row == {case.id_property: "E-1"}
+    assert _project(case, fields).row == {case.id_property: case.entity_id}
     # G5 under the 2026-11-24 ruling: a null or missing OBSERVED value never
     # clears either, even where the endpoint declares provenance (full mode).
     row_schema = {
@@ -365,7 +375,7 @@ def test_s12_direct_projection_still_sends_null_as_a_clear_for_other_callers(
 ) -> None:
     # Characterization: only the converge path (admitted_fields) drops nulls.
     row = _project(case, {case.scalar_field: None}).row
-    assert row == {case.id_property: "E-1", case.scalar_field: None}
+    assert row == {case.id_property: case.entity_id, case.scalar_field: None}
 
 
 def test_s13_g19_neutral_cartridge_gets_no_plasticos_shaping_or_defaults() -> None:
@@ -382,7 +392,10 @@ def test_s13_g19_neutral_cartridge_gets_no_plasticos_shaping_or_defaults() -> No
 
 def test_g01_one_line_is_one_row_and_one_child(case: Case) -> None:
     row = _project(case, {case.child_field: [case.child("HDPE", "411")]}).row
-    assert row == {case.id_property: "E-1", case.child_field: [case.child("HDPE", "411")]}
+    assert row == {
+        case.id_property: case.entity_id,
+        case.child_field: [case.child("HDPE", "411")],
+    }
 
 
 def test_g02_two_lines_keep_distinct_line_identities(case: Case) -> None:
@@ -532,7 +545,7 @@ async def test_g13_g14_sync_is_scoped_to_the_callers_tenant_and_one_endpoint(
     ) as execute:
         result = await router.notify_graph_sync(
             tenant_id="plasticos",
-            entity_id="F-1",
+            entity_id=CASES["plasticos"].entity_id,
             fields={"processed_polymers": [{"code": "HDPE", "line_id": "411"}], "city": "X"},
             domain="neutral",
             node_label="PolymerFamily",
@@ -545,7 +558,10 @@ async def test_g13_g14_sync_is_scoped_to_the_callers_tenant_and_one_endpoint(
     assert kwargs["payload"] == {
         "entity_type": "facilities",
         "batch": [
-            {"facility_id": "F-1", "processed_polymers": [{"code": "HDPE", "line_id": "411"}]}
+            {
+                "facility_id": CASES["plasticos"].entity_id,
+                "processed_polymers": [{"code": "HDPE", "line_id": "411"}],
+            }
         ],
     }
 
@@ -601,6 +617,6 @@ async def test_g18_router_returns_none_on_a_miscounted_ack(tmp_path: Path) -> No
     bad = {"status": "success", "entity_type": "facilities", "synced_count": 3}
     with patch.object(router._client, "execute", new_callable=AsyncMock, return_value=_ack(bad)):
         result = await router.notify_graph_sync(
-            tenant_id="plasticos", entity_id="F-1", fields={"name": "N"}
+            tenant_id="plasticos", entity_id=CASES["plasticos"].entity_id, fields={"name": "N"}
         )
     assert result is None

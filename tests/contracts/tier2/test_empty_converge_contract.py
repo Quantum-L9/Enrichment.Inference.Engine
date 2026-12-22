@@ -124,7 +124,8 @@ async def test_the_router_refuses_an_identity_only_row_before_the_probe() -> Non
     with patch.object(router._client, "execute", new_callable=AsyncMock) as execute:
         result = await router.notify_graph_sync(
             tenant_id="plasticos",
-            entity_id="fac-1",
+            # A PlasticOS Facility id is the graph ref its endpoint's refnamespace declares.
+            entity_id="res.partner:1",
             fields={"line_provenance": "enriched"},
             node_label="Facility",
             on_outcome=outcomes.append,

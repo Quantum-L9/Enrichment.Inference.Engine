@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **FROZEN 2026-11-13** by the CTO integration session `session_017xwbxxupo1nc2CvFZN6ewa`. A change is a new revision, not an edit. **Not implemented:** nothing in `app/` emits it yet. |
+| Status | **FROZEN 2026-11-13** by the CTO integration session `session_017xwbxxupo1nc2CvFZN6ewa`. A change is a new revision, not an edit. **Not implemented:** nothing in `app/` emits it yet. **Correction 2026-12-22 (status only; the contract is unchanged):** implemented. `app/engines/convergence/field_evidence.py` holds the constant (`RESPONSE_CONTRACT_V2`) and the evidence checks, and `app/engines/convergence_controller.py` (`_as_response_v2`, `deadline_response_v2`) answers a v2 request (`app/engines/converge_request_v2.py`) in v2. |
 | Contract id | `eie.converge.response/v2`, paired with the request constant `eie.converge.request/v2`. |
 | Extends | The v1 converge response: `app.models.schemas.EnrichResponse`, `docs/contracts/converge/v1.md`, canonical fixture `contracts/converge_response.json`. |
 | Sibling contracts | `request.v2.md` (campaign A) and `v1.md` (campaign C). This file does not define them. |
