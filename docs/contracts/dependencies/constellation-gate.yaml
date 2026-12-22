@@ -7,7 +7,10 @@
 #           app/engines/observed_association_contract.py,
 #           app/engines/observed_association_ingest.py
 # Version:  2.2.0
-# Updated:  2026-12-04 (observed-association-ingest, campaign III W3: a new Gate-only ingress
+# Updated:  2026-12-22 (node sync, work package CIC01-A5: a row whose id is not a graph ref in
+#           its endpoint's declared `refnamespace` is refused before it is sent
+#           (`id_outside_ref_namespace`, CEG's own rule). No wire shape changes)
+#           2026-12-04 (observed-association-ingest, campaign III W3: a new Gate-only ingress
 #           action owned by `eie`, class CONSUMER_ACTIONS, in WORKER_OWNED_RETRY_ACTIONS (Gate
 #           makes one attempt; the caller re-sends; replay safety is CEG's evidence_ref).
 #           Gate routing is Constellation.Gate PR #117 -- PENDING, NOT MERGED; its route doc is
@@ -122,6 +125,10 @@ sync:
     without `items` is refused by the spec reader.
   row:
     keys: the endpoint's `idproperty` (the entity id) plus every declared row property present in the enriched fields
+    id: >-
+      the entity id, passed through unchanged. On an endpoint that declares `refnamespace`
+      it is the graph ref `<refnamespace>:<record id>` (plasticos Facility --
+      `res.partner:<record id>`); EIE never adds or rewrites the namespace.
     encoding: >-
       by declared type -- a list stays a list, a map stays a mapping restricted to
       its declared properties, a datetime/date travels as an ISO-8601 string, an int
@@ -132,9 +139,18 @@ sync:
       the entry's `targetid`, which the map items must declare); a `taxonomyedges`
       field is a scalar or a list of scalars.
     example: >-
-      /v1/sync/facilities: {facility_id: "fac-1", name: "Acme", min_density: 0.94,
+      /v1/sync/facilities: {facility_id: "res.partner:55", name: "Acme", min_density: 0.94,
       processed_polymers: [{code: "HDPE"}, {code: "PET"}]}
   refusal:
+    - A row whose id is not a graph ref in the endpoint's declared `refnamespace` -- over
+      256 characters, not starting with `<refnamespace>:`, an empty remainder, or any
+      whitespace (CEG's rule, Cognitive.Engine.Graphs engine/sync/generator.py
+      `_ref_defect`) -- is refused at the one send and never sent --
+      `graph_sync_refused_id_namespace`, outcome REFUSED `id_outside_ref_namespace`. CEG
+      would answer it a generic `ValidationError` failure packet every time. An endpoint
+      that declares no `refnamespace` is unconstrained. The two-writer guard keeps its
+      place -- an unproven tenant is still probed, and an intent that would lose a
+      shared field is still deferred, before this refusal.
     - A value that does not match its declaration (a JSON string or a list of strings
       for a list<map>, "high" for a float, a map item missing a required property)
       refuses the row before anything is sent -- `graph_sync_refused_row_type` lists

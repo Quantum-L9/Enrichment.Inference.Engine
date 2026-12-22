@@ -60,7 +60,12 @@ node_properties_written_by_eie:
   # onto the endpoint's typed target-node declaration
   # (packet_router.project_graph_sync_row); nothing outside it is sent.
   - name: <idproperty>
-    description: Endpoint id property (e.g. facility_id), value = EIE entity_id
+    description: |
+      Endpoint id property (e.g. facility_id), value = EIE entity_id, passed
+      through unchanged. On an endpoint that declares `refnamespace` the id is
+      the graph ref <refnamespace>:<record id> (plasticos Facility:
+      res.partner:<record id>); a row with any other id is never sent
+      (graph_sync_refused_id_namespace).
   - name: <declared row property>
     description: |
       One property per enriched field the endpoint's targetnode declares and

@@ -56,6 +56,10 @@ SYNTH = ROOT / "tests/e2e/gate_loop/cartridges/synthneutral"
 GATE = "http://gate.test"
 ENRICHED = "enriched"
 
+# Facility ids below are graph refs ``res.partner:<record id>``: the cartridge's
+# endpoint declares ``refnamespace: res.partner``, and a row with any other id
+# is refused before sending (tests/unit/test_graph_sync_ref_namespace.py).
+#
 # Two Odoo material profiles (plasticos.material.profile) with their record ids.
 PROFILES = [
     {"id": 411, "polymer": "HDPE", "direction": "in", "form": "Regrind"},
@@ -155,9 +159,9 @@ async def test_enriched_lines_carry_profile_ids_and_enriched_provenance(tmp_path
     fields = await _field_set(
         "plasticos", PLASTICOS, "Facility", {"fields": {"processed_polymers": PROFILES}}, {}
     )
-    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-1", fields, sync_version=7)
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "res.partner:1", fields, sync_version=7)
     (row,) = packet.payload["batch"]
-    assert row["facility_id"] == "F-1"
+    assert row["facility_id"] == "res.partner:1"
     assert row["sync_version"] == 7
     assert row["line_provenance"] == ENRICHED
     assert row["processed_polymers"] == [
@@ -178,7 +182,7 @@ async def test_every_facility_row_names_eie_as_the_enriched_writer(tmp_path: Pat
     fields = await _field_set(
         "plasticos", PLASTICOS, "Facility", {"fields": {"capacity_tons_month": 4.76}}, {}
     )
-    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-2", fields)
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "res.partner:2", fields)
     (row,) = packet.payload["batch"]
     assert row["line_provenance"] == ENRICHED
     assert row["capacity_tons_month"] == 4.76
@@ -188,12 +192,12 @@ async def test_every_facility_row_names_eie_as_the_enriched_writer(tmp_path: Pat
 @pytest.mark.asyncio
 async def test_a_profile_list_only_in_the_request_entity_is_never_sent(tmp_path: Path) -> None:
     """``syncobserved: false``: Odoo writes its own observed lines; EIE never echoes them."""
-    entity = {"id": "F-3", "processed_polymers": PROFILES}
+    entity = {"id": "res.partner:3", "processed_polymers": PROFILES}
     fields = await _field_set(
         "plasticos", PLASTICOS, "Facility", {"fields": {"capacity_tons_month": 2.0}}, entity
     )
     assert "processed_polymers" not in fields
-    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-3", fields)
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "res.partner:3", fields)
     (row,) = packet.payload["batch"]
     assert "processed_polymers" not in row
     assert row["line_provenance"] == ENRICHED
@@ -204,7 +208,7 @@ async def test_graph_sync_packet_originates_at_the_enrichment_engine(tmp_path: P
     fields = await _field_set(
         "plasticos", PLASTICOS, "Facility", {"fields": {"processed_polymers": PROFILES}}, {}
     )
-    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-4", fields)
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "res.partner:4", fields)
     assert packet.header.action == "sync"
     assert packet.provenance.original_source_node == "enrichment-engine"
     assert packet.address.source_node == "enrichment-engine"
@@ -299,7 +303,7 @@ def test_every_plasticos_full_mode_field_opts_out_of_the_observed_fallback() -> 
 async def test_request_entity_values_never_reach_the_row_as_observed(tmp_path: Path) -> None:
     """A PlasticOS row carrying request-entity values emits no observed companion or item."""
     entity = {
-        "id": "F-5",
+        "id": "res.partner:5",
         "name": "Odoo Facility",
         "capacity_tons_month": 9.0,
         "tier": "gold",
@@ -308,7 +312,7 @@ async def test_request_entity_values_never_reach_the_row_as_observed(tmp_path: P
     fields = await _field_set(
         "plasticos", PLASTICOS, "Facility", {"fields": {"min_mfi": 1.5}}, entity
     )
-    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-5", fields)
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "res.partner:5", fields)
     (row,) = packet.payload["batch"]
     observed_companions = [
         name for name, value in row.items() if name.endswith("_provenance") and value == "observed"
@@ -348,8 +352,10 @@ async def test_no_plasticos_row_carries_any_observed_provenance(tmp_path: Path) 
             },
         },
     }
-    fields = await _field_set("plasticos", PLASTICOS, "Facility", result, {"id": "F-6", **observed})
-    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "F-6", fields, sync_version=1)
+    fields = await _field_set(
+        "plasticos", PLASTICOS, "Facility", result, {"id": "res.partner:6", **observed}
+    )
+    packet = await _sent(tmp_path, "plasticos", PLASTICOS, "res.partner:6", fields, sync_version=1)
     (row,) = packet.payload["batch"]
     assert not [n for n, v in row.items() if n.endswith("_provenance") and v == "observed"]
     assert all(item.get("provenance") != "observed" for item in row.get("processed_polymers") or [])

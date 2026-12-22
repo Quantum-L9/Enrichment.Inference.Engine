@@ -152,13 +152,15 @@ def test_an_unproven_plasticos_row_is_its_identity_only(polymers: Any) -> None:
     spec = _plasticos_raw_spec()
     contract = resolve_graph_sync_contract(spec, node_label="Facility")
     assert contract is not None
+    # The endpoint declares ``refnamespace``: a Facility id is its graph ref.
+    facility_id = f"{contract.ref_namespace}:1"
     projection = project_graph_sync_row(
-        entity_id="fac-1",
+        entity_id=facility_id,
         fields={"name": "Acme", "tier": "A", "processed_polymers": polymers},
         contract=contract,
         withhold_shared=True,
     )
-    assert projection.row == {"facility_id": "fac-1"}
+    assert projection.row == {"facility_id": facility_id}
 
 
 # ── what each answer says about liveness ─────────────────────────────────────
