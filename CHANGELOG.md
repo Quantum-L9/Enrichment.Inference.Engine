@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **A published cartridge revision is parsed and validated once per identity,
+  not on every load (2026-12-22, work package CIC01-C1). No flag.**
+  - Every load still reads the pointer, the receipt and the spec bytes, hashes
+    them, binds the digest to the pointer, validates the receipt and re-reads
+    pointer and receipt before returning. Only the YAML parse and the
+    native-shape validation of an unchanged identity (revision SHA-256,
+    receipt digest, pointer digest) are reused, from the reader's existing
+    bounded cache.
+  - Measured on the PlasticOS cartridge 0.6.5: a warm load 24.4 ms to 0.68 ms;
+    the three loads of one converge v2 request 71.6 ms to 2.2 ms. A first load
+    is unchanged.
+  - Contract: `docs/contracts/EIE_NATIVE_DOMAIN_SPEC.md` (*Native validation*).
+
 ### Fixed
 - **A node row whose id is outside its endpoint's ref namespace is no longer
   sent or retried (2026-12-22, work package CIC01-A5). No flag.**
