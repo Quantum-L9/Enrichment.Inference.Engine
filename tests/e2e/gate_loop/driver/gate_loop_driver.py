@@ -220,11 +220,17 @@ async def s_execute(args: dict) -> dict:
 
 
 async def s_policy_matrix(args: dict) -> dict:
-    """A7.2 / P10 / P11: one signed packet per (key, action, tenant) cell, through Gate."""
+    """A7.2 / P10 / P11: one signed packet per (key, action, tenant) cell, through Gate.
+
+    The two PlasticOS Facility ids come from the rail (rail.py c_policy), which builds them as
+    graph refs in the namespace the cartridge declares; the driver holds no id of its own.
+    """
     tenant = args.get("tenant", "plasticos")
+    score_candidate_id = args["score_candidate_id"]
+    sync_probe_facility_id = args["sync_probe_facility_id"]
     hm = {"subaction": "health_report"}
     probe_payloads = {
-        "score": {"query": {"polymer_type": "HDPE"}, "candidate_ids": ["tp-fac-001"]},
+        "score": {"query": {"polymer_type": "HDPE"}, "candidate_ids": [score_candidate_id]},
         "health-assess": hm,
         "graph-inference-result": {"inference_outputs": []},
         "sync": {
@@ -233,7 +239,7 @@ async def s_policy_matrix(args: dict) -> dict:
             # (rail.py eie_writer_row): CEG refuses a plasticos Facility row without them.
             "batch": [
                 {
-                    "facility_id": "tp-policy-probe",
+                    "facility_id": sync_probe_facility_id,
                     "name": "policy probe",
                     "sync_version": 1,
                     "line_provenance": "enriched",

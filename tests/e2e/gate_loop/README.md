@@ -49,6 +49,18 @@ PASS means Gate's failure for the request is its own response check; the worker'
 algorithm; repaired in 1.3.4) is FAIL. Gate verifying an
 hmac answer is outside Gate's contract: its settings bind every verifying key to one algorithm.
 
+## Fixture ids
+
+A PlasticOS Facility id is a graph ref `<refnamespace>:<record id>` with a positive integer record id.
+The Facility sync endpoint declares the namespace in EIE's cartridge and in CEG's pack; CEG refuses any other id there, and EIE refuses to send one (`id_outside_ref_namespace`).
+
+- `rail.py` builds every Facility id with `facility_ref` / `fresh_facility_ref`, which read the namespace from the cartridge EIE serves. A case that asserts on a row it creates draws a fresh record per run from its own block (`FRESH_RECORD_BLOCK`).
+- `vectors/*.json` hold the fixed records as whole refs. The rail reads them from there, and passes the driver the two ids its policy matrix sends.
+- The synthneutral Station endpoint declares no namespace, so Station ids are unconstrained.
+- `rail.py` reads a cartridge version pin from the cartridge (`cartridge_version`); it holds no version literal.
+
+`test_rail_graph_refs.py` needs no rail and runs in the pull-request selection. It fails on any Facility id in the vectors, the driver or a case's requests that the declared namespace refuses.
+
 ## Run
 
 ```bash

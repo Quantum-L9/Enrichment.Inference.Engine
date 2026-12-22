@@ -397,6 +397,125 @@ CANDIDATE_NODE = {"plasticos": "Facility", "synthneutral": "Station"}
 # ExecutionError). PlasticOS names `name` (Facility's) in its default schema the same way.
 REQUIRED_SCHEMA = {"plasticos": {"name": "string"}, "synthneutral": {"title": "string"}}
 
+_REVISION_SHA = re.compile(r"[0-9a-f]{64}")
+
+
+def served_spec(tenant: str) -> dict:
+    """The cartridge EIE serves for one tenant in the rail, parsed.
+
+    scripts/rail.sh copies the directory of EIE_SPECS[tenant] into EIE's domains dir. EIE serves
+    the published revision when that directory holds current.json, and spec.yaml otherwise
+    (app/engines/domain_yaml_reader.py DomainYamlReader.load), so that same file is read here.
+    """
+    try:
+        import yaml  # the repo's own dependency; the rail's host interpreter may lack it
+    except ImportError as exc:
+        raise ProbeError("reading the cartridge EIE serves needs PyYAML on the rail host") from exc
+    path = EIE_SPECS[tenant]
+    pointer = path.parent / "current.json"
+    try:
+        if pointer.exists():
+            sha = json.loads(pointer.read_text(encoding="utf-8"))["sha256"]
+            if not isinstance(sha, str) or not _REVISION_SHA.fullmatch(sha):
+                raise ValueError("current.json names no sha256 revision")
+            path = path.parent / "revisions" / sha / "spec.yaml"
+        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        msg = f"cannot read the cartridge EIE serves for {tenant!r} ({path}): {type(exc).__name__}"
+        raise ProbeError(msg) from exc
+    if not isinstance(spec, dict):
+        raise ProbeError(f"the cartridge EIE serves for {tenant!r} ({path}) is not a mapping")
+    return spec
+
+
+def cartridge_version(tenant: str) -> str:
+    """The version of the cartridge EIE serves for one tenant.
+
+    A converge v2 request pins it, and EIE refuses any pin but the version it loaded
+    (`cartridge_pin_mismatch`, app/engines/converge_request_v2.py `_check_pin`). Read from the
+    cartridge, as EIE reads it (a string, or an unquoted YAML number), so no literal can go stale.
+    """
+    version = served_spec(tenant).get("version")
+    if isinstance(version, bool) or not isinstance(version, str | int | float) or version == "":
+        raise ProbeError(f"the cartridge EIE serves for {tenant!r} declares no version")
+    return str(version)
+
+
+def ref_namespace(tenant: str) -> str | None:
+    """The `refnamespace` the tenant's candidate-node sync endpoint declares; None when none.
+
+    A node id on an endpoint that declares one must be the graph ref `<refnamespace>:<id>`: CEG
+    refuses any other id there (engine/sync/generator.py `_ref_defect`), and EIE refuses to send
+    one (app/engines/packet_router.py, outcome `id_outside_ref_namespace`). An endpoint that
+    declares none takes any id. Read from the cartridge EIE serves, never restated here.
+    """
+    sync = served_spec(tenant).get("sync")
+    endpoints = sync.get("endpoints") if isinstance(sync, dict) else None
+    for endpoint in endpoints if isinstance(endpoints, list) else []:
+        if isinstance(endpoint, dict) and endpoint.get("targetnode") == CANDIDATE_NODE[tenant]:
+            namespace = endpoint.get("refnamespace")
+            return namespace if isinstance(namespace, str) and namespace else None
+    node = CANDIDATE_NODE[tenant]
+    raise ProbeError(f"the cartridge EIE serves for {tenant!r} has no sync endpoint for {node}")
+
+
+# PlasticOS Facility ids. The Facility endpoint declares a ref namespace (ref_namespace), so every
+# Facility id the rail sends is the graph ref `<refnamespace>:<record id>` with a positive integer
+# record id, as the producer (Odoo) sends it. A record id is stated in exactly one place:
+#
+# * the vectors (vectors/*.json, plain JSON) hold the fixed records 9001-9003, 9010 and
+#   9101-9105 as whole refs; the rail reads them from there (c_match, vector_facility_id) and
+#   never restates one;
+# * every other record is named below and built by facility_ref / fresh_facility_ref.
+#
+# test_rail_graph_refs.py holds all of them to the namespace the cartridge declares.
+POLICY_PROBE_RECORD = 9020  # the policy matrix's sync row (driver s_policy_matrix)
+# Fresh records: a case that asserts on a row it creates takes a new record id on every run, so a
+# rerun on a live stack (--no-boot) never reads an earlier run's row. Each use has its own block:
+# the record id is `block * RECORD_RUN_SPAN + n`, n drawn per run. Blocks start above every fixed
+# record, so no two uses share an id.
+RECORD_RUN_SPAN = 10_000_000
+FRESH_RECORD_BLOCK = {
+    "converge": 11,  # P07 / P18
+    "ceg_down": 12,  # P14
+    "p17_ok_row": 13,
+    "p17_wrong_type_row": 14,
+    "p17_undeclared_endpoint_row": 15,
+    "p19": 16,
+    "feedback_noop": 17,  # P30's plasticos half
+    "enrich": 18,  # IV-R1-E1
+    "enrich_refused": 19,  # IV-R1-E2
+    "enrich_and_sync": 20,  # IV-R1-E3
+}
+
+
+def facility_ref(record_id: int) -> str:
+    """One PlasticOS Facility id for a record: `<refnamespace>:<record id>`.
+
+    The namespace is the one the served cartridge declares. Were it to declare none, the id is
+    unconstrained and the bare record id is used.
+    """
+    if isinstance(record_id, bool) or not isinstance(record_id, int) or record_id < 1:
+        msg = f"a Facility record id is a positive integer, not {record_id!r}"
+        raise ValueError(msg)
+    namespace = ref_namespace("plasticos")
+    return f"{namespace}:{record_id}" if namespace else str(record_id)
+
+
+def fresh_facility_ref(use: str) -> str:
+    """A Facility id no earlier run used, in the block of one use (FRESH_RECORD_BLOCK)."""
+    block = FRESH_RECORD_BLOCK[use]
+    return facility_ref(block * RECORD_RUN_SPAN + uuid.uuid4().int % RECORD_RUN_SPAN)
+
+
+def vector_facility_id(vector_id: str) -> str:
+    """The Facility id of one sync-row vector (vectors/sync_rows.json), read from the vectors."""
+    vectors = json.loads((HERE / "vectors/sync_rows.json").read_text(encoding="utf-8"))["vectors"]
+    for vector in vectors:
+        if vector["id"] == vector_id:
+            return str(vector["row"]["facility_id"])
+    raise ProbeError(f"vectors/sync_rows.json holds no vector {vector_id!r}")
+
 
 def child_declaration(tenant: str) -> dict:
     """The child list's own declaration from the spec EIE loads: {"type": "list", "items": {...}}.
@@ -619,7 +738,15 @@ def c_policy(p: str) -> list[Result]:
         "worker score refused by the kind rule; worker health-assess only from enrichment-engine (operator "
         "consumer allowed by its policy); graph-inference-result only from graph; refusals before execution"
     )
-    m = drive("policy_matrix")
+    # The driver holds no Facility id of its own: its score candidate is the first match fixture
+    # (read from the vectors) and its sync row is the policy-probe record.
+    m = drive(
+        "policy_matrix",
+        {
+            "score_candidate_id": vector_facility_id("PX-POS-01"),
+            "sync_probe_facility_id": facility_ref(POLICY_PROBE_RECORD),
+        },
+    )
     cells = {(c["key_id"], c["action"]): c for c in m.get("cells", [])}
     if len(cells) != 20:
         return [not_run("P10", "A7", p, a, "policy matrix incomplete", matrix=m)]
@@ -866,7 +993,13 @@ def graph_leg_synced(eie_log: list[str], entity_id: str) -> bool:
 
 def c_converge_sync(p: str, tenant: str = "plasticos") -> list[Result]:
     """P07 / P18 / P05: consumer converge -> EIE durable -> EIE's own egress sync via Gate -> CEG -> Neo4j."""
-    eid = f"gl-{tenant[:4]}-{uuid.uuid4().hex[:6]}"
+    # A Facility id is a graph ref in the namespace its endpoint declares; the synthneutral
+    # Station endpoint declares none, so its id is unconstrained.
+    eid = (
+        fresh_facility_ref("converge")
+        if tenant == "plasticos"
+        else f"gl-{tenant[:4]}-{uuid.uuid4().hex[:6]}"
+    )
     since = stamp()
     r = drive("execute", converge_payload(eid, tenant, enrich_children=True))
     time.sleep(8)
@@ -1022,7 +1155,7 @@ def _started_at(container: str) -> str:
 def c_ceg_down(p: str) -> list[Result]:
     """P14: EIE completes while CEG is down; durable result; the pending graph intent survives an EIE restart."""
     a = "EIE completes while CEG is down; durable result; pending graph intent recovered after EIE restart"
-    eid = f"gl-down-{uuid.uuid4().hex[:6]}"
+    eid = fresh_facility_ref("ceg_down")
     case_since = stamp()
     stop = sh(["docker", "stop", "l9e2e-ceg"], timeout=120)
     running = sh(
@@ -1212,8 +1345,14 @@ def eie_writer_row(row: dict) -> dict:
 
 def c_sync_rejects(p: str) -> list[Result]:
     """P17 / P19 through Gate with the misassigned EIE key (rig): CEG ingress and write behaviour."""
-    run = uuid.uuid4().hex[:6]
-    bad_ids = [f"gl-p17-{run}-a", f"gl-p17-{run}-b", f"gl-p17-{run}-c"]
+    # Every row carries a valid graph ref, the undeclared-endpoint row included, so each refusal
+    # below is for the reason its check names and never for an id outside the ref namespace
+    # (CEG checks the namespace before the row types: engine/handlers.py `_admit_sync_batch`).
+    bad_ids = [
+        fresh_facility_ref("p17_ok_row"),
+        fresh_facility_ref("p17_wrong_type_row"),
+        fresh_facility_ref("p17_undeclared_endpoint_row"),
+    ]
     bad = drive(
         "execute",
         {
@@ -1240,7 +1379,7 @@ def c_sync_rejects(p: str) -> list[Result]:
             "payload": {"entity_type": "no-such-endpoint", "batch": [{"facility_id": bad_ids[2]}]},
         },
     )
-    fid = f"gl-p19-{run}"
+    fid = fresh_facility_ref("p19")
     row = eie_writer_row(
         {
             "facility_id": fid,
@@ -1336,7 +1475,7 @@ def c_match(p: str) -> list[Result]:
     vec = json.loads((HERE / "vectors/sync_rows.json").read_text())
     rows = [eie_writer_row(v["row"]) for v in vec["vectors"] if v["id"].startswith("PX-POS")]
     # The fixture set is exactly what this case seeds; any other returned id (rows written by
-    # other cases, e.g. converge_plasticos's tp-fac-010) is recorded, never asserted on.
+    # other cases, e.g. converge_plasticos's Facility) is recorded, never asserted on.
     seeded = {r["facility_id"] for r in rows}
     seed = drive(
         "execute",
@@ -2334,7 +2473,7 @@ def c_feedback(p: str) -> list[Result]:
     authorizes no inference rule, so a Facility converge's sync through Gate sends nothing.
     """
     eid = f"sn-fb-{uuid.uuid4().hex[:6]}"
-    pid = f"gl-fbp-{uuid.uuid4().hex[:6]}"
+    pid = fresh_facility_ref("feedback_noop")
     sch_base = {**REQUIRED_SCHEMA["synthneutral"], "band": "string"}
     sch_change = {**sch_base, "postal_code": "string"}
     sch_consume = {**sch_change, "region": "string"}
@@ -3922,7 +4061,7 @@ def c_enrich_single(p: str) -> list[Result]:
         "and Neo4j holds no Facility for it"
     )
     since = stamp()
-    eid = f"gl-enr-{uuid.uuid4().hex[:6]}"
+    eid = fresh_facility_ref("enrich")
     request = enrich_payload(eid)
     r = drive("execute", {"action": "enrich", "tenant": "plasticos", "payload": request})
     checks1 = judge_enrich(r, request)
@@ -3971,7 +4110,7 @@ def c_enrich_single(p: str) -> list[Result]:
     cells: dict[str, dict] = {}
     checks2: dict[str, bool] = {}
     for key_id, expected in ENRICH_REFUSALS.items():
-        neg = f"gl-enr-neg-{uuid.uuid4().hex[:6]}"
+        neg = fresh_facility_ref("enrich_refused")
         cell = drive(
             "post_signed",
             {
@@ -4026,7 +4165,7 @@ def c_enrich_single(p: str) -> list[Result]:
             observed={"checks": checks2, "cells": cells},
         )
 
-    sid = f"gl-ens-{uuid.uuid4().hex[:6]}"
+    sid = fresh_facility_ref("enrich_and_sync")
     since3 = stamp()
     s = drive(
         "post_signed",
@@ -4126,7 +4265,8 @@ def cm_converge_payload(station: str, observations: tuple[tuple[str, float], ...
     key = f"gl:cm:{station}:{uuid.uuid4().hex[:8]}"
     payload: dict = {
         "contract": "eie.converge.request/v2",
-        "cartridge": {"id": "synthneutral", "version": "0.1.0"},
+        # The pin is the version the rail's EIE serves, read from its cartridge.
+        "cartridge": {"id": "synthneutral", "version": cartridge_version("synthneutral")},
         "node": "Station",
         "subject": {"type": "station"},
         "targets": [{"field": CM_FIELD}],

@@ -20,6 +20,11 @@ import rail  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
+# Ids as the rail builds them. A PlasticOS Facility id is a graph ref in the namespace the
+# cartridge declares (rail.facility_ref); a synthneutral Station id is unconstrained.
+FACILITY = rail.facility_ref(1)
+ENTITY = {"plasticos": FACILITY, "synthneutral": "st-1"}
+
 
 @pytest.fixture
 def mp(monkeypatch):  # type: ignore[no-untyped-def]
@@ -571,7 +576,7 @@ def test_recovery_poll_ignores_a_row_read_after_the_deadline(mp: pytest.MonkeyPa
         return {"rows": [[f'"{fid}"']], "facility_count": 1}
 
     mp.setattr(rail, "facility", late_row)
-    g = rail.poll_recovered_facility("gl-down-1", budget_s=120)
+    g = rail.poll_recovered_facility(FACILITY, budget_s=120)
     assert calls == [120]
     assert g["facility_count"] is None
 
@@ -580,7 +585,7 @@ def test_recovery_poll_accepts_a_row_within_the_deadline(mp: pytest.MonkeyPatch)
     clock = iter([0.0, 5.0, 20.0])
     mp.setattr(rail.time, "monotonic", lambda: next(clock))
     mp.setattr(rail, "facility", lambda db, fid, timeout=120: {"rows": [], "facility_count": 1})
-    assert rail.poll_recovered_facility("gl-down-1", budget_s=120)["facility_count"] == 1
+    assert rail.poll_recovered_facility(FACILITY, budget_s=120)["facility_count"] == 1
 
 
 PLASTICOS_CHILD = {"code": "HDPE", "line_id": "l1", "direction": "in", "form": "Regrind"}
@@ -714,14 +719,14 @@ def test_p07_reason_records_the_gate_entity_binding_limit(mp: pytest.MonkeyPatch
 
 def test_enriched_request_omits_the_child_list_and_names_it_in_the_schema() -> None:
     for tenant in ("plasticos", "synthneutral"):
-        body = rail.converge_payload("e1", tenant, enrich_children=True)["payload"]
+        body = rail.converge_payload(ENTITY[tenant], tenant, enrich_children=True)["payload"]
         child = rail.CHILD_FIELD[tenant]
         assert child not in body["entity"]
         decl = body["schema"][child]
         assert decl["type"] == "list" and decl["items"]["type"] == "map"
         names = {p["name"] for p in decl["items"]["properties"]}
         assert set(rail.CHILD_KEYS[tenant]) <= names
-        plain = rail.converge_payload("e1", tenant)["payload"]
+        plain = rail.converge_payload(ENTITY[tenant], tenant)["payload"]
         assert child in plain["entity"] and child not in plain["schema"]
 
 
@@ -737,7 +742,7 @@ def test_recovery_poll_gives_the_probe_the_fractional_remaining_budget(
         return {"rows": [], "facility_count": 1}
 
     mp.setattr(rail, "facility", row)
-    assert rail.poll_recovered_facility("gl-down-1", budget_s=120)["facility_count"] == 1
+    assert rail.poll_recovered_facility(FACILITY, budget_s=120)["facility_count"] == 1
     assert calls == [pytest.approx(1.9)]
 
 
@@ -753,7 +758,7 @@ def test_recovery_poll_never_gives_a_probe_more_than_a_sub_second_budget(
         raise rail.ProbeTimeoutError("cypher on plasticos failed (rc 124)")
 
     mp.setattr(rail, "facility", timed_out)
-    g = rail.poll_recovered_facility("gl-down-1", budget_s=120)
+    g = rail.poll_recovered_facility(FACILITY, budget_s=120)
     assert calls == [pytest.approx(0.4)]
     assert g["facility_count"] is None
 
@@ -767,7 +772,7 @@ def test_recovery_poll_raises_a_non_timeout_error_at_the_deadline(mp: pytest.Mon
 
     mp.setattr(rail, "facility", broken)
     with pytest.raises(rail.ProbeError, match="auth failure"):
-        rail.poll_recovered_facility("gl-down-1", budget_s=120)
+        rail.poll_recovered_facility(FACILITY, budget_s=120)
 
 
 def test_cypher_classifies_only_the_sh_timeout_as_a_probe_timeout(mp: pytest.MonkeyPatch) -> None:
@@ -981,6 +986,13 @@ def _facility_sync_rows(sent: list[dict]) -> list[dict]:
     ]
 
 
+def _fresh_record_use(facility_id: str) -> str:
+    """The use (rail.FRESH_RECORD_BLOCK) whose record block a fresh Facility id falls in."""
+    record = int(facility_id.rsplit(":", 1)[-1])
+    by_block = {block: use for use, block in rail.FRESH_RECORD_BLOCK.items()}
+    return by_block[record // rail.RECORD_RUN_SPAN]
+
+
 def _assert_eie_writer_rows(rows: list[dict]) -> None:
     assert rows
     for row in rows:
@@ -1027,17 +1039,17 @@ def test_p17_and_p19_probe_rows_carry_the_eie_writer_marker(mp) -> None:  # type
     rail.c_sync_rejects("ed25519")
     rows = _facility_sync_rows(sent)
     # Two P17 rows, then the P19 row once per delivery.
-    assert [("gl-p17" in r["facility_id"], "gl-p19" in r["facility_id"]) for r in rows] == [
-        (True, False),
-        (True, False),
-        (False, True),
-        (False, True),
+    assert [_fresh_record_use(r["facility_id"]) for r in rows] == [
+        "p17_ok_row",
+        "p17_wrong_type_row",
+        "p19",
+        "p19",
     ], rows
     _assert_eie_writer_rows(rows)
     # P17 still measures the type refusal: the bad row keeps its wrong-typed value.
     assert any(r.get("min_density") == "0.9" for r in rows)
     # P19 delivers the same row, same version, twice: equal versions are not stale.
-    p19 = [r for r in rows if "gl-p19" in r["facility_id"]]
+    p19 = [r for r in rows if _fresh_record_use(r["facility_id"]) == "p19"]
     assert p19[0] == p19[1]
 
 
@@ -1058,12 +1070,17 @@ def test_match_seed_rows_carry_the_eie_writer_marker(mp) -> None:  # type: ignor
 
 def test_the_driver_policy_probe_facility_row_carries_the_eie_writer_marker() -> None:
     # The driver reads its keys from the environment at import, so its probe row is
-    # read from source: the dict literal holding facility_id "tp-policy-probe".
+    # read from source: the dict holding the key facility_id. The id itself is not a
+    # literal (the rail passes it, c_policy), so every other member is evaluated.
     import ast
 
     tree = ast.parse((Path(__file__).resolve().parent / "driver/gate_loop_driver.py").read_text())
     probes = [
-        ast.literal_eval(node)
+        {
+            k.value: ast.literal_eval(v)
+            for k, v in zip(node.keys, node.values, strict=True)
+            if isinstance(k, ast.Constant) and k.value != "facility_id"
+        }
         for node in ast.walk(tree)
         if isinstance(node, ast.Dict)
         and any(isinstance(k, ast.Constant) and k.value == "facility_id" for k in node.keys)
@@ -1093,7 +1110,7 @@ def test_every_converge_schema_names_the_candidates_required_properties(tenant: 
         endpoint["idproperty"]
     }
     assert set(rail.REQUIRED_SCHEMA[tenant]) == required
-    payload = rail.converge_payload("gl-test-1", tenant)["payload"]
+    payload = rail.converge_payload(ENTITY[tenant], tenant)["payload"]
     assert required <= set(payload["schema"])
     assert all(payload["entity"].get(name) for name in required)
 
@@ -1572,7 +1589,7 @@ def test_m2_obligation_reads_accepted_values_one_row_per_key(mp: pytest.MonkeyPa
 # ── IV-R1E enrich_single: the pure judges ─────────────────────────────────────────────────────
 
 
-def _enrich_result(eid: str = "gl-enr-x") -> tuple[dict, dict]:
+def _enrich_result(eid: str = FACILITY) -> tuple[dict, dict]:
     """A driver `execute` result in the shape recorded on the rail (deterministic provider)."""
     request = rail.enrich_payload(eid)
     fields = {"name": f"TEST_ONLY {eid}", "capacity_tons_month": 24.9, "tier": "det:tier:23ebcc4b"}
