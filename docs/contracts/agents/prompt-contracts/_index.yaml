@@ -1,8 +1,8 @@
 # ═══════════════════════════════════════════════════════════════
 # Contract: Prompt Contracts Registry
 # Source:   app/services/prompt_builder.py, app/engines/meta_prompt_planner.py
-# Version:  1.1.0
-# Updated:  2026-04-11
+# Version:  1.2.0
+# Updated:  2026-12-23
 # ═══════════════════════════════════════════════════════════════
 
 prompts:
@@ -21,9 +21,10 @@ prompts:
 
       RULES:
       1. Return ONLY valid JSON — no markdown fences, no commentary, no explanation.
-      2. Your response must be a JSON object with exactly two top-level keys:
+      2. Your response must be a JSON object with exactly {key_count} top-level keys:
          - "confidence": a float between 0.0 and 1.0 indicating your overall certainty
          - "fields": an object containing the requested field values
+      {subject_key}
       3. Base answers on verifiable, current facts. If uncertain, lower confidence.
       4. For list fields, return arrays of non-empty strings.
       5. For boolean fields, return true or false (not strings).
@@ -31,7 +32,7 @@ prompts:
       7. Never fabricate data. Absence is better than hallucination.
 
       EXAMPLE OUTPUT FORMAT:
-      {"confidence": 0.82, "fields": {"Industry": "Plastics Recycling", "employee_count": 150}}
+      {"confidence": 0.82, {subject_example}"fields": {"Industry": "Plastics Recycling", "employee_count": 150}}
       {kb_context}
       TARGET SCHEMA:
       {schema_block}
@@ -61,6 +62,12 @@ prompts:
         type: SonarConfig
         description: Message strategy config for prompt structure
         required: false
+      - name: ask_subject
+        type: bool
+        description: >-
+          Ask for the third key, `subject`. Set by converge when the cartridge's
+          `key_fields` name the entity; otherwise the envelope has two keys.
+        required: false
 
     output_format:
       type: json
@@ -71,6 +78,21 @@ prompts:
         fields:
           type: object
           description: Extracted field values matching target schema
+        subject:
+          type: object
+          required: false
+          properties: {name: string, city: string}
+          description: >-
+            Only when `ask_subject`. The name and city the reply found, never a
+            field value (app/engines/subject_check.py). Compared, without case,
+            punctuation and legal suffixes, with the request's name and its
+            `parent_company`. Equal names match, and cities must agree when both
+            are stated. A name that only contains the other as whole words
+            matches when both cities are stated and agree; its fields are marked
+            `subject_check: partial_match` in response v2 evidence. A reply that
+            does not match does not vote; when every reply fails to match the
+            pass fails with `subject_mismatch`. No name stated: the reply is
+            admitted and its fields are marked `subject_check: unconfirmed`.
 
   - name: meta_prompt_plan
     builder: MetaPromptPlanner.plan_pass
