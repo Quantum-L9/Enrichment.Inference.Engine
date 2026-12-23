@@ -713,6 +713,8 @@ def test_readiness_is_503_while_registry_is_empty_or_failed(
     # A deployed node sets GATE_URL; without it the graph leg cannot send and
     # readiness is withheld whatever the registry state (lane L10-g).
     monkeypatch.setenv("GATE_URL", "http://gate.test:8080")
+    # PostgreSQL and the provider key have their own cases (test_readiness_dependencies.py).
+    monkeypatch.setattr(main_module, "unready_reasons", AsyncMock(return_value=[]))
     monkeypatch.setattr(main_module, "_domain_registry_state", state)
     get_settings.cache_clear()
     try:
