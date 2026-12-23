@@ -18,6 +18,7 @@ Integration fixes applied (PR#21/PR#22 merge pass):
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +44,7 @@ from ..engines.converge_request_v2 import (
     ConvergeRequestRefusedError,
     ResolvedConvergeRequest,
     attach_resolution,
+    resolution_echo,
     resolve_converge_request_v2,
 )
 from ..engines.convergence.convergence_config import ConvergenceConfig
@@ -67,7 +69,12 @@ from ..models.schemas import (
     resolve_converge_identity,
     resolve_entity_identity,
 )
-from ..services.idempotency import IdempotencyStore, tenant_scope
+from ..services.idempotency import (
+    IdempotencyConflictError,
+    IdempotencyStore,
+    request_fingerprint,
+    tenant_scope,
+)
 from ..services.kb_resolver import KBResolver
 from ..services.request_deadline import (
     CANONICAL_CONVERGE_BUDGET_SECONDS,
@@ -100,6 +107,8 @@ _GRAPH_WRITE_SKIPPED = metrics.get_meter("eie.graph_sync").create_counter(
 # One operation budget for converge: Odoo waits 30 s on the Gate hop.
 DEFAULT_CONVERGE_TIMEOUT_SECONDS = CANONICAL_CONVERGE_BUDGET_SECONDS
 _COMPLETED_STATE = COMPLETED_STATE
+#: The longest one read or write of the answer store may hold up a converge.
+_ANSWER_STORE_SECONDS = 1.0
 
 _kb: KBResolver | None = None
 _idem: IdempotencyStore | None = None
@@ -1421,8 +1430,6 @@ async def _handle_canonical_converge(
     Every provider attempt underneath derives its transport timeout from what
     is left of it, via the deadline installed here.
     """
-    import asyncio
-
     # Resolved here, not as a default argument: a default binds at import time,
     # which would freeze the module constant and silently ignore any later
     # reassignment of it.
@@ -1455,6 +1462,11 @@ async def _handle_canonical_converge(
     # — `'unknown'` would collapse every unidentified entity of a tenant into
     # one row; a body that names no identity is refused by `_persist_and_sync`.
     entity_id = resolve_converge_identity(payload)
+
+    fingerprint = _answer_fingerprint(tenant, payload, request, entity_id, resolved)
+    stored = await _stored_answer(tenant, request, fingerprint, deadline)
+    if stored is not None:
+        return stored
 
     # Work that runs only once the answer is decided `completed`, outside the
     # deadline (the detached graph leg). A timeout or failure discards it.
@@ -1507,7 +1519,91 @@ async def _handle_canonical_converge(
     if result.get("state") == _COMPLETED_STATE:
         for action in after_completed:
             action()
+        await _stored_answer(tenant, request, fingerprint, deadline, answer=result)
     return result
+
+
+def _requested_cartridge(payload: Mapping[str, Any], request: EnrichRequest) -> str:
+    """The cartridge a body asks for, in contract v1's order.
+
+    `object_type` is where the live Odoo builder carries the domain
+    (`object_type=str(domain)`), so it is the last fallback.
+    """
+    requested: str = (
+        payload.get("domain_id")
+        or payload.get("domain")
+        or request.kb_context
+        or request.object_type
+    )
+    return requested
+
+
+def _answer_fingerprint(
+    tenant: str,
+    payload: Mapping[str, Any],
+    request: EnrichRequest,
+    entity_id: str | None,
+    resolved: ResolvedConvergeRequest | None,
+) -> str:
+    """What a repeated key must agree on: the record, the cartridge, the target fields.
+
+    Nothing else of the body counts (docs/contracts/converge/v1.md rule 4): the
+    key names the operation, and a caller retrying it sends the record as it
+    reads by then.
+    """
+    cartridge: Any = (
+        resolution_echo(resolved)
+        if resolved is not None
+        else [
+            resolve_cartridge_id(
+                tenant,
+                requested=_requested_cartridge(payload, request),
+                configured_default=get_settings().default_domain,
+            ),
+            payload.get("node_label"),
+        ]
+    )
+    return request_fingerprint(
+        {
+            "contract": RESPONSE_CONTRACT_V2 if resolved is not None else None,
+            "record": entity_id,
+            "cartridge": cartridge,
+            "targets": request.schema_,
+            "graph_only_targets": request.graph_only_targets_enabled(),
+        }
+    )
+
+
+async def _stored_answer(
+    tenant: str,
+    request: EnrichRequest,
+    fingerprint: str,
+    deadline: Deadline,
+    *,
+    answer: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """The completed answer this operation is bound to, after binding `answer` if given.
+
+    None without a key or a store, and when the key belongs to another request
+    or the store fails: the operation then runs exactly as it does without one.
+    """
+    if _idem is None or not request.idempotency_key:
+        return None
+    scope, key = tenant_scope(tenant), f"converge:{request.idempotency_key}"
+    try:
+        async with asyncio.timeout(min(_ANSWER_STORE_SECONDS, max(deadline.remaining(), 0.0))):
+            if answer is not None:
+                return await _idem.set(scope, key, fingerprint, answer)
+            stored = await _idem.get(scope, key, fingerprint)
+    except IdempotencyConflictError:
+        logger.warning("handlers.converge_key_reused_for_another_request", tenant=tenant)
+        return None
+    except Exception as exc:  # the store saves a repeat; it never fails a request
+        logger.warning("handlers.converge_answer_store_unavailable", tenant=tenant, error=repr(exc))
+        return None
+    if stored is not None:
+        logger.info("handlers.converge_answered_from_store", tenant=tenant)
+    return stored
 
 
 def _request_v2_cut(
@@ -1622,15 +1718,8 @@ async def _run_canonical_converge(
     """
     settings = get_settings()
 
-    # `object_type` is where the live Odoo builder carries the domain
-    # (`object_type=str(domain)`), so it is the last fallback for the hints
-    # lookup. A non-domain object_type simply misses; the loader fails soft.
-    domain_id = (
-        payload.get("domain_id")
-        or payload.get("domain")
-        or request.kb_context
-        or request.object_type
-    )
+    # A non-domain object_type simply misses; the loader fails soft.
+    domain_id = _requested_cartridge(payload, request)
     domain_hints, inference_rules, domain_spec, node_label = await _load_domain_converge_bundle(
         domain_id=domain_id,
         node_label=payload.get("node_label"),
