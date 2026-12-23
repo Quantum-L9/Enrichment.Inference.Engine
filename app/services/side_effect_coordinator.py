@@ -200,6 +200,9 @@ GRAPH_LEASE_SECONDS = 60.0
 # Mirrors pg_store.GRAPH_RETRIED_IN_CLAIM (pinned equal by a test); this module
 # imports pg_store lazily.
 GRAPH_RETRIED_IN_CLAIM = "retried_in_claim"
+# `last_error` prefixes of an intent that was deferred, not refused or retried
+# (packet_router.GRAPH_SYNC_CONTRACT_UNPROVEN, GRAPH_SYNC_GATE_REFUSED).
+_DEFERRAL_REASONS = ("contract_unproven", "gate_refused:")
 #: Backoff between durable graph-leg attempts (doubles per attempt, capped).
 GRAPH_RETRY_BASE_SECONDS = 2.0
 GRAPH_RETRY_CAP_SECONDS = 300.0
@@ -262,6 +265,11 @@ class PgGraphIntents:
         from app.services import pg_store
 
         return await pg_store.release_deferred_graph_intents(tenant_id)
+
+    async def release_gate_refused(self, tenant_id: str) -> int:
+        from app.services import pg_store
+
+        return await pg_store.release_deferred_graph_intents(tenant_id, gate_refused_only=True)
 
     def configured(self) -> bool:
         """Whether a durable store backs this process (its engine is initialised)."""
@@ -405,6 +413,7 @@ class SideEffectCoordinator:
                 contract_digest=pending.get("contract_digest"),
                 settings=settings,
                 report=report,
+                correlation_id=pending.get("correlation_id"),
             )
             if _leg_resolved(report):
                 self._graph_pending.pop(key, None)
@@ -448,6 +457,7 @@ class SideEffectCoordinator:
         settings: Any,
         report: SideEffectReport,
         claimed: Any | None = None,
+        correlation_id: str | None = None,
     ) -> None:
         """One attempt of the graph leg of `key`, under its durable claim (A2).
 
@@ -480,6 +490,7 @@ class SideEffectCoordinator:
             node_label = record.node_label
             contract_digest = record.contract_digest
             tenant = record.tenant_id
+            correlation_id = getattr(record, "correlation_id", None)
             if contract_digest is None:
                 # Never pinned at commit: no contract is known to have admitted
                 # these fields, so they are not sent to whatever resolves now.
@@ -498,6 +509,7 @@ class SideEffectCoordinator:
             contract_digest=contract_digest,
             report=report,
             sync_version=getattr(record, "seq", None) if record is not None else None,
+            correlation_id=correlation_id,
         )
         disposition, error = self._classify_graph_outcome(
             key, entity_id, ack, outcome, raised, report
@@ -558,23 +570,28 @@ class SideEffectCoordinator:
         contract_digest: str | None,
         report: SideEffectReport,
         sync_version: int | None = None,
+        correlation_id: str | None = None,
     ) -> tuple[Any, Any | None, bool]:
         """Send one sync; returns (ack, classified outcome or None, raised)."""
         from app.engines.packet_router import get_router
 
         outcomes: list[Any] = []
         try:
-            ack = await get_router(settings).notify_graph_sync(
-                tenant_id=tenant,
-                entity_id=entity_id,
-                fields=dict(fields),
-                domain=domain,
-                node_label=node_label,
-                expected_contract_digest=contract_digest,
-                on_outcome=outcomes.append,
-                operation_key=key,
-                sync_version=sync_version,
-            )
+            # Bound for the send, so every line the router logs names the request.
+            log_context = {"correlation_id": correlation_id} if correlation_id else {}
+            with structlog.contextvars.bound_contextvars(**log_context):
+                ack = await get_router(settings).notify_graph_sync(
+                    tenant_id=tenant,
+                    entity_id=entity_id,
+                    fields=dict(fields),
+                    domain=domain,
+                    correlation_id=correlation_id,
+                    node_label=node_label,
+                    expected_contract_digest=contract_digest,
+                    on_outcome=outcomes.append,
+                    operation_key=key,
+                    sync_version=sync_version,
+                )
         except Exception as exc:  # noqa: BLE001
             report.errors.append(f"graph_sync:{exc}")
             logger.warning("side_effect_graph_sync_failed", entity_id=entity_id, error=str(exc))
@@ -597,9 +614,10 @@ class SideEffectCoordinator:
             report.graph_synced = True
             return "acknowledged", None
         if outcome is not None and outcome.kind is GraphSyncOutcomeKind.DEFERRED:
-            # Lane L5-GUARD: the tenant's two-writer contract is not proven live.
-            # Neither a failed attempt (no backoff, no attempt spent) nor
-            # terminal: the intent is kept deferred and replayed once live.
+            # Lane L5-GUARD: the tenant's two-writer contract is not proven live,
+            # or Gate refused EIE's permission or route. Neither a failed attempt
+            # (no backoff, no attempt spent) nor terminal: the intent is kept
+            # deferred and replayed once live, or once Gate admits the tenant.
             report.errors.append(f"graph_sync:deferred:{outcome.reason}")
             logger.info(
                 "side_effect_graph_sync_held",
@@ -708,7 +726,7 @@ class SideEffectCoordinator:
                 break
             record = claimed[0]
             attempted += 1
-            if str(getattr(record, "last_error", None) or "").startswith("contract_unproven"):
+            if str(getattr(record, "last_error", None) or "").startswith(_DEFERRAL_REASONS):
                 # Lane L5-GUARD: one line per replayed (released) intent, so an
                 # outside rail can check replay order even where the endpoint
                 # declares no sync_version (the intent's seq is the version).
@@ -719,6 +737,7 @@ class SideEffectCoordinator:
                     seq=record.seq,
                     sync_version=record.seq,
                     effect_key=record.effect_key,
+                    correlation_id=getattr(record, "correlation_id", None),
                 )
             report = SideEffectReport(key=record.effect_key, graph_retry=True)
             try:
@@ -829,7 +848,7 @@ class SideEffectCoordinator:
                 await self._probe_deferred_tenant(router, tenant, labels[tenant], now)
 
         await asyncio.gather(*(probe(tenant) for tenant in due))
-        replay = await self._release_live_tenants(settings, router, labels)
+        replay = await self._release_live_tenants(settings, router, labels, frozenset(due))
         if replay and dispatch_limit > 0:
             held = _held_origins(settings)
             self._replay_dispatched = await self._dispatch_due(
@@ -862,21 +881,34 @@ class SideEffectCoordinator:
         return due[:REPROBE_PER_CYCLE]
 
     async def _release_live_tenants(
-        self, settings: Any, router: Any, labels: Mapping[str, str | None]
+        self,
+        settings: Any,
+        router: Any,
+        labels: Mapping[str, str | None],
+        probed: frozenset[str],
     ) -> bool:
         """Bound, then release to ``pending``, every live tenant's deferred intents.
 
-        Returns whether any intent was released (an ordered replay is due).
-        One tenant's failure is logged and stays its own.
+        A tenant ``probed`` just now that is not live, but whose probe Gate let
+        through to CEG (``PacketRouter.gate_admits``), gets back only the intents
+        held on a Gate refusal; its probe schedule stays. Returns whether any
+        intent was released (an ordered replay is due). One tenant's failure is
+        logged and stays its own.
         """
         replay = False
         for tenant in labels:
-            if not router.contract_live(tenant):
+            live = router.contract_live(tenant)
+            if not live and not (tenant in probed and router.gate_admits(tenant)):
                 continue
             try:
-                self._reprobe.pop(tenant, None)
+                if live:
+                    self._reprobe.pop(tenant, None)
                 await self._bound_tenant(settings, tenant)
-                released = await self._intents.release_deferred(tenant)
+                released = await (
+                    self._intents.release_deferred(tenant)
+                    if live
+                    else self._intents.release_gate_refused(tenant)
+                )
                 logger.info(
                     "side_effects_graph_deferred_replay", tenant_id=tenant, released=released
                 )
@@ -988,6 +1020,7 @@ class SideEffectCoordinator:
         graph_fields: Mapping[str, Any] | None = None,
         graph_origin: str = "enrich",
         field_lineage: Mapping[str, Any] | None = None,
+        correlation_id: str | None = None,
     ) -> SideEffectReport:
         """Commit post-enrich side effects once per semantic key.
 
@@ -1042,6 +1075,9 @@ class SideEffectCoordinator:
         `graph_origin` names the workflow the durable intent belongs to
         (`enrich`, `converge`); recovery holds a workflow's intents while that
         workflow's graph sync is switched off.
+
+        `correlation_id` is the request's (`packet.header.correlation_id`): it is
+        recorded on the durable intent and sent on every attempt of the graph leg.
         """
         key = semantic_side_effect_key(
             tenant=tenant,
@@ -1089,6 +1125,7 @@ class SideEffectCoordinator:
                 graph_fields=graph_fields,
                 graph_origin=graph_origin,
                 field_lineage=field_lineage,
+                correlation_id=correlation_id,
             )
         finally:
             del self._in_flight[key]
@@ -1113,6 +1150,7 @@ class SideEffectCoordinator:
         graph_fields: Mapping[str, Any] | None = None,
         graph_origin: str = "enrich",
         field_lineage: Mapping[str, Any] | None = None,
+        correlation_id: str | None = None,
     ) -> SideEffectReport:
         """Run the effects for a key this call holds the reservation for."""
         report = SideEffectReport(key=key)
@@ -1147,6 +1185,7 @@ class SideEffectCoordinator:
             graph_domain = pending["domain"]
             graph_node_label = pending.get("node_label")
             graph_contract_digest = pending.get("contract_digest")
+            correlation_id = pending.get("correlation_id")
             logger.info("side_effects_graph_retry", key=key, entity_id=entity_id)
 
         # 1) Persist once
@@ -1176,6 +1215,7 @@ class SideEffectCoordinator:
                         origin=graph_origin,
                         # Lane N17: None unless L9_GRAPH_RETRACTION_ENABLED is on.
                         field_lineage=field_lineage,
+                        correlation_id=correlation_id,
                     )
                 store = ResultStore(tenant_id=tenant)
                 resp_obj = EnrichResponse.model_validate(response_dict)
@@ -1269,6 +1309,7 @@ class SideEffectCoordinator:
                 contract_digest=graph_contract_digest,
                 settings=settings,
                 report=report,
+                correlation_id=correlation_id,
             )
 
         # Event emit once, and never on a graph-only retry. Score invalidation
@@ -1312,6 +1353,7 @@ class SideEffectCoordinator:
                 "domain": graph_domain,
                 "node_label": graph_node_label,
                 "contract_digest": graph_contract_digest,
+                "correlation_id": correlation_id,
             }
             log = logger.info if report.graph_deferred else logger.warning
             log(

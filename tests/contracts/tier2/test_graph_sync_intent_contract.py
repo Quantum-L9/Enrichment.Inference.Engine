@@ -53,11 +53,37 @@ N17_COLUMNS = {"field_lineage"}
 N17_MIGRATION = REPO / "migrations" / "versions" / "007_graph_retraction.py"
 
 
+#: Added by migration 010, nullable: rows written before it stay NULL.
+CORRELATION_COLUMNS = {"correlation_id"}
+CORRELATION_MIGRATION = REPO / "migrations" / "versions" / "010_graph_intent_correlation_id.py"
+
+
 def test_model_columns_are_the_documented_columns() -> None:
-    assert set(GraphSyncIntent.__table__.columns.keys()) == COLUMNS | N17_COLUMNS
+    documented = COLUMNS | N17_COLUMNS | CORRELATION_COLUMNS
+    assert set(GraphSyncIntent.__table__.columns.keys()) == documented
     doc = DOC.read_text(encoding="utf-8")
-    for column in COLUMNS | N17_COLUMNS:
+    for column in documented:
         assert f"`{column}`" in doc, column
+
+
+def test_migration_010_adds_the_correlation_id_nullable() -> None:
+    source = CORRELATION_MIGRATION.read_text(encoding="utf-8")
+    assert re.search(r'^down_revision = "009"$', source, re.M)
+    assert (
+        'op.add_column("graph_sync_intents", sa.Column("correlation_id", sa.Text(), nullable=True))'
+        in source
+    )
+    assert 'op.drop_column("graph_sync_intents", "correlation_id")' in source
+    assert GraphSyncIntent.__table__.columns["correlation_id"].nullable
+
+
+def test_the_gate_refusal_prefix_the_store_releases_is_the_routers() -> None:
+    from app.engines.packet_router import GRAPH_SYNC_CONTRACT_UNPROVEN, GRAPH_SYNC_GATE_REFUSED
+    from app.services.side_effect_coordinator import _DEFERRAL_REASONS
+
+    assert pg_store.GRAPH_GATE_REFUSED == GRAPH_SYNC_GATE_REFUSED
+    prefixes = (GRAPH_SYNC_CONTRACT_UNPROVEN, f"{GRAPH_SYNC_GATE_REFUSED}:")
+    assert prefixes == _DEFERRAL_REASONS
 
 
 def test_migration_007_adds_the_n17_column_nullable() -> None:

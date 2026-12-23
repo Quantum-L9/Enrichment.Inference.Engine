@@ -18,6 +18,7 @@ Integration fixes applied (PR#21/PR#22 merge pass):
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +44,7 @@ from ..engines.converge_request_v2 import (
     ConvergeRequestRefusedError,
     ResolvedConvergeRequest,
     attach_resolution,
+    resolution_echo,
     resolve_converge_request_v2,
 )
 from ..engines.convergence.convergence_config import ConvergenceConfig
@@ -67,7 +69,12 @@ from ..models.schemas import (
     resolve_converge_identity,
     resolve_entity_identity,
 )
-from ..services.idempotency import IdempotencyStore, tenant_scope
+from ..services.idempotency import (
+    IdempotencyConflictError,
+    IdempotencyStore,
+    request_fingerprint,
+    tenant_scope,
+)
 from ..services.kb_resolver import KBResolver
 from ..services.request_deadline import (
     CANONICAL_CONVERGE_BUDGET_SECONDS,
@@ -100,6 +107,8 @@ _GRAPH_WRITE_SKIPPED = metrics.get_meter("eie.graph_sync").create_counter(
 # One operation budget for converge: Odoo waits 30 s on the Gate hop.
 DEFAULT_CONVERGE_TIMEOUT_SECONDS = CANONICAL_CONVERGE_BUDGET_SECONDS
 _COMPLETED_STATE = COMPLETED_STATE
+#: The longest one read or write of the answer store may hold up a converge.
+_ANSWER_STORE_SECONDS = 1.0
 
 _kb: KBResolver | None = None
 _idem: IdempotencyStore | None = None
@@ -130,6 +139,7 @@ async def _persist_and_sync(
     graph_fields: Mapping[str, Any] | None = None,
     graph_origin: str = "enrich",
     field_lineage: Mapping[str, Any] | None = None,
+    correlation_id: str | None = None,
 ) -> SideEffectReport:
     """
     Delegate post-enrich side effects to the single SideEffectCoordinator (TASK-021).
@@ -156,6 +166,9 @@ async def _persist_and_sync(
     dropping it: the key is left pending for its graph leg (with `graph_fields`
     pinned), and the caller starts it detached via the returned report's key
     once its answer is decided.
+
+    `correlation_id` is the caller's, read from the packet header like
+    `operation_id`; the graph leg sends it on.
     """
     settings = get_settings()
     # SEAM-02: identity resolves top-level entity_id, then entity.id, then
@@ -199,6 +212,7 @@ async def _persist_and_sync(
         defer_graph_sync=defer_graph_sync,
         graph_fields=graph_fields,
         graph_origin=graph_origin,
+        correlation_id=correlation_id,
         **({"field_lineage": field_lineage} if field_lineage is not None else {}),
     )
 
@@ -1328,6 +1342,17 @@ def _operation_id(packet: Any) -> str | None:
     return str(packet_id) if packet_id else None
 
 
+def _correlation_id(packet: Any) -> str | None:
+    """The caller's correlation id (``header.correlation_id``), None without one."""
+    value = getattr(getattr(packet, "header", None), "correlation_id", None)
+    return str(value) if value else None
+
+
+def _log_context(correlation_id: str | None) -> dict[str, str]:
+    """What every log line of one request carries."""
+    return {"correlation_id": correlation_id} if correlation_id else {}
+
+
 async def handle_enrich(
     tenant: str,
     payload: dict[str, Any],
@@ -1350,15 +1375,22 @@ async def handle_enrich(
         raise ValueError(msg)
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
-    response = await enrich_entity(
-        request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
-    )
-    result = response.model_dump()
-
-    if response.state == "completed":
-        await _persist_and_sync(
-            tenant, payload, result, request.object_type, operation_id=_operation_id(packet)
+    correlation_id = _correlation_id(packet)
+    with structlog.contextvars.bound_contextvars(**_log_context(correlation_id)):
+        response = await enrich_entity(
+            request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
         )
+        result = response.model_dump()
+
+        if response.state == "completed":
+            await _persist_and_sync(
+                tenant,
+                payload,
+                result,
+                request.object_type,
+                operation_id=_operation_id(packet),
+                correlation_id=correlation_id,
+            )
 
     return result
 
@@ -1394,16 +1426,21 @@ async def handle_converge(
 
     The third parameter is the SDK's own invocation contract, not a transport
     surface EIE implements: a handler declaring more than two parameters is
-    called as `(tenant, payload, packet)`. EIE reads exactly one field off it —
-    the operation budget Gate bounded — and never decodes, validates or signs
-    it. A direct in-process caller passes nothing and gets the ceiling.
+    called as `(tenant, payload, packet)`. EIE reads only header fields off it —
+    the operation budget Gate bounded, the packet id and the correlation id —
+    and never decodes, validates or signs it. A direct in-process caller passes
+    nothing and gets the ceiling.
     """
     budget = effective_budget_seconds(
         packet_timeout_ms(packet),
         ceiling_seconds=DEFAULT_CONVERGE_TIMEOUT_SECONDS,
     )
     operation_id = _operation_id(packet)
-    return await _handle_canonical_converge(tenant, payload, budget, operation_id)
+    correlation_id = _correlation_id(packet)
+    with structlog.contextvars.bound_contextvars(**_log_context(correlation_id)):
+        return await _handle_canonical_converge(
+            tenant, payload, budget, operation_id, correlation_id
+        )
 
 
 async def _handle_canonical_converge(
@@ -1411,6 +1448,7 @@ async def _handle_canonical_converge(
     payload: dict[str, Any],
     budget_seconds: float | None = None,
     operation_id: str | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """Canonical converge — EnrichRequest in, EnrichResponse out, bounded.
 
@@ -1421,8 +1459,6 @@ async def _handle_canonical_converge(
     Every provider attempt underneath derives its transport timeout from what
     is left of it, via the deadline installed here.
     """
-    import asyncio
-
     # Resolved here, not as a default argument: a default binds at import time,
     # which would freeze the module constant and silently ignore any later
     # reassignment of it.
@@ -1456,6 +1492,11 @@ async def _handle_canonical_converge(
     # one row; a body that names no identity is refused by `_persist_and_sync`.
     entity_id = resolve_converge_identity(payload)
 
+    fingerprint = _answer_fingerprint(tenant, payload, request, entity_id, resolved)
+    stored = await _stored_answer(tenant, request, fingerprint, deadline)
+    if stored is not None:
+        return stored
+
     # Work that runs only once the answer is decided `completed`, outside the
     # deadline (the detached graph leg). A timeout or failure discards it.
     after_completed: list[Callable[[], None]] = []
@@ -1472,6 +1513,7 @@ async def _handle_canonical_converge(
                     cartridge,
                     resolved,
                     after_completed=after_completed,
+                    correlation_id=correlation_id,
                 ),
                 timeout=max(deadline.remaining(), 0.0),
             )
@@ -1507,7 +1549,91 @@ async def _handle_canonical_converge(
     if result.get("state") == _COMPLETED_STATE:
         for action in after_completed:
             action()
+        await _stored_answer(tenant, request, fingerprint, deadline, answer=result)
     return result
+
+
+def _requested_cartridge(payload: Mapping[str, Any], request: EnrichRequest) -> str:
+    """The cartridge a body asks for, in contract v1's order.
+
+    `object_type` is where the live Odoo builder carries the domain
+    (`object_type=str(domain)`), so it is the last fallback.
+    """
+    requested: str = (
+        payload.get("domain_id")
+        or payload.get("domain")
+        or request.kb_context
+        or request.object_type
+    )
+    return requested
+
+
+def _answer_fingerprint(
+    tenant: str,
+    payload: Mapping[str, Any],
+    request: EnrichRequest,
+    entity_id: str | None,
+    resolved: ResolvedConvergeRequest | None,
+) -> str:
+    """What a repeated key must agree on: the record, the cartridge, the target fields.
+
+    Nothing else of the body counts (docs/contracts/converge/v1.md rule 4): the
+    key names the operation, and a caller retrying it sends the record as it
+    reads by then.
+    """
+    cartridge: Any = (
+        resolution_echo(resolved)
+        if resolved is not None
+        else [
+            resolve_cartridge_id(
+                tenant,
+                requested=_requested_cartridge(payload, request),
+                configured_default=get_settings().default_domain,
+            ),
+            payload.get("node_label"),
+        ]
+    )
+    return request_fingerprint(
+        {
+            "contract": RESPONSE_CONTRACT_V2 if resolved is not None else None,
+            "record": entity_id,
+            "cartridge": cartridge,
+            "targets": request.schema_,
+            "graph_only_targets": request.graph_only_targets_enabled(),
+        }
+    )
+
+
+async def _stored_answer(
+    tenant: str,
+    request: EnrichRequest,
+    fingerprint: str,
+    deadline: Deadline,
+    *,
+    answer: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """The completed answer this operation is bound to, after binding `answer` if given.
+
+    None without a key or a store, and when the key belongs to another request
+    or the store fails: the operation then runs exactly as it does without one.
+    """
+    if _idem is None or not request.idempotency_key:
+        return None
+    scope, key = tenant_scope(tenant), f"converge:{request.idempotency_key}"
+    try:
+        async with asyncio.timeout(min(_ANSWER_STORE_SECONDS, max(deadline.remaining(), 0.0))):
+            if answer is not None:
+                return await _idem.set(scope, key, fingerprint, answer)
+            stored = await _idem.get(scope, key, fingerprint)
+    except IdempotencyConflictError:
+        logger.warning("handlers.converge_key_reused_for_another_request", tenant=tenant)
+        return None
+    except Exception as exc:  # the store saves a repeat; it never fails a request
+        logger.warning("handlers.converge_answer_store_unavailable", tenant=tenant, error=repr(exc))
+        return None
+    if stored is not None:
+        logger.info("handlers.converge_answered_from_store", tenant=tenant)
+    return stored
 
 
 def _request_v2_cut(
@@ -1606,6 +1732,7 @@ async def _run_canonical_converge(
     resolved: ResolvedConvergeRequest | None = None,
     *,
     after_completed: list[Callable[[], None]] | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """The complete canonical operation, run under the outer deadline.
 
@@ -1622,15 +1749,8 @@ async def _run_canonical_converge(
     """
     settings = get_settings()
 
-    # `object_type` is where the live Odoo builder carries the domain
-    # (`object_type=str(domain)`), so it is the last fallback for the hints
-    # lookup. A non-domain object_type simply misses; the loader fails soft.
-    domain_id = (
-        payload.get("domain_id")
-        or payload.get("domain")
-        or request.kb_context
-        or request.object_type
-    )
+    # A non-domain object_type simply misses; the loader fails soft.
+    domain_id = _requested_cartridge(payload, request)
     domain_hints, inference_rules, domain_spec, node_label = await _load_domain_converge_bundle(
         domain_id=domain_id,
         node_label=payload.get("node_label"),
@@ -1788,6 +1908,7 @@ async def _run_canonical_converge(
                 defer_graph_sync=defer_graph,
                 graph_fields=graph_fields,
                 graph_origin="converge",
+                correlation_id=correlation_id,
                 **({"field_lineage": lineage} if lineage is not None else {}),
             )
         except PersistenceRequiredError as exc:
