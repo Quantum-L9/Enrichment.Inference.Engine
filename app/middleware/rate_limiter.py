@@ -19,15 +19,65 @@ engine modules.
 
 from __future__ import annotations
 
+import functools
+import inspect
 import math
 import time
 from collections import defaultdict
+from collections.abc import Callable
+from contextvars import ContextVar
+from typing import Any
 
-# FastAPI/Starlette imports are PERMITTED here — this module lives in the
-# chassis layer, which owns HTTP middleware (§2.1, INV-ARCH-03).
-from fastapi import Request, status
-from fastapi.responses import JSONResponse
+# Starlette imports are PERMITTED here — this module lives in the chassis layer,
+# which owns HTTP middleware (§2.1, INV-ARCH-03).
+from constellation_node_sdk.runtime.handlers import (
+    get_handler,
+    register_handler,
+    registered_actions,
+)
+from starlette import status
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from .gate_ingress import EXECUTE_PATH
+
+#: Liveness and readiness, EIE's own and the SDK's. A probe is never refused and
+#: never uses up the limit of the caller that shares its address.
+PROBE_PATHS = frozenset({"/api/v1/health", "/api/v1/ready", "/v1/health", "/v1/ready"})
+
+# The current /v1/execute call's note that a handler ran. One list per request:
+# the middleware reads what the handler, in a copy of its context, appended.
+_handler_runs: ContextVar[list[str] | None] = ContextVar("eie_handler_runs", default=None)
+
+
+def _marked(action: str, handler: Callable[..., Any]) -> Callable[..., Any]:
+    """``handler``, noting that it ran. ``wraps`` keeps the signature the SDK reads."""
+
+    @functools.wraps(handler)
+    async def run(*args: Any) -> Any:
+        runs = _handler_runs.get()
+        if runs is not None:
+            runs.append(action)
+        result = handler(*args)
+        return await result if inspect.isawaitable(result) else result
+
+    return run
+
+
+def mark_handler_runs() -> None:
+    """Let the rate limiter tell an accepted packet from a refused one.
+
+    Call once every handler is registered. The SDK runs a handler only after the
+    packet passed its validation, signature included. The answer cannot tell:
+    a forged signature and a handler's own failure are both HTTP 200 with a
+    failure packet, and a handler can fail with the same error the SDK refuses
+    with. An unmarked handler's calls count as refusals, the stricter reading.
+    """
+    for action in registered_actions():
+        handler = get_handler(action)
+        if handler is not None:
+            register_handler(action, _marked(action, handler))
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -35,6 +85,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     Chassis responsibility: enforces request-rate governance before the
     request reaches any engine handler.
+
+    ``POST /v1/execute`` is limited by refusals, not by calls: every
+    broker's work arrives from the one Gate, so counting accepted packets made
+    the whole constellation share one caller's limit. It carries no API key, so
+    its window belongs to the client address and an invented ``X-API-Key``
+    opens no new one.
     """
 
     def __init__(self, app, requests_per_minute: int = 120) -> None:
@@ -45,10 +101,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
         """Enforce the per-key sliding window, returning a 429 when exceeded."""
-        key = request.headers.get(
-            "X-API-Key",
-            request.client.host if request.client else "unknown",
-        )
+        if request.url.path in PROBE_PATHS:
+            return await call_next(request)
+
+        host = request.client.host if request.client else "unknown"
+        execute = request.url.path == EXECUTE_PATH
+        key = f"{EXECUTE_PATH} {host}" if execute else request.headers.get("X-API-Key", host)
 
         now = time.time()
         cutoff = now - 60
@@ -81,5 +139,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 headers={"Retry-After": str(retry_after)},
             )
 
-        self.windows[key].append(now)
-        return await call_next(request)
+        if not execute:
+            self.windows[key].append(now)
+            return await call_next(request)
+
+        runs: list[str] = []
+        token = _handler_runs.set(runs)
+        try:
+            return await call_next(request)
+        finally:
+            _handler_runs.reset(token)
+            if not runs:
+                self.windows[key].append(now)

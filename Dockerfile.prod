@@ -39,7 +39,7 @@ FROM base AS prod
 # shares (same base digest).
 COPY --from=deps /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-RUN adduser --disabled-password --gecos "" appuser
+RUN adduser --uid 1000 --disabled-password --gecos "" appuser
 # Copy only what the runtime reads (no recursive copy of the build context) —
 # see the matching list in ./Dockerfile. The entrypoint script is dev-only.
 # Root-owned, so the runtime user cannot modify its code; only config/ (the
@@ -54,7 +54,9 @@ COPY migrations/ ./migrations/
 COPY alembic.ini ./
 COPY scripts/l9_contract_control.py ./scripts/
 RUN chown -R appuser /app/config
-USER appuser
+# appuser by uid: l9-deploy (runtime.user non_root) and Kubernetes (runAsNonRoot)
+# both refuse a user name, because nothing outside the image proves its uid.
+USER 1000
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \

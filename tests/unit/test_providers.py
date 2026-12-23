@@ -29,6 +29,7 @@ from app.services.perplexity_client import SonarResponse
 from app.services.providers import catalog, transport
 from app.services.providers.lookup import lookup_domain, lookup_payload
 from app.services.providers.spend import spend_scope
+from app.services.request_deadline import Deadline, deadline_scope
 
 SCHEMA = {"industry": "string", "employee_count": "integer"}
 ANSWER = {"confidence": 0.9, "industry": "Plastics Recycling", "employee_count": 120}
@@ -377,6 +378,34 @@ class TestTransportOutcomes:
         with pytest.raises(RuntimeError, match="circuit_open"):
             await _query(name, settings)
         assert len(script.requests) == sent
+
+    async def test_an_attempt_cut_short_by_the_deadline_is_not_a_failure(
+        self, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        script = _script(monkeypatch, Script(timeout))
+        settings = _settings(cb_failure_threshold=1)
+        for budget, sent in ((8.0, 1), (2.5, 1)):  # cut short, then no room to start
+            with deadline_scope(Deadline.start(budget)), pytest.raises(TimeoutError):
+                await _query(name, settings)
+            assert len(script.requests) == sent
+        assert transport.breaker_for(name, settings).failures == 0
+
+    @pytest.mark.parametrize(
+        ("budget", "steps"),
+        [
+            (60.0, (timeout, timeout, timeout)),  # full attempts: the provider is slow
+            (8.0, (status(503), status(503), status(503))),
+            (8.0, (status(503), timeout)),  # the retry was cut short after a real 503
+        ],
+    )
+    async def test_a_provider_failure_under_a_deadline_is_counted(
+        self, monkeypatch: pytest.MonkeyPatch, name: str, budget: float, steps: tuple[Any, ...]
+    ) -> None:
+        _script(monkeypatch, Script(*steps))
+        settings = _settings(cb_failure_threshold=1)
+        with deadline_scope(Deadline.start(budget)), pytest.raises(transport.ProviderError):
+            await _query(name, settings)
+        assert transport.breaker_for(name, settings).state == "open"
 
     async def test_the_key_is_never_logged(
         self, monkeypatch: pytest.MonkeyPatch, name: str
