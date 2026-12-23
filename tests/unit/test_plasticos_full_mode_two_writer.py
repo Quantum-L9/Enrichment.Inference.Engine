@@ -139,8 +139,9 @@ async def _sent(
 
 def test_published_revision_declares_the_two_writer_row() -> None:
     # The two-writer row arrived in 0.6.3; 0.6.4 changes only the capacity unit (ADR-013)
-    # and 0.6.5 only adds the relationship mapping (OD-29 item 1).
-    assert PLASTICOS["version"] == "0.6.5"
+    # and 0.6.5 only adds the relationship mapping (OD-29 item 1). 0.6.6 adds what
+    # a line accepts, and leaves the tier to its rule.
+    assert PLASTICOS["version"] == "0.6.6"
     facility = next(n for n in PLASTICOS["ontology"]["nodes"] if n["label"] == "Facility")
     props = {p["name"]: p for p in facility["properties"]}
     assert props["sync_version"]["type"] == "int"
@@ -151,7 +152,8 @@ def test_published_revision_declares_the_two_writer_row() -> None:
     assert items["provenance"]["values"] == ["observed", ENRICHED]
     child = PLASTICOS["sync"]["endpoints"][0]["childsync"][0]
     assert child["edgeidentity"] == "line_id"
-    assert child["edgeproperties"] == ["line_id", "direction", "form", "provenance"]
+    bounds = ["mfi_min", "mfi_max", "density_min", "density_max"]
+    assert child["edgeproperties"] == ["line_id", "direction", "form", *bounds, "provenance"]
 
 
 @pytest.mark.asyncio

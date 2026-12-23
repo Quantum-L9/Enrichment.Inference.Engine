@@ -5,9 +5,9 @@
       "status": "Unknown"
     },
     "eie": {
-      "approval_ref": "Operator decisions OD-28 and OD-29 item 1 (2026-12-20): UP-9 admitted for staging qualification, superseding OD-25 for the spec files; production flags stay off. docs/campaigns/eie-capability-realization-iii-iv-12-03-26/OPERATOR_DECISIONS.md section G",
+      "approval_ref": "Operator approval 2026-12-23 of task cgr01-e5 (PlasticOS 0.6.6: mirror CEG's line facts, declare tier managed_by computed). The publishing session reviewed these exact bytes; no person has.",
       "authentication": "operator-supplied; not cryptographically authenticated",
-      "reviewed_by": "Claude Code session session_013kCcgNQYSiQNuTe6jxW5Mi",
+      "reviewed_by": "Claude Code session session_017xwbxxUXHWHdTRCCycdE6G",
       "status": "Passed"
     }
   },
@@ -17,16 +17,16 @@
       "results": [
         {
           "check": "native-admission",
-          "message": "Domain 'plasticos' admitted (1.7.0)",
+          "message": "Domain 'plasticos' admitted (1.8.0)",
           "status": "PASS"
         }
       ],
-      "spec_path": "/tmp/native-domain-pair-ibkeuf65/plasticos/spec.yaml"
+      "spec_path": "/tmp/native-domain-pair-5weh_v97/plasticos/spec.yaml"
     },
     "status": "Passed"
   },
-  "ceg_sha256": "82e571a72f170684ba515620e7309dc44432fccc5b815935bb76103e0a85cf31",
-  "ceg_source_revision": "7d8a01fad665bce884bdda4edcd2d8807efe62b7",
+  "ceg_sha256": "72bdb8a3b15699bede97710edd19134894bb93468f3d4e96330baecdc328efd7",
+  "ceg_source_revision": "f80792b785d3f27298c89e6bfa03a23335cf0a6d",
   "ceg_validator_sha256": "3e7972f3b9081b22c52445e19c885d642342d6476202fc80fea56702d81d55d6",
   "compatibility": {
     "ceg_endpoints_not_produced": [
@@ -37,6 +37,8 @@
     ],
     "ceg_properties_not_produced": {
       "/v1/sync/facilities": [
+        "approved_research_fields",
+        "approved_research_fields_provenance",
         "community_id",
         "credit_score",
         "credit_score_provenance",
@@ -55,9 +57,9 @@
         "rate_per_ton_provenance"
       ]
     },
-    "ceg_version": "1.7.0",
+    "ceg_version": "1.8.0",
     "defects": [],
-    "eie_version": "0.6.5",
+    "eie_version": "0.6.6",
     "endpoints_checked": 2,
     "field_mappings": {},
     "rule_set": "eie-ceg-sync/v2",
@@ -67,8 +69,8 @@
   "eie_native": {
     "status": "Passed"
   },
-  "eie_sha256": "4c5e27e4229e1163106b1e16e3628e88008054ccbe835c8ea3dfe93fce229f8c",
-  "observed_at": "2026-12-22T21:02:42.465576+00:00",
+  "eie_sha256": "8783b26b64bdf4c814982575088a7646fc85f19cef0d1c0ecda6cf8f0b0551bb",
+  "observed_at": "2026-12-23T10:49:05.375179+00:00",
   "release_ready": false,
   "rule_set": "eie-ceg-sync/v2",
   "rule_set_sha256": "426b0259eebe7dc562002dcc8911611f956bb3e5ea011d333662d2425b9ff50c",

@@ -260,13 +260,13 @@ async def test_list_of_maps_is_sent_as_a_list_of_maps() -> None:
         (
             "processed_polymers",
             '[{"code": "HDPE"}]',
-            "list<map{code,line_id,direction,form,provenance}>",
+            "list<map{code,line_id,direction,form,mfi_min,mfi_max,density_min,density_max,provenance}>",
             "string",
         ),
         (
             "processed_polymers",
             ["HDPE", "PET"],
-            "map{code,line_id,direction,form,provenance}",
+            "map{code,line_id,direction,form,mfi_min,mfi_max,density_min,density_max,provenance}",
             "string",
         ),
         ("processed_polymers", [{"name": "HDPE"}], "string", "missing"),

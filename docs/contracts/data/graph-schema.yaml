@@ -6,8 +6,8 @@
 #           domains/<tenant>/spec.yaml `sync.endpoints[]`,
 #           Cognitive.Engine.Graphs engine/handlers.py handle_sync +
 #           engine/sync/generator.py SyncGenerator (the executor)
-# Version:  2.1.0
-# Updated:  2026-11-11
+# Version:  2.2.0
+# Updated:  2026-12-23
 # ═══════════════════════════════════════════════════════════════
 
 owner: Cognitive.Engine.Graphs (CEG)
@@ -121,6 +121,13 @@ tenants:
           []; an admitted [] is sent as []. Shaper:
           app/engines/polymer_capability.py; pinned by
           tests/contracts/test_processes_line_identity_contract.py.
+        line_facts: >-
+          CEG's line also stores what the line accepts: mfi_min, mfi_max,
+          density_min and density_max, both ends included, an absent bound open.
+          EIE's cartridge (0.6.6) declares them as CEG does and copies none from
+          a material profile. A line a provider describes has no line_id, so it
+          stays evidence in the converge answer and is never sent. Pinned by
+          tests/contracts/test_plasticos_line_facts_and_computed_tier.py.
     asserted_relationships: []   # the EIE plasticos spec declares no targetedge endpoint and no ontology edges
     not_written_by_eie: >-
       CEG's polymerfamilies, materialforms, supply-opportunities and

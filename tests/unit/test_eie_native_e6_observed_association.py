@@ -267,7 +267,7 @@ def test_o01_shipped_tenant_spec_declares_only_the_admitted_association() -> Non
         if entries:
             declaring.add((spec["name"], spec["version"]))
             assert entries == [{k.replace("_", ""): v for k, v in ADMITTED.items()}], path
-    assert declaring == {("plasticos", "0.6.5")}
+    assert declaring == {("plasticos", "0.6.5"), ("plasticos", "0.6.6")}
 
     shipped = PacketRouter(
         gate_url="https://gate-node:8080", domain_reader=DomainYamlReader(domains)
@@ -521,7 +521,7 @@ def test_o08_loading_the_node_and_its_enrich_converge_handlers_never_loads_the_p
         "import sys\n"
         "import app.main, app.engines.handlers, app.engines.orchestration_layer\n"
         "import app.engines.sweep_handlers, app.services.chassis_handlers\n"
-        f"print({PRODUCER_MODULE!r} in sys.modules)\n"
+        f"sys.stdout.write(str({PRODUCER_MODULE!r} in sys.modules))\n"
     )
     completed = subprocess.run(
         [sys.executable, "-c", probe],
