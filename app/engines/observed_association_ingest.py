@@ -240,9 +240,9 @@ def _require_bound(provider: str, packet: Any) -> str:
 
 
 def _correlation_id(packet: Any) -> str | None:
-    header = getattr(packet, "header", None)
-    packet_id = getattr(header, "packet_id", None)
-    return str(packet_id) if packet_id is not None else None
+    """The caller's correlation id: the packet id is new on every hop and joins nothing."""
+    value = getattr(getattr(packet, "header", None), "correlation_id", None)
+    return str(value) if value else None
 
 
 async def handle_observed_association_ingest(
@@ -261,6 +261,7 @@ async def handle_observed_association_ingest(
     from ..services.crm.odoo_ingress import OdooIngressRefusedError, translate_request
     from .relationship_withdrawal_wire import OP_WITHDRAW
 
+    correlation_id = _correlation_id(packet)
     withdrawal_enabled = get_settings().l9_relationship_withdrawal_enabled
     try:
         _require_enabled()
@@ -271,7 +272,12 @@ async def handle_observed_association_ingest(
         except OdooIngressRefusedError as exc:
             raise ObservedAssociationIngestRefusedError(exc.code, exc.detail) from exc
     except ObservedAssociationIngestRefusedError as refused:
-        logger.info("observed_association_ingest_refused", tenant=tenant, status=refused.code)
+        logger.info(
+            "observed_association_ingest_refused",
+            tenant=tenant,
+            status=refused.code,
+            correlation_id=correlation_id,
+        )
         return _result(refused.code, refused.detail)
 
     carrier = CarrierRecord(_ledger(), attested) if withdrawal_enabled else None
@@ -282,7 +288,7 @@ async def handle_observed_association_ingest(
             reason=request.reason or "",
             source_ref=request.source_ref,
             router=_router(),
-            correlation_id=_correlation_id(packet),
+            correlation_id=correlation_id,
             carrier=carrier,
         )
     else:
@@ -291,7 +297,7 @@ async def handle_observed_association_ingest(
             fact=request.fact,
             source_ref=request.source_ref,
             router=_router(),
-            correlation_id=_correlation_id(packet),
+            correlation_id=correlation_id,
             send_observed_association=True,
             carrier=carrier,
         )
@@ -302,5 +308,6 @@ async def handle_observed_association_ingest(
         tenant=tenant,
         outcome=answer["outcome"],
         status=answer["status"],
+        correlation_id=correlation_id,
     )
     return answer
