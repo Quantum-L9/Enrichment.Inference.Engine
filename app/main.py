@@ -5,7 +5,8 @@ POST /api/v1/enrich         single entity (Salesforce + Odoo)
 POST /api/v1/enrich/batch   batch up to 50
 GET  /api/v1/health         liveness: health + KB + circuit breaker (always 200)
 GET  /api/v1/ready          readiness: 503 while Gate holds no route to this node,
-                            or while the domain spec registry is empty / failed
+                            the domain spec registry is empty / failed, PostgreSQL
+                            is unreachable, or the selected provider has no key
 POST /v1/execute            SDK TransportPacket execution surface
 (Outcome feedback flows CEG -> Gate -> EIE as a TransportPacket; the
  former POST /v1/outcomes peer ingress was retired 2026-09-02.)
@@ -64,6 +65,7 @@ from .models.schemas import (
 from .score.score_api import router as score_router
 from .services.idempotency import IdempotencyStore, api_key_scope
 from .services.kb_resolver import KBResolver
+from .services.readiness import unready_reasons
 from .services.request_deadline import CANONICAL_CONVERGE_BUDGET_SECONDS
 
 logger = structlog.get_logger("main")
@@ -597,7 +599,10 @@ async def health_check(settings: Annotated[Settings, Depends(get_settings)]):
     READINESS_ENDPOINT,
     response_model=ReadinessResponse,
     responses={
-        503: {"model": ReadinessResponse, "description": "Gate holds no route to this node"}
+        503: {
+            "model": ReadinessResponse,
+            "description": "Not routable, or a dependency the node needs is missing",
+        }
     },
 )
 async def readiness_check(
@@ -626,6 +631,11 @@ async def readiness_check(
     would fail. The reason is in the log (``readiness_graph_leg_unsendable``,
     ``reason=graph_leg_enabled_gate_url_unset``), as for the registry state,
     because the response schema is frozen (``additionalProperties: false``).
+
+    It also answers 503 while PostgreSQL cannot be reached or the selected
+    provider has no key (``app/services/readiness.py``): the node could finish
+    no enrichment. The reasons are in the log (``readiness_dependency_missing``).
+    Redis is optional and only logged.
     """
     from .api.v1 import converge as converge_module
     from .services.effective_domain_registry import EffectiveDomainRegistry
@@ -646,11 +656,15 @@ async def readiness_check(
             fix="set GATE_URL to Gate's address, or set CONVERGE_GRAPH_SYNC_ENABLED=false "
             "where the graph leg is not meant to run",
         )
+    missing = await unready_reasons(settings, _idem)
+    if missing:
+        logger.warning("readiness_dependency_missing", reasons=missing)
     ready = (
         registration not in GATE_REGISTRATION_DEGRADED
         and _domain_registry_state not in DOMAIN_REGISTRY_DEGRADED
         and effective_ok
         and graph_leg is None
+        and not missing
     )
     response.status_code = 200 if ready else 503
     return ReadinessResponse(

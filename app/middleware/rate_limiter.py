@@ -19,15 +19,52 @@ engine modules.
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from collections import defaultdict
 
-# FastAPI/Starlette imports are PERMITTED here — this module lives in the
-# chassis layer, which owns HTTP middleware (§2.1, INV-ARCH-03).
-from fastapi import Request, status
-from fastapi.responses import JSONResponse
+# Starlette imports are PERMITTED here — this module lives in the chassis layer,
+# which owns HTTP middleware (§2.1, INV-ARCH-03).
+from constellation_node_sdk.transport import errors as transport_errors
+from starlette import status
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+
+from .gate_ingress import EXECUTE_PATH
+
+#: Liveness and readiness, EIE's own and the SDK's. A probe is never refused and
+#: never uses up the limit of the caller that shares its address.
+PROBE_PATHS = frozenset({"/api/v1/health", "/api/v1/ready", "/v1/health", "/v1/ready"})
+
+# The SDK validates a packet (signature, expiry, size, action) before it calls a
+# handler, and names the refusal by exception class in the failure packet.
+_REFUSAL_ERRORS = frozenset(
+    name
+    for name, value in vars(transport_errors).items()
+    if isinstance(value, type) and issubclass(value, transport_errors.TransportError)
+)
+
+
+def _is_refusal(status_code: int, body: bytes) -> bool:
+    """Whether ``/v1/execute`` refused the packet instead of running it.
+
+    The Gate-only boundary refuses with 403 and the SDK refuses an unreadable
+    body with 400. A packet that parses but fails the SDK's validation, a forged
+    signature included, is answered HTTP 200 with a failure packet, so the
+    status alone would leave that caller uncounted. A handler that ran and
+    failed is an accepted call.
+    """
+    if 400 <= status_code < 500:
+        return True
+    if b'"failure"' not in body:
+        return False
+    packet = json.loads(body)
+    return (
+        packet["header"]["packet_type"] == "failure"
+        and packet["payload"].get("error") in _REFUSAL_ERRORS
+    )
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -35,6 +72,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     Chassis responsibility: enforces request-rate governance before the
     request reaches any engine handler.
+
+    ``POST /v1/execute`` is limited by refusals, not by calls: every
+    broker's work arrives from the one Gate, so counting accepted packets made
+    the whole constellation share one caller's limit. It carries no API key, so
+    its window belongs to the client address and an invented ``X-API-Key``
+    opens no new one.
     """
 
     def __init__(self, app, requests_per_minute: int = 120) -> None:
@@ -45,10 +88,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
         """Enforce the per-key sliding window, returning a 429 when exceeded."""
-        key = request.headers.get(
-            "X-API-Key",
-            request.client.host if request.client else "unknown",
-        )
+        if request.url.path in PROBE_PATHS:
+            return await call_next(request)
+
+        host = request.client.host if request.client else "unknown"
+        execute = request.url.path == EXECUTE_PATH
+        key = f"{EXECUTE_PATH} {host}" if execute else request.headers.get("X-API-Key", host)
 
         now = time.time()
         cutoff = now - 60
@@ -81,5 +126,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 headers={"Retry-After": str(retry_after)},
             )
 
-        self.windows[key].append(now)
-        return await call_next(request)
+        if not execute:
+            self.windows[key].append(now)
+            return await call_next(request)
+
+        response = await call_next(request)
+        body = b"".join([chunk async for chunk in response.body_iterator])
+        if _is_refusal(response.status_code, body):
+            self.windows[key].append(now)
+        return Response(body, response.status_code, dict(response.headers))

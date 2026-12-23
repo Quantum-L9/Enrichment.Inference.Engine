@@ -21,7 +21,10 @@ info:
     constant-time comparison (`hmac.compare_digest`).
 
     ## Rate Limiting
-    Global: 120 requests/minute per client IP.
+    120 requests/minute per `X-API-Key`, or per client IP without one.
+    Health and readiness routes are neither limited nor counted. On
+    `POST /v1/execute` only refused packets count, per client IP; packets this
+    node accepted from Gate do not.
     Source: `app/middleware/rate_limiter.py`
   contact:
     name: L9 Enrichment Engine
@@ -1090,19 +1093,27 @@ paths:
   /api/v1/ready:
     get:
       operationId: getReadiness
-      summary: Readiness — 503 while Gate holds no route to this node
+      summary: Readiness — 503 while this node cannot be routed to or cannot do its work
       description: |
         EIE-212-F003. Kubernetes readiness probe target. Answers HTTP 503 when Gate
         registration is enabled but `failed` or `not_attempted` (the two states
         /api/v1/health reports as degraded), and HTTP 200 when `registered` or
         `disabled`. Liveness is unaffected: a Gate outage takes the pod out of
         Service rotation without restarting it.
+
+        Also HTTP 503 while PostgreSQL does not answer (checked for at most 2 s,
+        the answer kept for 5 s), while the provider L9_ENRICHMENT_PROVIDER
+        selects has no key, while no domain spec is loaded, or while the converge
+        graph leg is on with GATE_URL unset. The body does not name the reason;
+        the node's log does (`readiness_dependency_missing`). An unreachable
+        Redis is logged and does not withhold readiness.
+        Never rate limited, and does not count against a caller's limit.
         Does NOT require authentication.
       tags: [health]
       security: []
       responses:
         "200":
-          description: Node is routable (or registration is switched off)
+          description: Node is routable (or registration is switched off) and can do its work
           content:
             application/json:
               schema:
@@ -1113,7 +1124,7 @@ paths:
                 gate_registration: registered
                 version: "3.1.0"
         "503":
-          description: Registration enabled but Gate holds no route to this node
+          description: Not routable, or a dependency the node needs is missing
           content:
             application/json:
               schema:

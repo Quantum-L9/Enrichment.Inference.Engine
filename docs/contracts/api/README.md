@@ -11,13 +11,16 @@ All endpoints except `GET /api/v1/health` require `X-API-Key` header.
 Source: `app/core/auth.py` — SHA-256 constant-time comparison.
 
 ## Rate Limiting
-120 requests/minute (global). Source: `app/middleware/rate_limiter.py`
+120 requests/minute per API key, or per client address without one. Health and
+readiness are exempt; on `POST /v1/execute` only refused packets count.
+Source: `app/middleware/rate_limiter.py`
 
 ## Endpoints Summary
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| GET | `/api/v1/health` | None | Health + KB status |
+| GET | `/api/v1/health` | None | Liveness: health + KB status, always 200 |
+| GET | `/api/v1/ready` | None | Readiness: 503 while the node cannot be routed to or cannot do its work |
 | POST | `/api/v1/enrich` | ✅ | Enrich single entity |
 | POST | `/api/v1/enrich/batch` | ✅ | Batch enrichment (≤50) |
 | POST | `/v1/execute` | ✅ | Chassis PacketEnvelope |

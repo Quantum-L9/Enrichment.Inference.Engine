@@ -302,6 +302,8 @@ variables:
     default: ""
     description: |
       Perplexity Sonar API key. Settings default is empty; enrichment calls need a real key.
+      GET /api/v1/ready answers 503 while the provider L9_ENRICHMENT_PROVIDER
+      selects has no key.
     sensitive: true
     source: env
     example: pplx-xxxxxxxxxxxxxxxxxxxx
@@ -315,6 +317,36 @@ variables:
     sensitive: false
     source: env
     example: sonar-reasoning
+
+  - name: L9_SONAR_MODEL_CLAMP
+    type: string
+    required: false
+    default: null
+    description: |
+      Operator spend clamp (Settings l9_sonar_model_clamp, app/core/sonar_clamp.py).
+      Set, every Perplexity request uses exactly this model, whatever the request
+      planner or PERPLEXITY_MODEL chose, and reasoning_effort is dropped. Unset,
+      requests are unchanged. Any other value is refused at startup.
+      .l9/deployment.yaml sets `sonar`, the cheapest, as a default the operator
+      can raise.
+    sensitive: false
+    source: env
+    example: sonar
+    validation: "sonar | sonar-pro | sonar-reasoning | sonar-reasoning-pro | sonar-deep-research"
+
+  - name: L9_SONAR_CONTEXT_CLAMP
+    type: string
+    required: false
+    default: null
+    description: |
+      Operator spend clamp on the web search context size (Settings
+      l9_sonar_context_clamp). Set, every Perplexity request uses exactly this
+      size. Unset, requests are unchanged. Any other value is refused at startup.
+      .l9/deployment.yaml sets `low`, the cheapest.
+    sensitive: false
+    source: env
+    example: low
+    validation: "low | medium | high"
 
   # ── API (Settings fields; X-API-Key verification uses API_KEY_HASH) ──
   - name: API_SECRET_KEY
@@ -352,7 +384,9 @@ variables:
     type: url
     required: false
     default: redis://localhost:6379/0
-    description: Redis URL for idempotency and related runtime features.
+    description: |
+      Redis URL for idempotency and related runtime features. Optional: an
+      unreachable Redis is logged and does not withhold readiness.
     sensitive: false
     source: env
     example: redis://redis:6379/0
@@ -568,6 +602,28 @@ variables:
     sensitive: false
     source: env
 
+  - name: CONVERGE_GRAPH_SYNC_ENABLED
+    type: boolean
+    required: false
+    default: "true"
+    description: |
+      Write a completed converge result to the graph through Gate `sync`
+      (Settings converge_graph_sync_enabled). The converge answer and its stored
+      result are the same either way. .l9/deployment.yaml sets `false`, so no
+      converge value reaches the graph before review. Off also means:
+        - no graph intent is recorded, so results completed while it is off are
+          not sent when it is turned on;
+        - intents recorded while it was on are held and are sent if it is turned
+          on again; the `deferred` ones among them still expire at
+          L9_GRAPH_SYNC_DEFERRED_MAX_AGE_DAYS / _MAX_COUNT;
+        - withdrawals of retracted values are held too, whatever
+          L9_GRAPH_RETRACTION_ENABLED says;
+        - GET /api/v1/ready no longer requires GATE_URL to be set.
+      It does not govern the graph write of the `enrich` and `enrich-and-sync`
+      actions, nor observed-association ingest (its own switch).
+    sensitive: false
+    source: env
+
   # ── Gate_SDK runtime / client contract (read by constellation_node_sdk, not Settings) ──
   - name: L9_ENVIRONMENT
     type: string
@@ -633,7 +689,9 @@ variables:
     type: url
     required: false
     default: postgresql+asyncpg://enrich:changeme@localhost:5432/enrich
-    description: Async SQLAlchemy URL (asyncpg driver).
+    description: |
+      Async SQLAlchemy URL (asyncpg driver). GET /api/v1/ready answers 503 while
+      this database does not answer.
     sensitive: true
     source: env
     example: postgresql+asyncpg://enrich:secret@db:5432/enrich

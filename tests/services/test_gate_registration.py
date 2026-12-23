@@ -271,6 +271,8 @@ def test_readiness_fails_at_http_level_while_liveness_stays_up(
     alive and a Gate outage must not become a restart loop.
     """
     monkeypatch.setattr(main_module, "_gate_registered", registered)
+    # PostgreSQL and the provider key have their own cases (test_readiness_dependencies.py).
+    monkeypatch.setattr(main_module, "unready_reasons", AsyncMock(return_value=[]))
     monkeypatch.setenv("GATE_REGISTRATION_ENABLED", "true")
     monkeypatch.setenv("GATE_URL", GATE_URL)
     get_settings.cache_clear()
@@ -299,6 +301,8 @@ def test_readiness_is_ready_when_registration_is_disabled(monkeypatch, registere
     # A deployed node sets GATE_URL; without it the converge graph leg cannot
     # send and readiness is withheld (L10-g, tests/unit/test_readiness_graph_leg.py).
     monkeypatch.setenv("GATE_URL", GATE_URL)
+    # PostgreSQL and the provider key have their own cases (test_readiness_dependencies.py).
+    monkeypatch.setattr(main_module, "unready_reasons", AsyncMock(return_value=[]))
     get_settings.cache_clear()
     try:
         client = TestClient(main_module.app)
