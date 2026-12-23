@@ -376,6 +376,7 @@ def _row(**overrides: Any) -> dict[str, Any]:
         "lease_expires_at": T0 + timedelta(seconds=30),
         "last_error": None,
         "last_ack": None,
+        "correlation_id": None,
     }
     values.update(overrides)
     return values
