@@ -176,6 +176,24 @@ def _withheld(name: str, withheld: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _observed(name: str, value: Any) -> dict[str, Any]:
+    # The consumer's own value: evidence only, never a result, never scored.
+    entry = _valued("observed", value, None, False)
+    entry["sources"] = [_source("request_entity", f"entity.{name}", "consumer_supplied")]
+    return entry
+
+
+def _completed(
+    entry: dict[str, Any], identity: Mapping[str, Any], unknown_reason: str | None = None
+) -> dict[str, Any]:
+    """The members every entry carries, whatever its state."""
+    entry.setdefault("derivation", None)
+    entry.setdefault("conflict", None)
+    entry["unknown_reason"] = unknown_reason if entry["state"] == "unknown" else None
+    entry["identity"] = dict(identity)
+    return entry
+
+
 def build_field_evidence(
     *,
     requested: Iterable[str],
@@ -203,17 +221,49 @@ def build_field_evidence(
         elif name in withheld:
             entry = _withheld(name, withheld[name])
         elif _present(entity.get(name)):
-            # The consumer's own value: evidence only, never a result, never scored.
-            entry = _valued("observed", entity[name], None, False)
-            entry["sources"] = [_source("request_entity", f"entity.{name}", "consumer_supplied")]
+            entry = _observed(name, entity[name])
         else:
             entry = {"state": "unknown", "admitted": False, "confidence": None, "sources": []}
-        entry.setdefault("derivation", None)
-        entry.setdefault("conflict", None)
-        entry["unknown_reason"] = unknown_reason if entry["state"] == "unknown" else None
-        entry["identity"] = dict(identity)
-        evidence[name] = entry
+        evidence[name] = _completed(entry, identity, unknown_reason)
     return evidence
+
+
+def _named_inputs(entry: Mapping[str, Any]) -> list[str]:
+    return list((entry.get("derivation") or {}).get("inputs") or [])
+
+
+def add_input_evidence(
+    evidence: dict[str, dict[str, Any]],
+    *,
+    produced: Mapping[str, Mapping[str, Any]],
+    provenance: Mapping[str, Mapping[str, Any]],
+    entity: Mapping[str, Any],
+    identity: Mapping[str, Any],
+) -> frozenset[str]:
+    """Give every input a derivation names its own entry (response.v2 section 13); return those added.
+
+    An input the request did not ask for is stated as the rule read it: what the
+    run produced, else the request's own value. It is never admitted. An input
+    that was itself derived names its own inputs, so they are followed too. An
+    entry the evidence already holds is left as it is, so request observations,
+    which a rule may read as premises, are folded in first.
+    """
+    added: set[str] = set()
+    pending = [name for entry in evidence.values() for name in _named_inputs(entry)]
+    while pending:
+        name = pending.pop()
+        if name in evidence:
+            continue
+        if name in produced:
+            entry = _produced(name, produced[name], provenance.get(name), False)
+        elif entity.get(name) is not None:
+            entry = _observed(name, entity[name])
+        else:
+            raise EvidenceContractError(f"{name}: a derivation input with no recorded value")
+        evidence[name] = _completed(entry, identity)
+        added.add(name)
+        pending.extend(_named_inputs(entry))
+    return frozenset(added)
 
 
 def merge_observation_evidence(
@@ -313,6 +363,9 @@ def check_response_v2(body: Mapping[str, Any], requested: Iterable[str]) -> None
             raise EvidenceContractError(f"{name}: value presence does not match {entry['state']}")
         if entry["state"] == "observed" and entry["admitted"]:
             raise EvidenceContractError(f"{name}: an observed value is never admitted")
+        unstated = sorted(set(_named_inputs(entry)) - set(evidence))
+        if unstated:
+            raise EvidenceContractError(f"{name}: derivation inputs without an entry: {unstated}")
     if body["state"] == "failed" and fields:
         raise EvidenceContractError("a failed response admits nothing")
     if body["state"] != "completed" and body["proposals"]:

@@ -64,6 +64,7 @@ from .convergence.field_evidence import (
     CONSENSUS_SOURCE,
     RESPONSE_CONTRACT_V2,
     EvidenceContractError,
+    add_input_evidence,
     build_field_evidence,
     build_proposals,
     check_response_v2,
@@ -1761,17 +1762,26 @@ def _as_response_v2(
                 if qualification is None
                 else qualified_observation_evidence(qualification, identity),
             )
-            if qualification is not None:
-                _state_inadmissible(evidence, qualification, identity)
             # A disagreement turns a produced value into a conflict, which is
             # never admitted, so `fields` is rebuilt from what stays admitted.
             fields = {name: e["value"] for name, e in evidence.items() if e["admitted"]}
+        inputs = add_input_evidence(
+            evidence,
+            produced=produced,
+            provenance=provenance,
+            entity=request.entity,
+            identity=identity,
+        )
+        if qualification is not None:
+            _state_inadmissible(evidence, qualification, identity)
         attach_subject_notes(
             evidence,
             {pr.pass_number: pr.subject_notes for pr in state.pass_results},
             _supplying_passes(produced, withheld),
         )
-        proposals = build_proposals(evidence, identity) if response.state == "completed" else []
+        # A proposal is about what was asked for, not what a rule read on the way.
+        proposed = {name: entry for name, entry in evidence.items() if name not in inputs}
+        proposals = build_proposals(proposed, identity) if response.state == "completed" else []
         body = {
             "state": response.state,
             "fields": fields,
