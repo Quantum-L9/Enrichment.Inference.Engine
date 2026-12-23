@@ -330,6 +330,9 @@ class _Router:
     def contract_live(self, tenant_id: str) -> bool:
         return self.live
 
+    def gate_admits(self, tenant_id: str) -> bool:
+        return False
+
     def contract_demotions(self, tenant_id: str) -> int:
         return 0
 

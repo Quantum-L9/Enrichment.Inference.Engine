@@ -109,7 +109,7 @@ logger = structlog.get_logger("packet_router")
 _GRAPH_SYNC_DEFERRED = metrics.get_meter("eie.graph_sync").create_counter(
     "eie_graph_sync_deferred_total",
     unit="1",
-    description="Graph-sync rows deferred as contract_unproven, per tenant and cause",
+    description="Graph-sync rows deferred, per tenant, reason and cause",
 )
 
 # Per-attempt operation budget. Graph sync runs inside EIE's own inbound budget
@@ -394,12 +394,16 @@ class GraphSyncOutcomeKind(StrEnum):
       the endpoint's row contract changed since the input was pinned, a value
       does not match its declared type, the id is not a graph ref in the
       endpoint's declared namespace, CEG rejected the batch in full, or Gate
-      refused the packet (4xx). Terminal: sending the same input again cannot succeed.
+      refused the packet itself (a 4xx other than those below). Terminal:
+      sending the same input again cannot succeed.
     * ``DEFERRED`` -- lane L5-GUARD: the tenant's CEG two-writer contract is not
       proven live (reason ``contract_unproven``), so the row's shared fields
-      were held back or CEG refused it as not live. Neither a failed attempt
-      nor terminal: the durable intent keeps the full field set and is replayed
-      once the tenant is live (graph_sync_intents.md *Two-writer guard*).
+      were held back or CEG refused it as not live; or Gate refused EIE's
+      permission or route (401, 403, 404; reason ``gate_refused:*``), which an
+      operator can restore. Neither a failed attempt nor terminal: the durable
+      intent keeps the full field set and is replayed once the tenant is live,
+      or once Gate admits the tenant's sync again (graph_sync_intents.md
+      *Two-writer guard*, *Gate refusals*).
     """
 
     ACKNOWLEDGED = "acknowledged"
@@ -411,6 +415,12 @@ class GraphSyncOutcomeKind(StrEnum):
 #: Lane L5-GUARD: the outcome reason of a row held back because its tenant's
 #: two-writer contract is not proven live.
 GRAPH_SYNC_CONTRACT_UNPROVEN = "contract_unproven"
+#: The outcome reason of a row Gate refused with an HTTP 4xx:
+#: ``gate_refused:<status>`` plus ``:<code>`` when Gate named one.
+GRAPH_SYNC_GATE_REFUSED = "gate_refused"
+#: Gate statuses that refuse EIE's authority or route, never the row: an operator
+#: restores them, so the row is held (DEFERRED) without spending an attempt.
+_GATE_RESTORABLE_STATUSES = frozenset({401, 403, 404})
 #: Lane EMPTY-CONVERGE: the outcome reason of a row refused because it would
 #: carry nothing but the identity (graph_sync_intents.md *Empty field set*). On a
 #: flags-off CEG such a row creates a stub node; on Enterprise it fails the
@@ -530,8 +540,11 @@ def _unconfirmed_outcome(ack: Any, entity_type: str) -> tuple[GraphSyncOutcomeKi
 def graph_sync_failure_kind(exc: NodeUnreachableError) -> GraphSyncOutcomeKind:
     """Classify a failed entity ``sync`` route on Gate-client transport signals only.
 
-    Unreachable, timed out, 5xx, a worker ``failure`` packet: retryable (bounded by the caller). A Gate 4xx, or any other client
-    error: refused -- the same packet would be refused the same way. The
+    Unreachable, timed out, 5xx, any other status the SDK marks ``retryable``
+    (408, 429), a worker ``failure`` packet: retryable (bounded by the caller).
+    A Gate 401, 403 or 404 refuses EIE's authority or route, not the row:
+    deferred until Gate admits the tenant's sync again. Any other Gate 4xx or
+    client error: refused -- the same packet would be refused the same way. The
     worker's own error vocabulary is never read (GAR A5), with one exception.
 
     The exception (lane L5-GUARD): a failure packet whose payload ``error`` is
@@ -550,9 +563,21 @@ def graph_sync_failure_kind(exc: NodeUnreachableError) -> GraphSyncOutcomeKind:
     cause = exc.__cause__
     if isinstance(cause, GateConnectionError | GateTimeoutError):
         return GraphSyncOutcomeKind.RETRYABLE
-    if isinstance(cause, GateHTTPError) and cause.is_server_error:
-        return GraphSyncOutcomeKind.RETRYABLE
+    if isinstance(cause, GateHTTPError):
+        if cause.retryable or cause.is_server_error:
+            return GraphSyncOutcomeKind.RETRYABLE
+        if cause.status_code in _GATE_RESTORABLE_STATUSES:
+            return GraphSyncOutcomeKind.DEFERRED
     return GraphSyncOutcomeKind.REFUSED
+
+
+def _route_failure_reason(exc: NodeUnreachableError) -> str:
+    """The outcome reason of a failed route: Gate's own status and code for a 4xx."""
+    cause = exc.__cause__
+    if isinstance(cause, GateHTTPError) and cause.is_client_error:
+        code = f":{escape_ack_reason(cause.code)}" if cause.code else ""
+        return f"{GRAPH_SYNC_GATE_REFUSED}:{cause.status_code}{code}"
+    return f"route:{type(exc).__name__}"
 
 
 def _is_failure_packet(packet: Any) -> bool:
@@ -2495,6 +2520,18 @@ class PacketRouter:
         # Live -> unproven transitions per tenant; the re-probe backoff restarts
         # at 2 s whenever this moves (design 3).
         self._demotions: dict[str, int] = {}
+        # Tenants whose latest contract probe reached CEG, whatever CEG answered.
+        # Process memory only: unknown is never admitted.
+        self._gate_admitted: set[str] = set()
+
+    def gate_admits(self, tenant_id: str) -> bool:
+        """Whether Gate let ``tenant_id``'s latest contract probe through to CEG.
+
+        What releases a row held on a Gate refusal: unlike :meth:`contract_live`
+        it says nothing about CEG's two-writer contract, only that EIE's
+        permission and the route exist again.
+        """
+        return tenant_id in self._gate_admitted
 
     def contract_live(self, tenant_id: str) -> bool:
         """Whether ``tenant_id``'s latest sync answer proved the two-writer contract live."""
@@ -2581,15 +2618,20 @@ class PacketRouter:
                 correlation_id,
             )
         except NodeUnreachableError as exc:
+            if isinstance(exc, NodeOperationFailedError):
+                self._gate_admitted.add(tenant_id)  # CEG answered, with a failure packet
+            else:
+                self._gate_admitted.discard(tenant_id)
             logger.info(
                 "graph_sync_contract_probe",
                 tenant_id=tenant_id,
                 entity_type=contract.entity_type,
                 live=False,
-                answer=f"route:{type(exc).__name__}",
+                answer=_route_failure_reason(exc),
             )
             self._note_contract_answer(tenant_id, False, cause="probe_failed", epoch=epoch)
             return False
+        self._gate_admitted.add(tenant_id)
         live = _reads_true(probe_answer_proves_contract, ack)
         logger.info(
             "graph_sync_contract_probe",
@@ -3227,23 +3269,28 @@ class PacketRouter:
                 on_retry=lambda: retried.append(True),
             )
         except NodeUnreachableError as exc:
-            logger.warning("graph_sync_failed", entity_id=entity_id, error=str(exc))
+            failure_reason = _route_failure_reason(exc)
+            logger.warning(
+                "graph_sync_failed", entity_id=entity_id, error=str(exc), reason=failure_reason
+            )
             # No v1 answer: the tenant is unproven until one proves it again.
             self._note_contract_answer(
                 tenant_id, False, cause=f"route:{type(exc).__name__}", epoch=epoch
             )
             failure = graph_sync_failure_kind(exc)
             if failure is GraphSyncOutcomeKind.DEFERRED:
+                refused = failure_reason.startswith(GRAPH_SYNC_GATE_REFUSED)
                 self._defer_graph_sync(
                     settle,
                     tenant_id,
                     entity_id,
                     contract,
-                    "ceg_contract_not_live",
+                    GRAPH_SYNC_GATE_REFUSED if refused else "ceg_contract_not_live",
                     projection.withheld,
+                    reason=failure_reason if refused else GRAPH_SYNC_CONTRACT_UNPROVEN,
                 )
                 return None
-            return settle(failure, f"route:{type(exc).__name__}")
+            return settle(failure, failure_reason)
         self._note_contract_answer(
             tenant_id,
             _reads_true(sync_answer_proves_contract, ack),
@@ -3298,23 +3345,29 @@ class PacketRouter:
         contract: GraphSyncContract,
         cause: str,
         withheld: tuple[str, ...],
+        reason: str = GRAPH_SYNC_CONTRACT_UNPROVEN,
     ) -> None:
-        """Report one row deferred as ``contract_unproven`` (lane L5-GUARD), logged and counted."""
+        """Report one row deferred, logged and counted.
+
+        ``contract_unproven`` (lane L5-GUARD) unless Gate refused EIE's authority
+        or route, whose ``reason`` is ``gate_refused:<status>[:<code>]``.
+        """
         logger.warning(
             "graph_sync_deferred",
             tenant_id=tenant_id,
             entity_id=entity_id,
             entity_type=contract.entity_type,
-            reason=GRAPH_SYNC_CONTRACT_UNPROVEN,
+            reason=reason,
             cause=cause,
             withheld=list(withheld),
-            fix="the durable intent keeps every field and is replayed once CEG's two-writer "
+            fix="restore EIE's `sync` permission and CEG's route in Gate; the durable intent "
+            "keeps every field and is replayed once Gate admits this tenant's sync"
+            if cause == GRAPH_SYNC_GATE_REFUSED
+            else "the durable intent keeps every field and is replayed once CEG's two-writer "
             "flags and writer map are set for this tenant and an answer proves it",
         )
-        _GRAPH_SYNC_DEFERRED.add(
-            1, {"tenant_id": tenant_id, "reason": GRAPH_SYNC_CONTRACT_UNPROVEN, "cause": cause}
-        )
-        settle(GraphSyncOutcomeKind.DEFERRED, GRAPH_SYNC_CONTRACT_UNPROVEN)
+        _GRAPH_SYNC_DEFERRED.add(1, {"tenant_id": tenant_id, "reason": reason, "cause": cause})
+        settle(GraphSyncOutcomeKind.DEFERRED, reason)
 
     @staticmethod
     def _versioned_sync_outcome(
