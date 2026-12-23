@@ -1,7 +1,7 @@
 # ═══════════════════════════════════════════════════════════════
 # Contract: Prompt Contracts Registry
 # Source:   app/services/prompt_builder.py, app/engines/meta_prompt_planner.py
-# Version:  1.3.0
+# Version:  1.4.0
 # Updated:  2026-12-23
 # ═══════════════════════════════════════════════════════════════
 
@@ -30,6 +30,7 @@ prompts:
       5. For boolean fields, return true or false (not strings).
       6. If you cannot determine a field value with any confidence, omit it from "fields".
       7. Never fabricate data. Absence is better than hallucination.
+      {unit_rule}
 
       EXAMPLE OUTPUT FORMAT:
       {"confidence": 0.82, {subject_example}"fields": {"Industry": "Plastics Recycling", "employee_count": 150}}
@@ -61,7 +62,14 @@ prompts:
         required: true
       - name: target_schema
         type: dict
-        description: "Target field schema {field_name: type}"
+        description: >-
+          Target field schema {field_name: type}. A field whose declaration states
+          a `unit` is listed as `name (type, unit: <unit>)` and rule 8 is added:
+          answer with a plain number in that unit, a percent from 0 to 100.
+          Converge asks a field whose items sync as keyed lines by its declaration,
+          without the line's key and `provenance`. It never asks for a field
+          declared `managed_by: computed`: only a rule produces that value, and
+          one a reply volunteers is dropped.
         required: false
       - name: kb_context_text
         type: string
@@ -84,9 +92,16 @@ prompts:
         confidence:
           type: float
           range: [0.0, 1.0]
+          description: >-
+            In converge, a reply that states less than the node's
+            `enrichment_hints.min_confidence`, or states none, does not vote; what
+            it said stays evidence.
         fields:
           type: object
-          description: Extracted field values matching target schema
+          description: >-
+            Extracted field values matching target schema. Text that states nothing
+            ("N/A", "unknown", "none", "not available", "-") is no value, unless
+            the field declares it as an enum member.
         subject:
           type: object
           required: false
@@ -94,8 +109,9 @@ prompts:
           description: >-
             Only when `ask_subject`. The name and city the reply found, never a
             field value (app/engines/subject_check.py). Compared, without case,
-            punctuation and legal suffixes, with the request's name and its
-            `parent_company`. Equal names match, and cities must agree when both
+            accents, punctuation and legal suffixes, with the request's name and its
+            `parent_company`. A placeholder such as "N/A" is not stated, and a US
+            state code after the city is not part of it. Equal names match, and cities must agree when both
             are stated. A name that only contains the other as whole words
             matches when both cities are stated and agree; its fields are marked
             `subject_check: partial_match` in response v2 evidence. A reply that
@@ -149,6 +165,13 @@ prompts:
       medium: 2.0 < u_action <= 5.0 -> 3
       low: u_action <= 2.0 -> 2
       budget_exhausted: remaining tokens < 1000 -> 1
+      follow_up: >-
+        replies about the entity were heard and none gave any requested field that
+        is still not ready a value -> 1
+      early_stop: >-
+        a sufficient first reply ends the pass; while another pass may follow, so
+        does one that is sufficient for the fields it gives and gives at least half
+        of those asked
 
     input_variables:
       - name: entity_state

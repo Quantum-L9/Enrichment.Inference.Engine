@@ -46,8 +46,10 @@ from ..services.graph_return_channel import (
     GraphReturnClaim,
 )
 from ..services.idempotency import IdempotencyStore
+from ..services.prompt_builder import unwrap_envelope
 from ..services.providers.spend import spend_scope
 from ..services.request_deadline import current_deadline
+from ..utils.safe_convert import is_placeholder
 from .convergence.acquisition_order import latest_withheld
 from .convergence.confidence_tracker import (
     UNCERTAINTY_POLICY,
@@ -73,6 +75,7 @@ from .convergence.observation_evidence import (
     qualified_observation_evidence,
 )
 from .convergence.observation_premises import Qualification, qualify
+from .enrichment_orchestrator import NON_JSON_REPLY_KEY
 from .field_classifier import DomainClassification, auto_classify_domain
 from .inference.rule_loader import build_unlock_index
 from .inference_bridge_adapter import InferenceBridge, _spec_nodes
@@ -87,7 +90,14 @@ from .search_optimizer import (
     resolve_from_classification,
 )
 from .spec_types import SCALAR_ALIASES, SCALAR_TYPES, graph_only_properties, value_defects
-from .subject_check import attach_subject_notes, expected_subject
+from .subject_check import (
+    MISMATCHED,
+    ExpectedSubject,
+    attach_subject_notes,
+    check_subject,
+    expected_subject,
+)
+from .sync_field_set import ITEM_PROVENANCE
 
 logger = structlog.get_logger("convergence_controller")
 
@@ -141,7 +151,8 @@ DEADLINE_EXHAUSTED_REASON = "deadline_exhausted"
 # Stop reason when the planner authorized no provider variation for a pass.
 NO_VARIATIONS_AUTHORIZED = "no_variations_authorized"
 # Stop reason when the graph-only toggle is OFF and every field the request named
-# is graph-only (lane L10-e): nothing can be served, and no pass runs.
+# is graph-only (lane L10-e): nothing can be served, and no pass runs. Also when
+# every field it named is a rule's to compute: the rules run, no provider is asked.
 NO_TARGETS_PLANNED = "no_targets_planned"
 # L9_OBSERVATION_PREMISES_ENABLED on: a request carrying observations runs one
 # inference pass over its qualified observations and plans no provider pass.
@@ -220,6 +231,9 @@ class ConvergenceState:
     # Fields a provider returned that the admission boundary refused; cleared
     # for a field once a later pass supplies an admitted value.
     refused_fields: set[str] = field(default_factory=set)
+    # Fields any reply about this company gave a value for, usable or not; None
+    # until one such reply is heard.
+    mentioned_fields: set[str] | None = None
     # The latest admitted value a provider returned per field: all a later pass
     # may show a provider beside the request's identity facts.
     provider_returned: dict[str, Any] = field(default_factory=dict)
@@ -333,7 +347,11 @@ async def run_convergence_loop(
     # contract (response fields remain a subset of the request's schema).
     include_graph_only = request.graph_only_targets_enabled()
     graph_only = _graph_only_fields(domain_spec, node_label)
-    excluded = frozenset() if include_graph_only else graph_only
+    # A computed field is a rule's alone: it is never asked of a provider, and a
+    # value one volunteers never displaces the rule's.
+    computed = _computed_fields(declarations)
+    unserved = frozenset() if include_graph_only else graph_only
+    excluded = unserved | computed
     planning = _without_targets(request, excluded)
     # A request that named fields, every one of them excluded, plans nothing.
     nothing_to_plan = bool(request.schema_) and not planning.schema_
@@ -349,7 +367,9 @@ async def run_convergence_loop(
     # #237: the strict registry of the domain's condition rules and its unlock
     # index inform the planner's ranking; ordering only, never new targets.
     rule_registry = bridge.rule_registry
-    required_fields = _required_fields(planning)
+    # A computed field is not planned, but the answer is not ready without it.
+    deciding = _without_targets(request, unserved)
+    required_fields = _required_fields(deciding)
     planner = MetaPromptPlanner(
         domain_spec=domain_spec,
         rule_registry=rule_registry,
@@ -379,7 +399,7 @@ async def run_convergence_loop(
         confidence_threshold=config.confidence_threshold,
         exclude_sources=frozenset({INFERENCE_SOURCE}),
         required_fields=required_fields,
-        field_thresholds=planning.field_thresholds,
+        field_thresholds=deciding.field_thresholds,
     )
 
     # ── Domain classification (cached per domain) ──────────
@@ -419,7 +439,7 @@ async def run_convergence_loop(
     graph_ledger = GraphConsumption()
 
     for pass_num in range(1, config.max_passes + 1):
-        if nothing_to_plan:
+        if nothing_to_plan and computed.isdisjoint(request.schema_ or ()):
             logger.info("no_targets_planned", excluded_graph_only=sorted(excluded))
             state.convergence_reason = NO_TARGETS_PLANNED
             break
@@ -464,9 +484,10 @@ async def run_convergence_loop(
                 ledger=graph_ledger,
             )
 
-        if qualification is not None:
-            # An observation-bearing request asks no provider: one inference
-            # pass over the request's facts, graph returns and qualified premises.
+        if qualification is not None or nothing_to_plan:
+            # An observation-bearing request, or one that names only computed
+            # fields, asks no provider: one inference pass over the request's
+            # facts, graph returns and qualified premises.
             pass_result = PassResult(pass_number=pass_num, graph_seeded_fields=graph_seeded)
             _inference_pass(
                 pass_result,
@@ -483,7 +504,9 @@ async def run_convergence_loop(
             pass_result.uncertainty = state.uncertainty_score
             pass_result.action_uncertainty = state.action_uncertainty
             state.pass_results.append(pass_result)
-            state.convergence_reason = OBSERVATION_PREMISES_ONLY
+            state.convergence_reason = (
+                NO_TARGETS_PLANNED if qualification is None else OBSERVATION_PREMISES_ONLY
+            )
             logger.info(
                 "observation_premises_pass",
                 pass_number=pass_num,
@@ -510,7 +533,7 @@ async def run_convergence_loop(
             pass_context=pass_context,
             field_confidences=confidence_tracker.get_all_confidences(),
             uncertainty_score=state.action_uncertainty,
-            required_fields=required_fields,
+            required_fields=_required_fields(planning),
             field_thresholds=planning.field_thresholds,
             deciding_fields=confidence_tracker.deciding_fields(),
             # Tie-break only: what earlier passes' replies said and withheld.
@@ -542,6 +565,19 @@ async def run_convergence_loop(
             search_plan.priority_fields = [
                 n for n in search_plan.priority_fields if n not in excluded
             ]
+
+        # ── Follow-up for what no reply mentions ──────────
+        # Asking a full budget again for a field every reply left out buys
+        # nothing: one targeted request does. Its lone reply replaces no field
+        # that is already ready.
+        follow_up = _only_unmentioned_missing(state, required_fields, confidence_tracker)
+        settled = (
+            {name for name in confidence_tracker.fields if confidence_tracker.field_ready(name)}
+            if follow_up
+            else set()
+        )
+        if follow_up:
+            search_plan.variation_count = min(search_plan.variation_count, 1)
 
         # ── Variation authority (post-#320 F2) ────────────
         # The planner's pass budget, capped by the caller, is the only count.
@@ -609,6 +645,8 @@ async def run_convergence_loop(
             state,
             pass_num,
             confidence_threshold=config.confidence_threshold,
+            domain_spec=domain_spec,
+            declarations=declarations,
         )
 
         # --- SINGLE-PASS ENRICHMENT ---
@@ -628,6 +666,11 @@ async def run_convergence_loop(
                 enrich_kwargs["report_withheld"] = True
             if requested_subject is not None:
                 enrich_kwargs["expected_subject"] = requested_subject
+            declared_minimum = (domain_hints or {}).get("min_confidence")
+            if declared_minimum is not None:
+                enrich_kwargs["min_confidence"] = declared_minimum
+            if pass_num < config.max_passes:
+                enrich_kwargs["stop_when_partial"] = True
 
         with spend_scope() as pass_spend:
             pass_response: EnrichResponse = await enricher(
@@ -654,6 +697,12 @@ async def run_convergence_loop(
                 failure_reason=pass_response.failure_reason,
             )
             provider_fields = {}
+        provider_fields = {
+            k: v for k, v in provider_fields.items() if k not in computed and k not in settled
+        }
+        mentioned = _mentioned_fields(pass_response, requested_subject)
+        if mentioned is not None:
+            state.mentioned_fields = (state.mentioned_fields or set()) | (mentioned - computed)
         pass_result = PassResult(
             pass_number=pass_num,
             enriched_fields=provider_fields,
@@ -1468,10 +1517,11 @@ def _assemble_convergence_response(
     if state.convergence_reason == DEADLINE_EXHAUSTED_REASON:
         response_state = "failed"
         failure_reason: str | None = DEADLINE_EXHAUSTED_REASON
-    elif state.convergence_reason == NO_TARGETS_PLANNED:
+    elif state.convergence_reason == NO_TARGETS_PLANNED and not final_fields:
         # Lane L10-e: every requested field is graph-only and the request's own
-        # toggle excludes them. Nothing can be served: a bounded failure, never
-        # "completed" with nothing enriched, and nothing is persisted.
+        # toggle excludes them, or computed and no rule fired. Nothing can be
+        # served: a bounded failure, never "completed" with nothing enriched,
+        # and nothing is persisted.
         response_state = "failed"
         failure_reason = NO_TARGETS_PLANNED
     elif state.convergence_reason == NO_VARIATIONS_AUTHORIZED:
@@ -1832,6 +1882,84 @@ def _derivation_targets(declarations: FieldDeclarations | None) -> frozenset[str
     )
 
 
+def _computed_fields(declarations: FieldDeclarations | None) -> frozenset[str]:
+    """Fields declared ``managed_by: computed``: only a rule produces their value."""
+    return frozenset(
+        name
+        for name, props in (declarations or {}).items()
+        if any(p.get("managed_by") == "computed" for p in props)
+    )
+
+
+def _mentioned_fields(response: EnrichResponse, subject: ExpectedSubject | None) -> set[str] | None:
+    """Fields the pass's replies about this company gave any value for; None with no such reply.
+
+    Read from the raw replies, so a value that was refused still counts as mentioned.
+    """
+    replies = [
+        reply
+        for reply in (response.enrichment_payload or {}).get("raw") or []
+        if isinstance(reply, dict)
+        and reply.keys() != {NON_JSON_REPLY_KEY}
+        and (subject is None or check_subject(subject, reply) != MISMATCHED)
+    ]
+    if not replies:
+        return None
+    return {
+        name
+        for reply in replies
+        for name, value in unwrap_envelope(reply).items()
+        if value not in (None, [], {}) and not is_placeholder(value)
+    }
+
+
+def _only_unmentioned_missing(
+    state: ConvergenceState, required: list[str] | None, tracker: ConfidenceTracker
+) -> bool:
+    """Replies were heard, and none mentioned any requested field that is still not ready."""
+    if state.mentioned_fields is None:
+        return False
+    missing = {name for name in required or [] if not tracker.field_ready(name)}
+    return bool(missing) and state.mentioned_fields.isdisjoint(missing)
+
+
+def _provider_schema(
+    schema: Mapping[str, str | dict[str, Any]],
+    domain_spec: Mapping[str, Any] | None,
+    declarations: FieldDeclarations | None,
+) -> dict[str, str | dict[str, Any]]:
+    """What the provider is asked for: the pass's schema with each declared unit.
+
+    A field whose items sync as keyed lines is asked by its declaration without
+    the line's key and provenance: both belong to the systems that write the
+    line, and no source can state them.
+    """
+    endpoints = ((domain_spec or {}).get("sync") or {}).get("endpoints") or []
+    line_keys = {
+        child.get("field"): child.get("edgeidentity")
+        for endpoint in endpoints
+        for child in endpoint.get("childsync") or []
+    }
+    asked: dict[str, str | dict[str, Any]] = {}
+    for name, requested in schema.items():
+        declared = (declarations or {}).get(name, ())
+        shape = requested
+        items = declared[0].get("items") if len(declared) == 1 else None
+        if name in line_keys and isinstance(items, Mapping) and items.get("properties"):
+            kept = [
+                prop
+                for prop in items["properties"]
+                if prop.get("name") not in (line_keys[name], ITEM_PROVENANCE)
+            ]
+            shape = {"type": declared[0]["type"], "items": {**items, "properties": kept}}
+        units = {prop.get("unit") for prop in declared}
+        unit = units.pop() if len(units) == 1 else None
+        if unit:
+            shape = {**(shape if isinstance(shape, dict) else {"type": shape}), "unit": unit}
+        asked[name] = shape
+    return asked
+
+
 def _planner_unlock_inputs(inference_result: Any, **eligibility: Any) -> dict[str, float]:
     """The planner's corrective input; one seam over `corrective_retrieval`."""
     return planner_unlock_inputs(inference_result, **eligibility)
@@ -1844,6 +1972,8 @@ def _build_pass_request(
     pass_num: int = 1,
     *,
     confidence_threshold: float = DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
+    domain_spec: Mapping[str, Any] | None = None,
+    declarations: FieldDeclarations | None = None,
 ) -> EnrichRequest:
     """Build a pass-specific EnrichRequest from the search plan.
 
@@ -1887,7 +2017,7 @@ def _build_pass_request(
         {
             "entity": enriched_entity,
             "object_type": original.object_type,
-            "schema": pass_schema,
+            "schema": pass_schema and _provider_schema(pass_schema, domain_spec, declarations),
             "objective": pass_objective,
             "kb_context": original.kb_context,
             "consensus_threshold": original.consensus_threshold,

@@ -35,7 +35,7 @@ RULES:
 5. For boolean fields, return true or false (not strings).
 6. If you cannot determine a field value with any confidence, omit it from "fields".
 7. Never fabricate data. Absence is better than hallucination.
-
+{unit_rule}
 EXAMPLE OUTPUT FORMAT:
 {{"confidence": 0.82, {subject_example}"fields": {{"<field_name>": "<value>", "employee_count": 150}}}}
 {kb_context}
@@ -46,6 +46,10 @@ TARGET SCHEMA:
 # (app/engines/subject_check.py); otherwise the prompt has two keys, as before.
 SUBJECT_KEY = """   - "subject": an object with the "name" and "city" of the entity your field values describe,
      as your sources state them, not copied from the entity data. Omit what they do not state.
+"""
+# Stated only when a field of the schema declares its unit.
+UNIT_RULE = """8. Where a field names a unit, answer with a plain number in that unit, converting if needed.
+   A percent is a number from 0 to 100: ten percent is 10, never 0.10.
 """
 SUBJECT_EXAMPLE = '"subject": {"name": "<name found>", "city": "<city found>"}, '
 
@@ -99,6 +103,22 @@ def _build_assistant_context(entity: dict[str, Any]) -> str | None:
     return "\n".join(lines)
 
 
+def _schema_line(name: str, declared: str | Mapping[str, Any]) -> str:
+    """One field of the TARGET SCHEMA block, naming its unit when one is declared."""
+    if not isinstance(declared, Mapping) or "unit" not in declared:
+        return f"  {name} ({declared})"
+    shape = {key: value for key, value in declared.items() if key != "unit"}
+    shown = shape["type"] if shape.keys() == {"type"} else shape
+    return f"  {name} ({shown}, unit: {declared['unit']})"
+
+
+def _names_a_unit(declared: Any) -> bool:
+    """Whether a declaration, or one nested in it, states a unit."""
+    if isinstance(declared, Mapping):
+        return "unit" in declared or any(map(_names_a_unit, declared.values()))
+    return isinstance(declared, list) and any(map(_names_a_unit, declared))
+
+
 def build_prompt(
     entity: dict[str, Any],
     object_type: str,
@@ -122,7 +142,7 @@ def build_prompt(
 
     # ── Schema block ─────────────────────────────────
     if target_schema:
-        schema_lines = [f"  {k} ({v})" for k, v in target_schema.items()]
+        schema_lines = [_schema_line(k, v) for k, v in target_schema.items()]
         schema_block = "\n".join(schema_lines)
     else:
         schema_block = "  (no schema specified — return any relevant structured data)"
@@ -138,6 +158,7 @@ def build_prompt(
         key_count="three" if ask_subject else "two",
         subject_key=SUBJECT_KEY if ask_subject else "",
         subject_example=SUBJECT_EXAMPLE if ask_subject else "",
+        unit_rule=UNIT_RULE if _names_a_unit(target_schema) else "",
     )
 
     # ── Entity description — ALL non-empty fields ────

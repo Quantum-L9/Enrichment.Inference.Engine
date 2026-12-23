@@ -17,7 +17,7 @@ from typing import Any
 import structlog
 
 from app.engines.spec_types import value_defects
-from app.utils.safe_convert import normalize_confidence
+from app.utils.safe_convert import is_placeholder, normalize_confidence
 
 logger = structlog.get_logger("validation_engine")
 
@@ -100,7 +100,7 @@ def validate_response(
                 continue
 
             value = fields.get(field_name)
-            if value is None:
+            if _states_no_value(value, declared):
                 continue
 
             field_type_str, items = _declared_type(declared)
@@ -150,11 +150,15 @@ def validate_response(
     else:
         # No schema — basic normalization pass-through
         for k, v in fields.items():
+            if is_placeholder(v):
+                continue
             if isinstance(v, str):
                 normalized[k] = v.strip()[:4096]
             elif isinstance(v, list):
                 # Dedup preserving order; a mapping member stays a mapping (F05)
-                normalized[k] = _dedup([_free_member(i) for i in v[:50] if i])
+                normalized[k] = _dedup(
+                    [_free_member(i) for i in v[:50] if i and not is_placeholder(i)]
+                )
             else:
                 normalized[k] = v
 
@@ -169,6 +173,22 @@ def _declared_type(
         return declared, None
     items = declared.get("items")
     return str(declared.get("type", "")), items if isinstance(items, Mapping) else None
+
+
+def _states_no_value(value: Any, declared: str | Mapping[str, Any]) -> bool:
+    """No answer: ``None`` or a placeholder ("N/A", "unknown").
+
+    A declared enum judges its own text, so a declared ``unknown`` stays a value,
+    and a list judges its members.
+    """
+    if value is None:
+        return True
+    type_name = _declared_type(declared)[0].lower()
+    if TYPE_MAP.get(type_name) is list or (
+        isinstance(declared, Mapping) and _enum_values(declared)
+    ):
+        return False
+    return is_placeholder(value)
 
 
 def _checked_scalar(value: Any, declared: str | Mapping[str, Any], path: str) -> Any:
@@ -270,8 +290,8 @@ def _list_members(
 ) -> list[Any]:
     """The members a list field carries: CSV text split, empties dropped.
 
-    With ``declared_items`` only absent members are dropped: ``None`` and blank
-    text carry no value. Every other member reaches its declared item type, so
+    With ``declared_items`` only absent members are dropped: ``None``, blank
+    text and placeholders carry no value. Every other member reaches its declared item type, so
     ``0`` and ``0.0`` are kept, a boolean in a numeric list is refused, and an
     empty mapping reaches required-property validation. An untyped list keeps
     the falsy filter. A member that is one of ``declared_values`` (the declared
@@ -279,24 +299,30 @@ def _list_members(
     blank text (EIE-PR-004).
     """
     if isinstance(value, str):
-        return [s for s in value.split(",") if s.strip() or s in declared_values]
+        return [
+            s
+            for s in value.split(",")
+            if _is_declared_member(s, declared_values) or not _is_absent(s)
+        ]
     if isinstance(value, (list, tuple)):
         if declared_items:
             return [
                 v for v in value if _is_declared_member(v, declared_values) or not _is_absent(v)
             ]
-        return [v for v in value if v]
+        return [v for v in value if v and not _is_absent(v)]
     return [value]
 
 
 def _is_declared_member(value: Any, declared_values: frozenset[str]) -> bool:
-    """A string member that is one of the declared enum values, exactly as written."""
-    return isinstance(value, str) and value in declared_values
+    """A string member that is one of the declared enum values, as written or trimmed."""
+    if not isinstance(value, str):
+        return False
+    return value in declared_values or bool(value.strip() and value.strip() in declared_values)
 
 
 def _is_absent(value: Any) -> bool:
-    """A list member that states no value: ``None`` or blank text."""
-    return value is None or (isinstance(value, str) and not value.strip())
+    """A list member that states no value: ``None``, blank text or a placeholder."""
+    return value is None or is_placeholder(value)
 
 
 def _coerce_member(value: Any, items: Mapping[str, Any] | None) -> Any:
@@ -326,7 +352,7 @@ def _coerce_map(value: Mapping[str, Any], decl: Mapping[str, Any] | None) -> dic
         name = prop.get("name") if isinstance(prop, Mapping) else None
         if not isinstance(name, str):
             continue
-        if value.get(name) is not None:
+        if not _states_no_value(value.get(name), prop):
             result[name] = _coerce_property(value[name], prop)
         elif prop.get("required") is True:
             # A member without a required property is incomplete, never a fact (F22).

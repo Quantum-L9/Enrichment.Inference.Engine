@@ -362,3 +362,41 @@ A field that has only inadmissible observations, and no other evidence, is
 A request that carries observations, while the flag is on, runs one inference pass
 over its facts, its graph returns and its premises. It plans **no provider pass**,
 and its `convergence_reason` is `observation_premises_only`.
+
+## 12. Revision 3 (2026-12-23, additive)
+
+The constant stays `eie.converge.response/v2`. Every state, `unknown_reason` and
+refusal code is unchanged, and a consumer that ignores unknown members reads every
+response exactly as before. The members appear only when the cartridge's `key_fields`
+for the node include `name`. Then each provider reply is asked which company it found,
+and that name and city are compared with the request's
+(`app/engines/subject_check.py`; the comparison rules are `subject` in
+`docs/contracts/agents/prompt-contracts/_index.yaml`).
+
+### 12.1 `field_evidence[*].subject_check`
+
+Optional string. Which company the replies behind this entry's value described.
+
+| Value | Meaning |
+|---|---|
+| absent | Every reply behind the value named the requested company, no check ran, or no provider reply is behind the value. |
+| `partial_match` | At least one named a company whose name only contains the requested one, or is contained in it, in the same stated city. |
+| `unconfirmed` | At least one stated no company name, or the request carried none, and none was a partial match. |
+| `mismatched` | Only replies about another company gave the field a value. The entry is `external_claim` or `conflicting`, and never admitted. |
+
+It qualifies the evidence and decides nothing: `state`, `admitted` and `confidence`
+keep their meaning. `partial_match` and `unconfirmed` may be admitted.
+
+### 12.2 `field_evidence[*].mismatched_replies`
+
+Optional non-empty array. What replies about another company said of the field. They
+never vote, are never listed in `sources`, and do not change the entry's confidence.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `value` | any JSON value | The value that reply gave. |
+| `confidence` | number in [0, 1] | The confidence that reply stated; 0 when it stated none. |
+| `subject` | object | The `name` and `city` that reply stated, each present only when stated as text, cut to 256 characters. |
+
+When every usable reply describes another company, the run is `failed`, its
+`failure_reason` contains `subject_mismatch`, and its evidence is still listed.

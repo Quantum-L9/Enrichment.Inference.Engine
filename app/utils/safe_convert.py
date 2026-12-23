@@ -5,6 +5,15 @@ from __future__ import annotations
 from math import isfinite
 from typing import Any
 
+# How a provider writes "no answer", compared as a whole value: "Unknown Road" is an answer.
+_PLACEHOLDERS = frozenset(
+    {"", "?", "-", "--", "---", "\u2013", "\u2014", "n/a", "n.a", "na", "nil", "none", "null"}
+    | {"tbd", "unavailable", "undisclosed", "unknown", "unspecified"}
+    | {"no data", "no information", "no information available", "not applicable"}
+    | {"not available", "not disclosed", "not found", "not known", "not provided"}
+    | {"not publicly available", "not publicly disclosed", "not specified", "not stated"}
+)
+
 
 def safe_float(value: Any, default: float = 0.0) -> float:
     """Convert ``value`` to float, returning ``default`` on failure."""
@@ -35,3 +44,14 @@ def normalize_confidence(value: object) -> float:
     if not isfinite(number):
         return 0.0
     return max(0.0, min(1.0, number))
+
+
+def is_placeholder(value: object) -> bool:
+    """Whether text states no value: blank, or exactly "N/A", "unknown", "-" and the like.
+
+    Case, spacing and enclosing punctuation are ignored. Only text can be a
+    placeholder, so 0 and False stay values.
+    """
+    if not isinstance(value, str):
+        return False
+    return " ".join(value.casefold().split()).strip(" .()[]<>{}\"'*_") in _PLACEHOLDERS
