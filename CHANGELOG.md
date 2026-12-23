@@ -55,6 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Contract: `docs/contracts/EIE_NATIVE_DOMAIN_SPEC.md` (*Native validation*).
 
 ### Fixed
+- **Every input a derived value names has its own evidence entry (2026-12-23,
+  #633). No flag.**
+  - A converge v2 or sweep answer named inputs the request had not asked for
+    without an entry, which the contract forbids, so a strict consumer refused the
+    whole answer.
+  - Such an input is now stated as what the rule read, always `admitted: false`,
+    and is not listed in a proposal. An answer that still lacks one fails.
+  - Contract: `docs/contracts/converge/response.v2.md` Revision 4 (section 13).
 - **Converge asks in units and admits only confident answers (2026-12-23, #632).
   No flag.**
   - A declared `unit` is stated in the question. A reply below the node's
