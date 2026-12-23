@@ -135,7 +135,7 @@ def _tier_is_computed() -> dict[str, Any]:
 _FACTS = {"processed_polymers": [{"code": "HDPE"}], "contamination_tolerance": 2.0}
 
 
-async def _tier(capacity: float, **schema: str) -> Any:
+async def _tier(capacity: float, passes: int = 1, **schema: str) -> Any:
     return await _converge(
         _reply(capacity_tons_month=capacity, tier="gold"),
         entity={**_ENTITY, **_FACTS},
@@ -143,6 +143,8 @@ async def _tier(capacity: float, **schema: str) -> Any:
         spec=_tier_is_computed(),
         rules=_SPEC["inference_rules"],
         hints=_HINTS,
+        max_passes=passes,
+        max_variations=5,
     )
 
 
@@ -157,6 +159,10 @@ async def test_a_rule_that_does_not_fire_leaves_the_tier_unknown() -> None:
     response, _ = await _tier(100, capacity_tons_month="float")
     assert response.fields == {"capacity_tons_month": 100.0}
     assert (response.field_evidence or {})["tier"]["state"] == "unknown"
+    # It still counts as not ready, and costs one follow-up, not a second pass.
+    response, sent = await _tier(100, passes=3, capacity_tons_month="float")
+    tracking = (response.feature_vector or {})["confidence_tracking"]
+    assert tracking["converged"] is False and len(sent) == 2
 
 
 async def test_only_computed_fields_run_the_rules_and_ask_no_provider() -> None:

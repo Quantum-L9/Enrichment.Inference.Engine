@@ -350,7 +350,8 @@ async def run_convergence_loop(
     # A computed field is a rule's alone: it is never asked of a provider, and a
     # value one volunteers never displaces the rule's.
     computed = _computed_fields(declarations)
-    excluded = computed if include_graph_only else graph_only | computed
+    unserved = frozenset() if include_graph_only else graph_only
+    excluded = unserved | computed
     planning = _without_targets(request, excluded)
     # A request that named fields, every one of them excluded, plans nothing.
     nothing_to_plan = bool(request.schema_) and not planning.schema_
@@ -366,7 +367,9 @@ async def run_convergence_loop(
     # #237: the strict registry of the domain's condition rules and its unlock
     # index inform the planner's ranking; ordering only, never new targets.
     rule_registry = bridge.rule_registry
-    required_fields = _required_fields(planning)
+    # A computed field is not planned, but the answer is not ready without it.
+    deciding = _without_targets(request, unserved)
+    required_fields = _required_fields(deciding)
     planner = MetaPromptPlanner(
         domain_spec=domain_spec,
         rule_registry=rule_registry,
@@ -396,7 +399,7 @@ async def run_convergence_loop(
         confidence_threshold=config.confidence_threshold,
         exclude_sources=frozenset({INFERENCE_SOURCE}),
         required_fields=required_fields,
-        field_thresholds=planning.field_thresholds,
+        field_thresholds=deciding.field_thresholds,
     )
 
     # ── Domain classification (cached per domain) ──────────
@@ -530,7 +533,7 @@ async def run_convergence_loop(
             pass_context=pass_context,
             field_confidences=confidence_tracker.get_all_confidences(),
             uncertainty_score=state.action_uncertainty,
-            required_fields=required_fields,
+            required_fields=_required_fields(planning),
             field_thresholds=planning.field_thresholds,
             deciding_fields=confidence_tracker.deciding_fields(),
             # Tie-break only: what earlier passes' replies said and withheld.
@@ -699,7 +702,7 @@ async def run_convergence_loop(
         }
         mentioned = _mentioned_fields(pass_response, requested_subject)
         if mentioned is not None:
-            state.mentioned_fields = (state.mentioned_fields or set()) | mentioned
+            state.mentioned_fields = (state.mentioned_fields or set()) | (mentioned - computed)
         pass_result = PassResult(
             pass_number=pass_num,
             enriched_fields=provider_fields,
