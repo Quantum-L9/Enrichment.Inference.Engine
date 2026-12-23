@@ -176,6 +176,7 @@ class _RecordingEnricher:
         sonar_config=None,
         *,
         authorized_variations: int | None = None,
+        **_loop_only: Any,
     ) -> EnrichResponse:
         # Mirrors enrich_entity's signature, including the planner's
         # authorization the loop hands the default enricher (post-#320 F2).

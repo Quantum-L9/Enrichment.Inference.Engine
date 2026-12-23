@@ -220,6 +220,9 @@ class ConvergenceState:
     # Fields a provider returned that the admission boundary refused; cleared
     # for a field once a later pass supplies an admitted value.
     refused_fields: set[str] = field(default_factory=set)
+    # The latest admitted value a provider returned per field: all a later pass
+    # may show a provider beside the request's identity facts.
+    provider_returned: dict[str, Any] = field(default_factory=dict)
 
 
 async def run_convergence_loop(
@@ -619,6 +622,7 @@ async def run_convergence_loop(
             enricher = enrich_entity
         if default_enricher:
             enrich_kwargs["authorized_variations"] = pass_cap
+            enrich_kwargs["provider_returned"] = state.provider_returned
             if response_contract is not None:
                 # Only a v2 answer needs it; a v1 call is exactly what it was.
                 enrich_kwargs["report_withheld"] = True
@@ -685,6 +689,7 @@ async def run_convergence_loop(
         )
         state.refused_fields |= set(provider_fields) - set(pass_result.enriched_fields)
         state.refused_fields -= set(pass_result.enriched_fields)
+        state.provider_returned.update(pass_result.enriched_fields)
         for field_name, value in pass_result.enriched_fields.items():
             field_conf = normalize_confidence(
                 per_field_conf.get(field_name, pass_response.confidence)
