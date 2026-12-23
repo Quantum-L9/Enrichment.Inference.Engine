@@ -17,16 +17,16 @@
       "results": [
         {
           "check": "native-admission",
-          "message": "Domain 'plasticos' admitted (1.8.0)",
+          "message": "Domain 'plasticos' admitted (1.9.0)",
           "status": "PASS"
         }
       ],
-      "spec_path": "/tmp/native-domain-pair-5weh_v97/plasticos/spec.yaml"
+      "spec_path": "/tmp/native-domain-pair-3qomdbky/plasticos/spec.yaml"
     },
     "status": "Passed"
   },
-  "ceg_sha256": "72bdb8a3b15699bede97710edd19134894bb93468f3d4e96330baecdc328efd7",
-  "ceg_source_revision": "f80792b785d3f27298c89e6bfa03a23335cf0a6d",
+  "ceg_sha256": "766477f5ef25385009a4052e9cdb1812df9c6de44a4e5630788bd143cf72ebd5",
+  "ceg_source_revision": "1ae2dbd807f06e4fa2f7658d82b31ed81116f0b8",
   "ceg_validator_sha256": "3e7972f3b9081b22c52445e19c885d642342d6476202fc80fea56702d81d55d6",
   "compatibility": {
     "ceg_endpoints_not_produced": [
@@ -57,7 +57,7 @@
         "rate_per_ton_provenance"
       ]
     },
-    "ceg_version": "1.8.0",
+    "ceg_version": "1.9.0",
     "defects": [],
     "eie_version": "0.6.6",
     "endpoints_checked": 2,
@@ -70,7 +70,7 @@
     "status": "Passed"
   },
   "eie_sha256": "8783b26b64bdf4c814982575088a7646fc85f19cef0d1c0ecda6cf8f0b0551bb",
-  "observed_at": "2026-12-23T10:49:05.375179+00:00",
+  "observed_at": "2026-12-23T16:44:52.649657+00:00",
   "release_ready": false,
   "rule_set": "eie-ceg-sync/v2",
   "rule_set_sha256": "426b0259eebe7dc562002dcc8911611f956bb3e5ea011d333662d2425b9ff50c",

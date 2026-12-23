@@ -1,7 +1,7 @@
 # --- EIE TEST SNAPSHOT of a Cognitive.Engine.Graphs tenant spec ---
 # source:   Quantum-L9/Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
-# commit:   f80792b785d3f27298c89e6bfa03a23335cf0a6d (CEG agent/claude-code/cgr01-c2, pack 1.8.0; replaced by the merged revision before publication)
-# source sha256: 72bdb8a3b15699bede97710edd19134894bb93468f3d4e96330baecdc328efd7
+# commit:   1ae2dbd807f06e4fa2f7658d82b31ed81116f0b8 (CEG main 1ae2dbd8, #872 merged 2026-12-23; pack 1.9.0)
+# source sha256: 766477f5ef25385009a4052e9cdb1812df9c6de44a4e5630788bd143cf72ebd5
 # overlay:  none -- the bytes below this header are the source commit's, unmodified.
 # REFRESH REQUIRED whenever the pinned CEG revision moves: replace the bytes below
 # with that commit's, keep this header, and update plasticos.spec.provenance.json,
@@ -30,7 +30,7 @@
 domain:
   id: plasticos
   name: PlasticOS Recycling Marketplace
-  version: 1.8.0
+  version: 1.9.0
   description: 'Domain specification for matching material intake requests (RFQs)
     from buyers to recycling facilities (suppliers) based on polymer compatibility,
     geographic proximity, capacity, certifications, and historical transaction success.
@@ -400,6 +400,32 @@ queryschema:
 # `EXISTS { MATCH (candidate)-[:E]->(t:PolymerFamily) WHERE t.code = $polymer_type }`.
 traversal:
   steps: []
+# Distance limit by load weight, enforced by load_distance_limit below (ADR-115). In force only
+# while match_parameter_groups_enabled is on. A load between two tiers is interpolated; a load
+# outside them takes the nearest tier. A request may replace the tiers within bounds.
+parametergroups:
+- name: viability
+  description: A light load is worth hauling only a short way
+  schemaid: plasticos.viability/v2
+  matchdirections:
+  - supply_opportunity_to_buyer_facility
+  keyparam: quantity_per_load_lbs
+  keymember: load_lbs
+  limitmember: max_miles
+  plateaumember: full_score_miles
+  limitunit: mile
+  originlat: lat
+  originlon: lon
+  originfallback: location
+  maxtiers: 8
+  bounds:
+    load_lbs: {min: 1000, max: 80000}
+    max_miles: {min: 0, max: 1500}
+    full_score_miles: {min: 0, max: 1500}
+  tiers:
+  - {load_lbs: 12000, max_miles: 200}
+  - {load_lbs: 20000, max_miles: 300}
+  - {load_lbs: 40000, full_score_miles: 300, max_miles: 500}
 gates:
 - name: density_range
   type: range
@@ -524,6 +550,17 @@ gates:
   - property_min: density_min
     property_max: density_max
     contains_param: density
+- name: load_distance_limit
+  type: georadius
+  candidateprop: lat
+  candidateprop_lon: lon
+  parametergroup: viability
+  nullbehavior: pass
+  matchdirections:
+  - supply_opportunity_to_buyer_facility
+  description: >
+    The facility lies within the distance the load's weight allows. A facility without coordinates
+    stays eligible; the reply counts those it returned.
 - name: fulfills_polymer_gate
   type: traversal
   edgetype: FULFILLS_POLYMER
@@ -545,6 +582,7 @@ scoring:
     candidateprop_lon: lon
     queryprop_lon: lon
     decayconstant: 800000.0
+    parametergroup: viability
     weightkey: w_geo
     defaultweight: 0.25
     matchdirections:

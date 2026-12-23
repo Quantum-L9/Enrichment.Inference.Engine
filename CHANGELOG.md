@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
      accept 0.6.6 before this release serves it.
 - **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
   sets `tier` (2026-12-23). No flag.**
-  - Mirrors CEG's `processed_polymers` line: `mfi_min`, `mfi_max`, `density_min`
+  - Mirrors the `processed_polymers` line of CEG's pack 1.9.0: `mfi_min`, `mfi_max`, `density_min`
     and `density_max`, on the item and in `edgeproperties`. EIE declares them and
     copies none from a material profile. A researched line has no `line_id`, so
     it stays evidence and is never sent.
@@ -61,7 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     without an entry, which the contract forbids, so a strict consumer refused the
     whole answer.
   - Such an input is now stated as what the rule read, always `admitted: false`,
-    and is not listed in a proposal. An answer that still lacks one fails.
+    and as `conflicting` when the request observed another value. An answer that
+    still lacks one fails.
+  - A proposal lists such an input only when the request observed it, and names a
+    dispute about its value among the review reasons.
   - Contract: `docs/contracts/converge/response.v2.md` Revision 4 (section 13).
 - **Converge asks in units and admits only confident answers (2026-12-23, #632).
   No flag.**
