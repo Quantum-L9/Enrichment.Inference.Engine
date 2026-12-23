@@ -1095,7 +1095,8 @@ paths:
       operationId: getReadiness
       summary: Readiness — 503 while this node cannot be routed to or cannot do its work
       description: |
-        EIE-212-F003. Kubernetes readiness probe target. Answers HTTP 503 when Gate
+        EIE-212-F003. Kubernetes readiness probe target, and the `health_endpoint`
+        this node registers with Gate. Answers HTTP 503 when Gate
         registration is enabled but `failed` or `not_attempted` (the two states
         /api/v1/health reports as degraded), and HTTP 200 when `registered` or
         `disabled`. Liveness is unaffected: a Gate outage takes the pod out of

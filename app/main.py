@@ -53,7 +53,7 @@ from .engines.domain_yaml_reader import DomainYamlReader
 from .engines.enrichment_orchestrator import breaker, enrich_batch, enrich_entity
 from .engines.orchestration_layer import register as register_orchestration
 from .middleware.gate_ingress import install_gate_only_ingress
-from .middleware.rate_limiter import RateLimitMiddleware
+from .middleware.rate_limiter import RateLimitMiddleware, mark_handler_runs
 from .models.schemas import (
     BatchEnrichRequest,
     BatchEnrichResponse,
@@ -130,6 +130,7 @@ class EnrichmentLifecycle(LifecycleHook):
         from .services.chassis_handlers import register_all_handlers
 
         register_all_handlers()
+        mark_handler_runs()
 
         # Persistence layer
         from .services import pg_store
@@ -219,9 +220,10 @@ NODE_VERSION = "3.1.0"
 NODE_TYPE = "enrichment"
 NODE_OWNER = "eie"
 HEALTH_ENDPOINT = "/api/v1/health"
-# EIE-212-F003: the endpoint Kubernetes readiness probes read. Kept apart from
-# HEALTH_ENDPOINT (liveness, and what Gate polls) so a Gate outage takes this
-# pod out of Service rotation without restarting it.
+# EIE-212-F003: the endpoint Kubernetes readiness probes read, and the one Gate
+# polls, so a node with no database leaves Gate's rotation. Kept apart from
+# HEALTH_ENDPOINT (the container's liveness probe) so an outage takes this pod
+# out of rotation without restarting it.
 READINESS_ENDPOINT = "/api/v1/ready"
 # The enrichment sweep's two consumer actions (docs/contracts/enrichment-sweep.md).
 SWEEP_ACTIONS: tuple[str, ...] = ("enrichment-sweep", "enrichment-sweep-results")
@@ -288,7 +290,7 @@ def build_node_registration(settings: Settings) -> NodeRegistration:
         node_name=NODE_NAME,
         internal_url=internal_url,
         supported_actions=advertised_actions(settings),
-        health_endpoint=HEALTH_ENDPOINT,
+        health_endpoint=READINESS_ENDPOINT,
         version=NODE_VERSION,
         node_type=NODE_TYPE,
         owner=NODE_OWNER,

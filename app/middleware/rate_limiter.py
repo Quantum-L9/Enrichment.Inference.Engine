@@ -19,18 +19,26 @@ engine modules.
 
 from __future__ import annotations
 
-import json
+import functools
+import inspect
 import math
 import time
 from collections import defaultdict
+from collections.abc import Callable
+from contextvars import ContextVar
+from typing import Any
 
 # Starlette imports are PERMITTED here — this module lives in the chassis layer,
 # which owns HTTP middleware (§2.1, INV-ARCH-03).
-from constellation_node_sdk.transport import errors as transport_errors
+from constellation_node_sdk.runtime.handlers import (
+    get_handler,
+    register_handler,
+    registered_actions,
+)
 from starlette import status
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse
 
 from .gate_ingress import EXECUTE_PATH
 
@@ -38,33 +46,38 @@ from .gate_ingress import EXECUTE_PATH
 #: never uses up the limit of the caller that shares its address.
 PROBE_PATHS = frozenset({"/api/v1/health", "/api/v1/ready", "/v1/health", "/v1/ready"})
 
-# The SDK validates a packet (signature, expiry, size, action) before it calls a
-# handler, and names the refusal by exception class in the failure packet.
-_REFUSAL_ERRORS = frozenset(
-    name
-    for name, value in vars(transport_errors).items()
-    if isinstance(value, type) and issubclass(value, transport_errors.TransportError)
-)
+# The current /v1/execute call's note that a handler ran. One list per request:
+# the middleware reads what the handler, in a copy of its context, appended.
+_handler_runs: ContextVar[list[str] | None] = ContextVar("eie_handler_runs", default=None)
 
 
-def _is_refusal(status_code: int, body: bytes) -> bool:
-    """Whether ``/v1/execute`` refused the packet instead of running it.
+def _marked(action: str, handler: Callable[..., Any]) -> Callable[..., Any]:
+    """``handler``, noting that it ran. ``wraps`` keeps the signature the SDK reads."""
 
-    The Gate-only boundary refuses with 403 and the SDK refuses an unreadable
-    body with 400. A packet that parses but fails the SDK's validation, a forged
-    signature included, is answered HTTP 200 with a failure packet, so the
-    status alone would leave that caller uncounted. A handler that ran and
-    failed is an accepted call.
+    @functools.wraps(handler)
+    async def run(*args: Any) -> Any:
+        runs = _handler_runs.get()
+        if runs is not None:
+            runs.append(action)
+        result = handler(*args)
+        return await result if inspect.isawaitable(result) else result
+
+    return run
+
+
+def mark_handler_runs() -> None:
+    """Let the rate limiter tell an accepted packet from a refused one.
+
+    Call once every handler is registered. The SDK runs a handler only after the
+    packet passed its validation, signature included. The answer cannot tell:
+    a forged signature and a handler's own failure are both HTTP 200 with a
+    failure packet, and a handler can fail with the same error the SDK refuses
+    with. An unmarked handler's calls count as refusals, the stricter reading.
     """
-    if 400 <= status_code < 500:
-        return True
-    if b'"failure"' not in body:
-        return False
-    packet = json.loads(body)
-    return (
-        packet["header"]["packet_type"] == "failure"
-        and packet["payload"].get("error") in _REFUSAL_ERRORS
-    )
+    for action in registered_actions():
+        handler = get_handler(action)
+        if handler is not None:
+            register_handler(action, _marked(action, handler))
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -130,8 +143,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             self.windows[key].append(now)
             return await call_next(request)
 
-        response = await call_next(request)
-        body = b"".join([chunk async for chunk in response.body_iterator])
-        if _is_refusal(response.status_code, body):
-            self.windows[key].append(now)
-        return Response(body, response.status_code, dict(response.headers))
+        runs: list[str] = []
+        token = _handler_runs.set(runs)
+        try:
+            return await call_next(request)
+        finally:
+            _handler_runs.reset(token)
+            if not runs:
+                self.windows[key].append(now)
