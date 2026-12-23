@@ -219,6 +219,16 @@ def router(tmp_path: Path) -> PacketRouter:
 # ── Positive path and replay ──────────────────────────────────────────────────
 
 
+async def test_the_callers_correlation_id_is_sent_on_not_the_packet_id(
+    router: PacketRouter, env: dict[str, str]
+) -> None:
+    packet = inbound(golden_request())
+    header = packet.header
+    assert header.correlation_id != str(header.packet_id), "each hop has a packet id of its own"
+    _, spy = await call(router, env, golden_request(), packet=packet)
+    assert spy.execute.await_args.kwargs["correlation_id"] == header.correlation_id
+
+
 async def test_the_golden_request_syncs_with_ceg_verification(
     router: PacketRouter, env: dict[str, str]
 ) -> None:

@@ -47,6 +47,14 @@ leaves none.
 | `last_error` / `last_ack` | TEXT / JSONB NULL | Last failure reason; CEG's acknowledgment when acknowledged. An acknowledged or refused row whose transport retried inside its claim carries `retried_in_claim` here (rule 5). |
 | `created_at`, `updated_at`, `resolved_at` | TIMESTAMPTZ | Lifecycle timestamps; `resolved_at` set on a terminal state. |
 | `field_lineage` | JSONB NULL | Lane N17 (migration 007): per sent value, the CEG findings it needed. Written only while `L9_GRAPH_RETRACTION_ENABLED` is on; see *Withdrawal*. |
+| `correlation_id` | TEXT NULL | Migration 010: `header.correlation_id` of the request the result answers, sent as the correlation id of every attempt and bound to its logs. NULL on a row written before the migration and on a request that carried none; Gate then sees a new id. |
+
+**Migration 010 runs before the code that reads `correlation_id`.** That code
+names the column on every intent read, claim and insert, so it fails on a
+database without it. The earlier code never names it and runs unchanged against
+the migrated table. Roll back in the opposite order: code first, then the
+migration. `.l9/deployment.yaml` already migrates before the new container
+starts (`migrations.mode: pre_start`).
 
 Constraints: `uq_graph_sync_intents_tenant_key` UNIQUE (`tenant_id`, `effect_key`).
 Indexes: `ix_graph_sync_intents_due` (`state`, `next_attempt_at`),
@@ -538,8 +546,34 @@ answer as before.
 | Outcome | Settles as | Cause |
 |---|---|---|
 | ACKNOWLEDGED | `acknowledged` | GRAPH_ACKNOWLEDGED: `status == "success"`, `entity_type` is the endpoint, `synced_count == len(batch)`, `rejected_count` absent or 0 (A1 F-A1-01). A node ack carries no created/replayed counts. |
-| REFUSED | `failed_terminal` | `no_contract`, `contract_changed`, `unpinned`, `row_type` (value off its declared type; nothing sent), `id_outside_ref_namespace` (the id is not a graph ref in the endpoint's declared `refnamespace`; the row is never sent, *Ref namespace*), `all_rejected` naming this endpoint with `synced_count == 0`, `rows_rejected` (a success answer for this endpoint with `rejected_count` > 0, F-A1-01), or a Gate 4xx. |
-| RETRYABLE | `pending` (backoff) | Gate unreachable, timeout or 5xx; a worker `failure` packet; an answer that does not confirm this row. |
+| REFUSED | `failed_terminal` | `no_contract`, `contract_changed`, `unpinned`, `row_type` (value off its declared type; nothing sent), `id_outside_ref_namespace` (the id is not a graph ref in the endpoint's declared `refnamespace`; the row is never sent, *Ref namespace*), `all_rejected` naming this endpoint with `synced_count == 0`, `rows_rejected` (a success answer for this endpoint with `rejected_count` > 0, F-A1-01), or a Gate 4xx other than 401, 403, 404, 408 and 429 (*Gate refusals*). |
+| RETRYABLE | `pending` (backoff) | Gate unreachable, timeout, 5xx, 408 or 429; a worker `failure` packet; an answer that does not confirm this row. |
+| DEFERRED | `deferred` | Gate 401, 403 or 404 (*Gate refusals*); the tenant's two-writer contract is not live (*Two-writer guard*). |
+
+### Gate refusals (`gate_refused:<status>[:<code>]`)
+
+Gate refuses a packet before CEG sees it. What becomes of the row is read from
+the SDK's typed error only (`GateHTTPError.retryable`, `.status_code`, `.code`):
+
+| Gate answer | Outcome | Why |
+|---|---|---|
+| 408, 429 | RETRYABLE | The SDK marks it retryable: Gate or CEG was busy. The durable backoff retries it; the transport never does inside a claim (`_retry_allowed`). |
+| 401, 403, 404 | DEFERRED | EIE's authority or the route is missing, not the row wrong: an operator restores it. No attempt is spent. |
+| any other 4xx | REFUSED | The same pinned packet is refused the same way. |
+
+The outcome reason, and so `last_error`, names Gate's status and, when Gate
+gave one, its code (control characters escaped).
+
+**Release.** A held row follows every rule of the state `deferred` below: it
+holds newer versions of its subject, is bounded per tenant, survives a restart,
+and its tenant is re-probed on the same backoff. Its release condition is its
+own. It returns to `pending` once Gate lets the tenant's re-probe through to CEG
+(`PacketRouter.gate_admits`: any answer CEG gave, a `failure` packet included; a
+timeout proves nothing), or when the tenant is live. While the tenant is not
+live only the rows held on a Gate refusal are released
+(`release_deferred_graph_intents(gate_refused_only=True)`); a
+`contract_unproven` row still waits for the two-writer contract. A released row
+passes the two-writer guard again before it is sent.
 
 ### Ref namespace (`id_outside_ref_namespace`)
 
@@ -763,7 +797,8 @@ fields withheld -- until the deferred one is released, or dropped at the bound
 `pending` and is counted (`held_behind_deferred`, below). It is never claimed, survives a
 restart, and shows in `graph_intent_status_counts` with its reason in
 `last_error`. Each deferral is logged (`graph_sync_deferred`, with the cause:
-`shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`) and
+`shared_fields_withheld`, `writer_node_unmapped`, `ceg_contract_not_live`,
+`gate_refused`) and
 counted (`eie_graph_sync_deferred_total`, per `tenant_id`, `reason`, `cause`).
 
 **Bound** (`bound_deferred_graph_intents`; `Settings.l9_graph_sync_deferred_max_count`,
@@ -786,7 +821,8 @@ graph-intent dispatch cycle) once its backoff has elapsed:
 A demotion (live to unproven, `PacketRouter.contract_demotions`) restarts the
 schedule: probed at once, then after 2 s. A tenant with nothing deferred is not
 probed. Each recovery pass first bounds the deferred intents, then re-probes.
-When the tenant is live (from a probe answer or any other answer), every
+When the tenant is live (from a probe answer or any other answer; for a row
+held on a Gate refusal see *Gate refusals*), every
 deferred intent is released to `pending` (`release_deferred_graph_intents`)
 and the due intents are dispatched at once, one claim at a time. They replay
 in their original order: claimed in `seq` order, a version never claimed
@@ -804,7 +840,8 @@ metrics leave by OTLP (`app/bootstrap/telemetry.py`). Read from outside:
   bound), `held_behind_deferred` (the tenant's `pending` versions held behind
   an older deferred version of their subject; never claimed, never silent),
   `dropped`, `oldest_seq`, `oldest_age_seconds`, `max_count`,
-  `max_age_seconds`, `reason` (`contract_unproven`);
+  `max_age_seconds`, `reason` (`contract_unproven`, whatever each row's own
+  reason; rows held on a Gate refusal are counted here too);
 - `graph_intent_deferred_dropped` (warning log), one per drop: `tenant_id`,
   `effect_key`, `entity_id`, `seq`, `reason` (`deferral_bound:count|age`); and
   the OTLP counter `eie_graph_sync_deferred_dropped_total` {`tenant_id`, `reason`};
