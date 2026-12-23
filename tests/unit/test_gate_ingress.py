@@ -396,25 +396,37 @@ def test_refusals_do_not_spend_the_api_limit() -> None:
     assert [client.get("/metrics").status_code for _ in range(3)] == [200, 200, 429]
 
 
-def test_the_started_app_does_not_count_a_handlers_own_refusal(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+# Runs in a fresh interpreter: the app's startup configures logging, handlers and
+# the domain registry for the whole process.
+_STARTED_APP = """
+import json, sys
+from fastapi.testclient import TestClient
+from app.main import app
+from tests.unit.test_gate_ingress import _body
+
+body = _body(action="graph-inference-result", payload={"inference_outputs": "not a list"})
+with TestClient(app) as client:
+    answers = [client.post("/v1/execute", json=body) for _ in range(130)]
+statuses = sorted({a.status_code for a in answers})
+errors = sorted({a.json().get("payload", {}).get("error", "") for a in answers})
+sys.stdout.write("PROBE " + json.dumps([statuses, errors]) + "\\n")
+"""
+
+
+def test_the_started_app_does_not_count_a_handlers_own_refusal() -> None:
     """The real app after its real startup, over its real limit of 120.
 
     The graph-inference-result handler answers a malformed payload with
     TransportValidationError, an error the SDK also refuses packets with.
     """
-    from app.core.config import get_settings
-    from app.main import app
-
-    monkeypatch.setenv("GATE_REGISTRATION_ENABLED", "false")
-    get_settings.cache_clear()
-    body = _body(action="graph-inference-result", payload={"inference_outputs": "not a list"})
-    try:
-        with TestClient(app) as client:
-            answers = [client.post("/v1/execute", json=body) for _ in range(130)]
-    finally:
-        clear_handlers()
-        get_settings.cache_clear()
-    assert {a.status_code for a in answers} == {200}
-    assert {a.json()["payload"]["error"] for a in answers} == {"TransportValidationError"}
+    env = os.environ | {
+        "L9_ENVIRONMENT": "local",
+        "GATE_REGISTRATION_ENABLED": "false",
+        "OTEL_SDK_DISABLED": "true",
+        "PYTHONPATH": os.getcwd(),
+    }
+    result = subprocess.run(  # noqa: S603 — fixed argv, our own interpreter
+        [sys.executable, "-c", _STARTED_APP], capture_output=True, text=True, env=env, check=False
+    )
+    probe = [line for line in result.stdout.splitlines() if line.startswith("PROBE ")]
+    assert probe == ['PROBE [[200], ["TransportValidationError"]]'], result.stderr[-2000:]
