@@ -87,6 +87,7 @@ from .search_optimizer import (
     resolve_from_classification,
 )
 from .spec_types import SCALAR_ALIASES, SCALAR_TYPES, graph_only_properties, value_defects
+from .subject_check import attach_subject_notes, expected_subject
 
 logger = structlog.get_logger("convergence_controller")
 
@@ -168,6 +169,8 @@ class PassResult:
     inference_provenance: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Fields valid replies spoke to and this pass did not admit (response v2).
     withheld_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Per field, whether its replies described the requested company (subject_check).
+    subject_notes: dict[str, dict[str, Any]] = field(default_factory=dict)
     # The enrichment pass's own outcome (F-003): a failed pass must not be
     # folded into a "completed" converge as though it had merely found nothing.
     state: str = "completed"
@@ -405,6 +408,10 @@ async def run_convergence_loop(
     # Seed known_fields from the entity's existing data
     state.known_fields = {k: v for k, v in operational.entity.items() if v is not None}
 
+    # The company every reply must describe: the request's own identity, never a
+    # value a pass found. None when the cartridge declares no name to compare.
+    requested_subject = expected_subject(domain_spec, node_label, operational.entity)
+
     # A4: what each pass did with the graph-return targets it leased.
     graph_ledger = GraphConsumption()
 
@@ -615,6 +622,8 @@ async def run_convergence_loop(
             if response_contract is not None:
                 # Only a v2 answer needs it; a v1 call is exactly what it was.
                 enrich_kwargs["report_withheld"] = True
+            if requested_subject is not None:
+                enrich_kwargs["expected_subject"] = requested_subject
 
         with spend_scope() as pass_spend:
             pass_response: EnrichResponse = await enricher(
@@ -666,6 +675,7 @@ async def run_convergence_loop(
         pass_result.withheld_fields = (pass_response.feature_vector or {}).get(
             "withheld_fields"
         ) or {}
+        pass_result.subject_notes = (pass_response.feature_vector or {}).get("subject_notes") or {}
 
         # Merge into accumulated state with per-field confidence. Provider
         # admission already checked these; the merge re-checks them so no
@@ -1701,6 +1711,11 @@ def _as_response_v2(
             # A disagreement turns a produced value into a conflict, which is
             # never admitted, so `fields` is rebuilt from what stays admitted.
             fields = {name: e["value"] for name, e in evidence.items() if e["admitted"]}
+        attach_subject_notes(
+            evidence,
+            {pr.pass_number: pr.subject_notes for pr in state.pass_results},
+            _supplying_passes(produced, withheld),
+        )
         proposals = build_proposals(evidence, identity) if response.state == "completed" else []
         body = {
             "state": response.state,
@@ -1728,6 +1743,21 @@ def _as_response_v2(
             "proposals": proposals,
         }
     )
+
+
+def _supplying_passes(
+    produced: Mapping[str, Mapping[str, Any]], withheld: Mapping[str, Mapping[str, Any]]
+) -> dict[str, int]:
+    """The pass whose provider replies each entry reports, in ``build_field_evidence`` order.
+
+    A value a rule or the graph produced reports no provider reply.
+    """
+    replied = {name: record["pass_number"] for name, record in withheld.items()}
+    for name, record in produced.items():
+        replied.pop(name, None)
+        if record["source"] == CONSENSUS_SOURCE:
+            replied[name] = record["pass_number"]
+    return replied
 
 
 def _state_inadmissible(
@@ -1815,8 +1845,17 @@ def _build_pass_request(
     A partial consumer threshold map is resolved here against the loop's own
     ``confidence_threshold``, so each pass is filtered by the same per-field
     bars the tracker judges readiness by, not by the standalone default.
+
+    What the request states about its subject wins over what a pass found, so
+    every pass researches the company the caller named.
     """
-    enriched_entity = {**original.entity, **state.known_fields, **state.inferred_fields}
+    stated = {k: v for k, v in original.entity.items() if v not in (None, "", [], {})}
+    enriched_entity = {
+        **original.entity,
+        **state.known_fields,
+        **state.inferred_fields,
+        **stated,
+    }
 
     pass_objective = original.objective
     # A caller-supplied schema is the writeback contract (Odoo asks for
