@@ -116,6 +116,8 @@ async def enrich_entity(
     authorized_variations: int | None = None,
     report_withheld: bool = False,
     expected_subject: ExpectedSubject | None = None,
+    min_confidence: float | None = None,
+    stop_when_partial: bool = False,
 ) -> EnrichResponse:
     """Full enrichment pipeline for a single entity.
 
@@ -143,6 +145,12 @@ async def enrich_entity(
         The company the convergence loop's request is about. When given, each
         reply is asked which company it found, and one that names another
         never votes (subject_check). None asks and checks nothing.
+    min_confidence : float | None
+        The cartridge's declared minimum. A reply that states less, or states
+        none, never votes; it stays evidence. None applies no minimum.
+    stop_when_partial : bool
+        A later pass will ask again for what is missing, so a confident first
+        reply that gives most of the fields ends this one.
     """
     start = time.monotonic()
 
@@ -359,6 +367,8 @@ async def enrich_entity(
             field_thresholds=request.field_thresholds,
             default_field_threshold=DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
             expected_subject=expected_subject,
+            min_confidence=min_confidence,
+            stop_when_partial=stop_when_partial,
         )
         calls_made = len(results)
 
@@ -391,6 +401,7 @@ async def enrich_entity(
                 zip(off_raw, off_replies, strict=True),
                 expected_subject,
                 target_schema,
+                min_confidence,
             )
             if report_withheld and expected_subject is not None
             else None
@@ -443,6 +454,17 @@ async def enrich_entity(
         # Every valid reply, before any bar removes a value: what a withheld
         # field's evidence is read from (response v2).
         replies = valid
+        if min_confidence is not None:
+            # Judged on what the reply states, not on the final score: one
+            # dissenting reply caps that at 0.5.
+            valid = [r for r in replies if _is_confident(r, min_confidence)]
+            if len(valid) < len(replies):
+                logger.info(
+                    "replies_below_min_confidence",
+                    dropped=len(replies) - len(valid),
+                    replies=len(replies),
+                    min_confidence=min_confidence,
+                )
         if field_bars and request.field_thresholds is not None:
             valid = apply_field_confidence_thresholds(
                 valid,
@@ -704,19 +726,36 @@ def _names_another(result: Any, expected: ExpectedSubject) -> bool:
     return isinstance(result, SonarResponse) and check_subject(expected, result.data) == MISMATCHED
 
 
+def _is_confident(reply: Mapping[str, Any], min_confidence: float | None) -> bool:
+    return min_confidence is None or normalize_confidence(reply.get("confidence")) >= min_confidence
+
+
 def _subject_notes(
     voting: list[Any],
     off_subject: Iterable[tuple[Any, dict[str, Any]]],
     expected: ExpectedSubject,
     target_schema: Any,
+    min_confidence: float | None,
 ) -> dict[str, dict[str, Any]]:
-    """What the subject check found, per field (response v2 evidence)."""
+    """What the subject check found, per field (response v2 evidence).
+
+    A reply below the minimum confidence speaks only for a field no vote gave.
+    """
     checked = [
         (check_subject(expected, result.data), validate_response(result.data, target_schema))
         for result in voting
         if isinstance(result, SonarResponse) and isinstance(result.data, dict)
     ]
-    return subject_notes(checked, off_subject)
+    voted = {name for _, r in checked if _is_confident(r, min_confidence) for name in r}
+    return subject_notes(
+        [
+            (check, r)
+            if _is_confident(r, min_confidence)
+            else (check, {name: value for name, value in r.items() if name not in voted})
+            for check, r in checked
+        ],
+        off_subject,
+    )
 
 
 _RESPONSE_METADATA = frozenset(
@@ -742,6 +781,7 @@ def _reply_is_sufficient(
     field_thresholds: dict[str, float] | None = None,
     default_field_threshold: float = DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
     expected_subject: ExpectedSubject | None = None,
+    min_confidence: float | None = None,
 ) -> bool:
     """True when this reply already fills the requested schema at high confidence.
 
@@ -750,7 +790,7 @@ def _reply_is_sufficient(
     requested field the map omits by ``default_field_threshold``. It never
     borrows ``threshold``, the agreement bar. A schema-less reply is sufficient
     only when it also contains a non-metadata field. A reply about another
-    company is never sufficient: it does not vote.
+    company, or below ``min_confidence``, is never sufficient: it does not vote.
     """
     if not isinstance(result, SonarResponse):
         return False
@@ -761,6 +801,8 @@ def _reply_is_sufficient(
     try:
         validated = validate_response(result.data, target_schema)
     except ValidationError:
+        return False
+    if not _is_confident(validated, min_confidence):
         return False
     # validate_response already normalized it; a single reply's field score
     # is exactly this assertion (consensus_engine._field_score), so early stop
@@ -781,6 +823,28 @@ def _reply_is_sufficient(
         elif confidence < threshold:
             return False
     return True
+
+
+def _reply_gives_most(
+    result: Any, target_schema: Mapping[str, str | Mapping[str, Any]] | None, *bars: Any
+) -> bool:
+    """True when this reply is sufficient for the fields it gives, at least half of those asked."""
+    if not target_schema or not isinstance(result, SonarResponse):
+        return False
+    try:
+        validated = validate_response(result.data, target_schema)
+    except ValidationError:
+        return False
+    given = {
+        name: declared
+        for name, declared in target_schema.items()
+        if name != "confidence" and validated.get(name) not in (None, "", [], {})
+    }
+    return (
+        bool(given)
+        and 2 * len(given) >= len(target_schema.keys() - {"confidence"})
+        and _reply_is_sufficient(result, given, *bars)
+    )
 
 
 # Key perplexity_client.SonarResponse.data uses for a reply that was not JSON.
@@ -805,13 +869,16 @@ async def _collect_variations(
     field_thresholds: dict[str, float] | None = None,
     default_field_threshold: float = DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
     expected_subject: ExpectedSubject | None = None,
+    min_confidence: float | None = None,
+    stop_when_partial: bool = False,
 ) -> list[Any]:
     """Stop after a sufficient reply. Later variations run together.
 
     The first call stays sequential so a complete reply does not spend the
     rest of the budget. When that reply is incomplete, every remaining
     variation is gathered at once so the collection is bounded by the slowest
-    call rather than the sum of their latencies.
+    call rather than the sum of their latencies. ``stop_when_partial`` also ends
+    the collection on a confident first reply that gives most of the fields.
     """
     if variation_count <= 0:
         return []
@@ -824,13 +891,15 @@ async def _collect_variations(
 
     first = await _one()
     results: list[Any] = [first]
-    if _reply_is_sufficient(
-        first,
-        target_schema,
+    bars = (
         threshold,
         field_thresholds,
         default_field_threshold,
         expected_subject,
+        min_confidence,
+    )
+    if _reply_is_sufficient(first, target_schema, *bars) or (
+        stop_when_partial and _reply_gives_most(first, target_schema, *bars)
     ):
         logger.info(
             "variation_short_circuit",

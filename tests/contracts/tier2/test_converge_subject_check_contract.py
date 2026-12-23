@@ -49,6 +49,9 @@ async def _converge(
     contract: str | None = RESPONSE_CONTRACT_V2,
     max_passes: int = 1,
     max_variations: int = 3,
+    spec: dict[str, Any] = _SPEC,
+    hints: dict[str, Any] | None = None,
+    rules: list[dict[str, Any]] | None = None,
 ) -> tuple[EnrichResponse, list[dict[str, Any]]]:
     """Run the loop; the last reply repeats. Returns the answer and the payloads sent."""
     sent: list[dict[str, Any]] = []
@@ -95,8 +98,9 @@ async def _converge(
             request=request,
             settings=settings,
             kb_resolver=resolver,
-            inference_rules=[],
-            domain_spec=_SPEC,
+            inference_rules=rules or [],
+            domain_hints=hints,
+            domain_spec=spec,
             convergence_config=ConvergenceConfig(max_passes=max_passes),
             node_label="Facility",
             response_contract=contract,
@@ -136,6 +140,19 @@ async def test_a_mismatched_reply_loses_its_vote_to_the_right_company() -> None:
     website = (response.field_evidence or {})["website"]
     assert website["admitted"] is True and "subject_check" not in website
     assert [r["value"] for r in website["mismatched_replies"]] == ["newark.example"] * 2
+
+
+async def test_a_mismatched_reply_is_the_evidence_of_a_field_no_other_reply_gave() -> None:
+    houston = {**_HOUSTON, "fields": {"website": "houston.example"}}
+    response, _ = await _converge(_NEWARK, houston)
+
+    assert response.state == "completed"
+    assert response.fields == {"website": "houston.example"}
+    phone = (response.field_evidence or {})["phone"]
+    assert (phone["state"], phone["admitted"]) == ("external_claim", False)
+    assert phone["value"] == "973-555-0100" and phone["subject_check"] == "mismatched"
+    assert phone["mismatched_replies"][0]["subject"] == _NEWARK["subject"]
+    check_response_v2(response.model_dump(), list(_SCHEMA))
 
 
 @pytest.mark.parametrize(

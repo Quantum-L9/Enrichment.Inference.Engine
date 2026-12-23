@@ -41,6 +41,11 @@ def _check(entity: dict[str, Any], subject: Any) -> str:
         ("ACME  Plastics L.L.C.", "acme plastics"),
         ("Smith & Sons Co., Ltd.", "smith and sons"),
         ("Company", "company"),  # a name that is only a suffix keeps it
+        ("Müller Kunststoffe", "muller kunststoffe"),
+        ("Joe’s Scrap, Inc.", "joes scrap"),
+        ("N/A", ""),
+        ("Unknown", ""),
+        ("Unknown Plastics", "unknown plastics"),
         (None, ""),
         (7, ""),
     ],
@@ -77,6 +82,50 @@ def test_a_reply_is_compared_by_name_and_city(subject: Any, outcome: str) -> Non
 )
 def test_one_city_written_two_ways_agrees(asked: str, found: str) -> None:
     assert _check({"name": "Acme", "city": asked}, {"name": "Acme", "city": found}) == CONFIRMED
+
+
+@pytest.mark.parametrize(
+    ("asked", "found"),
+    [
+        ("Müller Kunststoffe", "Muller Kunststoffe"),
+        ("Joe's Scrap", "Joes Scrap"),
+        ("Joe’s Scrap", "Joe's Scrap LLC"),
+        ("O'Brien Recycling", "O Brien Recycling"),
+    ],
+)
+def test_accents_and_apostrophes_do_not_make_names_differ(asked: str, found: str) -> None:
+    assert _check({"name": asked}, {"name": found}) == CONFIRMED
+    assert _check({"name": found}, {"name": asked}) == CONFIRMED
+
+
+@pytest.mark.parametrize("blank", ["N/A", "unknown", "Not available", "-", "none", "(Unknown)"])
+def test_a_placeholder_name_or_city_is_not_stated(blank: str) -> None:
+    site = {"name": "Acme", "city": "Houston"}
+    assert _check(site, {"name": blank, "city": "Houston"}) == UNCONFIRMED
+    assert _check(site, {"name": blank, "city": "Newark"}) == MISMATCHED
+    assert _check(site, {"name": "Acme", "city": blank}) == CONFIRMED
+    assert _check(site, {"name": "Acme Plastics", "city": blank}) == MISMATCHED
+    assert _check({"name": blank, "city": blank}, {"name": "Acme"}) == UNCONFIRMED
+
+
+@pytest.mark.parametrize(
+    ("asked", "found", "outcome"),
+    [
+        ("Houston", "Houston TX", CONFIRMED),
+        ("Houston tx", "Houston", CONFIRMED),
+        ("Houston TX", "Houston, Texas", CONFIRMED),
+        ("St Louis", "Saint Louis MO", CONFIRMED),
+        ("Billings", "Billings MT", CONFIRMED),
+        ("Houston", "Newark NJ", MISMATCHED),
+        ("Portland OR", "Portland ME", MISMATCHED),
+        ("Houston", "Houston Heights", MISMATCHED),
+        ("Kansas", "Kansas City", MISMATCHED),
+    ],
+)
+def test_a_state_code_after_the_city_is_not_part_of_it(
+    asked: str, found: str, outcome: str
+) -> None:
+    assert _check({"name": "Acme", "city": asked}, {"name": "Acme", "city": found}) == outcome
 
 
 def test_a_contained_name_needs_both_cities() -> None:

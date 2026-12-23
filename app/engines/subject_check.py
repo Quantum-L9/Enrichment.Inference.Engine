@@ -15,8 +15,8 @@ The prompt asks each reply for a ``subject``: the name and city it found. The
 identity compared is the name and city the cartridge's ``key_fields`` declare; the
 request's ``parent_company`` is a second accepted name. Equal names match; when one only contains the other, both cities
 must be stated and agree, and the match is flagged as partial. Any other name, or
-another city, loses its vote and stays evidence. A reply that states no name is
-admitted and flagged.
+another city, loses its vote and stays evidence. A reply that states no name, or
+a placeholder such as "N/A", is admitted and flagged.
 
 The outcome is stated beside a field's evidence and changes nothing else there:
 ``subject_check`` is ``partial_match`` or ``unconfirmed`` when any voting reply that
@@ -33,7 +33,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ..utils.safe_convert import normalize_confidence
+from ..utils.safe_convert import is_placeholder, normalize_confidence
 
 #: Failure reason of a pass in which every valid reply described another company.
 SUBJECT_MISMATCH = "subject_mismatch"
@@ -55,6 +55,11 @@ _LEGAL_SUFFIXES = frozenset(
     | {"ltd", "limited", "lp", "llp"}
 )
 _CITY_ABBREVIATIONS = {"st": "saint", "ste": "sainte", "ft": "fort", "mt": "mount"}
+_US_STATE_CODES = (
+    " al ak az ar ca co ct de dc fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh"
+    " nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy "
+)
+_APOSTROPHE = re.compile("['`\u00b4\u2018\u2019\u02bb\u02bc]")
 
 
 @dataclass(frozen=True)
@@ -65,10 +70,17 @@ class ExpectedSubject:
     city: str
 
 
-def normalized_name(value: Any) -> str:
-    """A company name with case, punctuation and trailing legal suffixes ignored."""
-    text = " ".join(value.split()).casefold() if isinstance(value, str) else ""
-    text = text.replace("&", " and ")
+def _folded(value: str) -> str:
+    """Text without case or accents."""
+    decomposed = unicodedata.normalize("NFKD", value).casefold()
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def normalized_name(value: Any, apostrophe: str = "") -> str:
+    """A company name with case, accents, punctuation and trailing legal suffixes ignored."""
+    if not isinstance(value, str) or is_placeholder(value):
+        return ""
+    text = _folded(_APOSTROPHE.sub(apostrophe, value)).replace("&", " and ")
     # "L.L.C." loses its inner dots, so the suffix is one word.
     text = re.sub(r"\b(\w)\.(?=\w\.)", r"\1", text).replace(".", " ")
     words = re.sub(r"[^\w\s]", " ", text).split()
@@ -77,14 +89,29 @@ def normalized_name(value: Any) -> str:
     return " ".join(words)
 
 
+def _names(value: Any) -> tuple[str, ...]:
+    """A name's spellings: an apostrophe is dropped ("Joes") or left a space ("O Brien")."""
+    return tuple(dict.fromkeys(n for gap in ("", " ") if (n := normalized_name(value, gap))))
+
+
 def normalized_city(value: Any) -> str:
     """A city without case, accents, punctuation or a ", ST" tail; "St. Louis" is "saint louis"."""
-    if not isinstance(value, str):
+    city = value.split(",")[0] if isinstance(value, str) else ""
+    if is_placeholder(city):
         return ""
-    folded = unicodedata.normalize("NFKD", value.split(",")[0]).casefold()
-    plain = "".join(c for c in folded if not unicodedata.combining(c))
-    words = re.sub(r"[^\w\s]", " ", plain).split()
-    return " ".join(_CITY_ABBREVIATIONS.get(word, word) for word in words)
+    words = re.sub(r"[^\w\s]", " ", _folded(city)).split()
+    # An abbreviation comes first; a last "MT" is Montana.
+    return " ".join([*(_CITY_ABBREVIATIONS.get(w, w) for w in words[:-1]), *words[-1:]])
+
+
+def _same_city(one: str, other: str) -> bool:
+    """Equal, or equal once one of them loses a trailing US state code ("houston tx")."""
+    return one == other or _without_state(one) == other or one == _without_state(other)
+
+
+def _without_state(city: str) -> str:
+    base, _, last = city.rpartition(" ")
+    return base if base and f" {last} " in _US_STATE_CODES else city
 
 
 def expected_subject(
@@ -100,9 +127,8 @@ def expected_subject(
     }
     if NAME_FIELD not in keys:
         return None
-    names = (normalized_name(entity.get(field)) for field in (NAME_FIELD, PARENT_NAME_FIELD))
     return ExpectedSubject(
-        names=tuple(name for name in names if name),
+        names=_names(entity.get(NAME_FIELD)) + _names(entity.get(PARENT_NAME_FIELD)),
         city=normalized_city(entity.get(CITY_FIELD)) if CITY_FIELD in keys else "",
     )
 
@@ -124,15 +150,15 @@ def check_subject(expected: ExpectedSubject, reply: Any) -> str:
     city. UNCONFIRMED: no name to compare. MISMATCHED: anything else.
     """
     stated = _stated(reply)
-    name, city = normalized_name(stated.get(NAME_FIELD)), normalized_city(stated.get(CITY_FIELD))
-    if city and expected.city and city != expected.city:
+    names, city = _names(stated.get(NAME_FIELD)), normalized_city(stated.get(CITY_FIELD))
+    if city and expected.city and not _same_city(city, expected.city):
         return MISMATCHED
-    if not name or not expected.names:
+    if not names or not expected.names:
         return UNCONFIRMED
-    if name in expected.names:
+    if any(name in expected.names for name in names):
         return CONFIRMED
     same_city = bool(city and expected.city)  # differing cities returned above
-    if same_city and any(_contained(name, known) for known in expected.names):
+    if same_city and any(_contained(n, known) for n in names for known in expected.names):
         return PARTIAL_MATCH
     return MISMATCHED
 
