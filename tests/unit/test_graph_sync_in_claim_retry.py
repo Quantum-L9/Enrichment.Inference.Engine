@@ -95,11 +95,17 @@ async def test_an_ack_after_a_timed_out_request_reports_the_retry(tmp_path: Path
     assert outcome.retried is True
 
 
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [(400, GraphSyncOutcomeKind.REFUSED), (404, GraphSyncOutcomeKind.DEFERRED)],
+)
 @pytest.mark.asyncio
-async def test_a_refusal_after_a_timed_out_request_reports_the_retry(tmp_path: Path) -> None:
-    refused = GateHTTPError("no route", status_code=404)
+async def test_a_refusal_after_a_timed_out_request_reports_the_retry(
+    tmp_path: Path, status: int, kind: GraphSyncOutcomeKind
+) -> None:
+    refused = GateHTTPError("refused", status_code=status)
     (outcome,) = await _sync(_router(tmp_path), GateTimeoutError("slow"), refused)
-    assert outcome.kind is GraphSyncOutcomeKind.REFUSED
+    assert outcome.kind is kind
     assert outcome.retried is True
 
 

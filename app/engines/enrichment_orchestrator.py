@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 
 import structlog
@@ -26,6 +26,13 @@ import structlog
 from ..core.config import Settings
 from ..core.sonar_clamp import clamp_from, effective_model
 from ..engines.convergence.field_evidence import withheld_fields
+from ..engines.subject_check import (
+    MISMATCHED,
+    SUBJECT_MISMATCH,
+    ExpectedSubject,
+    check_subject,
+    subject_notes,
+)
 from ..models.schemas import (
     DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
     EnrichRequest,
@@ -108,6 +115,7 @@ async def enrich_entity(
     idempotency_scope: str | None = None,
     authorized_variations: int | None = None,
     report_withheld: bool = False,
+    expected_subject: ExpectedSubject | None = None,
 ) -> EnrichResponse:
     """Full enrichment pipeline for a single entity.
 
@@ -131,6 +139,10 @@ async def enrich_entity(
         target variation count; neither the optimizer's recommendation nor
         the single-pass heuristic re-decides it. Direct enrich omits it and
         keeps ``compute_uncertainty`` as the count owner.
+    expected_subject : ExpectedSubject | None
+        The company the convergence loop's request is about. When given, each
+        reply is asked which company it found, and one that names another
+        never votes (subject_check). None asks and checks nothing.
     """
     start = time.monotonic()
 
@@ -239,6 +251,7 @@ async def enrich_entity(
             kb_context_text=kb_data["context_text"],
             model=model,
             sonar_config=sonar_config,
+            ask_subject=expected_subject is not None,
         )
 
         # If sonar_config provides API params, merge them into the payload
@@ -345,6 +358,7 @@ async def enrich_entity(
             threshold=request.consensus_threshold,
             field_thresholds=request.field_thresholds,
             default_field_threshold=DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
+            expected_subject=expected_subject,
         )
         calls_made = len(results)
 
@@ -357,8 +371,29 @@ async def enrich_entity(
                 request, target_schema, settings, lookup_timeout, requests_sent
             )
 
+        voting, off_subject = _split_by_subject(results, expected_subject)
         valid, raw_payloads, errors, total_tokens = _process_variation_results(
-            results, target_schema
+            voting, target_schema
+        )
+        off_replies, off_raw, _, off_tokens = _process_variation_results(off_subject, target_schema)
+        raw_payloads += off_raw
+        total_tokens += off_tokens
+        if off_subject:
+            logger.warning(
+                SUBJECT_MISMATCH,
+                mismatched=len(off_subject),
+                replies=len(results),
+                stated=[raw["subject"] for raw in off_raw],
+            )
+        notes = (
+            _subject_notes(
+                voting,
+                zip(off_raw, off_replies, strict=True),
+                expected_subject,
+                target_schema,
+            )
+            if report_withheld and expected_subject is not None
+            else None
         )
         priced_tokens, provider_cost = _priced_spend(results)
 
@@ -368,7 +403,18 @@ async def enrich_entity(
             return _costed(
                 EnrichResponse(
                     state="failed",
-                    failure_reason=f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})",
+                    failure_reason=(
+                        f"{SUBJECT_MISMATCH}: every usable reply ({len(off_subject)} of "
+                        f"{len(results)}) does not match the requested name and city"
+                        if off_subject
+                        else f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})"
+                    ),
+                    feature_vector=None
+                    if notes is None
+                    else {
+                        "withheld_fields": withheld_fields(off_replies, (), target_schema or {}),
+                        "subject_notes": notes,
+                    },
                     enrichment_payload={"raw": raw_payloads},
                     variation_count=calls_made,
                     consensus_threshold=request.consensus_threshold,
@@ -424,13 +470,21 @@ async def enrich_entity(
             if report_withheld
             else None
         )
+        if withheld is not None:
+            # A reply about another company is evidence only where no other reply spoke.
+            spoken = {*synthesis["fields"], *withheld}
+            withheld.update(withheld_fields(off_replies, spoken, target_schema or {}))
+        evidence_notes = {
+            **({} if withheld is None else {"withheld_fields": withheld}),
+            **({} if notes is None else {"subject_notes": notes}),
+        }
 
         if not synthesis["fields"]:
             return _costed(
                 EnrichResponse(
                     state="failed",
                     failure_reason="no_fields_above_consensus_threshold",
-                    feature_vector=None if withheld is None else {"withheld_fields": withheld},
+                    feature_vector=evidence_notes or None,
                     confidence=synthesis["confidence"],
                     variation_count=calls_made,
                     consensus_threshold=request.consensus_threshold,
@@ -472,7 +526,7 @@ async def enrich_entity(
                 "fields_enriched": list(synthesis["fields"].keys()),
                 "per_field_confidence": per_field_confidence,  # NEW
                 "requested_fields": sorted(request.schema_ or {}),
-                **({} if withheld is None else {"withheld_fields": withheld}),
+                **evidence_notes,
             },
             state="completed",
         )
@@ -634,7 +688,40 @@ def _costed(
     return response
 
 
-_RESPONSE_METADATA = frozenset({"confidence", "reasoning", "sources", "citations", "explanation"})
+def _split_by_subject(
+    results: list[Any], expected: ExpectedSubject | None
+) -> tuple[list[Any], list[Any]]:
+    """(results that vote, replies that describe another company), each in reply order."""
+    voting: list[Any] = []
+    off_subject: list[Any] = []
+    for result in results:
+        off = expected is not None and _names_another(result, expected)
+        (off_subject if off else voting).append(result)
+    return voting, off_subject
+
+
+def _names_another(result: Any, expected: ExpectedSubject) -> bool:
+    return isinstance(result, SonarResponse) and check_subject(expected, result.data) == MISMATCHED
+
+
+def _subject_notes(
+    voting: list[Any],
+    off_subject: Iterable[tuple[Any, dict[str, Any]]],
+    expected: ExpectedSubject,
+    target_schema: Any,
+) -> dict[str, dict[str, Any]]:
+    """What the subject check found, per field (response v2 evidence)."""
+    checked = [
+        (check_subject(expected, result.data), validate_response(result.data, target_schema))
+        for result in voting
+        if isinstance(result, SonarResponse) and isinstance(result.data, dict)
+    ]
+    return subject_notes(checked, off_subject)
+
+
+_RESPONSE_METADATA = frozenset(
+    {"confidence", "subject", "reasoning", "sources", "citations", "explanation"}
+)
 
 
 def _has_non_metadata_field(validated: dict[str, Any]) -> bool:
@@ -654,6 +741,7 @@ def _reply_is_sufficient(
     threshold: float,
     field_thresholds: dict[str, float] | None = None,
     default_field_threshold: float = DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
+    expected_subject: ExpectedSubject | None = None,
 ) -> bool:
     """True when this reply already fills the requested schema at high confidence.
 
@@ -661,11 +749,14 @@ def _reply_is_sufficient(
     sent per-field thresholds, each field is judged by its own number, and a
     requested field the map omits by ``default_field_threshold``. It never
     borrows ``threshold``, the agreement bar. A schema-less reply is sufficient
-    only when it also contains a non-metadata field.
+    only when it also contains a non-metadata field. A reply about another
+    company is never sufficient: it does not vote.
     """
     if not isinstance(result, SonarResponse):
         return False
     if _is_non_json_reply(result.data):
+        return False
+    if expected_subject is not None and _names_another(result, expected_subject):
         return False
     try:
         validated = validate_response(result.data, target_schema)
@@ -713,6 +804,7 @@ async def _collect_variations(
     threshold: float,
     field_thresholds: dict[str, float] | None = None,
     default_field_threshold: float = DEFAULT_FIELD_CONFIDENCE_THRESHOLD,
+    expected_subject: ExpectedSubject | None = None,
 ) -> list[Any]:
     """Stop after a sufficient reply. Later variations run together.
 
@@ -733,7 +825,12 @@ async def _collect_variations(
     first = await _one()
     results: list[Any] = [first]
     if _reply_is_sufficient(
-        first, target_schema, threshold, field_thresholds, default_field_threshold
+        first,
+        target_schema,
+        threshold,
+        field_thresholds,
+        default_field_threshold,
+        expected_subject,
     ):
         logger.info(
             "variation_short_circuit",

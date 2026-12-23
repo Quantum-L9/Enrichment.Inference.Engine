@@ -836,6 +836,10 @@ async def approve_schema_proposal(
 # (`release_deferred_graph_intents`). While it is deferred it holds every newer
 # version of its subject: none is claimed or sent, not even with its shared
 # fields withheld, until it is released or dropped at the bound.
+#
+# A row Gate refused for want of a permission or a route (401, 403, 404) is
+# `deferred` too, with the reason `gate_refused:<status>[:<code>]`; it is
+# released once Gate lets the tenant's sync through again, live or not.
 
 GRAPH_INTENT_PENDING = "pending"
 GRAPH_INTENT_DEFERRED = "deferred"
@@ -865,6 +869,9 @@ GRAPH_MAX_APPLY_SECONDS = 300.0
 GRAPH_RETRIED_IN_CLAIM = "retried_in_claim"
 # `last_error` prefix of a deferred intent dropped at its tenant's bound (L5-GUARD).
 GRAPH_DEFERRAL_BOUND = "deferral_bound"
+# `last_error` prefix of an intent held on a Gate refusal. Mirrors
+# packet_router.GRAPH_SYNC_GATE_REFUSED (pinned equal by a test).
+GRAPH_GATE_REFUSED = "gate_refused"
 
 
 class GraphSyncIntent(Base):
@@ -917,6 +924,9 @@ class GraphSyncIntent(Base):
     # while L9_GRAPH_RETRACTION_ENABLED is on, in the result's own transaction;
     # deferred, so no ordinary load names it.
     field_lineage: Mapped[dict | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # Migration 010: the request's correlation id, sent on every attempt. NULL on
+    # a row written before it, or whose request carried none.
+    correlation_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "effect_key", name="uq_graph_sync_intents_tenant_key"),
@@ -942,6 +952,7 @@ class GraphIntentSpec:
     max_attempts: int = GRAPH_INTENT_DEFAULT_MAX_ATTEMPTS
     # Lane N17: recorded only when set (L9_GRAPH_RETRACTION_ENABLED on).
     field_lineage: Mapping[str, Any] | None = None
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -969,6 +980,7 @@ class GraphIntentRecord:
     lease_expires_at: datetime | None
     last_error: str | None
     last_ack: dict[str, Any] | None
+    correlation_id: str | None = None
 
     @property
     def terminal(self) -> bool:
@@ -1152,6 +1164,7 @@ async def _insert_graph_intent(
             state=GRAPH_INTENT_PENDING,
             attempts=0,
             max_attempts=spec.max_attempts,
+            correlation_id=spec.correlation_id,
             **(
                 {"field_lineage": json.loads(json.dumps(dict(spec.field_lineage), default=str))}
                 if spec.field_lineage is not None
@@ -1200,6 +1213,7 @@ def _intent_record(row: Any) -> GraphIntentRecord:
         lease_expires_at=m["lease_expires_at"],
         last_error=m["last_error"],
         last_ack=m["last_ack"],
+        correlation_id=m["correlation_id"],
     )
 
 
@@ -1588,8 +1602,13 @@ async def deferred_graph_intent_subjects() -> list[tuple[str, str | None]]:
     return [(tenant, label) for tenant, label in rows]
 
 
-async def release_deferred_graph_intents(tenant_id: str, *, now: datetime | None = None) -> int:
+async def release_deferred_graph_intents(
+    tenant_id: str, *, now: datetime | None = None, gate_refused_only: bool = False
+) -> int:
     """Return every deferred intent of ``tenant_id`` to ``pending``; how many (L5-GUARD).
+
+    ``gate_refused_only`` releases only those held on a Gate refusal: Gate lets
+    the tenant's sync through again, but its two-writer contract is not live.
 
     Called once the tenant's two-writer contract is live. Every deferred intent
     is released -- none is collapsed into a newer one -- and each is due now.
@@ -1603,6 +1622,11 @@ async def release_deferred_graph_intents(tenant_id: str, *, now: datetime | None
         .where(
             GraphSyncIntent.tenant_id == tenant_id,
             GraphSyncIntent.state == GRAPH_INTENT_DEFERRED,
+            *(
+                [GraphSyncIntent.last_error.startswith(f"{GRAPH_GATE_REFUSED}:", autoescape=True)]
+                if gate_refused_only
+                else []
+            ),
         )
         .values(state=GRAPH_INTENT_PENDING, next_attempt_at=at, updated_at=at)
         .returning(GraphSyncIntent.id)
@@ -1712,8 +1736,9 @@ async def bound_deferred_graph_intents(
             entity_id=record.entity_id,
             seq=record.seq,
             reason=record.last_error,
-            fix="the tenant's two-writer contract stayed unproven past the deferral bound; "
-            "set CEG's two-writer flags and writer map, then re-run the enrichment",
+            fix="the tenant's two-writer contract stayed unproven, or Gate kept refusing its "
+            "sync, past the deferral bound; set CEG's two-writer flags and writer map, or "
+            "restore the Gate permission or route, then re-run the enrichment",
         )
         _GRAPH_DEFERRED_DROPPED.add(1, {"tenant_id": tenant_id, "reason": reason})
     return dropped

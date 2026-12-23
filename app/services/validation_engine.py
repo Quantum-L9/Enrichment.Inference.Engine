@@ -86,7 +86,8 @@ def validate_response(
         fields = {
             k: v
             for k, v in payload.items()
-            if k not in ("confidence", "reasoning", "sources", "citations", "explanation")
+            if k
+            not in ("confidence", "subject", "reasoning", "sources", "citations", "explanation")
         }
 
     if not fields:

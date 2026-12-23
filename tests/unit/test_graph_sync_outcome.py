@@ -237,9 +237,10 @@ async def test_an_answer_that_does_not_confirm_this_row_is_retryable(
         (GateConnectionError("down"), GraphSyncOutcomeKind.RETRYABLE),
         (GateTimeoutError("slow"), GraphSyncOutcomeKind.RETRYABLE),
         (GateHTTPError("unavailable", status_code=503), GraphSyncOutcomeKind.RETRYABLE),
-        (GateHTTPError("no route", status_code=404), GraphSyncOutcomeKind.REFUSED),
+        (GateHTTPError("no route", status_code=404), GraphSyncOutcomeKind.DEFERRED),
+        (GateHTTPError("bad packet", status_code=400), GraphSyncOutcomeKind.REFUSED),
     ],
-    ids=["unreachable", "timeout", "5xx", "4xx"],
+    ids=["unreachable", "timeout", "5xx", "no-route", "4xx"],
 )
 @pytest.mark.asyncio
 async def test_transport_failures_are_classified_on_transport_signals(
