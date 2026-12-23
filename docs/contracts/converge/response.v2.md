@@ -400,3 +400,31 @@ never vote, are never listed in `sources`, and do not change the entry's confide
 
 When every usable reply describes another company, the run is `failed`, its
 `failure_reason` contains `subject_mismatch`, and its evidence is still listed.
+
+## 13. Revision 4 (2026-12-23, clarification)
+
+The constant stays `eie.converge.response/v2`, and no member, state or code is added.
+Section 2 requires an entry for every name in `derivation.inputs`. This section says how
+the entry of an input the request did not ask for is stated.
+
+- **State.** It is that of the value the rule read: `observed` when the request supplied
+  it, in its entity or as an observation used as a premise (section 11), `inferred` when
+  another rule derived it (its own inputs then have entries too), and `external_claim` with
+  a `graph` source when the graph returned it. A provider's value for a field the request
+  did not ask for is dropped before any rule runs, so it is never an input.
+- **Disagreement.** When the request supplied another value for the field, as an
+  observation, the entry is `conflicting` with both values as candidates (section 3 rule 5),
+  exactly as for a field the request asked for. The rule still read one of them;
+  `derivation.input_sources` (section 11.1) names which, where it is present.
+- **Admission.** It is always `admitted: false`: the request did not ask for it, so it is
+  not in `fields` and is not an answer.
+- **Proposals.** An input that would have no entry without this section is not listed in a
+  proposal, which is about what was asked for. A field the request observed stays listed as
+  before, and when its value is disputed `contains_conflict` is among the review reasons.
+
+**Section 6 rule 1** says that entries for fields the request supplied but did not ask for
+are always `observed`. Nothing changes for a field no derivation names. For an input this
+section applies instead, because `observed` could hide a value the answer rests on.
+
+A response that names an input without an entry is not valid. The producer fails it
+(section 6).
