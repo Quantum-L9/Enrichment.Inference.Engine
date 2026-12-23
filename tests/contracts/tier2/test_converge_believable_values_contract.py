@@ -199,7 +199,8 @@ async def test_one_missing_field_costs_one_more_request_not_a_second_pass() -> N
 async def test_the_follow_up_can_still_find_the_field() -> None:
     found = {name: f"v-{name}" for name in _CONTACT}
     first = _reply(**{k: v for k, v in found.items() if k != "street2"})
-    response, sent = await _contact(first, _reply(**found))
+    # Its lone reply does not replace a value that is already ready.
+    response, sent = await _contact(first, _reply(**{**found, "phone": "other"}))
     assert response.fields == found and len(sent) == 2
 
 

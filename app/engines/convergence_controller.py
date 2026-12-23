@@ -565,8 +565,15 @@ async def run_convergence_loop(
 
         # ── Follow-up for what no reply mentions ──────────
         # Asking a full budget again for a field every reply left out buys
-        # nothing: one targeted request does.
-        if _only_unmentioned_missing(state, required_fields, confidence_tracker):
+        # nothing: one targeted request does. Its lone reply replaces no field
+        # that is already ready.
+        follow_up = _only_unmentioned_missing(state, required_fields, confidence_tracker)
+        settled = (
+            {name for name in confidence_tracker.fields if confidence_tracker.field_ready(name)}
+            if follow_up
+            else set()
+        )
+        if follow_up:
             search_plan.variation_count = min(search_plan.variation_count, 1)
 
         # ── Variation authority (post-#320 F2) ────────────
@@ -687,7 +694,9 @@ async def run_convergence_loop(
                 failure_reason=pass_response.failure_reason,
             )
             provider_fields = {}
-        provider_fields = {k: v for k, v in provider_fields.items() if k not in computed}
+        provider_fields = {
+            k: v for k, v in provider_fields.items() if k not in computed and k not in settled
+        }
         mentioned = _mentioned_fields(pass_response, requested_subject)
         if mentioned is not None:
             state.mentioned_fields = (state.mentioned_fields or set()) | mentioned
@@ -1508,8 +1517,8 @@ def _assemble_convergence_response(
     elif state.convergence_reason == NO_TARGETS_PLANNED and not final_fields:
         # Lane L10-e: every requested field is graph-only and the request's own
         # toggle excludes them, or computed and no rule fired. Nothing can be
-        # served: a bounded failure, never
-        # "completed" with nothing enriched, and nothing is persisted.
+        # served: a bounded failure, never "completed" with nothing enriched,
+        # and nothing is persisted.
         response_state = "failed"
         failure_reason = NO_TARGETS_PLANNED
     elif state.convergence_reason == NO_VARIATIONS_AUTHORIZED:
