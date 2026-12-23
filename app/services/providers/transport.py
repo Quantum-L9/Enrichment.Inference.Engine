@@ -9,7 +9,8 @@ retry loop and the D11 Sonar clamp). Every other chat provider goes through
   request deadline (``request_deadline``). Other 4xx answers are not retried.
 * Each attempt's timeout is taken from what remains of that deadline.
 * Each provider has its own circuit breaker, so one vendor's outage never opens
-  another's.
+  another's. EIE's own deadline ending a call (``RequestDeadlineError``) is not
+  counted as that vendor's failure.
 * The operator's generic model clamp (``L9_PROVIDER_MODEL_CLAMPS``) is applied
   here, the one place these requests pass.
 * A reply that is not JSON is kept as ``{"_raw": text}``: a failed variation, the
@@ -35,7 +36,9 @@ import structlog
 
 from ..circuit_breaker import CircuitBreaker
 from ..perplexity_client import (
+    RequestDeadlineError,
     SonarResponse,
+    _cut_by_deadline,
     _json_text,
     _next_attempt_timeout,
     _sleep_within_deadline,
@@ -246,7 +249,9 @@ def _sync_chat(
         attempt_timeout = _next_attempt_timeout(timeout)
         if attempt_timeout is None:
             logger.warning("provider_attempt_skipped_deadline", provider=name, attempt=attempt)
-            raise TimeoutError(
+            # After a real provider failure the breaker still counts this call.
+            error = RequestDeadlineError if last is None else TimeoutError
+            raise error(
                 "provider attempt skipped: remaining request budget below reserve"
             ) from last
         logger.info("provider_attempt", provider=name, model=body.get("model"), attempt=attempt)
@@ -255,6 +260,14 @@ def _sync_chat(
         try:
             resp = _post(url, headers, body, attempt_timeout)
         except httpx.HTTPError as exc:
+            if (
+                last is None
+                and isinstance(exc, httpx.TimeoutException)
+                and _cut_by_deadline(attempt_timeout)
+            ):
+                raise RequestDeadlineError(
+                    f"{name}: attempt cut short by the request deadline"
+                ) from exc
             last = exc
             if can_retry and _sleep_within_deadline(backoff):
                 backoff *= 2
@@ -284,6 +297,9 @@ async def query_llm(
     logger.info("provider_request_effective", provider=name, model=model)
     try:
         result = await asyncio.to_thread(_sync_chat, name, url, headers, body, timeout)
+    except RequestDeadlineError:
+        logger.warning("provider_call_ended_by_deadline", provider=name)
+        raise
     except Exception as exc:
         logger.warning("provider_call_failed", provider=name, error_type=type(exc).__name__)
         breaker.record_failure()

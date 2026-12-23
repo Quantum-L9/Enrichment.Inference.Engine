@@ -9,6 +9,7 @@ client receives the intended 429 Too Many Requests.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator
 from unittest import mock
@@ -17,7 +18,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.middleware.rate_limiter import RateLimitMiddleware
+from app.middleware.rate_limiter import PROBE_PATHS, RateLimitMiddleware
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -33,7 +34,8 @@ def _env() -> Iterator[None]:
         {
             "PERPLEXITY_API_KEY": "test-key",
             "API_SECRET_KEY": "test-secret-key-32-chars-long!!",
-            "API_KEY_HASH": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
+            # SHA-256 of the test key "pass", computed so no digest literal sits in the file.
+            "API_KEY_HASH": hashlib.sha256(b"pass").hexdigest(),
             "KB_DIR": "./kb",
             "REDIS_URL": "redis://localhost:6379/0",
         },
@@ -48,6 +50,9 @@ def _build_client(rpm: int) -> TestClient:
     @app.get("/ping")
     async def ping() -> dict[str, str]:
         return {"status": "ok"}
+
+    for path in PROBE_PATHS:
+        app.add_api_route(path, ping)
 
     return TestClient(app)
 
@@ -85,3 +90,20 @@ class TestRateLimitMiddleware:
         assert client.get("/ping", headers={"X-API-Key": "key-2"}).status_code == 200
         # Same key again — over the limit.
         assert client.get("/ping", headers={"X-API-Key": "key-1"}).status_code == 429
+
+    def test_probes_neither_use_up_nor_wait_for_the_limit(self):
+        """Gate polls health from the address its calls come from."""
+        client = _build_client(rpm=2)
+        for _ in range(3):
+            for path in PROBE_PATHS:
+                assert client.get(path).status_code == 200
+
+        assert [client.get("/ping").status_code for _ in range(3)] == [200, 200, 429]
+        assert {client.get(path).status_code for path in PROBE_PATHS} == {200}
+
+    def test_probe_paths_are_the_routes_the_app_serves(self):
+        from app import main
+
+        assert {main.HEALTH_ENDPOINT, main.READINESS_ENDPOINT} < PROBE_PATHS
+        served = {getattr(route, "path", None) for route in main.app.routes}
+        assert served >= PROBE_PATHS

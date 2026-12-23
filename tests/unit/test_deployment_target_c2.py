@@ -21,10 +21,15 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
+
+from app.core.config import Settings
+from app.core.sonar_clamp import clamp_from
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE = ROOT / ".l9" / "deployment.yaml"
+PROD_DOCKERFILE = ROOT / "Dockerfile.prod"
 C1_ADDRESS = "46.62.243.82"
 C2_PRIVATE_ADDRESS = "10.90.20.10"
 C2_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv"
@@ -37,6 +42,14 @@ HOST_KEY_PATTERN = re.compile(
 
 def _profile() -> dict[str, Any]:
     return yaml.safe_load(PROFILE.read_text(encoding="utf-8"))
+
+
+def _deployed_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    """The settings the node loads from the contract's own environment block."""
+    for name, value in _profile()["runtime"]["environment"].items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    return Settings()
 
 
 def test_the_only_target_is_production_on_c2() -> None:
@@ -71,3 +84,29 @@ def test_ingress_publishes_no_port() -> None:
 
 def test_sweep_stays_off() -> None:
     assert _profile()["runtime"]["environment"]["L9_ENRICHMENT_SWEEP_ENABLED"] == "false"
+
+
+def test_unreviewed_values_stay_out_of_the_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The setting defaults to on, so the deployment must say no by name."""
+    assert _deployed_settings(monkeypatch).converge_graph_sync_enabled is False
+
+
+def test_provider_spend_is_clamped_to_the_cheapest_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clamp = clamp_from(_deployed_settings(monkeypatch))
+    assert (clamp.model, clamp.context) == ("sonar", "low")
+
+
+def test_startup_probes_liveness_and_post_deploy_probes_readiness() -> None:
+    """A release whose database or provider key is missing must not be promoted."""
+    health = _profile()["health"]
+    assert "/api/v1/health'" in health["startup"]["command"][-1]
+    assert "/api/v1/ready'" in health["post_deploy"]["command"][-1]
+
+
+def test_production_image_names_a_numeric_user() -> None:
+    """l9-deploy cannot check the uid behind a user name and refuses the image."""
+    assert _profile()["runtime"]["user"] == "non_root"
+    users = re.findall(r"^USER (\S+)$", PROD_DOCKERFILE.read_text(encoding="utf-8"), re.M)
+    assert users and users[-1].isdecimal() and int(users[-1]) != 0

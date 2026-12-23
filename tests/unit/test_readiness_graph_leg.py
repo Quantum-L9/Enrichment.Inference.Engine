@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,8 +27,7 @@ from app import main as main_module
 from app.core.config import Settings, get_settings
 
 GATE_URL = "http://gate.test:8080"
-#: Registration off, so only the graph-leg check can withhold readiness. No
-#: credential is needed: readiness reads no key.
+#: Registration off, so only the graph-leg check can withhold readiness.
 _MODULE_ENV = {"GATE_REGISTRATION_ENABLED": "false"}
 
 
@@ -40,6 +39,8 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     file must not decide these cases, so no dotenv file is read here.
     """
     monkeypatch.setitem(Settings.model_config, "env_file", None)
+    # PostgreSQL and the provider key have their own cases (test_readiness_dependencies.py).
+    monkeypatch.setattr(main_module, "unready_reasons", AsyncMock(return_value=[]))
     with patch.dict(os.environ, _MODULE_ENV):
         monkeypatch.delenv("GATE_URL", raising=False)
         monkeypatch.delenv("CONVERGE_GRAPH_SYNC_ENABLED", raising=False)
