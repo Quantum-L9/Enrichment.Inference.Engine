@@ -418,9 +418,9 @@ the entry of an input the request did not ask for is stated.
   `derivation.input_sources` (section 11.1) names which, where it is present.
 - **Admission.** It is always `admitted: false`: the request did not ask for it, so it is
   not in `fields` and is not an answer.
-- **Proposals.** An input whose value the run or the request's entity supplied is not listed
-  in a proposal, which is about what was asked for. A field known only from an observation
-  is listed as before.
+- **Proposals.** An input that would have no entry without this section is not listed in a
+  proposal, which is about what was asked for. A field the request observed stays listed as
+  before, and when its value is disputed `contains_conflict` is among the review reasons.
 
 **Section 6 rule 1** says that entries for fields the request supplied but did not ask for
 are always `observed`. Nothing changes for a field no derivation names. For an input this

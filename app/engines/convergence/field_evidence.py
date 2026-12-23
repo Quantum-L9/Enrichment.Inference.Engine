@@ -278,6 +278,29 @@ def add_input_evidence(
     return frozenset(added)
 
 
+def proposed_evidence(
+    evidence: Mapping[str, dict[str, Any]],
+    *,
+    inputs: frozenset[str],
+    before_inputs: Mapping[str, dict[str, Any]],
+    observed: Iterable[str],
+) -> dict[str, dict[str, Any]]:
+    """The entries a proposal is about (response.v2 sections 5 and 13).
+
+    A field listed only because a rule read it is left off. One the request
+    observed stays, and is reviewed by what the request said of it unless the
+    rule read another value: then by the conflict.
+    """
+    seen = set(observed)
+    return {
+        name: entry
+        if name not in inputs or entry["state"] == "conflicting"
+        else before_inputs.get(name, entry)
+        for name, entry in evidence.items()
+        if name not in inputs or name in seen
+    }
+
+
 def merge_observation_evidence(
     evidence: Mapping[str, Mapping[str, Any]],
     observed: Mapping[str, Mapping[str, Any]],

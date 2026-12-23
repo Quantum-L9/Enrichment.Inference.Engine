@@ -69,6 +69,7 @@ from .convergence.field_evidence import (
     build_proposals,
     check_response_v2,
     merge_observation_evidence,
+    proposed_evidence,
 )
 from .convergence.observation_evidence import (
     inadmissible_sources,
@@ -1766,6 +1767,7 @@ def _as_response_v2(
             # A disagreement turns a produced value into a conflict, which is
             # never admitted, so `fields` is rebuilt from what stays admitted.
             fields = {name: e["value"] for name, e in evidence.items() if e["admitted"]}
+        before_inputs = dict(evidence)
         inputs = add_input_evidence(
             evidence,
             reported=reported,
@@ -1781,8 +1783,12 @@ def _as_response_v2(
             {pr.pass_number: pr.subject_notes for pr in state.pass_results},
             _supplying_passes(produced, withheld),
         )
-        # A proposal is about what was asked for, not what a rule read on the way.
-        proposed = {name: entry for name, entry in evidence.items() if name not in inputs}
+        proposed = proposed_evidence(
+            evidence,
+            inputs=inputs,
+            before_inputs=before_inputs,
+            observed=[o["field"] for o in observations],
+        )
         proposals = build_proposals(proposed, identity) if response.state == "completed" else []
         body = {
             "state": response.state,

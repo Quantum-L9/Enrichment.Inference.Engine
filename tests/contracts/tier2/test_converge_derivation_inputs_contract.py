@@ -320,8 +320,24 @@ async def test_an_input_the_request_observed_too_states_every_value(
         "A": {"entity.material_grade", *({"seen:A"} if "A" in seen else ())},
         **({"C": {"seen:C"}} if "C" in seen else {}),
     }
+    # The request observed it, so a reviewer sees it, and that its value is disputed.
     (proposal,) = body["proposals"]
-    assert ("material_grade" in proposal["fields"]) is asked
+    assert "material_grade" in proposal["fields"]
+    assert proposal["review"]["reasons"] == [
+        "contains_inferred",
+        *(["contains_conflict"] if "C" in seen else []),
+    ]
+
+
+async def test_an_observed_input_a_rule_derived_too_adds_no_review_reason(persisted: Any) -> None:
+    """It was not asked for, so it is not "below its threshold" (section 5)."""
+    body = await _converge(
+        GRADED, observations=[GRADE_SEEN], subject={"type": "facility", "role": "buyer"}
+    )
+    assert _entries(body)["material_grade"] == ("inferred", False)
+    (proposal,) = body["proposals"]
+    assert proposal["fields"] == ["tier", "material_grade"]
+    assert proposal["review"]["reasons"] == ["contains_inferred"]
 
 
 def _derived(*inputs: str) -> dict[str, dict[str, Any]]:
