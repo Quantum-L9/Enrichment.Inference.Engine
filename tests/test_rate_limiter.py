@@ -9,6 +9,7 @@ client receives the intended 429 Too Many Requests.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator
 from unittest import mock
@@ -33,7 +34,8 @@ def _env() -> Iterator[None]:
         {
             "PERPLEXITY_API_KEY": "test-key",
             "API_SECRET_KEY": "test-secret-key-32-chars-long!!",
-            "API_KEY_HASH": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
+            # SHA-256 of the test key "pass", computed so no digest literal sits in the file.
+            "API_KEY_HASH": hashlib.sha256(b"pass").hexdigest(),
             "KB_DIR": "./kb",
             "REDIS_URL": "redis://localhost:6379/0",
         },
