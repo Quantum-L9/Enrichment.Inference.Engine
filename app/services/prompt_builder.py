@@ -53,6 +53,33 @@ UNIT_RULE = """8. Where a field names a unit, answer with a plain number in that
 """
 SUBJECT_EXAMPLE = '"subject": {"name": "<name found>", "city": "<city found>"}, '
 
+# The only facts of a request a converge or sweep run shows a provider: which
+# company, where it is and how it is reached. Compared without case.
+PROVIDER_IDENTITY_FIELDS = frozenset(
+    {"name", "company_name", "parent_company", "website", "phone", "source_urls"}
+    | {"street", "street2", "city", "state", "zip", "zip_code", "country"}
+)
+
+
+def shown_to_provider(entity: Mapping[str, Any], returned: Mapping[str, Any]) -> dict[str, Any]:
+    """The entity as a provider may see it: its identity facts, and what one ``returned``.
+
+    An identity fact is text or a number (``source_urls`` a list of text); a
+    nested value could carry anything, so it is never shown.
+    """
+    identity = {
+        name: value
+        for name, value in entity.items()
+        if name.casefold() in PROVIDER_IDENTITY_FIELDS and _is_plain(name, value)
+    }
+    return {**returned, **identity}
+
+
+def _is_plain(name: str, value: Any) -> bool:
+    if name.casefold() == "source_urls" and isinstance(value, (list, tuple)):
+        return all(isinstance(url, str) for url in value)
+    return isinstance(value, (str, int, float)) and not isinstance(value, bool)
+
 
 def _build_assistant_context(entity: dict[str, Any]) -> str | None:
     """Build an assistant message summarizing known fields from prior passes.

@@ -1,7 +1,7 @@
 # ═══════════════════════════════════════════════════════════════
 # Contract: Prompt Contracts Registry
 # Source:   app/services/prompt_builder.py, app/engines/meta_prompt_planner.py
-# Version:  1.2.0
+# Version:  1.4.0
 # Updated:  2026-12-23
 # ═══════════════════════════════════════════════════════════════
 
@@ -41,7 +41,16 @@ prompts:
     input_variables:
       - name: entity
         type: dict
-        description: Current entity field values (all non-empty fields passed)
+        description: >-
+          Current entity field values; every non-empty one passed is shown. A
+          converge or sweep run passes only what a provider may see
+          (`shown_to_provider`): the request's identity facts
+          (`PROVIDER_IDENTITY_FIELDS`: company and parent company name, site
+          address, website, main phone, source URLs) and the values providers
+          returned in earlier passes of the same run. The same entity is what a
+          lookup provider is queried by and what selects KB fragments. Every
+          other request value stays inside the service, for inference and
+          readiness. Direct `enrich` and `discover` pass the entity as sent.
         required: true
       - name: object_type
         type: string

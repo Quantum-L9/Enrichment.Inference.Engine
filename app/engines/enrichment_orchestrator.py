@@ -52,7 +52,7 @@ from ..services.idempotency import (
     request_fingerprint,
 )
 from ..services.perplexity_client import SonarResponse, query_perplexity
-from ..services.prompt_builder import build_prompt, build_schema_hash
+from ..services.prompt_builder import build_prompt, build_schema_hash, shown_to_provider
 from ..services.providers.catalog import (
     PERPLEXITY,
     provider_model,
@@ -118,6 +118,7 @@ async def enrich_entity(
     expected_subject: ExpectedSubject | None = None,
     min_confidence: float | None = None,
     stop_when_partial: bool = False,
+    provider_returned: Mapping[str, Any] | None = None,
 ) -> EnrichResponse:
     """Full enrichment pipeline for a single entity.
 
@@ -151,6 +152,10 @@ async def enrich_entity(
     stop_when_partial : bool
         A later pass will ask again for what is missing, so a confident first
         reply that gives most of the fields ends this one.
+    provider_returned : Mapping[str, Any] | None
+        What providers returned earlier in this converge run. When given, even
+        empty, a provider is shown only the entity's identity facts and these
+        values (``shown_to_provider``). None (direct enrich) shows the entity.
     """
     start = time.monotonic()
 
@@ -185,10 +190,16 @@ async def enrich_entity(
 
     try:
         target_schema = request.schema_
+        shown = (
+            request.entity
+            if provider_returned is None
+            else shown_to_provider(request.entity, provider_returned)
+        )
 
         kb_data = kb_resolver.resolve(
             kb_context=request.kb_context,
-            entity=request.entity,
+            # The fragments this selects are part of the question.
+            entity=shown,
             max_fragments=3,
         )
 
@@ -243,7 +254,7 @@ async def enrich_entity(
 
         logger.info(
             "pipeline_started",
-            entity_name=request.entity.get("Name", request.entity.get("name", "?")),
+            entity_name=shown.get("Name", shown.get("name", "?")),
             object_type=request.object_type,
             variations=variation_count,
             kb_fragments=len(kb_data["fragment_ids"]),
@@ -252,7 +263,7 @@ async def enrich_entity(
         )
 
         payload = build_prompt(
-            entity=request.entity,
+            entity=shown,
             object_type=request.object_type,
             objective=request.objective,
             target_schema=target_schema,
@@ -378,7 +389,7 @@ async def enrich_entity(
             # take what is left now, and none starts without room for an attempt.
             lookup_timeout = provider_attempt_timeout(float(settings.default_timeout_seconds))
             results = results + await _collect_lookups(
-                request, target_schema, settings, lookup_timeout, requests_sent
+                request, shown, target_schema, settings, lookup_timeout, requests_sent
             )
 
         voting, off_subject = _split_by_subject(results, expected_subject)
@@ -648,6 +659,7 @@ async def _with_fallback(
 
 async def _collect_lookups(
     request: EnrichRequest,
+    shown: Mapping[str, Any],
     target_schema: Any,
     settings: Settings,
     timeout: float | None,
@@ -678,7 +690,7 @@ async def _collect_lookups(
             *[
                 query_lookup(
                     name,
-                    entity=request.entity,
+                    entity=shown,
                     object_type=request.object_type,
                     target_schema=target_schema,
                     settings=settings,
