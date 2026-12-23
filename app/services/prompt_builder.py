@@ -27,20 +27,27 @@ the given entity and extract structured data matching the requested schema.
 
 RULES:
 1. Return ONLY valid JSON — no markdown fences, no commentary, no explanation.
-2. Your response must be a JSON object with exactly two top-level keys:
+2. Your response must be a JSON object with exactly {key_count} top-level keys:
    - "confidence": a float between 0.0 and 1.0 indicating your overall certainty
    - "fields": an object containing the requested field values
-3. Base answers on verifiable, current facts. If uncertain, lower confidence.
+{subject_key}3. Base answers on verifiable, current facts. If uncertain, lower confidence.
 4. For list fields, return arrays of non-empty strings.
 5. For boolean fields, return true or false (not strings).
 6. If you cannot determine a field value with any confidence, omit it from "fields".
 7. Never fabricate data. Absence is better than hallucination.
 
 EXAMPLE OUTPUT FORMAT:
-{{"confidence": 0.82, "fields": {{"<field_name>": "<value>", "employee_count": 150}}}}
+{{"confidence": 0.82, {subject_example}"fields": {{"<field_name>": "<value>", "employee_count": 150}}}}
 {kb_context}
 TARGET SCHEMA:
 {schema_block}"""
+
+# Asked only when the caller compares the answer's subject with the entity
+# (app/engines/subject_check.py); otherwise the prompt has two keys, as before.
+SUBJECT_KEY = """   - "subject": an object with the "name" and "city" of the entity your field values describe,
+     as your sources state them, not copied from the entity data. Omit what they do not state.
+"""
+SUBJECT_EXAMPLE = '"subject": {"name": "<name found>", "city": "<city found>"}, '
 
 
 def _build_assistant_context(entity: dict[str, Any]) -> str | None:
@@ -73,6 +80,7 @@ def build_prompt(
     kb_context_text: str = "",
     model: str | None = None,
     sonar_config=None,
+    ask_subject: bool = False,
 ) -> dict:
     """Build a Perplexity chat completion payload tailored to this entity.
 
@@ -81,6 +89,8 @@ def build_prompt(
     sonar_config : SonarConfig | None
         When provided, uses message_strategy to determine prompt structure.
         SYSTEM_USER_ASSISTANT injects known fields as an assistant turn.
+    ask_subject : bool
+        Ask the reply for a third key, ``subject``: the name and city it found.
     """
 
     # ── Schema block ─────────────────────────────────
@@ -98,6 +108,9 @@ def build_prompt(
     system = SYSTEM_TEMPLATE.format(
         kb_context=kb_block,
         schema_block=schema_block,
+        key_count="three" if ask_subject else "two",
+        subject_key=SUBJECT_KEY if ask_subject else "",
+        subject_example=SUBJECT_EXAMPLE if ask_subject else "",
     )
 
     # ── Entity description — ALL non-empty fields ────
