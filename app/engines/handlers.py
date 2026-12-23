@@ -130,6 +130,7 @@ async def _persist_and_sync(
     graph_fields: Mapping[str, Any] | None = None,
     graph_origin: str = "enrich",
     field_lineage: Mapping[str, Any] | None = None,
+    correlation_id: str | None = None,
 ) -> SideEffectReport:
     """
     Delegate post-enrich side effects to the single SideEffectCoordinator (TASK-021).
@@ -156,6 +157,9 @@ async def _persist_and_sync(
     dropping it: the key is left pending for its graph leg (with `graph_fields`
     pinned), and the caller starts it detached via the returned report's key
     once its answer is decided.
+
+    `correlation_id` is the caller's, read from the packet header like
+    `operation_id`; the graph leg sends it on.
     """
     settings = get_settings()
     # SEAM-02: identity resolves top-level entity_id, then entity.id, then
@@ -199,6 +203,7 @@ async def _persist_and_sync(
         defer_graph_sync=defer_graph_sync,
         graph_fields=graph_fields,
         graph_origin=graph_origin,
+        correlation_id=correlation_id,
         **({"field_lineage": field_lineage} if field_lineage is not None else {}),
     )
 
@@ -1328,6 +1333,17 @@ def _operation_id(packet: Any) -> str | None:
     return str(packet_id) if packet_id else None
 
 
+def _correlation_id(packet: Any) -> str | None:
+    """The caller's correlation id (``header.correlation_id``), None without one."""
+    value = getattr(getattr(packet, "header", None), "correlation_id", None)
+    return str(value) if value else None
+
+
+def _log_context(correlation_id: str | None) -> dict[str, str]:
+    """What every log line of one request carries."""
+    return {"correlation_id": correlation_id} if correlation_id else {}
+
+
 async def handle_enrich(
     tenant: str,
     payload: dict[str, Any],
@@ -1350,15 +1366,22 @@ async def handle_enrich(
         raise ValueError(msg)
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
-    response = await enrich_entity(
-        request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
-    )
-    result = response.model_dump()
-
-    if response.state == "completed":
-        await _persist_and_sync(
-            tenant, payload, result, request.object_type, operation_id=_operation_id(packet)
+    correlation_id = _correlation_id(packet)
+    with structlog.contextvars.bound_contextvars(**_log_context(correlation_id)):
+        response = await enrich_entity(
+            request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
         )
+        result = response.model_dump()
+
+        if response.state == "completed":
+            await _persist_and_sync(
+                tenant,
+                payload,
+                result,
+                request.object_type,
+                operation_id=_operation_id(packet),
+                correlation_id=correlation_id,
+            )
 
     return result
 
@@ -1394,16 +1417,21 @@ async def handle_converge(
 
     The third parameter is the SDK's own invocation contract, not a transport
     surface EIE implements: a handler declaring more than two parameters is
-    called as `(tenant, payload, packet)`. EIE reads exactly one field off it —
-    the operation budget Gate bounded — and never decodes, validates or signs
-    it. A direct in-process caller passes nothing and gets the ceiling.
+    called as `(tenant, payload, packet)`. EIE reads only header fields off it —
+    the operation budget Gate bounded, the packet id and the correlation id —
+    and never decodes, validates or signs it. A direct in-process caller passes
+    nothing and gets the ceiling.
     """
     budget = effective_budget_seconds(
         packet_timeout_ms(packet),
         ceiling_seconds=DEFAULT_CONVERGE_TIMEOUT_SECONDS,
     )
     operation_id = _operation_id(packet)
-    return await _handle_canonical_converge(tenant, payload, budget, operation_id)
+    correlation_id = _correlation_id(packet)
+    with structlog.contextvars.bound_contextvars(**_log_context(correlation_id)):
+        return await _handle_canonical_converge(
+            tenant, payload, budget, operation_id, correlation_id
+        )
 
 
 async def _handle_canonical_converge(
@@ -1411,6 +1439,7 @@ async def _handle_canonical_converge(
     payload: dict[str, Any],
     budget_seconds: float | None = None,
     operation_id: str | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """Canonical converge — EnrichRequest in, EnrichResponse out, bounded.
 
@@ -1472,6 +1501,7 @@ async def _handle_canonical_converge(
                     cartridge,
                     resolved,
                     after_completed=after_completed,
+                    correlation_id=correlation_id,
                 ),
                 timeout=max(deadline.remaining(), 0.0),
             )
@@ -1606,6 +1636,7 @@ async def _run_canonical_converge(
     resolved: ResolvedConvergeRequest | None = None,
     *,
     after_completed: list[Callable[[], None]] | None = None,
+    correlation_id: str | None = None,
 ) -> dict[str, Any]:
     """The complete canonical operation, run under the outer deadline.
 
@@ -1788,6 +1819,7 @@ async def _run_canonical_converge(
                 defer_graph_sync=defer_graph,
                 graph_fields=graph_fields,
                 graph_origin="converge",
+                correlation_id=correlation_id,
                 **({"field_lineage": lineage} if lineage is not None else {}),
             )
         except PersistenceRequiredError as exc:

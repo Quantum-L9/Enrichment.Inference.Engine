@@ -66,6 +66,8 @@
 
 **C-13 note (2026-12-22, node `sync` id namespace)**: `app/engines/packet_router.py` only; no action, handler, client or wire shape is added. `notify_graph_sync`, the one send of an entity row, refuses a row whose id is not a graph ref in its endpoint's declared `refnamespace` before sending it (`id_outside_ref_namespace`; CEG's rule, `graph_ref_defect`). An endpoint that declares none is unconstrained. The two-writer guard and `graph_sync_failure_kind` are unchanged. Contract: `docs/contracts/data/graph_sync_intents.md` (*Ref namespace*) and `docs/contracts/dependencies/constellation-gate.yaml` (`sync.refusal`); enforced by `tests/unit/test_graph_sync_ref_namespace.py`.
 
+**C-13 note (2026-12-23, Gate refusals and correlation id)**: `app/engines/packet_router.py` and `app/engines/handlers.py`; no action, client or payload shape is added. `graph_sync_failure_kind` reads the SDK's `retryable` and `status_code`: a node `sync` Gate refuses with 408 or 429 is retried, one refused 401, 403 or 404 is held (`deferred`, `gate_refused:<status>[:<code>]`) without spending an attempt and replayed once Gate admits the tenant's sync again, and any other 4xx is terminal. `_retry_allowed` is unchanged. The handlers read `header.correlation_id`; the durable intent keeps it and every `sync` sends it. Contract: `docs/contracts/data/graph_sync_intents.md` (*Gate refusals*, *Columns*) and `docs/contracts/dependencies/constellation-gate.yaml`; enforced by `tests/unit/test_graph_sync_gate_refusal.py` and `tests/integration/test_graph_sync_gate_refusal_pg.py`.
+
 ### INV-2: API / Engine Import Boundary
 **Severity**: CRITICAL | **Enforcement**: COVERED
 **Rule**: Pure engine modules under `engine/` and engine-only portions of `app/engines/` MUST NOT import FastAPI.

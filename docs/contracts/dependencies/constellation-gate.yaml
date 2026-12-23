@@ -7,7 +7,10 @@
 #           app/engines/observed_association_contract.py,
 #           app/engines/observed_association_ingest.py
 # Version:  2.2.0
-# Updated:  2026-12-22 (node sync, work package CIC01-A5: a row whose id is not a graph ref in
+# Updated:  2026-12-23 (node sync: 408/429 retry, 401/403/404 are held until Gate admits the
+#           tenant's sync again, any other 4xx is terminal with Gate's code; the caller's
+#           correlation id is sent on. No payload shape changes)
+#           2026-12-22 (node sync, work package CIC01-A5: a row whose id is not a graph ref in
 #           its endpoint's declared `refnamespace` is refused before it is sent
 #           (`id_outside_ref_namespace`, CEG's own rule). No wire shape changes.
 #           Correction of the 2026-12-04 entry below: Constellation.Gate PR #117 merged on
@@ -297,6 +300,13 @@ invariants:
     (`relationship_failure_outcome`) reads only Gate_SDK client error types and the
     transport-level `failure` signal; it never reads the worker's error name inside a
     failure packet, so no CEG exception class name couples the two nodes (GAR A5).
+  - A node `sync` Gate refuses (`GateHTTPError`) is classified on the SDK's own
+    `retryable`, `status_code` and `code` -- 408 and 429 retry on the durable backoff;
+    401, 403 and 404 are held without spending an attempt and replayed once Gate lets a
+    sync of the tenant through again; any other 4xx is terminal. The recorded reason is
+    `gate_refused:<status>[:<code>]` (docs/contracts/data/graph_sync_intents.md
+    *Gate refusals*). `sync` carries the correlation id of the request that produced the
+    row (`header.correlation_id`), on every attempt and after a restart.
   - Observed provider associations (`PacketRouter.observed_association_contract`,
     `app/engines/observed_association_contract.py`) resolve PER TENANT from the tenant's
     own spec, before the provider is read -- exactly one `sync.endpoints[].observedfrom`
