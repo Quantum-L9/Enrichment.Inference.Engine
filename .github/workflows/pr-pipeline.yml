@@ -208,7 +208,7 @@ jobs:
 
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@ff4d6c9a11c28db306caf053463a1e8a705a0048  # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@56b0bc6b029341332fdd99c8d09f5e1b1a47f405  # v2
 
       - name: Run Semgrep
         env:
