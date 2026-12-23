@@ -52,12 +52,13 @@ def _deployed_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     return Settings()
 
 
-def test_the_only_target_is_production_on_c2() -> None:
+def test_production_and_staging_are_the_targets_and_both_are_c2() -> None:
+    """What sets staging apart on that host: tests/unit/test_deployment_staging.py."""
     targets = _profile()["targets"]
-    assert list(targets) == ["production"], "staging is not declared (see the profile comment)"
-    server = targets["production"]["server"]
-    assert server["address"] == C2_PRIVATE_ADDRESS
-    assert server["ssh"] == {"user": "l9deploy", "port": 22}
+    assert list(targets) == ["production", "staging"]
+    for target in targets.values():
+        assert target["server"]["address"] == C2_PRIVATE_ADDRESS
+        assert target["server"]["ssh"] == {"user": "l9deploy", "port": 22}
     assert targets["production"]["secrets_environment"] == "prod"
 
 

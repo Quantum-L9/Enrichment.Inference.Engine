@@ -387,6 +387,9 @@ variables:
     description: |
       Redis URL for idempotency and related runtime features. Optional: an
       unreachable Redis is logged and does not withhold readiness.
+      Not set in .l9/deployment.yaml: each environment's secret store holds it.
+      A release whose REDIS_URL is missing, or names another environment's
+      Redis, fails its service probe.
     sensitive: false
     source: env
     example: redis://redis:6379/0
@@ -516,7 +519,11 @@ variables:
     type: url
     required: false
     default: http://localhost:8080
-    description: Gate service base URL for SDK runtime and Gate-only egress (the only peer EIE addresses).
+    description: |
+      Gate service base URL for SDK runtime and Gate-only egress (the only peer
+      EIE addresses).
+      Not set in .l9/deployment.yaml: each environment's secret store holds it.
+      No release probe checks it: without it the node sends to the default above.
     sensitive: false
     source: env
 
@@ -574,7 +581,11 @@ variables:
     type: url
     required: false
     default: ""
-    description: Cluster-internal URL Gate dispatches to (Settings gate_internal_url). Empty derives http://enrichment-engine:8000.
+    description: |
+      Cluster-internal URL Gate dispatches to (Settings gate_internal_url). Empty
+      derives http://enrichment-engine:8000. Sent only when this node registers
+      with Gate (GATE_REGISTRATION_ENABLED).
+      Not set in .l9/deployment.yaml: each environment's secret store holds it.
     sensitive: false
     source: env
 
@@ -692,6 +703,9 @@ variables:
     description: |
       Async SQLAlchemy URL (asyncpg driver). GET /api/v1/ready answers 503 while
       this database does not answer.
+      Not set in .l9/deployment.yaml: each environment's secret store holds it.
+      A release whose DATABASE_URL is missing, or names another environment's
+      PostgreSQL, fails its migration or, after it, its service probe.
     sensitive: true
     source: env
     example: postgresql+asyncpg://enrich:secret@db:5432/enrich

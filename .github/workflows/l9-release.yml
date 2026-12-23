@@ -30,6 +30,7 @@ on:
         type: choice
         options:
           - production
+          - staging
 
 permissions:
   contents: read
@@ -45,14 +46,14 @@ jobs:
     steps:
       # Mirrors the profile's allowed_source_refs so a wrong ref fails here,
       # before an image is published, rather than at l9-deploy.
-      - name: Production releases only from a v<MAJOR.MINOR.PATCH> tag
+      - name: Releases only from a v<MAJOR.MINOR.PATCH> tag
         shell: bash
         env:
           TARGET: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          if [[ "$TARGET" == production && ! "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "dispatch a production release on a v<MAJOR.MINOR.PATCH> tag, not $GITHUB_REF" >&2
+          if [[ ! "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "dispatch a $TARGET release on a v<MAJOR.MINOR.PATCH> tag, not $GITHUB_REF" >&2
             exit 1
           fi
 

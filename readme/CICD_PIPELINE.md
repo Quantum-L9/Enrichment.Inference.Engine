@@ -231,11 +231,12 @@ publishes.
 ### Deploy (l9-deploy)
 
 `Quantum-L9/l9-deploy` is the sole deploy path. Dispatch **L9 Release**
-(`.github/workflows/l9-release.yml`) on a `v<MAJOR.MINOR.PATCH>` tag: it runs
-Core's release analysis, publishes one immutable image from `Dockerfile.prod`,
-and sends `l9.release.requested.v2` to l9-deploy, which validates the request
-against `.l9/deployment.yaml` (`l9.deployment-profile/v2`) and still requires
-its protected-environment approval.
+(`.github/workflows/l9-release.yml`) on a `v<MAJOR.MINOR.PATCH>` tag, for
+`production` or `staging`: it runs Core's release analysis, publishes one
+immutable image from `Dockerfile.prod`, and sends `l9.release.requested.v2` to
+l9-deploy, which validates the request against `.l9/deployment.yaml`
+(`l9.deployment-profile/v2`) and still requires its protected-environment
+approval.
 
 ### Docker Build
 

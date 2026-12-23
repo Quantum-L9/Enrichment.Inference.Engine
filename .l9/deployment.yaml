@@ -24,7 +24,8 @@ schema: l9.deployment-profile/v2
 project:
   # Compose project name on the host; on the l9-runtime network the container
   # answers as enrichment-inference-engine-app-1, the address Gate's
-  # node_registry.l9-runtime.yaml routes to.
+  # node_registry.l9-runtime.yaml routes to. Staging's container is
+  # enrichment-inference-engine-staging-app-1.
   id: enrichment-inference-engine
   repository: Quantum-L9/Enrichment.Inference.Engine
   owner_team: platform
@@ -45,14 +46,23 @@ runtime:
   # them. Every secret and every environment-specific value (L9_ENVIRONMENT,
   # L9_SIGNING_ALGORITHM (ed25519), L9_SIGNING_KEY_ID, L9_SIGNING_PRIVATE_KEY,
   # L9_GATE_SIGNING_KEY_IDS, L9_VERIFYING_KEYS_JSON,
-  # L9_VERIFYING_KEY_ALGORITHMS_JSON, DATABASE_URL, PERPLEXITY_API_KEY) comes
-  # from Infisical.
+  # L9_VERIFYING_KEY_ALGORITHMS_JSON, DATABASE_URL, REDIS_URL, GATE_URL,
+  # GATE_INTERNAL_URL, PERPLEXITY_API_KEY) comes from Infisical.
+  #
+  # The addresses each environment's store must hold, production first:
+  #   DATABASE_URL       host eie-postgres
+  #                      host eie-postgres-staging, with its own password
+  #   REDIS_URL          redis://eie-redis:6379/0
+  #                      redis://eie-redis-staging:6379/0
+  #   GATE_URL           http://constellation-gate-app-1:9000
+  #                      http://constellation-gate-staging-app-1:9000
+  #   GATE_INTERNAL_URL  http://enrichment-inference-engine-app-1:8000
+  #                      http://enrichment-inference-engine-staging-app-1:8000
+  # The service probes refuse a missing or foreign DATABASE_URL or REDIS_URL. No
+  # probe checks the other two: without GATE_URL the node sends to its code
+  # default, localhost.
   environment:
     L9_NODE_NAME: enrichment-engine
-    # Gate and this node on the l9-runtime network (l9-deploy containers
-    # answer at <project.id>-app-1).
-    GATE_URL: http://constellation-gate-app-1:9000
-    GATE_INTERNAL_URL: http://enrichment-inference-engine-app-1:8000
     # DG4a: Gate static registry; /v1/admin/register refused in staging/prod
     GATE_REGISTRATION_ENABLED: "false"
     L9_REQUIRE_SIGNATURE: "true"
@@ -61,8 +71,6 @@ runtime:
     # must bind all interfaces. ingress none publishes no host port.
     HOST: 0.0.0.0
     L9_ENRICHMENT_PROVIDER: perplexity
-    # The operator-provisioned Redis (no credentials) on l9-runtime.
-    REDIS_URL: redis://eie-redis:6379/0
     # Off until Gate owns both sweep actions and the flip is separately
     # authorized (docs/contracts/enrichment-sweep.md, "Rollout"). Pinned here,
     # not in Infisical, so turning it on is a reviewed change to this file.
@@ -85,12 +93,15 @@ health:
   # startup asks for liveness: the image boots and serves. post_deploy asks for
   # readiness, so a release that cannot reach PostgreSQL, has no provider key or
   # loaded no domain spec fails here instead of being promoted.
+  #
+  # l9-deploy replaces {container} in every probe with the name of the container
+  # it releases, so one contract serves both targets.
   startup:
     type: command
     command:
       - docker
       - exec
-      - enrichment-inference-engine-app-1
+      - '{container}'
       - python
       - -c
       - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=5)"
@@ -102,7 +113,7 @@ health:
     command:
       - docker
       - exec
-      - enrichment-inference-engine-app-1
+      - '{container}'
       - python
       - -c
       - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=5)"
@@ -127,6 +138,9 @@ migrations:
   use_release_image: true
   backup_required: true
   timeout_seconds: 900
+  # This runs before any probe, so no probe can stop a staging release whose
+  # DATABASE_URL names production's server. That is why the staging database has
+  # a password of its own: production's server refuses it.
   # A schema upgrade is not reversed by restoring the previous image.
   rollback_safe: false
 storage:
@@ -134,8 +148,14 @@ storage:
 services:
   # Both are operator-provisioned containers on the external network
   # l9-runtime with named volumes and no published host port (runbook,
-  # "Databases"). mode external: l9-deploy never creates them. The probes run
-  # inside the release container, which is on that network.
+  # "Databases"): eie-postgres and eie-redis for production,
+  # eie-postgres-staging and eie-redis-staging for staging. mode external:
+  # l9-deploy never creates them. The probes run inside the release container,
+  # which is on that network.
+  #
+  # Both probes run one script. It reads the address with the client the service
+  # uses, refuses any host but its own environment's, and connects. It never
+  # prints the address, which holds the password.
   postgres:
     mode: external
     required: true
@@ -144,10 +164,32 @@ services:
       command:
         - docker
         - exec
-        - enrichment-inference-engine-app-1
+        - '{container}'
         - python
         - -c
-        - "import socket; socket.create_connection(('eie-postgres', 5432), 5).close()"
+        - &database_probe |-
+          import os, socket, sys
+          container, name, service, port = sys.argv[1:]
+          # enrichment-inference-engine-staging-app-1 -> eie-<service>-staging
+          host = container.replace('enrichment-inference-engine', 'eie-' + service).removesuffix('-app-1')
+          try:
+              address = os.environ[name]
+              if service == 'postgres':
+                  from sqlalchemy.engine import make_url
+                  url = make_url(address)
+                  used = url.get_dialect()().create_connect_args(url)[1]
+              else:
+                  from redis.asyncio.connection import parse_url
+                  used = parse_url(address)
+          except Exception:
+              sys.exit(f'{name} is missing or not an address; it must name {host}')
+          if used.get('host') != host:
+              sys.exit(f'{name} does not name {host}')
+          socket.create_connection((host, used.get('port', port)), 5).close()
+        - '{container}'
+        - DATABASE_URL
+        - postgres
+        - '5432'
       timeout_seconds: 15
       interval_seconds: 5
       attempts: 6
@@ -159,21 +201,26 @@ services:
       command:
         - docker
         - exec
-        - enrichment-inference-engine-app-1
+        - '{container}'
         - python
         - -c
-        - "import socket; socket.create_connection(('eie-redis', 6379), 5).close()"
+        - *database_probe
+        - '{container}'
+        - REDIS_URL
+        - redis
+        - '6379'
       timeout_seconds: 15
       interval_seconds: 5
       attempts: 6
 backup:
   # Argument vectors l9-deploy runs on the host over SSH after str.format_map
-  # with project, environment and request_id (a literal brace would have to be
-  # doubled; these use none). The pre-deploy backup runs before the release
-  # container exists, so it dumps through the database container itself: the
-  # official postgres image trusts local-socket connections, so no credential
-  # is on any command line, and its pg_dump matches the server version.
-  # Database and role are both `enrich` (runbook, "Databases").
+  # with project, environment and request_id (a literal brace is doubled). The
+  # pre-deploy backup runs before the release container exists, so it dumps
+  # through the database container itself: the official postgres image trusts
+  # local-socket connections, so no credential is on any command line, and its
+  # pg_dump matches the server version. That container is eie-postgres for
+  # production and eie-postgres-staging for staging. Database and role are both
+  # `enrich` in each (runbook, "Databases").
   command:
     - sh
     - -c
@@ -186,7 +233,8 @@ backup:
       trap 'rm -f "$out.tmp"' EXIT
       # sh has no pipefail: the trailer check below is what refuses a dump
       # that pg_dump did not finish.
-      docker exec eie-postgres pg_dump --format=plain --no-owner --no-privileges -U enrich -d enrich | gzip > "$out.tmp"
+      db=eie-postgres-{environment}
+      docker exec "${{db%-production}}" pg_dump --format=plain --no-owner --no-privileges -U enrich -d enrich | gzip > "$out.tmp"
       test -s "$out.tmp"
       gzip -dc "$out.tmp" | tail -n 5 | grep -q 'PostgreSQL database dump complete'
       mv "$out.tmp" "$out"
@@ -244,12 +292,10 @@ targets:
   # l9-runtime, and Caddy on C2 fronts Gate, not EIE. backup_tools: postgres
   # installs /usr/local/sbin/l9-backup-verify, which the backup commands call.
   #
-  # staging: not declared. l9-deploy now gives a non-production environment
-  # its own Compose project (<project.id>-<environment>), but this profile's
-  # health and service probes name the production container
-  # (enrichment-inference-engine-app-1) and the shared eie-postgres and
-  # eie-redis, and a v2 target cannot override them. A staging target here
-  # would probe production's container and share production's database.
+  # staging runs beside production on C2 and shares nothing it can write to:
+  # l9-deploy gives it its own Compose project and container
+  # (<project.id>-staging-app-1), and it has its own PostgreSQL, Redis, database
+  # password, secret store environment and backup folder.
   production:
     server:
       address: 10.90.20.10
@@ -266,3 +312,19 @@ targets:
     allowed_source_refs:
       - refs/tags/v*
     secrets_environment: prod
+  staging:
+    server:
+      address: 10.90.20.10
+      ssh:
+        user: l9deploy
+        port: 22
+      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv
+    host:
+      docker: verify
+      backup_tools: postgres
+    ingress:
+      mode: none
+      hostnames: []
+    allowed_source_refs:
+      - refs/tags/v*
+    secrets_environment: staging
