@@ -235,6 +235,7 @@ def _named_inputs(entry: Mapping[str, Any]) -> list[str]:
 def add_input_evidence(
     evidence: dict[str, dict[str, Any]],
     *,
+    reported: Iterable[str],
     produced: Mapping[str, Mapping[str, Any]],
     provenance: Mapping[str, Mapping[str, Any]],
     entity: Mapping[str, Any],
@@ -244,23 +245,34 @@ def add_input_evidence(
 
     An input the request did not ask for is stated as the rule read it: what the
     run produced, else the request's own value. It is never admitted. An input
-    that was itself derived names its own inputs, so they are followed too. An
-    entry the evidence already holds is left as it is, so request observations,
-    which a rule may read as premises, are folded in first.
+    that was itself derived names its own inputs, so they are followed too.
+
+    `reported` names the fields the run already stated, which are left as they
+    are. Any other entry is a request observation: it stands alone when the rule
+    read it as a premise, and is otherwise merged with the value the rule read,
+    so a disagreement is a conflict here as it is for a field asked for.
     """
     added: set[str] = set()
+    settled = set(reported)
     pending = [name for entry in evidence.values() for name in _named_inputs(entry)]
     while pending:
         name = pending.pop()
-        if name in evidence:
+        if name in settled:
             continue
+        settled.add(name)
+        observation = evidence.get(name)
         if name in produced:
             entry = _produced(name, produced[name], provenance.get(name), False)
         elif entity.get(name) is not None:
             entry = _observed(name, entity[name])
+        elif observation is not None:
+            continue
         else:
             raise EvidenceContractError(f"{name}: a derivation input with no recorded value")
-        evidence[name] = _completed(entry, identity)
+        entry = _completed(entry, identity)
+        if observation is not None:
+            entry = merge_observation_evidence({name: entry}, {name: observation})[name]
+        evidence[name] = entry
         added.add(name)
         pending.extend(_named_inputs(entry))
     return frozenset(added)
@@ -291,7 +303,7 @@ def merge_observation_evidence(
             ]
             for entry in (run, obs):
                 if entry["state"] != "conflicting":
-                    candidates.append(_candidate(entry))
+                    _add_candidate(candidates, _candidate(entry))
             merged[name] = _conflicting(run, candidates)
             continue
         # Value identity as the consensus engine states it: 3 and 3.0 agree,
@@ -311,6 +323,16 @@ def _candidate(entry: Mapping[str, Any]) -> dict[str, Any]:
         candidate["unit"] = entry["unit"]
     candidate.update(confidence=entry.get("confidence"), sources=list(entry.get("sources", [])))
     return candidate
+
+
+def _add_candidate(candidates: list[dict[str, Any]], candidate: dict[str, Any]) -> None:
+    """Add a value; one already listed gains its sources, for candidates differ in value."""
+    key = _value_key(candidate["value"])
+    for index, held in enumerate(candidates):
+        if _value_key(held["value"]) == key:
+            candidates[index] = {**held, "sources": [*held["sources"], *candidate["sources"]]}
+            return
+    candidates.append(candidate)
 
 
 def _conflicting(run: Mapping[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]:
@@ -348,6 +370,14 @@ def build_proposals(
     ]
 
 
+def _check_named_inputs(evidence: Mapping[str, Mapping[str, Any]]) -> None:
+    """Raise EvidenceContractError when a derivation names an input without an entry."""
+    for name, entry in evidence.items():
+        unstated = sorted(set(_named_inputs(entry)) - set(evidence))
+        if unstated:
+            raise EvidenceContractError(f"{name}: derivation inputs without an entry: {unstated}")
+
+
 def check_response_v2(body: Mapping[str, Any], requested: Iterable[str]) -> None:
     """Raise EvidenceContractError unless `body` obeys response.v2 section 6 (producer)."""
     evidence, fields = body["field_evidence"], body["fields"]
@@ -363,9 +393,7 @@ def check_response_v2(body: Mapping[str, Any], requested: Iterable[str]) -> None
             raise EvidenceContractError(f"{name}: value presence does not match {entry['state']}")
         if entry["state"] == "observed" and entry["admitted"]:
             raise EvidenceContractError(f"{name}: an observed value is never admitted")
-        unstated = sorted(set(_named_inputs(entry)) - set(evidence))
-        if unstated:
-            raise EvidenceContractError(f"{name}: derivation inputs without an entry: {unstated}")
+    _check_named_inputs(evidence)
     if body["state"] == "failed" and fields:
         raise EvidenceContractError("a failed response admits nothing")
     if body["state"] != "completed" and body["proposals"]:

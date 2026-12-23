@@ -1755,6 +1755,7 @@ def _as_response_v2(
             identity=identity,
             unknown_reason=_unknown_reason(state),
         )
+        reported = frozenset(evidence)
         if observations:
             evidence = merge_observation_evidence(
                 evidence,
@@ -1767,6 +1768,7 @@ def _as_response_v2(
             fields = {name: e["value"] for name, e in evidence.items() if e["admitted"]}
         inputs = add_input_evidence(
             evidence,
+            reported=reported,
             produced=produced,
             provenance=provenance,
             entity=request.entity,

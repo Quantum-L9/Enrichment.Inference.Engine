@@ -299,6 +299,31 @@ async def test_an_empty_request_value_is_stated_when_a_rule_read_it(
         assert (evidence[name]["state"], evidence[name]["value"]) == ("observed", value)
 
 
+@pytest.mark.parametrize("asked", [False, True])
+@pytest.mark.parametrize("seen", [["C"], ["A", "C"], ["A"]])
+async def test_an_input_the_request_observed_too_states_every_value(
+    seen: list[str], asked: bool, persisted: Any
+) -> None:
+    body = await _converge(
+        BIG_A,
+        observations=[{**GRADE_SEEN, "value": v, "source_ref": f"seen:{v}"} for v in seen],
+        targets=[{"field": "tier"}, *([{"field": "material_grade"}] if asked else [])],
+        subject={"type": "facility", "role": "buyer"},
+    )
+    assert body["fields"] == {"tier": "tier_1"}
+    entry = body["field_evidence"]["material_grade"]
+    stated = entry["conflict"]["candidates"] if entry["conflict"] else [entry]
+    assert entry["state"] == ("conflicting" if "C" in seen else "observed")
+    refs = {c["value"]: {s["source_ref"] for s in c["sources"]} for c in stated}
+    assert len(stated) == len(refs)  # one candidate per value, with every source of it
+    assert refs == {
+        "A": {"entity.material_grade", *({"seen:A"} if "A" in seen else ())},
+        **({"C": {"seen:C"}} if "C" in seen else {}),
+    }
+    (proposal,) = body["proposals"]
+    assert ("material_grade" in proposal["fields"]) is asked
+
+
 def _derived(*inputs: str) -> dict[str, dict[str, Any]]:
     return {"tier": {"state": "inferred", "admitted": True, "derivation": {"inputs": [*inputs]}}}
 
@@ -308,7 +333,12 @@ def test_an_input_that_already_has_an_entry_keeps_it(state: str) -> None:
     held = {"state": state, "admitted": False, "derivation": None}
     evidence = {**_derived("grade"), "grade": dict(held)}
     add_input_evidence(
-        evidence, produced={}, provenance={}, entity={"grade": "A"}, identity={"subject_ref": "1"}
+        evidence,
+        reported={"tier", "grade"},
+        produced={},
+        provenance={},
+        entity={"grade": "A"},
+        identity={"subject_ref": "1"},
     )
     assert evidence == {**_derived("grade"), "grade": held}
 
@@ -316,5 +346,10 @@ def test_an_input_that_already_has_an_entry_keeps_it(state: str) -> None:
 def test_an_input_nothing_recorded_is_refused_never_invented() -> None:
     with pytest.raises(EvidenceContractError, match="grade"):
         add_input_evidence(
-            _derived("grade"), produced={}, provenance={}, entity={}, identity={"subject_ref": "1"}
+            _derived("grade"),
+            reported={"tier"},
+            produced={},
+            provenance={},
+            entity={},
+            identity={"subject_ref": "1"},
         )
