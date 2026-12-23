@@ -35,7 +35,7 @@ _CONFIG = DomainYamlReader(
     Path(__file__).resolve().parents[2] / "domains", require_published=False
 ).load("plasticos")
 _TARGETS = ("contamination_tolerance", "capacity_tons_month")
-_REPLY = {"confidence": 0.5, "fields": {"contamination_tolerance": 12.0625}}
+_REPLY = {"confidence": 0.8, "fields": {"contamination_tolerance": 12.0625}}
 
 _IDENTITY = {
     **{f: f"MARK-{f}" for f in ("name", "parent_company", "website", "phone", "country")},
