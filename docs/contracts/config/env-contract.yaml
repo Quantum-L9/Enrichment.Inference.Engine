@@ -523,7 +523,8 @@ variables:
       Gate service base URL for SDK runtime and Gate-only egress (the only peer
       EIE addresses).
       Not set in .l9/deployment.yaml: each environment's secret store holds it.
-      No release probe checks it: without it the node sends to the default above.
+      A release whose GATE_URL is missing, or does not name that environment's
+      Gate, fails its service probes. Gate itself is not contacted.
     sensitive: false
     source: env
 
@@ -586,6 +587,8 @@ variables:
       derives http://enrichment-engine:8000. Sent only when this node registers
       with Gate (GATE_REGISTRATION_ENABLED).
       Not set in .l9/deployment.yaml: each environment's secret store holds it.
+      A release whose GATE_INTERNAL_URL is missing, or does not name the
+      release's own container, fails its service probes.
     sensitive: false
     source: env
 

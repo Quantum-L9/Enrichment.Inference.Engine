@@ -58,9 +58,9 @@ runtime:
   #                      http://constellation-gate-staging-app-1:9000
   #   GATE_INTERNAL_URL  http://enrichment-inference-engine-app-1:8000
   #                      http://enrichment-inference-engine-staging-app-1:8000
-  # The service probes refuse a missing or foreign DATABASE_URL or REDIS_URL. No
-  # probe checks the other two: without GATE_URL the node sends to its code
-  # default, localhost.
+  # The service probes refuse a release where one of the four is missing or names
+  # another host. Without them the node would fall back to its code defaults,
+  # localhost for the first three, and could still report itself ready.
   environment:
     L9_NODE_NAME: enrichment-engine
     # DG4a: Gate static registry; /v1/admin/register refused in staging/prod
@@ -153,9 +153,11 @@ services:
   # l9-deploy never creates them. The probes run inside the release container,
   # which is on that network.
   #
-  # Both probes run one script. It reads the address with the client the service
-  # uses, refuses any host but its own environment's, and connects. It never
-  # prints the address, which holds the password.
+  # Both probes run one script. It refuses GATE_URL, GATE_INTERNAL_URL and the
+  # database's address unless each names its own environment's host, then connects
+  # to the database. Gate is not contacted: it may be down or not released yet.
+  # The database's address is read with the client the service uses. No address
+  # is ever printed, because one holds the password.
   postgres:
     mode: external
     required: true
@@ -169,22 +171,32 @@ services:
         - -c
         - &database_probe |-
           import os, socket, sys
+          from urllib.parse import urlsplit
           container, name, service, port = sys.argv[1:]
-          # enrichment-inference-engine-staging-app-1 -> eie-<service>-staging
-          host = container.replace('enrichment-inference-engine', 'eie-' + service).removesuffix('-app-1')
-          try:
-              address = os.environ[name]
-              if service == 'postgres':
-                  from sqlalchemy.engine import make_url
-                  url = make_url(address)
-                  used = url.get_dialect()().create_connect_args(url)[1]
-              else:
-                  from redis.asyncio.connection import parse_url
-                  used = parse_url(address)
-          except Exception:
-              sys.exit(f'{name} is missing or not an address; it must name {host}')
-          if used.get('host') != host:
-              sys.exit(f'{name} does not name {host}')
+          # '' in production, '-staging' in staging
+          suffix = container.removeprefix('enrichment-inference-engine').removesuffix('-app-1')
+          hosts = {
+              'GATE_URL': f'constellation-gate{suffix}-app-1',
+              'GATE_INTERNAL_URL': container,
+              name: f'eie-{service}{suffix}',
+          }
+          for variable, host in hosts.items():
+              try:
+                  address = os.environ[variable]
+                  if variable == 'DATABASE_URL':
+                      from sqlalchemy.engine import make_url
+                      url = make_url(address)
+                      used = url.get_dialect()().create_connect_args(url)[1]
+                  elif variable == 'REDIS_URL':
+                      from redis.asyncio.connection import parse_url
+                      used = parse_url(address)
+                  else:
+                      used = {'host': urlsplit(address).hostname}
+              except Exception:
+                  sys.exit(f'{variable} is missing or not an address; it must name {host}')
+              if used.get('host') != host:
+                  sys.exit(f'{variable} does not name {host}')
+          # The last of them is the database: the only one contacted.
           socket.create_connection((host, used.get('port', port)), 5).close()
         - '{container}'
         - DATABASE_URL

@@ -181,6 +181,28 @@ def test_a_service_probe_refuses_any_other_address(
     assert "not-real" not in done.stderr
 
 
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("name", ["GATE_URL", "GATE_INTERNAL_URL"])
+@pytest.mark.parametrize("case", ["missing", "empty", "no_scheme", "other_environment"])
+def test_a_release_is_refused_without_its_own_gate_addresses(
+    tmp_path: Path, target: str, name: str, case: str
+) -> None:
+    """Hosts are compared only: a probe that passes connects to its database and nothing else."""
+    stored = _stored(target)
+    right = stored.pop(name)
+    if case != "missing":
+        stored[name] = {
+            "empty": "",
+            "no_scheme": right.removeprefix("http://"),
+            "other_environment": _stored(OTHER[target])[name],
+        }[case]
+    done = _run_service_probe(tmp_path, target, "redis", stored)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.count("\n") == 1
+    assert name in done.stderr
+    assert right.split("/")[2].split(":")[0] in done.stderr  # the host it must name
+
+
 @pytest.mark.parametrize("service", SERVICES)
 def test_an_unreachable_database_fails_without_showing_the_address(
     tmp_path: Path, service: str
