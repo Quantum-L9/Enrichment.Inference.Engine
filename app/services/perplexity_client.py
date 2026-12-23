@@ -41,13 +41,14 @@ from pathlib import Path
 from typing import Any
 
 import structlog
-from perplexity import Perplexity, PerplexityError
+from perplexity import APITimeoutError, Perplexity, PerplexityError
 
 from ..core.config import get_settings
 from ..core.sonar_clamp import clamp_from, clamp_payload
 from .providers.spend import count_request
 from .request_deadline import (
     MIN_PROVIDER_ATTEMPT_SECONDS,
+    PROVIDER_ATTEMPT_CAP_SECONDS,
     current_deadline,
     provider_attempt_timeout,
 )
@@ -189,6 +190,19 @@ def _should_retry_perplexity(exc: PerplexityError, attempt: int, backoff: float)
     return False
 
 
+class RequestDeadlineError(TimeoutError):
+    """EIE's own request deadline ended the call; it says nothing about the provider.
+
+    A circuit breaker must not count it: overlapping runs with a healthy
+    provider would otherwise open the breaker for every other user.
+    """
+
+
+def _cut_by_deadline(attempt_timeout: float) -> bool:
+    """Whether the request deadline gave this attempt less than a full one."""
+    return current_deadline() is not None and attempt_timeout < PROVIDER_ATTEMPT_CAP_SECONDS
+
+
 def _next_attempt_timeout(fallback: float) -> float | None:
     """Timeout for the next attempt, or None when the deadline leaves no room."""
     return provider_attempt_timeout(fallback)
@@ -234,7 +248,9 @@ def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarRe
                 attempt=attempt,
                 elapsed_ms=int((time.monotonic() - start) * 1000),
             )
-            raise TimeoutError(
+            # After a real provider failure the breaker still counts this call.
+            error = RequestDeadlineError if last_err is None else TimeoutError
+            raise error(
                 "provider attempt skipped: remaining request budget below reserve"
             ) from last_err
 
@@ -250,6 +266,14 @@ def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarRe
             return parsed
 
         except PerplexityError as e:
+            if (
+                last_err is None
+                and isinstance(e, APITimeoutError)
+                and _cut_by_deadline(attempt_timeout)
+            ):
+                raise RequestDeadlineError(
+                    "provider attempt cut short by the request deadline"
+                ) from e
             last_err = e
             if _should_retry_perplexity(e, attempt, backoff) and _sleep_within_deadline(backoff):
                 backoff *= 2
@@ -311,8 +335,12 @@ async def query_perplexity(
         return await asyncio.to_thread(_sync_call, payload, api_key, timeout)
     try:
         result = await asyncio.to_thread(_sync_call, payload, api_key, timeout)
+    except RequestDeadlineError:
+        # Not a provider failure: EIE ran out of its own time.
+        logger.warning("perplexity_call_ended_by_deadline")
+        raise
     except Exception as exc:
-        # Provider errors, including the transport timeout _sync_call raises.
+        # Provider errors, including a transport timeout after a full attempt.
         # Cancellation (asyncio.CancelledError, a BaseException) is NOT counted:
         # one request's deadline cancelling its sibling variations says nothing
         # about provider health, and counting it let a single slow request open

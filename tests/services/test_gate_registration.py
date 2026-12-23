@@ -89,7 +89,7 @@ def test_registration_carries_eie_semantics():
     assert reg.owner == "eie"
     assert reg.node_type == "enrichment"
     assert reg.version == "3.1.0"
-    assert reg.health_endpoint == "/api/v1/health"
+    assert reg.health_endpoint == "/api/v1/ready"
     assert "converge" in reg.supported_actions
     assert reg.internal_url == "http://enrichment-engine:8000"
 
@@ -138,11 +138,12 @@ def test_advertised_actions_are_all_implemented():
 # The SDK's half: the wire body, and semantic equivalence with the old client
 # --------------------------------------------------------------------------
 
-# The exact body the deleted bespoke client sent, and the Gate accepted.
+# The body the deleted bespoke client sent, and the Gate accepted. One value has
+# moved on purpose since: Gate now probes readiness, not liveness.
 _LEGACY_NODE_BODY = {
     "internal_url": "http://enrichment-engine:8000",
     "supported_actions": ["converge", "graph-inference-result", "enrich", "enrich-and-sync"],
-    "health_endpoint": "/api/v1/health",
+    "health_endpoint": "/api/v1/ready",
     "metadata": {"owner": "eie", "version": "3.1.0", "type": "enrichment"},
 }
 
@@ -182,7 +183,7 @@ async def test_register_posts_canonical_payload():
     assert request.url.params.get("overwrite") == "true"
     node = json.loads(request.content)["enrichment-engine"]
     assert node["metadata"]["owner"] == "eie"
-    assert node["health_endpoint"] == "/api/v1/health"
+    assert node["health_endpoint"] == "/api/v1/ready"
     assert "converge" in node["supported_actions"]
     assert node["timeout_ms"] == 25_000
 
@@ -271,6 +272,8 @@ def test_readiness_fails_at_http_level_while_liveness_stays_up(
     alive and a Gate outage must not become a restart loop.
     """
     monkeypatch.setattr(main_module, "_gate_registered", registered)
+    # PostgreSQL and the provider key have their own cases (test_readiness_dependencies.py).
+    monkeypatch.setattr(main_module, "unready_reasons", AsyncMock(return_value=[]))
     monkeypatch.setenv("GATE_REGISTRATION_ENABLED", "true")
     monkeypatch.setenv("GATE_URL", GATE_URL)
     get_settings.cache_clear()
@@ -299,6 +302,8 @@ def test_readiness_is_ready_when_registration_is_disabled(monkeypatch, registere
     # A deployed node sets GATE_URL; without it the converge graph leg cannot
     # send and readiness is withheld (L10-g, tests/unit/test_readiness_graph_leg.py).
     monkeypatch.setenv("GATE_URL", GATE_URL)
+    # PostgreSQL and the provider key have their own cases (test_readiness_dependencies.py).
+    monkeypatch.setattr(main_module, "unready_reasons", AsyncMock(return_value=[]))
     get_settings.cache_clear()
     try:
         client = TestClient(main_module.app)
@@ -314,11 +319,37 @@ def test_readiness_is_ready_when_registration_is_disabled(monkeypatch, registere
     }
 
 
-def test_readiness_endpoint_is_distinct_from_the_registered_health_endpoint():
-    """Gate polls health_endpoint for liveness; the probe path must not alias it."""
+def test_gate_is_given_the_readiness_endpoint_not_the_liveness_one():
+    """Gate takes a node out of rotation by the path it registered.
+
+    Liveness always answers 200, so registering it kept a node with no database
+    in rotation. The two stay distinct: a container probe on readiness would
+    restart the process for an outage a restart cannot fix.
+    """
     assert main_module.READINESS_ENDPOINT == "/api/v1/ready"
     assert main_module.READINESS_ENDPOINT != main_module.HEALTH_ENDPOINT
-    assert build_node_registration(_settings()).health_endpoint == main_module.HEALTH_ENDPOINT
+    assert build_node_registration(_settings()).health_endpoint == main_module.READINESS_ENDPOINT
+
+
+@respx.mock
+async def test_readiness_opens_as_soon_as_gate_accepts_the_registration(monkeypatch):
+    """No deadlock: readiness reads Gate's answer to the registration, nothing later.
+
+    Gate probes only nodes it holds, and marks a node healthy when it accepts
+    it. Were readiness to wait for Gate's health flag, neither would go first.
+    """
+    settings = _settings()
+    route = respx.post(REGISTER_URL).mock(return_value=httpx.Response(200))
+    monkeypatch.setattr(main_module, "unready_reasons", AsyncMock(return_value=[]))
+    monkeypatch.setitem(main_module.app.dependency_overrides, get_settings, lambda: settings)
+    client = TestClient(main_module.app)
+
+    monkeypatch.setattr(main_module, "_gate_registered", None)
+    assert client.get(main_module.READINESS_ENDPOINT).status_code == 503
+
+    monkeypatch.setattr(main_module, "_gate_registered", await _register_with_gate(settings))
+    assert client.get(main_module.READINESS_ENDPOINT).status_code == 200
+    assert route.call_count == 1, "Gate is asked nothing but to accept the registration"
 
 
 @pytest.mark.parametrize("registered", [None, True, False])

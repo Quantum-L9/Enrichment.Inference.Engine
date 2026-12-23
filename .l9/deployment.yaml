@@ -45,7 +45,8 @@ runtime:
   # them. Every secret and every environment-specific value (L9_ENVIRONMENT,
   # L9_SIGNING_ALGORITHM (ed25519), L9_SIGNING_KEY_ID, L9_SIGNING_PRIVATE_KEY,
   # L9_GATE_SIGNING_KEY_IDS, L9_VERIFYING_KEYS_JSON,
-  # L9_VERIFYING_KEY_ALGORITHMS_JSON, DATABASE_URL) comes from Infisical.
+  # L9_VERIFYING_KEY_ALGORITHMS_JSON, DATABASE_URL, PERPLEXITY_API_KEY) comes
+  # from Infisical.
   environment:
     L9_NODE_NAME: enrichment-engine
     # Gate and this node on the l9-runtime network (l9-deploy containers
@@ -66,10 +67,24 @@ runtime:
     # authorized (docs/contracts/enrichment-sweep.md, "Rollout"). Pinned here,
     # not in Infisical, so turning it on is a reviewed change to this file.
     L9_ENRICHMENT_SWEEP_ENABLED: "false"
+    # Converge results are not written to the graph: a value nobody has reviewed
+    # must not influence a match. Unset means on, and intents recorded while on
+    # are kept and sent later, so turning this on is a reviewed change here.
+    # What else it turns off: docs/contracts/config/env-contract.yaml.
+    CONVERGE_GRAPH_SYNC_ENABLED: "false"
+    # Every Perplexity request is held to the cheapest model and search context,
+    # whatever the request planner chose. A safe default: the operator raises
+    # them here once accuracy, speed and cost at a dearer setting are measured.
+    L9_SONAR_MODEL_CLAMP: sonar
+    L9_SONAR_CONTEXT_CLAMP: low
 health:
   # No published ingress: EIE is reached only by Gate. HTTP probes run on the
   # deployment runner and need published ingress, so these run on the host and
-  # call the liveness route from inside the release container.
+  # call the routes from inside the release container.
+  #
+  # startup asks for liveness: the image boots and serves. post_deploy asks for
+  # readiness, so a release that cannot reach PostgreSQL, has no provider key or
+  # loaded no domain spec fails here instead of being promoted.
   startup:
     type: command
     command:
@@ -90,7 +105,7 @@ health:
       - enrichment-inference-engine-app-1
       - python
       - -c
-      - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=5)"
+      - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=5)"
     timeout_seconds: 15
     interval_seconds: 5
     attempts: 12

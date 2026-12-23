@@ -100,6 +100,9 @@ from app.api.v1 import converge
 from app.core.config import get_settings
 
 out = {"environment": get_settings().l9_environment}
+async def dependencies_present(settings, idem):
+    return []
+
 with TestClient(main.app) as client:
     specs = converge._domain_specs
     out["registry_state"] = main._domain_registry_state
@@ -108,6 +111,8 @@ with TestClient(main.app) as client:
     reader = getattr(specs, "reader", None)
     out["require_published"] = getattr(reader, "require_published", None)
     out["source_sha256"] = reader.load("plasticos").source_sha256 if out["tenants"] else None
+    out["ready_without_database"] = client.get(main.READINESS_ENDPOINT).status_code
+    main.unready_reasons = dependencies_present
     for name, path in (("eie_ready", main.READINESS_ENDPOINT), ("sdk_ready", "/v1/ready")):
         response = client.get(path)
         out[name] = {"status": response.status_code, "body": response.json()}
@@ -128,8 +133,11 @@ def _prod_probe(domains_dir: Path) -> dict[str, Any]:
     the signing key and the Gate signing-key id are test literals; no Redis,
     PostgreSQL or Gate is running
     (startup opens no connection to them, and the native registry replays no
-    PostgreSQL rows); OpenTelemetry export is disabled (`OTEL_SDK_DISABLED`), which
-    only spares the exporter's shutdown wait on an unreachable collector.
+    PostgreSQL rows). Readiness is read twice: as it is with no database and no
+    provider key, then with that one check substituted, so the second answer
+    depends on the domain registry alone. OpenTelemetry export is disabled
+    (`OTEL_SDK_DISABLED`), which only spares the exporter's shutdown wait on an
+    unreachable collector.
     """
     env = {
         "PATH": os.environ.get("PATH", ""),
@@ -143,6 +151,8 @@ def _prod_probe(domains_dir: Path) -> dict[str, Any]:
         # A deployed node sets GATE_URL; without it the graph leg cannot send
         # and readiness is withheld (lane L10-g).
         "GATE_URL": "http://gate.test:8080",
+        # Nothing listens on port 1, whatever the host running the test serves.
+        "DATABASE_URL": "postgresql+asyncpg://enrich:unused@127.0.0.1:1/enrich",
         "DOMAINS_DIR": str(domains_dir),
         "OTEL_SDK_DISABLED": "true",
     }
@@ -178,6 +188,7 @@ def test_prod_node_with_the_published_spec_is_ready() -> None:
     assert result["registry_state"] == "loaded"
     assert result["tenants"] == [TENANT]
     assert result["source_sha256"] == _pointer_sha()
+    assert result["ready_without_database"] == 503
     assert result["eie_ready"]["status"] == 200
     assert result["eie_ready"]["body"]["ready"] is True
     assert result["eie_ready"]["body"]["gate_registration"] == "disabled"

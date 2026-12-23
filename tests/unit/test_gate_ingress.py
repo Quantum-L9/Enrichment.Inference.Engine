@@ -16,6 +16,10 @@ import pytest
 from constellation_node_sdk import NodeRuntimeConfig, create_node_app, sign_transport_packet
 from constellation_node_sdk.runtime.handlers import clear_handlers, register_handler
 from constellation_node_sdk.transport import create_transport_packet
+from constellation_node_sdk.transport.errors import (
+    TransportAuthenticationError,
+    TransportValidationError,
+)
 from constellation_node_sdk.transport.provenance import RoutingProvenance
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -25,6 +29,7 @@ from app.middleware.gate_ingress import (
     install_gate_only_ingress,
     resolve_gate_key_binding,
 )
+from app.middleware.rate_limiter import RateLimitMiddleware, mark_handler_runs
 
 NODE = "enrichment-engine"
 PAYLOAD = {"entity_id": "e-001", "fields": {"name": "Alpha Recyclers"}}
@@ -37,18 +42,22 @@ def _body(
     source_node: str = "gate",
     destination_node: str = NODE,
     sign_as: tuple[str, str] | None = None,
+    compliance_tags: tuple[str, ...] = (),
+    action: str = "enrich",
+    payload: dict[str, Any] = PAYLOAD,
 ) -> dict[str, Any]:
     """A packet shaped like Gate's dispatch, with one field optionally wrong."""
     packet = create_transport_packet(
-        action="enrich",
-        payload=PAYLOAD,
+        action=action,
+        payload=payload,
         tenant="acme",
         source_node=source_node,
         destination_node=destination_node,
         reply_to="gate",
+        compliance_tags=compliance_tags,
         provenance=RoutingProvenance(
             origin_kind=origin_kind,
-            requested_action="enrich",
+            requested_action=action,
             resolved_by_gate=resolved_by_gate,
             route_kind="external_ingress",
             original_source_node="client",
@@ -284,9 +293,140 @@ def test_disabled_enforcement_installs_no_boundary(seen: list[dict[str, Any]]) -
 def test_live_app_serves_execute_from_the_sdk_behind_the_boundary() -> None:
     """C-21: one /v1/execute route, the SDK's, with the boundary inside the rate limiter."""
     from app.main import app
-    from app.middleware.rate_limiter import RateLimitMiddleware
 
     routes = [r for r in app.routes if getattr(r, "path", None) == "/v1/execute"]
     assert [r.endpoint.__module__ for r in routes] == ["constellation_node_sdk.runtime.app"]
     order = [m.cls for m in app.user_middleware]
     assert order.index(RateLimitMiddleware) < order.index(GateOnlyIngressMiddleware)
+
+
+# ── The rate limiter in front of /v1/execute: refusals count, accepted calls do not ──
+
+
+def _limited(rpm: int, **config: Any) -> TestClient:
+    """The boundary behind the rate limiter, wired as app.main does it."""
+    mark_handler_runs()
+    app = _app(**config)
+    app.add_middleware(RateLimitMiddleware, requests_per_minute=rpm)
+    return TestClient(app)
+
+
+def test_accepted_gate_calls_are_never_rate_limited(seen: list[dict[str, Any]]) -> None:
+    """All of Gate is one client: 140 calls inside a minute must all be served."""
+    client = _limited(120)
+    statuses = [client.post("/v1/execute", json=_body()).status_code for _ in range(140)]
+    assert statuses == [200] * 140
+    assert len(seen) == 140
+
+
+def test_a_flood_of_refused_packets_is_cut_off(seen: list[dict[str, Any]]) -> None:
+    client = _limited(120)
+    statuses = [
+        # An invented API key per packet must not open a fresh window each time.
+        client.post(
+            "/v1/execute", json=_body(origin_kind="node"), headers={"X-API-Key": f"k{i}"}
+        ).status_code
+        for i in range(140)
+    ]
+    assert statuses == [403] * 120 + [429] * 20
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("compliance_tags", "error"),
+    [((), "TransportAuthenticationError"), (("GDPR",), "TransportValidationError")],
+)
+def test_a_flood_of_forged_signatures_is_cut_off(
+    compliance_tags: tuple[str, ...], error: str, seen: list[dict[str, Any]]
+) -> None:
+    """A packet naming Gate's key id under a bad signature passes the boundary.
+
+    The SDK then refuses it with HTTP 200 and a failure packet, so the status
+    code alone would leave this caller uncounted. It checks other rules before
+    the signature, so the forger also chooses which error it is refused with.
+    """
+    client = _limited(
+        3,
+        key_ids="gate-v1",
+        require_signature=True,
+        signing_key="o" * 32,
+        signing_key_id="enrichment-engine-test",
+        verifying_keys={"gate-v1": "g" * 32},
+    )
+    forged = _body(sign_as=("gate-v1", "hmac-sha256"), compliance_tags=compliance_tags)
+    refused = [client.post("/v1/execute", json=forged) for _ in range(5)]
+    assert [r.status_code for r in refused] == [200] * 3 + [429] * 2
+    assert refused[0].json()["payload"]["error"] == error
+    assert seen == []
+
+
+def test_a_flood_of_malformed_bodies_is_cut_off() -> None:
+    client = _limited(3)
+    statuses = [client.post("/v1/execute", content=b"{not json").status_code for _ in range(5)]
+    assert statuses == [400] * 3 + [429] * 2
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError, TransportValidationError, TransportAuthenticationError]
+)
+def test_a_failing_handler_is_not_a_refusal(error: type[Exception]) -> None:
+    """Gate's call was accepted; that its work failed must not lock Gate out.
+
+    A handler can end in the SDK's own transport errors: the
+    graph-inference-result handler raises TransportValidationError itself.
+    """
+
+    async def boom(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+        raise error("handler failed")
+
+    clear_handlers()
+    register_handler("enrich", boom)
+    try:
+        client = _limited(2)
+        answers = [client.post("/v1/execute", json=_body()) for _ in range(5)]
+    finally:
+        clear_handlers()
+    assert [a.status_code for a in answers] == [200] * 5
+    assert {a.json()["header"]["packet_type"] for a in answers} == {"failure"}
+
+
+def test_refusals_do_not_spend_the_api_limit() -> None:
+    client = _limited(2)
+    assert client.post("/v1/execute", json=_body(origin_kind="node")).status_code == 403
+    assert [client.get("/metrics").status_code for _ in range(3)] == [200, 200, 429]
+
+
+# Runs in a fresh interpreter: the app's startup configures logging, handlers and
+# the domain registry for the whole process.
+_STARTED_APP = """
+import json, sys
+from fastapi.testclient import TestClient
+from app.main import app
+from tests.unit.test_gate_ingress import _body
+
+body = _body(action="graph-inference-result", payload={"inference_outputs": "not a list"})
+with TestClient(app) as client:
+    answers = [client.post("/v1/execute", json=body) for _ in range(130)]
+statuses = sorted({a.status_code for a in answers})
+errors = sorted({a.json().get("payload", {}).get("error", "") for a in answers})
+sys.stdout.write("PROBE " + json.dumps([statuses, errors]) + "\\n")
+"""
+
+
+def test_the_started_app_does_not_count_a_handlers_own_refusal() -> None:
+    """The real app after its real startup, over its real limit of 120.
+
+    The graph-inference-result handler answers a malformed payload with
+    TransportValidationError, an error the SDK also refuses packets with.
+    """
+    env = os.environ | {
+        "L9_ENVIRONMENT": "local",
+        "GATE_REGISTRATION_ENABLED": "false",
+        "OTEL_SDK_DISABLED": "true",
+        "PYTHONPATH": os.getcwd(),
+    }
+    result = subprocess.run(  # noqa: S603 — fixed argv, our own interpreter
+        [sys.executable, "-c", _STARTED_APP], capture_output=True, text=True, env=env, check=False
+    )
+    probe = [line for line in result.stdout.splitlines() if line.startswith("PROBE ")]
+    assert probe == ['PROBE [[200], ["TransportValidationError"]]'], result.stderr[-2000:]
