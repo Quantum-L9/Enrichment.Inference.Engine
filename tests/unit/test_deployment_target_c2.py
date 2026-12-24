@@ -32,7 +32,7 @@ PROFILE = ROOT / ".l9" / "deployment.yaml"
 PROD_DOCKERFILE = ROOT / "Dockerfile.prod"
 C1_ADDRESS = "46.62.243.82"
 C2_PRIVATE_ADDRESS = "10.90.20.10"
-C2_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv"
+C2_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFM29p3jRz8V87LTyq1szc+nTwJ3+ivR5bYpwuo7jALy"
 # The v2 profile's host-key pattern (l9-deploy schemas/v2/deployment-profile.schema.json).
 HOST_KEY_PATTERN = re.compile(
     r"^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa)"
@@ -110,3 +110,35 @@ def test_production_image_names_a_numeric_user() -> None:
     assert _profile()["runtime"]["user"] == "non_root"
     users = re.findall(r"^USER (\S+)$", PROD_DOCKERFILE.read_text(encoding="utf-8"), re.M)
     assert users and users[-1].isdecimal() and int(users[-1]) != 0
+
+
+def test_the_deployment_brings_the_databases_the_release_names() -> None:
+    """C2 starts empty and nobody sets it up by hand (l9-deploy ADR 0014, 0022, 0024)."""
+    profile = _profile()
+    host = profile["targets"]["production"]["host"]
+    assert host["docker"] == "managed", "verify cannot deploy to a host without Docker"
+    prerequisites = host["prerequisites"]
+    containers = {item["name"]: item for item in prerequisites["containers"]}
+    project = profile["project"]["id"]
+    assert set(containers) == {f"{project}-postgres", f"{project}-redis"}
+    assert profile["runtime"]["environment"]["REDIS_URL"] == f"redis://{project}-redis:6379/0"
+    assert containers[f"{project}-postgres"]["bootstrap"] == {
+        "kind": "postgresql-database",
+        "role": "enrich",
+        "database": "enrich",
+        "dsn_env": "DATABASE_URL",
+    }
+    for service, name in (("postgres", f"{project}-postgres"), ("redis", f"{project}-redis")):
+        assert f"('{name}'," in profile["services"][service]["probe"]["command"][-1]
+    volumes = {item["name"] for item in prerequisites["volumes"]}
+    mounted = {mount["source"] for item in containers.values() for mount in item["mounts"]}
+    assert mounted == volumes
+
+
+def test_the_backup_and_restore_use_the_declared_postgres() -> None:
+    profile = _profile()
+    containers = profile["targets"]["production"]["host"]["prerequisites"]["containers"]
+    postgres = next(item for item in containers if item["name"].endswith("-postgres"))
+    assert f"docker exec {postgres['name']} pg_dump" in profile["backup"]["command"][-1]
+    digest = postgres["image"].split("@")[1]
+    assert digest in profile["backup"]["restore_test_command"][-1]

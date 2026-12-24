@@ -25,7 +25,7 @@ repository.
 - **Restoring the pre-deploy dump is the recovery point.** The pre-deploy backup is the only
   recovery point that predates the migration. l9-deploy restores it only into a throwaway container
   (`restore_test_command`, `.l9/deployment.yaml:187-205`; l9-deploy `docs/runbooks/restore.md:14-20`),
-  never into `eie-postgres`.
+  never into `enrichment-inference-engine-postgres`.
 - **No workflow can act on this target.** Backup, Backup Verification and the restore test all
   require a release currently running (`cli.py:429-442`, `:446-489`). A failed first deploy never
   writes the runtime state that names one (`engine.py:519-533`, `src/l9_deploy/execution/releases.py:165-176`).
@@ -86,7 +86,7 @@ docker rm enrichment-inference-engine-app-1
 ```
 
 The container must be gone before Step 4: otherwise it keeps writing to `enrich` while the database
-is restored. Leave `eie-postgres`, `eie-redis`, their volumes and the network `l9-runtime` alone.
+is restored. Leave `enrichment-inference-engine-postgres`, `enrichment-inference-engine-redis`, their volumes and the network `l9-runtime` alone.
 
 ## Step 3. Locate and verify the dump (protected-host action)
 
@@ -111,7 +111,7 @@ f=/srv/l9/backups/enrichment-inference-engine/production/<request_id>.sql.gz
 
 Any failure here stops the procedure. Do not restore an unverified dump.
 
-## Step 4. Restore the dump into `eie-postgres` (protected-host action)
+## Step 4. Restore the dump into `enrichment-inference-engine-postgres` (protected-host action)
 
 The dump is plain SQL taken with `--no-owner --no-privileges` and **without** `--clean`
 (`.l9/deployment.yaml:174`). So it must be loaded into an empty database. Keep the failed database
@@ -122,7 +122,7 @@ image provisioned as `POSTGRES_USER=enrich` (Gate runbook, section 1, step 3) it
 Confirm; if this prints anything but `t`, stop and ask the operator who provisioned the container:
 
 ```bash
-docker exec eie-postgres psql -U enrich -d postgres -tAc "select rolsuper from pg_roles where rolname = 'enrich'"
+docker exec enrichment-inference-engine-postgres psql -U enrich -d postgres -tAc "select rolsuper from pg_roles where rolname = 'enrich'"
 ```
 
 Then, with the container from Step 2 gone, run the block as one unit. `ON_ERROR_STOP` stops only
@@ -133,18 +133,18 @@ rename stops everything before `CREATE DATABASE` or the load can touch the origi
 ts=$(date -u +%Y%m%d%H%M)
 (
   set -euo pipefail
-  docker exec eie-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
+  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
     -c "ALTER DATABASE enrich RENAME TO enrich_failed_${ts}"
-  docker exec eie-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
+  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
     -c "CREATE DATABASE enrich OWNER enrich"
-  gzip -dc "$f" | docker exec -i eie-postgres psql -v ON_ERROR_STOP=1 -q -U enrich -d enrich >/dev/null
+  gzip -dc "$f" | docker exec -i enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -q -U enrich -d enrich >/dev/null
 ) && echo "RESTORED: failed database kept as enrich_failed_${ts}" \
   || echo "STOPPED: see the first error above"
 ```
 
 Only `RESTORED` means the load completed. On `STOPPED`, list the databases before acting, to see
 which statement failed:
-`docker exec eie-postgres psql -U enrich -d postgres -tAc "select datname from pg_database where datname like 'enrich%'"`.
+`docker exec enrichment-inference-engine-postgres psql -U enrich -d postgres -tAc "select datname from pg_database where datname like 'enrich%'"`.
 
 - Only `enrich`: the rename failed and nothing changed.
 - `enrich_failed_${ts}` and no `enrich`: the create failed. Rename it back.
@@ -169,7 +169,7 @@ Read the revision the dump recorded, then the revision the database now reports:
 
 ```bash
 gzip -dc "$f" | sed -n '/^COPY public.alembic_version/,/^\\\./p'
-docker exec eie-postgres psql -U enrich -d enrich -tAc "select version_num from alembic_version"
+docker exec enrichment-inference-engine-postgres psql -U enrich -d enrich -tAc "select version_num from alembic_version"
 ```
 
 They must match:
@@ -206,7 +206,7 @@ pre-deploy backup is taken again, and this runbook applies again if that deploy 
 | 1. Read the FAIL receipt | anyone with read access to l9-deploy Actions | Deploy Dispatch's own artifact |
 | 2. Teardown | operator, protected-host action | none (no l9-deploy teardown exists) |
 | 3. Verify the dump | operator, protected-host action | none on a failed first deploy (Backup Verification needs a running release) |
-| 4. Restore into `eie-postgres` | operator, protected-host action | none (l9-deploy restores only into an isolated container) |
+| 4. Restore into `enrichment-inference-engine-postgres` | operator, protected-host action | none (l9-deploy restores only into an isolated container) |
 | 5. Alembic state | operator, protected-host action | none |
 | 6. Forward release | release owner, protected-environment approval | L9 Release / deploy-manual.yml |
 
