@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Published domain files are readable by their owner only.** The publication store wrote
+  `spec.yaml`, `receipt.json` and `current.json` as `0o440`; they are now `0o400`
+  (code-scanning alert #1768). The user that publishes is the user that reads them back. An
+  operator who read a store through group membership must now read it as its owner. Files
+  already published keep their mode.
+- **Workflows fetch another revision only through Core's `trusted-checkout`.** It refuses a
+  commit that is neither the run's own nor on the repository's default branch, before git
+  runs. `accept-eie-ceg.yml`, `accept-gate-seam.yml` and `l9-contract-control.yml` use it
+  (alerts #2069 to #2074, #1755).
+
 ## [3.1.1] - 2026-12-24 — Production on the rebuilt C2
 
 Patch release, and the first that can deploy to the rebuilt C2. It also carries every fix

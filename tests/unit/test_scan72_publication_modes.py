@@ -79,6 +79,22 @@ def test_published_files_and_the_revision_carry_no_write_bit(tmp_path: Path) -> 
 
 
 @pytest.mark.usefixtures("no_umask")
+def test_store_files_are_readable_by_their_owner_only(tmp_path: Path) -> None:
+    """The publisher and the reader are one user; the group was never a reader (#1768)."""
+    root = tmp_path / "domains"
+    _publish(root)
+    files = [path for path in root.rglob("*") if path.is_file()]
+    assert {path.name for path in files} == {
+        "spec.yaml",
+        "receipt.json",
+        "current.json",
+        ".publication.lock",
+    }
+    for path in files:
+        assert _mode(path) & (stat.S_IRWXG | stat.S_IRWXO) == 0, f"{path} is {oct(_mode(path))}"
+
+
+@pytest.mark.usefixtures("no_umask")
 def test_store_directories_are_owner_writable_and_closed_to_others(tmp_path: Path) -> None:
     root = tmp_path / "domains"
     _publish(root)

@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import time
+import tomllib
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -22,6 +24,8 @@ from structlog.testing import capture_logs
 from app import main as main_module
 from app.core.config import Settings, get_settings
 from app.services import pg_store, readiness
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class _Database:
@@ -90,6 +94,16 @@ def test_database_down_is_not_ready_and_says_why(database: _Database) -> None:
         "gate_registration": "disabled",
         "version": main_module.NODE_VERSION,
     }
+
+
+def test_readiness_reports_the_released_version(database: _Database) -> None:
+    """The deploy probe reads this route; its answer names the release, ready or not."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert _probe()[1]["version"] == project["version"]
+    database.error = ConnectionRefusedError("connection refused")
+    readiness._checked = None
+    status, body, _ = _probe()
+    assert (status, body["version"]) == (503, project["version"])
 
 
 def test_liveness_ignores_the_database(database: _Database) -> None:

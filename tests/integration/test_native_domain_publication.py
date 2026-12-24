@@ -194,7 +194,7 @@ def test_symlinks_rejected_at_every_publication_boundary(tmp_path: Path, positio
             target.rename(target.with_name(target.name + "-old"))
             target.symlink_to(outside, target_is_directory=True)
         else:
-            os.chmod(target.parent, 0o755)
+            os.chmod(target.parent, 0o700)
             target.unlink()
             target.symlink_to(outside / "missing")
     with pytest.raises(DomainPublicationError):
@@ -466,7 +466,7 @@ def test_corrupt_receipt_or_incomplete_revision_cannot_be_republished(
     value = _spec()
     receipt = _publish(tmp_path, value)
     revision = tmp_path / f"alpha/revisions/{receipt['sha256']}"
-    os.chmod(revision, 0o755)
+    os.chmod(revision, 0o700)
     if alteration == "missing_file":
         (revision / "receipt.json").unlink()
     else:
@@ -492,10 +492,10 @@ def test_failed_revision_write_never_installs_partial_content(tmp_path: Path, mo
     first = _publish(tmp_path, _spec())
     original_write = workflow._write_file
 
-    def failed_receipt(parent_fd, name, value, mode=0o444):
+    def failed_receipt(parent_fd, name, *args, **kwargs):
         if name == "receipt.json":
             raise OSError("Injected receipt write failure")
-        return original_write(parent_fd, name, value, mode)
+        return original_write(parent_fd, name, *args, **kwargs)
 
     monkeypatch.setattr(workflow, "_write_file", failed_receipt)
     with pytest.raises(DomainPublicationError):
