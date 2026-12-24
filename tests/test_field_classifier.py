@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from app.engines.field_classifier import (
     DomainClassification,
     FieldDifficulty,
@@ -125,7 +127,8 @@ class TestDomainFilters:
     def test_public_returns_defaults(self):
         filters = resolve_domain_filters({}, FieldDifficulty.PUBLIC)
         assert len(filters) > 0
-        assert "dnb.com" in filters
+        # Each filter is a host; compare it as one, so evil-dnb.com is not dnb.com.
+        assert any(urlsplit(f"//{entry}").hostname == "dnb.com" for entry in filters)
 
     def test_yaml_sources_override(self):
         spec = {"search_sources": {"public": ["custom.com"]}}

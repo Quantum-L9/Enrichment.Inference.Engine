@@ -72,12 +72,13 @@ def _track_open(monkeypatch: pytest.MonkeyPatch, opened: list[int], fail_at: int
     real_open = os.open
     calls = 0
 
-    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+    def tracked_open(*args, **kwargs):
         nonlocal calls
         calls += 1
         if calls == fail_at:
             raise OSError(errno.EACCES, "injected native descriptor open failure")
-        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        # The caller's own arguments: a mode invented here would be the one used.
+        descriptor = real_open(*args, **kwargs)
         st = _REAL_FSTAT(descriptor)
         _OPENED_IDENTITY[descriptor] = (st.st_dev, st.st_ino)
         opened.append(descriptor)

@@ -174,14 +174,15 @@ jobs:
           )
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "CEG_SUBJECT_SHA=$sha" >> "$GITHUB_ENV"
+      # Its installer and validator run in this job. trusted-checkout fetches the
+      # pin only if it is reachable from CEG's main (CodeQL #1755).
       - name: Checkout pinned native CEG subject
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@e065ed588d266687cdd5951cadd8cdd6b836df0c  # v2
         with:
           repository: Quantum-L9/Cognitive.Engine.Graphs
           ref: ${{ steps.ceg_pin.outputs.sha }}
           path: .ci-subjects/ceg
           token: ${{ secrets.SDK_TOKEN }}
-          persist-credentials: false
 
       - name: Prepare native CEG validator
         shell: bash

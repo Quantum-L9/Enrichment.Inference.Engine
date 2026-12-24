@@ -46,10 +46,11 @@ _SEMVER = re.compile(
 _VersionPrecedence = tuple[tuple[tuple[int, str], ...], bool, tuple[tuple[bool, int, str], ...]]
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 # Modes of what the publication store creates: nothing for others, and no
-# write bit on what is published. Group keeps read (and traverse), as the
-# installed-revision contract has always granted.
+# write bit on what is published. Files are the owner's alone: the user that
+# publishes is the user that reads them back, so the group needs no access to
+# them. Directories keep the group traverse of the installed-revision contract.
 _STORE_DIRECTORY_MODE = 0o750
-_PUBLISHED_FILE_MODE = 0o440
+_PUBLISHED_FILE_MODE = 0o400
 _INSTALLED_REVISION_MODE = 0o550  # read/traverse for owner and group; no write
 _STAGING_DIRECTORY_MODE = 0o700
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
