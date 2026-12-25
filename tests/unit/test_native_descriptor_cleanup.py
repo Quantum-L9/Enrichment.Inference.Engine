@@ -1,4 +1,4 @@
-"""Exercise native descriptor ownership with real Linux descriptors and failures.
+"""Exercise native descriptor ownership with real descriptors and failures.
 
 L9_META:
   tier: 2
@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import sys
 
 import pytest
 
@@ -22,6 +23,9 @@ from scripts import domain_spec_operator as operator
 _REAL_FSTAT = os.fstat
 # File identity (st_dev, st_ino) of every descriptor the tracked open handed out.
 _OPENED_IDENTITY: dict[int, tuple[int, int]] = {}
+# Where the platform lists this process's descriptors. macOS has no procfs; this is
+# the same choice CPython's own test.support.os_helper.fd_count makes.
+_FD_DIRECTORY = "/dev/fd" if sys.platform == "darwin" else "/proc/self/fd"
 
 
 def _fd_snapshot() -> set[int]:
@@ -32,10 +36,10 @@ def _fd_snapshot() -> set[int]:
     descriptors are excluded: background threads (the OpenTelemetry gRPC
     exporter retrying its collector, for one) open and close them on their own
     schedule, which made a whole-process comparison fail at random. The
-    transient descriptor used to enumerate procfs itself is ignored too.
+    transient descriptor used to enumerate the listing itself is ignored too.
     """
     descriptors: set[int] = set()
-    for name in os.listdir("/proc/self/fd"):
+    for name in os.listdir(_FD_DIRECTORY):
         descriptor = int(name)
         try:
             mode = os.fstat(descriptor).st_mode
