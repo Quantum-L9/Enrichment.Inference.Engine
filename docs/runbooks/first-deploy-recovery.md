@@ -8,6 +8,12 @@ every host step is a protected-host action on C2, the host EIE deploys to (l9-de
 approval (the same protection Cursor-Governance `rules/93-c1-server-protection` gives C1). No agent
 runs them.
 
+**Production only.** Staging runs beside it on C2 under names of its own:
+`enrichment-inference-engine-staging-app-1`, `enrichment-inference-engine-staging-postgres`,
+`enrichment-inference-engine-staging-redis` and
+`/srv/l9/backups/enrichment-inference-engine/staging/`. After a failed staging deploy, never run a
+command below as written: it acts on production.
+
 The cross-service procedure, and why rollback cannot apply, are in Quantum-L9/Constellation.Gate
 `docs/runbooks/l9-deploy-go-live.md`, section 6. l9-deploy paths below are at
 `Quantum-L9/l9-deploy@4ddb811e126e8b1293cfbdb33347629f8e4af3c5`. EIE paths are in this
@@ -21,10 +27,10 @@ repository.
   none.
 - **The database is never rolled back.** The receipt says so: "database state was not
   automatically rolled back" (`engine.py:670`). EIE's migration is declared not rollback-safe
-  (`.l9/deployment.yaml:115-116`).
+  (`.l9/deployment.yaml` `migrations.rollback_safe`).
 - **Restoring the pre-deploy dump is the recovery point.** The pre-deploy backup is the only
   recovery point that predates the migration. l9-deploy restores it only into a throwaway container
-  (`restore_test_command`, `.l9/deployment.yaml:187-205`; l9-deploy `docs/runbooks/restore.md:14-20`),
+  (`.l9/deployment.yaml` `backup.restore_test_command`; l9-deploy `docs/runbooks/restore.md:14-20`),
   never into `enrichment-inference-engine-postgres`.
 - **No workflow can act on this target.** Backup, Backup Verification and the restore test all
   require a release currently running (`cli.py:429-442`, `:446-489`). A failed first deploy never
@@ -39,10 +45,10 @@ The plan runs (`src/l9_deploy/planning/planner.py:201-232`):
 | # | Step | Effect on EIE's state | Evidence |
 |---|---|---|---|
 | 1 | `verify`, `configure`, `conformance` | host configuration only | `engine.py:381-393` |
-| 2 | `backup` | `pg_dump` of `enrich` to `/srv/l9/backups/enrichment-inference-engine/production/<request_id>.sql.gz`, plus `.sha256`; verified, or the deploy aborts | `.l9/deployment.yaml:162-186`; `engine.py:394-416` |
+| 2 | `backup` | `pg_dump` of `enrich` to `/srv/l9/backups/enrichment-inference-engine/production/<request_id>.sql.gz`, plus `.sha256`; verified, or the deploy aborts | `.l9/deployment.yaml` `backup`; `engine.py:394-416` |
 | 3 | `pull`, `render` | image pulled; `compose.yaml` rewritten | `engine.py:417-442` |
-| 4 | `migration` | `alembic upgrade head` with the release image, **before** the container starts | `.l9/deployment.yaml:101-116`; `engine.py:443-449`; l9-deploy `src/l9_deploy/execution/migrations.py:28-52` |
-| 5 | `deploy` | `enrichment-inference-engine-app-1` started; its entrypoint runs `alembic upgrade head` again (a no-op), then serves and writes | `engine.py:450-460`; `.l9/deployment.yaml:104-105` |
+| 4 | `migration` | `alembic upgrade head` with the release image, **before** the container starts | `.l9/deployment.yaml` `migrations`; `engine.py:443-449`; l9-deploy `src/l9_deploy/execution/migrations.py:28-52` |
+| 5 | `deploy` | `enrichment-inference-engine-app-1` started; its entrypoint runs `alembic upgrade head` again (a no-op), then serves and writes | `engine.py:450-460`; `.l9/deployment.yaml` `migrations` |
 | 6 | `health`, `promote`, `cleanup` | runtime state written only at `promote` | `engine.py:461-546` |
 
 Alembic runs every pending revision inside one transaction (`migrations/env.py:46-62`), and
@@ -81,7 +87,7 @@ and must not be used). The operator, on C2, under explicit approval:
 
 ```bash
 docker inspect --format '{{.Config.Image}} {{.Image}}' enrichment-inference-engine-app-1   # record for the incident
-docker stop --time 30 enrichment-inference-engine-app-1    # runtime.stop_grace_seconds, .l9/deployment.yaml:42
+docker stop --time 30 enrichment-inference-engine-app-1    # .l9/deployment.yaml runtime.stop_grace_seconds
 docker rm enrichment-inference-engine-app-1
 ```
 
@@ -96,16 +102,16 @@ f=/srv/l9/backups/enrichment-inference-engine/production/<request_id>.sql.gz
 ```
 
 - **Name the file by `request_id`.** The contract's own `verify_command` and
-  `restore_test_command` pick the *newest* `*.sql.gz` (`.l9/deployment.yaml:184`, `:195`). Name the
-  file explicitly instead, so a later dump cannot be mistaken for this one.
-- **What `l9-backup-verify` checks.** It is the same command both of those run (`:186`, `:196`).
+  `restore_test_command` pick the *newest* `*.sql.gz`. Name the file explicitly instead, so a later
+  dump cannot be mistaken for this one.
+- **What `l9-backup-verify` checks.** It is the same command both of those run.
   It requires a non-empty file, `sha256sum --check "$f.sha256"` against the digest the backup
-  wrote (`:178`), and `gzip -t` (l9-deploy `ansible/roles/backup_agent/files/l9-backup-verify:14-17`).
-- **Completeness.** Confirm the dump finished, as the backup did when it was written (`:176`):
+  wrote, and `gzip -t` (l9-deploy `ansible/roles/backup_agent/files/l9-backup-verify:14-17`).
+- **Completeness.** Confirm the dump finished, as the backup did when it was written:
   `gzip -dc "$f" | tail -n 5 | grep -q 'PostgreSQL database dump complete'`.
 - **Recommended: rehearse the restore** on an isolated copy. Run `restore_test_command`
-  (`.l9/deployment.yaml:190-205`) with `f` set to this file instead of the newest. It loads the dump
-  into a network-less `postgres:16` container and removes it. On a true first adoption the dump can
+  (`.l9/deployment.yaml` `backup`) with `f` set to this file instead of the newest. It loads the
+  dump into a network-less `postgres:16` container and removes it. On a true first adoption the dump can
   be of an empty database. Its `convergence_runs` check then fails by design, and only the load
   matters.
 
@@ -114,8 +120,8 @@ Any failure here stops the procedure. Do not restore an unverified dump.
 ## Step 4. Restore the dump into `enrichment-inference-engine-postgres` (protected-host action)
 
 The dump is plain SQL taken with `--no-owner --no-privileges` and **without** `--clean`
-(`.l9/deployment.yaml:174`). So it must be loaded into an empty database. Keep the failed database
-for incident evidence by renaming it, not dropping it.
+(`.l9/deployment.yaml` `backup.command`). So it must be loaded into an empty database. Keep the
+failed database for incident evidence by renaming it, not dropping it.
 
 **Precondition.** Role `enrich` must be able to rename and create databases. With the official
 image provisioned as `POSTGRES_USER=enrich` (Gate runbook, section 1, step 3) it is the superuser.
@@ -150,9 +156,9 @@ which statement failed:
 - `enrich_failed_${ts}` and no `enrich`: the create failed. Rename it back.
 - Both: the load failed. Use the recovery below.
 
-- **The load line** is the restore test's (`.l9/deployment.yaml:203`) with the target changed from
-  the throwaway container's `postgres` database to the live `enrich`. It runs through the
-  container's local socket, so no credential is on any command line (`:158-161`).
+- **The load line** is the restore test's (`.l9/deployment.yaml` `backup.restore_test_command`) with
+  the target changed from the throwaway container's `postgres` database to the live `enrich`. It
+  runs through the container's local socket, so no credential is on any command line.
 - **If the rename fails** because sessions are still connected, find them with
   `select pid, application_name, client_addr from pg_stat_activity where datname = 'enrich'`. Do not
   terminate them blindly: a connection still open means something besides the removed container
@@ -208,7 +214,7 @@ pre-deploy backup is taken again, and this runbook applies again if that deploy 
 | 3. Verify the dump | operator, protected-host action | none on a failed first deploy (Backup Verification needs a running release) |
 | 4. Restore into `enrichment-inference-engine-postgres` | operator, protected-host action | none (l9-deploy restores only into an isolated container) |
 | 5. Alembic state | operator, protected-host action | none |
-| 6. Forward release | release owner, protected-environment approval | L9 Release / deploy-manual.yml |
+| 6. Forward release | release owner (dispatching it is the approval; l9-deploy ADR 0010) | L9 Release / deploy-manual.yml |
 
 A sanctioned l9-deploy teardown and live-restore action have been requested from l9-deploy's owner
 through the campaign CTO (lane A4-RECOVERY). When they ship, Steps 2 to 4 move to them, and this
