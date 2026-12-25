@@ -235,8 +235,22 @@ publishes.
 `production` or `staging`: it runs Core's release analysis, publishes one
 immutable image from `Dockerfile.prod`, and sends `l9.release.requested.v2` to
 l9-deploy, which validates the request against `.l9/deployment.yaml`
-(`l9.deployment-profile/v2`) and still requires its protected-environment
-approval.
+(`l9.deployment-profile/v2`) and then deploys it. No separate approval follows
+(l9-deploy ADR 0010): dispatching the workflow is the decision to deploy.
+
+Before you dispatch, the target's Infisical environment must hold these three
+addresses. The contract used to fix them; a release without one of them is
+refused by its service probes, but only after the database migration has run.
+
+| Variable | `prod` | `staging` |
+|---|---|---|
+| `REDIS_URL` | `redis://enrichment-inference-engine-redis:6379/0` | `redis://enrichment-inference-engine-staging-redis:6379/0` |
+| `GATE_URL` | `http://constellation-gate-app-1:9000` | `http://constellation-gate-staging-app-1:9000` |
+| `GATE_INTERNAL_URL` | `http://enrichment-inference-engine-app-1:8000` | `http://enrichment-inference-engine-staging-app-1:8000` |
+
+`DATABASE_URL` names `enrichment-inference-engine-postgres` in `prod` and
+`enrichment-inference-engine-staging-postgres` in `staging`, each with its own
+password. l9-deploy refuses any other host before the backup and the migration.
 
 ### Docker Build
 

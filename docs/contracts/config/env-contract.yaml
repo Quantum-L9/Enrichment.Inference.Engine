@@ -708,7 +708,8 @@ variables:
       this database does not answer.
       Not set in .l9/deployment.yaml: each environment's secret store holds it.
       A release whose DATABASE_URL is missing, or names another environment's
-      PostgreSQL, fails its migration or, after it, its service probe.
+      PostgreSQL, is refused when l9-deploy sets up the database, before the
+      backup and the migration.
     sensitive: true
     source: env
     example: postgresql+asyncpg://enrich:secret@db:5432/enrich
