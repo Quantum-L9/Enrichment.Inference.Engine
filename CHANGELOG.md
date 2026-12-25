@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A release rendered by today's l9-deploy keeps its telemetry.** l9-deploy (ADR 0030) names the
+  collector's HTTP port and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. EIE sent gRPC to whatever
+  address it was given, so its next release would have lost every trace and metric with the collector
+  running. EIE now sends OTLP over HTTP when the deployment asks for it, and gRPC as before otherwise.
+- **Telemetry names the running release.** The service name, version, environment and commit that
+  l9-deploy declares win over EIE's own defaults; the version was recorded as `unknown`.
+- The deployment contract turns FastAPI's own exporter off, so nothing is sent twice.
+
 ## [3.1.1] - 2026-12-24 — Production on the rebuilt C2
 
 Patch release, and the first that can deploy to the rebuilt C2. It also carries every fix

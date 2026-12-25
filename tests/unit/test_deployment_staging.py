@@ -53,6 +53,8 @@ PRODUCTION_ENVIRONMENT = {
     "CONVERGE_GRAPH_SYNC_ENABLED": "false",
     "L9_SONAR_MODEL_CLAMP": "sonar",
     "L9_SONAR_CONTEXT_CLAMP": "low",
+    # EIE sends its own telemetry; FastAPI's exporter beside it would send everything twice.
+    "FASTAPI_OTEL_AUTO_CONFIGURE": "false",
 }
 
 
