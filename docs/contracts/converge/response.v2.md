@@ -428,3 +428,39 @@ section applies instead, because `observed` could hide a value the answer rests 
 
 A response that names an input without an entry is not valid. The producer fails it
 (section 6).
+
+## 14. Revision 5 (2026-12-25, additive)
+
+The constant stays `eie.converge.response/v2`. Every state, `unknown_reason` and
+refusal code is unchanged, and a consumer that ignores unknown members reads every
+response exactly as before.
+
+### 14.1 `field_evidence[*].disputed_properties`
+
+A list whose declaration gives its elements optional number properties (for PlasticOS,
+the melt flow and density bounds of a polymer line) is agreed on without them. Each
+number is then voted on by itself among the replies that agreed. One that too few of
+them state alike is left out of the element.
+
+**A missing bound may be read as "no limit", which no reply said.** So the entry names
+each number left out. The member is an optional non-empty array, present only on an
+`external_claim` a provider pass produced:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `element` | object | The element as agreed, without its optional numbers. |
+| `property` | string | The number left out. |
+| `values` | array of number | Every value the agreeing replies stated for it. |
+
+A consumer must not store or show the bound as open while it is named here. `state`,
+`admitted` and `confidence` are those of the value without the disputed number.
+
+An optional number a reply states in a form that is not a number ("0.3 g/10min", NaN,
+true) is dropped before the vote, as if that reply had not stated it. Text and required
+properties say what the element is: replies that differ there are `conflicting`, as before.
+
+### 14.2 `convergence_reason: only_computed_fields_missing`
+
+Every requested field a provider can answer is ready, and the rules did not derive the
+rest. The run makes no further provider call. The missing fields stay `unknown` with
+`no_evidence`.

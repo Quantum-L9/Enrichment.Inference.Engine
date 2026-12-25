@@ -136,6 +136,151 @@ async def test_a_researched_line_is_asked_in_units_and_never_sent(tmp_path: Path
     assert "processed_polymers" not in row
 
 
+# ── Replies that differ in what a line accepts ───────────────────────────────
+
+# Enough fields for the planner to compare several replies in one pass.
+WIDE = {
+    "processed_polymers": "list",
+    "contamination_tolerance": "float",
+    "capacity_tons_month": "float",
+    "tier": "string",
+    **dict.fromkeys(
+        ["website", "phone", "email", "city", "process_type", "feedstock_type"], "string"
+    ),
+}
+
+
+async def _disagreeing(lines: list[Any]) -> Any:
+    replies = [
+        {
+            "confidence": 0.95,
+            "subject": {"name": "Acme"},
+            "fields": {
+                "processed_polymers": line if isinstance(line, list) else [line],
+                "contamination_tolerance": 2.0,
+                "capacity_tons_month": 900.0,
+            },
+        }
+        for line in lines
+    ]
+    return await _converge(
+        *replies,
+        entity={"id": "res.partner:1", "name": "Acme"},
+        schema=WIDE,
+        spec=SPEC,
+        rules=SPEC["inference_rules"],
+        hints=enrichment_hints_for(CONFIG, "Facility"),
+        max_passes=3,
+    )
+
+
+HDPE = {"code": "HDPE", "direction": "in"}
+
+
+async def test_a_disputed_bound_costs_the_bound_not_the_line_or_the_tier() -> None:
+    """F-634-2: every reply names HDPE; no two state the same highest melt flow."""
+    lines = [{**HDPE, "mfi_min": 0.3, "mfi_max": 0.8 + i} for i in range(12)]
+    response, sent = await _disagreeing(lines)
+    assert response.fields["processed_polymers"] == [{**HDPE, "mfi_min": 0.3}]
+    assert response.fields["tier"] == "tier_1"
+    entry = (response.field_evidence or {})["processed_polymers"]
+    assert (entry["state"], entry["admitted"], entry["confidence"]) == (
+        "external_claim",
+        True,
+        0.95,
+    )
+    # "No bound" means "no limit" to a reader, so the dispute is stated beside the value.
+    (disputed,) = entry["disputed_properties"]
+    assert (disputed["element"], disputed["property"]) == (HDPE, "mfi_max")
+    assert len(disputed["values"]) > 1 and set(disputed["values"]) <= {x["mfi_max"] for x in lines}
+    # What 0.6.5, which knew no bounds, spent on the same replies.
+    assert len(sent) == 4
+
+
+async def test_a_bound_most_replies_omit_is_left_out_and_stated() -> None:
+    lines = [{**HDPE, "mfi_max": 0.8} if i % 3 == 0 else HDPE for i in range(12)]
+    response, _ = await _disagreeing(lines)
+    assert response.fields["processed_polymers"] == [HDPE]
+    assert response.fields["tier"] == "tier_1"
+    (disputed,) = (response.field_evidence or {})["processed_polymers"]["disputed_properties"]
+    assert (disputed["property"], disputed["values"]) == ("mfi_max", [0.8])
+
+
+async def test_agreed_bounds_are_kept_and_nothing_is_disputed() -> None:
+    line = {**HDPE, "mfi_min": 0.3, "mfi_max": 0.8, "density_min": 0.94, "density_max": 0.97}
+    response, _ = await _disagreeing([line] * 12)
+    assert response.fields["processed_polymers"] == [line]
+    assert "disputed_properties" not in (response.field_evidence or {})["processed_polymers"]
+
+
+@pytest.mark.parametrize("name", ["code", "direction"])
+async def test_replies_about_different_lines_still_conflict(name: str) -> None:
+    """Only a number qualifies a line. What the line is must be agreed on."""
+    lines = [{**HDPE, name: f"{name}-{i}"} for i in range(12)]
+    response, _ = await _disagreeing(lines)
+    assert "processed_polymers" not in response.fields and "tier" not in response.fields
+    assert (response.field_evidence or {})["processed_polymers"]["state"] == "conflicting"
+
+
+@pytest.mark.parametrize("bad", ["0.3 g/10min", "low", float("nan"), float("inf"), True, [0.3], {}])
+async def test_an_unusable_bound_costs_the_bound_not_the_line(bad: Any) -> None:
+    """F-634-3."""
+    response, _ = await _research(
+        {"processed_polymers": [{**HDPE, "form": "Regrind", "mfi_min": bad, "mfi_max": 0.8}]},
+        {"processed_polymers": "list"},
+    )
+    assert response.fields["processed_polymers"] == [{**HDPE, "form": "Regrind", "mfi_max": 0.8}]
+
+
+async def test_a_line_without_its_code_is_still_refused() -> None:
+    response, _ = await _research(
+        {"processed_polymers": [{"direction": "in", "mfi_min": 0.3}]},
+        {"processed_polymers": "list"},
+    )
+    assert "processed_polymers" not in response.fields
+
+
+@pytest.mark.parametrize("bad", ["0.3 g/10min", False])
+async def test_the_rules_read_a_callers_line_with_an_unusable_bound(bad: Any) -> None:
+    response, _ = await _converge(
+        {
+            "confidence": 0.95,
+            "subject": {"name": "Acme"},
+            "fields": {"capacity_tons_month": 900.0},
+        },
+        entity={
+            "id": "res.partner:1",
+            "name": "Acme",
+            "processed_polymers": [{"code": "HDPE", "mfi_min": bad}],
+            "contamination_tolerance": 2.0,
+        },
+        schema={"capacity_tons_month": "float", "tier": "string"},
+        spec=SPEC,
+        rules=SPEC["inference_rules"],
+        hints=enrichment_hints_for(CONFIG, "Facility"),
+    )
+    assert response.fields["tier"] == "tier_1"
+
+
+async def test_a_tier_no_rule_gives_costs_no_second_call() -> None:
+    """F-634-4: everything a provider can answer is ready after one reply."""
+    response, sent = await _converge(
+        {
+            "confidence": 0.95,
+            "subject": {"name": "Acme"},
+            "fields": {"capacity_tons_month": 100.0, "website": "acme.example"},
+        },
+        entity={"id": "res.partner:1", "name": "Acme"},
+        schema={"capacity_tons_month": "float", "website": "string", "tier": "string"},
+        spec=SPEC,
+        rules=SPEC["inference_rules"],
+        hints=enrichment_hints_for(CONFIG, "Facility"),
+        max_passes=3,
+    )
+    assert len(sent) == 1 and "tier" not in response.fields
+    assert response.convergence_reason == "only_computed_fields_missing"
+
+
 # ── approved_research_fields is the CRM's ────────────────────────────────────
 
 

@@ -159,10 +159,11 @@ async def test_a_rule_that_does_not_fire_leaves_the_tier_unknown() -> None:
     response, _ = await _tier(100, capacity_tons_month="float")
     assert response.fields == {"capacity_tons_month": 100.0}
     assert (response.field_evidence or {})["tier"]["state"] == "unknown"
-    # It still counts as not ready, and costs one follow-up, not a second pass.
+    # It still counts as not ready, but no provider can supply it: no second call.
     response, sent = await _tier(100, passes=3, capacity_tons_month="float")
     tracking = (response.feature_vector or {})["confidence_tracking"]
-    assert tracking["converged"] is False and len(sent) == 2
+    assert tracking["converged"] is False and len(sent) == 1
+    assert response.convergence_reason == "only_computed_fields_missing"
 
 
 async def test_only_computed_fields_run_the_rules_and_ask_no_provider() -> None:

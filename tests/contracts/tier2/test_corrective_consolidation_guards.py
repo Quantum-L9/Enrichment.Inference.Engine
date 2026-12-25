@@ -264,6 +264,10 @@ def test_a_prerequisite_outside_the_callers_schema_never_reaches_the_planner(
 
     monkeypatch.setattr(MetaPromptPlanner, "plan_pass", _spy)
     base = next(c for c in CASES if c.name == "unresolved_required")
+    # A weak first answer is what buys the second pass; `tier` alone would not.
+    base = Case(
+        base.name, {1: {"region": ("EU", 0.5)}, 2: {"region": ("EU", 0.95)}}, base.spec, base.schema
+    )
     with monkeypatch.context() as scoped:
         arm = _run(base, signal=True, monkeypatch=scoped)
     assert arm.provider_calls >= 2 and len(seen) >= 2

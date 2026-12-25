@@ -278,6 +278,21 @@ def add_input_evidence(
     return frozenset(added)
 
 
+def attach_disputed_properties(
+    evidence: Mapping[str, dict[str, Any]],
+    disputed_by_pass: Mapping[int, Mapping[str, list[dict[str, Any]]]],
+    produced: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Name, on a value the replies agreed on, the numbers they did not (section 14)."""
+    for name, entry in evidence.items():
+        record = produced.get(name)
+        if record is None or record["source"] != CONSENSUS_SOURCE:
+            continue
+        disputed = disputed_by_pass.get(record["pass_number"], {}).get(name)
+        if disputed:
+            entry["disputed_properties"] = [dict(item) for item in disputed]
+
+
 def proposed_evidence(
     evidence: Mapping[str, dict[str, Any]],
     *,

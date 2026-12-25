@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Staging on C2 (#635).** `targets.staging` deploys beside production with its own container,
+  PostgreSQL, Redis, volumes, secret store environment and backup folder. Its databases are
+  created by the deployment, like production's. **L9 Release** offers `staging`; both targets
+  need a `v<MAJOR.MINOR.PATCH>` tag.
+
 ### Changed
 - **Before deploying this release.** In this order:
   1. Deliver the graph writes still queued in `graph_sync_intents`, held ones
@@ -32,6 +38,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     it, so it can be neither requested nor sent.
   - Contract: `docs/contracts/data/graph-schema.yaml` 2.2.0 (`line_facts`),
     pinned by `tests/contracts/test_plasticos_line_facts_and_computed_tier.py`.
+- **Three addresses move from the deployment contract to the secret store, for production too
+  (#635).** Set them in Infisical before dispatching the next release to either environment:
+
+  | Variable | `prod` | `staging` |
+  |---|---|---|
+  | `REDIS_URL` | `redis://enrichment-inference-engine-redis:6379/0` | `redis://enrichment-inference-engine-staging-redis:6379/0` |
+  | `GATE_URL` | `http://constellation-gate-app-1:9000` | `http://constellation-gate-staging-app-1:9000` |
+  | `GATE_INTERNAL_URL` | `http://enrichment-inference-engine-app-1:8000` | `http://enrichment-inference-engine-staging-app-1:8000` |
+
+  A release without one of them is refused by its service probes and not promoted, but the
+  database migration has already run by then and is not undone. Staging's `DATABASE_URL` names
+  the host `enrichment-inference-engine-staging-postgres` and has a password of its own.
+- **Converge stops when only computed fields are missing. No flag.** Once every field a provider
+  can answer is ready, a field no rule derived costs no further provider call. The
+  `convergence_reason` is `only_computed_fields_missing`.
+
+### Fixed
+- **Replies that differ in a line's number no longer lose the line. No flag.**
+  - Replies agree on a list element without its optional numbers; each number is then voted on by
+    itself. One without enough agreement is left out and named in the new, optional
+    `field_evidence[*].disputed_properties`, because a missing bound reads as "no limit".
+  - An optional number that cannot be read ("0.3 g/10min", NaN, true) costs that number, not the
+    whole list. This holds for a provider's line and for the caller's own.
+  - What an element is (its text and its required properties) must still be agreed on.
+  - Contract: `docs/contracts/converge/response.v2.md` Revision 5 (section 14).
 
 ## [3.1.1] - 2026-12-24 — Production on the rebuilt C2
 
