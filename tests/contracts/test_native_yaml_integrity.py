@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -274,14 +275,22 @@ def test_hosted_native_jobs_provision_pinned_real_ceg_subject(workflow_name, job
     ]
     assert len(checkouts) == 1
     checkout = checkouts[0]
-    # actions/checkout v7.0.1, pinned by commit SHA (the tag is the trailing comment in the workflow).
-    assert checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+    if workflow_name == "l9-contract-control.yml":
+        # Core's trusted-checkout: refuses a revision that is not on CEG's main,
+        # and never leaves a credential in the checkout (alert #1755).
+        action, _, revision = checkout["uses"].partition("@")
+        assert action == "Quantum-L9/l9-ci-core/.github/actions/trusted-checkout"
+        assert re.fullmatch(r"[0-9a-f]{40}", revision)
+    else:
+        # actions/checkout v7.0.1, pinned by commit SHA (the tag is the trailing
+        # comment in the workflow).
+        assert checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        assert checkout["with"]["persist-credentials"] is False
     assert checkout["with"]["ref"] == "${{ steps.ceg_pin.outputs.sha }}"
     pin = next(step for step in steps if step.get("id") == "ceg_pin")
     assert steps.index(pin) < steps.index(checkout)
     assert "tests/contracts/ceg_revision.py" in pin["run"]
     assert checkout["with"]["path"] == ".ci-subjects/ceg"
-    assert checkout["with"]["persist-credentials"] is False
     preparation = next(step for step in steps if step.get("name") == "Prepare native CEG validator")
     assert steps.index(checkout) < steps.index(preparation)
     run = preparation["run"]

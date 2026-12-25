@@ -10,14 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **Before deploying this release (2026-12-23).** In this order:
+- **Before deploying this release.** In this order:
   1. Deliver the graph writes still queued in `graph_sync_intents`, held ones
      included, while cartridge 0.6.5 is served. A write recorded under 0.6.5 ends
      `refused:contract_changed` once 0.6.6 is served.
-  2. Run migration 010 before the new code. Roll back in the opposite order.
-  3. Supply PostgreSQL and `PERPLEXITY_API_KEY`: without either the node is not
-     ready, and the post-deploy probe fails the release.
-  4. Move every caller that pins a cartridge version to 0.6.6. A pin on 0.6.5
+  2. Move every caller that pins a cartridge version to 0.6.6. A pin on 0.6.5
      gets `cartridge_pin_mismatch`. EIE serves one version, so a consumer must
      accept 0.6.6 before this release serves it.
 - **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
@@ -26,21 +23,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and `density_max`, on the item and in `edgeproperties`. EIE declares them and
     copies none from a material profile. A researched line has no `line_id`, so
     it stays evidence and is never sent.
-  - `tier` is `managed_by: computed`: no provider is asked for it, and one a
-    reply volunteers is dropped. `material_grade` is not: the rules grade HDPE
-    only, and a source may state a grade.
+  - `tier` is `managed_by: computed`: converge and the sweep ask no provider for
+    it, and drop one a reply volunteers. `material_grade` is not: the rules grade
+    HDPE only, and a source may state a grade.
+  - The `enrich` action does not read the cartridge. A request that names `tier`
+    there still gets the provider's answer; it writes no graph row.
   - CEG's `approved_research_fields` is written by the CRM. EIE does not declare
     it, so it can be neither requested nor sent.
   - Contract: `docs/contracts/data/graph-schema.yaml` 2.2.0 (`line_facts`),
     pinned by `tests/contracts/test_plasticos_line_facts_and_computed_tier.py`.
-- **Readiness, limits and deployment defaults follow what the node needs
-  (2026-12-23, #625).**
-  - `GET /api/v1/ready` fails when PostgreSQL does not answer within 2 s or the
-    selected provider has no key. Redis stays optional. EIE registers this path
-    with Gate instead of `/api/v1/health`, and `post_deploy` probes it.
-  - `.l9/deployment.yaml` sets `CONVERGE_GRAPH_SYNC_ENABLED=false`,
-    `L9_SONAR_MODEL_CLAMP=sonar` and `L9_SONAR_CONTEXT_CLAMP=low`.
-  - `Dockerfile.prod` names its user by uid (1000, unchanged).
+
+## [3.1.1] - 2026-12-24 — Production on the rebuilt C2
+
+Patch release, and the first that can deploy to the rebuilt C2. It also carries every fix
+merged since 3.1.0, which was tagged but never deployed.
+
+### Changed
+- **The deployment brings its own databases.** C2 was rebuilt on 2026-12-24 with an empty disk
+  and a new SSH host key. The contract pins that key and declares PostgreSQL 16 and Redis 7
+  under `targets.production.host.prerequisites`; l9-deploy creates them, with the `enrich` role
+  and database (l9-deploy ADR 0014, 0022, 0024).
+- **`DATABASE_URL` names a new host.** The containers are now
+  `enrichment-inference-engine-postgres` and `enrichment-inference-engine-redis`, because
+  l9-deploy accepts only names that carry the project id. In Infisical, `DATABASE_URL` is
+  `postgresql+asyncpg://enrich:<password>@enrichment-inference-engine-postgres:5432/enrich`.
+  A deploy with the old host stops before the image is pulled.
+- `docker: managed`, as l9-deploy ADR 0013 requires on C2.
 - **A published cartridge revision is parsed and validated once per identity,
   not on every load (2026-12-22, work package CIC01-C1). No flag.**
   - Every load still reads the pointer, the receipt and the spec bytes, hashes
@@ -55,55 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Contract: `docs/contracts/EIE_NATIVE_DOMAIN_SPEC.md` (*Native validation*).
 
 ### Fixed
-- **Every input a derived value names has its own evidence entry (2026-12-23,
-  #633). No flag.**
-  - A converge v2 or sweep answer named inputs the request had not asked for
-    without an entry, which the contract forbids, so a strict consumer refused the
-    whole answer.
-  - Such an input is now stated as what the rule read, always `admitted: false`,
-    and as `conflicting` when the request observed another value. An answer that
-    still lacks one fails.
-  - A proposal lists such an input only when the request observed it, and names a
-    dispute about its value among the review reasons.
-  - Contract: `docs/contracts/converge/response.v2.md` Revision 4 (section 13).
-- **Converge asks in units and admits only confident answers (2026-12-23, #632).
-  No flag.**
-  - A declared `unit` is stated in the question. A reply below the node's
-    `enrichment_hints.min_confidence`, or that states none, does not vote; it
-    stays evidence. "N/A" and similar text is no value unless a declared enum
-    member.
-  - A field declared `managed_by: computed` is a rule's alone. A synced line's
-    key and `provenance` are never asked for.
-  - One missing field costs one more request, not a second full pass.
-  - Contract: `docs/contracts/converge/response.v2.md` Revision 3 documents
-    `subject_check` and `mismatched_replies`; states and reasons are unchanged.
-- **A converge or sweep run shows providers only identity facts (2026-12-23,
-  #631). No flag.** Company and parent company name, site address, website, main
-  phone and source URLs, plus what providers returned earlier in the same run.
-  Every other request value still reaches inference. `enrich`, `enrichbatch` and
-  `discover` are unchanged, and a caller's `objective` is sent as written.
-- **A reply about another company never votes (2026-12-23, #628). No flag.**
-  - Each reply is asked for the name and city it found, compared with the
-    request's name, `parent_company` and city when the cartridge's `key_fields`
-    declare them. A mismatch stays evidence; a pass with no matching reply fails
-    `subject_mismatch`.
-  - What the request states wins over values found in earlier passes.
-- **A repeated, completed converge is answered from the store (2026-12-23, #630).
-  No flag.** The same idempotency key, record, cartridge and target fields return
-  the stored answer for 24 hours, with no provider call. Without Redis the request
-  runs as before. Contract: `docs/contracts/converge/v1.md` rule 4.
-- **A graph write Gate refuses for a missing permission is held, not ended
-  (2026-12-23, #626). No flag.**
-  - 401, 403 and 404 hold the write without spending an attempt until Gate admits
-    the tenant's sync again. 408 and 429 retry. Any other 4xx ends with Gate's
-    status and code.
-  - The caller's correlation id is stored on the intent (migration 010) and sent
-    on every `sync`.
-  - Contract: `docs/contracts/data/graph_sync_intents.md` (*Gate refusals*).
-- **EIE's own limits stop blocking accepted work (2026-12-23, #625). No flag.**
-  Health and readiness are never rate limited, and a `/v1/execute` call counts
-  only when no handler ran for it. A provider call EIE's own deadline cut short no
-  longer counts towards the circuit breaker.
 - **A node row whose id is outside its endpoint's ref namespace is no longer
   sent or retried (2026-12-22, work package CIC01-A5). No flag.**
   - CEG refuses such an id every time (pack 1.7.0) and answers a generic
@@ -122,6 +81,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     id. How a worker failure packet is classified is also unchanged.
   - Contract: `docs/contracts/data/graph_sync_intents.md` (*Ref namespace*)
     and `docs/contracts/dependencies/constellation-gate.yaml` (`sync.refusal`).
+
+- **Converge admits only what it can stand behind.** A reply that describes another company is
+  refused (#628). Values are asked for in units and only confident answers are admitted (#632).
+  Providers are shown identity facts only (#631). A derivation states evidence for every input
+  it names (#633).
+- A repeated, completed converge request is answered from the store instead of being researched
+  again (#630).
+- Readiness checks the database, and EIE's own limits no longer block work it accepted (#625).
+- A graph write that Gate refuses for a missing permission is held, and carries its correlation
+  id (#626).
 
 ## [3.1.0] - 2026-12-21 — PlasticOS relationship endpoint
 

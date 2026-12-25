@@ -86,52 +86,19 @@ jobs:
             echo "::error::this workflow accepts EIE against Constellation.Gate; called from '$GATE_SUBJECT_REPOSITORY'"
             exit 1
           fi
-      # Every checkout below reads a revision only after a step in this job
-      # proves it trusted (same pattern as l9-constellation-topology #177): a
-      # 40-hex value alone can still name a fork or refs/pull head, whose code
-      # would then run here beside SDK_TOKEN (CodeQL actions/untrusted-checkout).
-      # Trusted means this run's own commit in that repository (the caller's
-      # code that already loaded this workflow), or reachable from that
-      # repository's protected main. Anything else fails closed, and the
-      # checkout reads only the proof's output, never an input or env value.
-      - name: Prove the EIE revision is trusted
-        id: trusted_eie
-        env:
-          PROOF_REPOSITORY: Quantum-L9/Enrichment.Inference.Engine
-          PROOF_REVISION: ${{ inputs.eie_revision }}
-          GH_TOKEN: ${{ secrets.SDK_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$PROOF_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "::error::$PROOF_REPOSITORY revision is not an exact commit SHA: '$PROOF_REVISION'"
-            exit 2
-          }
-          if [[ "${GITHUB_REPOSITORY,,}" == "${PROOF_REPOSITORY,,}" && "$PROOF_REVISION" == "$GITHUB_SHA" ]]; then
-            echo "$PROOF_REPOSITORY $PROOF_REVISION is this run's own commit"
-          else
-            status="$(gh api "repos/$PROOF_REPOSITORY/compare/main...$PROOF_REVISION" --jq .status)" || {
-              echo "::error::cannot prove $PROOF_REPOSITORY $PROOF_REVISION is reachable from main"
-              exit 2
-            }
-            case "$status" in
-              identical|behind)
-                echo "$PROOF_REPOSITORY $PROOF_REVISION is reachable from main ($status)"
-                ;;
-              *)
-                echo "::error::$PROOF_REPOSITORY $PROOF_REVISION is not reachable from main (compare status: '$status'); refusing to check it out"
-                exit 2
-                ;;
-            esac
-          fi
-          echo "revision=$PROOF_REVISION" >> "$GITHUB_OUTPUT"
+      # Every checkout below is Core's trusted-checkout: the proof and the fetch in
+      # one step. A 40-hex value alone can still name a fork's or a pull request's
+      # commit, whose code would then run here beside SDK_TOKEN (CodeQL
+      # actions/untrusted-checkout). Trusted means this run's own commit in that
+      # repository (the caller's code that already loaded this workflow), or one
+      # reachable from that repository's default branch. Anything else fails closed
+      # before git runs, and no credential is left in a checkout.
       - name: Checkout EIE at eie_revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@e065ed588d266687cdd5951cadd8cdd6b836df0c # v2
         with:
           repository: Quantum-L9/Enrichment.Inference.Engine
-          ref: ${{ steps.trusted_eie.outputs.revision }}
+          ref: ${{ inputs.eie_revision }}
           token: ${{ secrets.SDK_TOKEN }}
-          persist-credentials: false
       - name: Read EIE's pinned CEG revision
         shell: bash
         run: |
@@ -151,83 +118,19 @@ jobs:
           cache-dependency-path: |
             uv.lock
             pyproject.toml
-      - name: Prove EIE's pinned CEG revision is trusted
-        id: trusted_ceg
-        env:
-          PROOF_REPOSITORY: Quantum-L9/Cognitive.Engine.Graphs
-          PROOF_REVISION: ${{ env.CEG_SUBJECT_SHA }}
-          GH_TOKEN: ${{ secrets.SDK_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$PROOF_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "::error::$PROOF_REPOSITORY revision is not an exact commit SHA: '$PROOF_REVISION'"
-            exit 2
-          }
-          if [[ "${GITHUB_REPOSITORY,,}" == "${PROOF_REPOSITORY,,}" && "$PROOF_REVISION" == "$GITHUB_SHA" ]]; then
-            echo "$PROOF_REPOSITORY $PROOF_REVISION is this run's own commit"
-          else
-            status="$(gh api "repos/$PROOF_REPOSITORY/compare/main...$PROOF_REVISION" --jq .status)" || {
-              echo "::error::cannot prove $PROOF_REPOSITORY $PROOF_REVISION is reachable from main"
-              exit 2
-            }
-            case "$status" in
-              identical|behind)
-                echo "$PROOF_REPOSITORY $PROOF_REVISION is reachable from main ($status)"
-                ;;
-              *)
-                echo "::error::$PROOF_REPOSITORY $PROOF_REVISION is not reachable from main (compare status: '$status'); refusing to check it out"
-                exit 2
-                ;;
-            esac
-          fi
-          echo "revision=$PROOF_REVISION" >> "$GITHUB_OUTPUT"
       - name: Checkout EIE's pinned Cognitive.Engine.Graphs peer
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@e065ed588d266687cdd5951cadd8cdd6b836df0c # v2
         with:
           repository: Quantum-L9/Cognitive.Engine.Graphs
-          ref: ${{ steps.trusted_ceg.outputs.revision }}
+          ref: ${{ env.CEG_SUBJECT_SHA }}
           path: .ci-subjects/ceg-peer
           token: ${{ secrets.SDK_TOKEN }}
-          persist-credentials: false
-      - name: Prove the calling Gate revision is trusted
-        id: trusted_gate
-        env:
-          PROOF_REPOSITORY: Quantum-L9/Constellation.Gate
-          PROOF_REVISION: ${{ github.sha }}
-          GH_TOKEN: ${{ secrets.SDK_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$PROOF_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "::error::$PROOF_REPOSITORY revision is not an exact commit SHA: '$PROOF_REVISION'"
-            exit 2
-          }
-          if [[ "${GITHUB_REPOSITORY,,}" == "${PROOF_REPOSITORY,,}" && "$PROOF_REVISION" == "$GITHUB_SHA" ]]; then
-            echo "$PROOF_REPOSITORY $PROOF_REVISION is this run's own commit"
-          else
-            status="$(gh api "repos/$PROOF_REPOSITORY/compare/main...$PROOF_REVISION" --jq .status)" || {
-              echo "::error::cannot prove $PROOF_REPOSITORY $PROOF_REVISION is reachable from main"
-              exit 2
-            }
-            case "$status" in
-              identical|behind)
-                echo "$PROOF_REPOSITORY $PROOF_REVISION is reachable from main ($status)"
-                ;;
-              *)
-                echo "::error::$PROOF_REPOSITORY $PROOF_REVISION is not reachable from main (compare status: '$status'); refusing to check it out"
-                exit 2
-                ;;
-            esac
-          fi
-          echo "revision=$PROOF_REVISION" >> "$GITHUB_OUTPUT"
       - name: Checkout the calling Constellation.Gate commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@e065ed588d266687cdd5951cadd8cdd6b836df0c # v2
         with:
           repository: Quantum-L9/Constellation.Gate
-          ref: ${{ steps.trusted_gate.outputs.revision }}
+          ref: ${{ github.sha }}
           path: .ci-subjects/gate-peer
-          persist-credentials: false
       # As ci.yml job `integration`: Neo4j Enterprise runs from this step so its
       # password is generated per run and masked before first use. Enterprise:
       # the seam test creates one database per disposable tenant.

@@ -6,6 +6,7 @@ Markers: unit
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -51,7 +52,7 @@ def test_tool_schema_has_meta_schema(tool_name: str, schema_path: Path) -> None:
     if not schema_path.exists():
         pytest.skip(f"Missing: {schema_path}")
     data = load_json(schema_path)
-    assert "$schema" in data and "json-schema.org" in data["$schema"]
+    assert urlsplit(data.get("$schema", "")).hostname == "json-schema.org"
 
 
 @pytest.mark.unit

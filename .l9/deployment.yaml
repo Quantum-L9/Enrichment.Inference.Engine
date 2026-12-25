@@ -28,8 +28,8 @@ project:
   id: enrichment-inference-engine
   repository: Quantum-L9/Enrichment.Inference.Engine
   owner_team: platform
-  # Durable state (converge results, sweeps, budget ledger) lives in an
-  # external PostgreSQL; the container holds none.
+  # Durable state (converge results, sweeps, budget ledger) lives in a
+  # PostgreSQL container beside the release; the release's own holds none.
   runtime_profile: stateful-container
 artifact:
   registry: ghcr.io
@@ -61,8 +61,8 @@ runtime:
     # must bind all interfaces. ingress none publishes no host port.
     HOST: 0.0.0.0
     L9_ENRICHMENT_PROVIDER: perplexity
-    # The operator-provisioned Redis (no credentials) on l9-runtime.
-    REDIS_URL: redis://eie-redis:6379/0
+    # The Redis declared under targets.production (no credentials, l9-runtime only).
+    REDIS_URL: redis://enrichment-inference-engine-redis:6379/0
     # Off until Gate owns both sweep actions and the flip is separately
     # authorized (docs/contracts/enrichment-sweep.md, "Rollout"). Pinned here,
     # not in Infisical, so turning it on is a reviewed change to this file.
@@ -132,10 +132,11 @@ migrations:
 storage:
   persistent_volumes: []
 services:
-  # Both are operator-provisioned containers on the external network
-  # l9-runtime with named volumes and no published host port (runbook,
-  # "Databases"). mode external: l9-deploy never creates them. The probes run
-  # inside the release container, which is on that network.
+  # Both are containers on the network l9-runtime with named volumes and no
+  # published host port, created from targets.production.host.prerequisites when
+  # absent and kept across releases. mode external: they are not part of the
+  # release's own Compose project. The probes run inside the release container,
+  # which is on that network.
   postgres:
     mode: external
     required: true
@@ -147,7 +148,7 @@ services:
         - enrichment-inference-engine-app-1
         - python
         - -c
-        - "import socket; socket.create_connection(('eie-postgres', 5432), 5).close()"
+        - "import socket; socket.create_connection(('enrichment-inference-engine-postgres', 5432), 5).close()"
       timeout_seconds: 15
       interval_seconds: 5
       attempts: 6
@@ -162,7 +163,7 @@ services:
         - enrichment-inference-engine-app-1
         - python
         - -c
-        - "import socket; socket.create_connection(('eie-redis', 6379), 5).close()"
+        - "import socket; socket.create_connection(('enrichment-inference-engine-redis', 6379), 5).close()"
       timeout_seconds: 15
       interval_seconds: 5
       attempts: 6
@@ -173,7 +174,7 @@ backup:
   # container exists, so it dumps through the database container itself: the
   # official postgres image trusts local-socket connections, so no credential
   # is on any command line, and its pg_dump matches the server version.
-  # Database and role are both `enrich` (runbook, "Databases").
+  # Database and role are both `enrich`, as the bootstrap below creates them.
   command:
     - sh
     - -c
@@ -186,7 +187,7 @@ backup:
       trap 'rm -f "$out.tmp"' EXIT
       # sh has no pipefail: the trailer check below is what refuses a dump
       # that pg_dump did not finish.
-      docker exec eie-postgres pg_dump --format=plain --no-owner --no-privileges -U enrich -d enrich | gzip > "$out.tmp"
+      docker exec enrichment-inference-engine-postgres pg_dump --format=plain --no-owner --no-privileges -U enrich -d enrich | gzip > "$out.tmp"
       test -s "$out.tmp"
       gzip -dc "$out.tmp" | tail -n 5 | grep -q 'PostgreSQL database dump complete'
       mv "$out.tmp" "$out"
@@ -234,21 +235,23 @@ targets:
   # (only 80 and 443 public; 22 from the private network or C1). Deploy order:
   # Gate live first, then CEG, then EIE.
   #
-  # host_key: C2's ed25519 host key after it was recreated and hardened
-  # (Provision Apply), as delivered by the CTO (2026-12-18), not taken from a
-  # first-contact scan. l9-deploy verifies the host against exactly this key;
-  # a changed key refuses the release.
+  # host_key: C2's ed25519 host key, read from C2 after it was rebuilt on
+  # 2026-12-24 (l9-deploy Host Ops Read run 51585438517). l9-deploy verifies the
+  # host against exactly this key; a changed key refuses the release.
   #
-  # docker: verify never changes the host's Docker. ingress: none publishes no
-  # host port at all (nothing binds 0.0.0.0 on C2); only Gate reaches EIE, over
-  # l9-runtime, and Caddy on C2 fronts Gate, not EIE. backup_tools: postgres
-  # installs /usr/local/sbin/l9-backup-verify, which the backup commands call.
+  # The rebuild emptied C2's disk, so what EIE needs there is declared under
+  # prerequisites and created by the deployment (l9-deploy ADR 0014, 0022, 0024);
+  # nothing is set up by hand. docker: managed, as ADR 0013 requires on C2.
+  # ingress: none publishes no host port at all (nothing binds 0.0.0.0 on C2);
+  # only Gate reaches EIE, over l9-runtime, and Caddy on C2 fronts Gate, not EIE.
+  # backup_tools: postgres installs /usr/local/sbin/l9-backup-verify, which the
+  # backup commands call.
   #
   # staging: not declared. l9-deploy now gives a non-production environment
   # its own Compose project (<project.id>-<environment>), but this profile's
   # health and service probes name the production container
-  # (enrichment-inference-engine-app-1) and the shared eie-postgres and
-  # eie-redis, and a v2 target cannot override them. A staging target here
+  # (enrichment-inference-engine-app-1) and the shared enrichment-inference-engine-postgres and
+  # enrichment-inference-engine-redis, and a v2 target cannot override them. A staging target here
   # would probe production's container and share production's database.
   production:
     server:
@@ -256,10 +259,57 @@ targets:
       ssh:
         user: l9deploy
         port: 22
-      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv
+      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFM29p3jRz8V87LTyq1szc+nTwJ3+ivR5bYpwuo7jALy
     host:
-      docker: verify
+      docker: managed
       backup_tools: postgres
+      # The names carry the project id because l9-deploy accepts no other owner.
+      prerequisites:
+        networks:
+          - name: l9-runtime
+        volumes:
+          - name: enrichment-inference-engine-postgres-data
+          - name: enrichment-inference-engine-redis-data
+        containers:
+          # The image the restore test uses, by the same digest.
+          - name: enrichment-inference-engine-postgres
+            image: postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+            network: l9-runtime
+            # The image wants a superuser password for its first start. This one is
+            # random and recorded nowhere: administration uses the server's own
+            # socket, inside the container.
+            command:
+              - sh
+              - -c
+              - POSTGRES_PASSWORD="$(head -c 32 /dev/urandom | base64)" exec docker-entrypoint.sh postgres
+            mounts:
+              - type: volume
+                source: enrichment-inference-engine-postgres-data
+                target: /var/lib/postgresql/data
+            # Creates the role and the empty database that DATABASE_URL names, with
+            # its password. Alembic (migrations above) makes the tables.
+            bootstrap:
+              kind: postgresql-database
+              role: enrich
+              database: enrich
+              dsn_env: DATABASE_URL
+          # redis:7-alpine, with the settings of docker-compose.prod.yml. It holds
+          # idempotency keys and event streams; nothing in it is authoritative.
+          - name: enrichment-inference-engine-redis
+            image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+            network: l9-runtime
+            command:
+              - redis-server
+              - --appendonly
+              - "yes"
+              - --maxmemory
+              - 256mb
+              - --maxmemory-policy
+              - allkeys-lru
+            mounts:
+              - type: volume
+                source: enrichment-inference-engine-redis-data
+                target: /data
     ingress:
       mode: none
       hostnames: []
