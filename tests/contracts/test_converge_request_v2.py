@@ -116,6 +116,19 @@ LIST_OF_MAPS = {
             {"name": "line_id", "type": "string"},
             {"name": "direction", "type": "string"},
             {"name": "form", "type": "string"},
+            *(
+                {
+                    "name": f"{fact}_{end}",
+                    "type": "float",
+                    "unit": unit,
+                    "description": f"{word} {label} this line accepts",
+                }
+                for fact, label, unit in (
+                    ("mfi", "melt flow index", "g/10min"),
+                    ("density", "density", "g/cm3"),
+                )
+                for end, word in (("min", "Lowest"), ("max", "Highest"))
+            ),
             {"name": "provenance", "type": "enum", "values": ["observed", "enriched"]},
         ],
     },

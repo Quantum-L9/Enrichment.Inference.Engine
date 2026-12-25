@@ -65,6 +65,7 @@ from .convergence.field_evidence import (
     RESPONSE_CONTRACT_V2,
     EvidenceContractError,
     add_input_evidence,
+    attach_disputed_properties,
     build_field_evidence,
     build_proposals,
     check_response_v2,
@@ -91,7 +92,13 @@ from .search_optimizer import (
     clamped_rate_per_1k,
     resolve_from_classification,
 )
-from .spec_types import SCALAR_ALIASES, SCALAR_TYPES, graph_only_properties, value_defects
+from .spec_types import (
+    SCALAR_ALIASES,
+    SCALAR_TYPES,
+    graph_only_properties,
+    value_defects,
+    without_unusable_numbers,
+)
 from .subject_check import (
     MISMATCHED,
     ExpectedSubject,
@@ -152,6 +159,10 @@ INFERENCE_SOURCE = "inference"
 DEADLINE_EXHAUSTED_REASON = "deadline_exhausted"
 # Stop reason when the planner authorized no provider variation for a pass.
 NO_VARIATIONS_AUTHORIZED = "no_variations_authorized"
+
+# Stop reason when every field a provider can answer is ready and the rules did
+# not derive the rest: asking again cannot change that.
+ONLY_COMPUTED_FIELDS_MISSING = "only_computed_fields_missing"
 # Stop reason when the graph-only toggle is OFF and every field the request named
 # is graph-only (lane L10-e): nothing can be served, and no pass runs. Also when
 # every field it named is a rule's to compute: the rules run, no provider is asked.
@@ -184,6 +195,8 @@ class PassResult:
     withheld_fields: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Per field, whether its replies described the requested company (subject_check).
     subject_notes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Per list field, the numbers its replies did not agree on (response v2 section 14).
+    disputed_properties: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # The enrichment pass's own outcome (F-003): a failed pass must not be
     # folded into a "completed" converge as though it had merely found nothing.
     state: str = "completed"
@@ -731,6 +744,9 @@ async def run_convergence_loop(
             "withheld_fields"
         ) or {}
         pass_result.subject_notes = (pass_response.feature_vector or {}).get("subject_notes") or {}
+        pass_result.disputed_properties = (pass_response.feature_vector or {}).get(
+            "disputed_properties"
+        ) or {}
 
         # Merge into accumulated state with per-field confidence. Provider
         # admission already checked these; the merge re-checks them so no
@@ -825,6 +841,14 @@ async def run_convergence_loop(
                 threshold=config.confidence_threshold,
                 summary=confidence_tracker.get_pass_summary(),
             )
+            break
+
+        # The rules have run over this pass's facts, and a pass asks only for
+        # requested fields, all of which are ready. Another call buys nothing.
+        missing = {n for n in required_fields or [] if not confidence_tracker.field_ready(n)}
+        if pass_result.state != "failed" and missing and missing <= computed:
+            state.convergence_reason = ONLY_COMPUTED_FIELDS_MISSING
+            logger.info(ONLY_COMPUTED_FIELDS_MISSING, pass_number=pass_num, fields=sorted(missing))
             break
 
         if pass_num >= 2 and not confidence_tracker.had_meaningful_improvement(
@@ -1171,8 +1195,16 @@ def _admitted_entity(
     for name, value in entity.items():
         defect = _type_defect(name, value, declarations)
         if defect is not None:
-            logger.warning("typed_state_entry_refused", origin="request", field=name, defect=defect)
-            admitted[name] = None
+            # A list element is held without an optional number that is unusable;
+            # any other defect holds the whole value.
+            usable = value
+            for decl in (declarations or {}).get(name, ()):
+                usable = without_unusable_numbers(usable, decl)
+            kept = _type_defect(name, usable, declarations) is None
+            logger.warning(
+                "typed_state_entry_refused", origin="request", field=name, defect=defect, kept=kept
+            )
+            admitted[name] = usable if kept else None
     return admitted
 
 
@@ -1782,6 +1814,11 @@ def _as_response_v2(
             evidence,
             {pr.pass_number: pr.subject_notes for pr in state.pass_results},
             _supplying_passes(produced, withheld),
+        )
+        attach_disputed_properties(
+            evidence,
+            {pr.pass_number: pr.disputed_properties for pr in state.pass_results},
+            produced,
         )
         proposed = proposed_evidence(
             evidence,

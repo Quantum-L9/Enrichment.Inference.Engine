@@ -6,8 +6,8 @@
 #           domains/<tenant>/spec.yaml `sync.endpoints[]`,
 #           Cognitive.Engine.Graphs engine/handlers.py handle_sync +
 #           engine/sync/generator.py SyncGenerator (the executor)
-# Version:  2.1.0
-# Updated:  2026-11-11
+# Version:  2.2.0
+# Updated:  2026-12-23
 # ═══════════════════════════════════════════════════════════════
 
 owner: Cognitive.Engine.Graphs (CEG)
@@ -94,9 +94,9 @@ tenants:
         entity_type: facilities
         idproperty: facility_id
         selected_when: >-
-          always: /v1/sync/facilities is the spec's only sync endpoint, so
-          resolve_graph_sync_contract rule 2 selects it whatever the caller's
-          node_label is (Account, none, or any other label)
+          always: /v1/sync/facilities is the spec's only endpoint that syncs a
+          node (targetnode), so resolve_graph_sync_contract rule 2 selects it
+          whatever the caller's node_label is (Account, none, or any other label)
     child_nodes:   # MERGEd by CEG from an endpoint's childsync, never synced directly
       - label: PolymerFamily
         idproperty: code
@@ -121,7 +121,21 @@ tenants:
           []; an admitted [] is sent as []. Shaper:
           app/engines/polymer_capability.py; pinned by
           tests/contracts/test_processes_line_identity_contract.py.
-    asserted_relationships: []   # the EIE plasticos spec declares no targetedge endpoint and no ontology edges
+        line_facts: >-
+          CEG's line also stores what the line accepts: mfi_min, mfi_max,
+          density_min and density_max, both ends included, an absent bound open.
+          EIE's cartridge (0.6.6) declares them as CEG does and copies none from
+          a material profile. A line a provider describes has no line_id, so it
+          stays evidence in the converge answer and is never sent. Pinned by
+          tests/contracts/test_plasticos_line_facts_and_computed_tier.py.
+    asserted_relationships: []   # none is sent today, so the live graph holds none
+    declared_not_sent:
+      TRANSACTED_WITH: >-
+        One observed trade per ordered Facility pair, declared as the targetedge
+        endpoint /v1/sync/transacted-with and as an ontology edge since cartridge
+        0.6.5. Nothing is sent while L9_OBSERVED_ASSOCIATION_INGEST_ENABLED and
+        OBSERVED_ASSOCIATION_SEND_ENABLED are off (both default off). Contract:
+        docs/contracts/observed-association-ingest.md.
     not_written_by_eie: >-
       CEG's polymerfamilies, materialforms, supply-opportunities and
       buyer-demands endpoints target nodes EIE does not enrich; since spec

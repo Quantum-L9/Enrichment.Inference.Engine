@@ -9,6 +9,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Staging on C2 (#635).** `targets.staging` deploys beside production with its own container,
+  PostgreSQL, Redis, volumes, secret store environment and backup folder. Its databases are
+  created by the deployment, like production's. **L9 Release** offers `staging`; both targets
+  need a `v<MAJOR.MINOR.PATCH>` tag.
+
+### Changed
+- **Before deploying this release.** In this order:
+  1. Deliver the graph writes still queued in `graph_sync_intents`, held ones
+     included, while cartridge 0.6.5 is served. A write recorded under 0.6.5 ends
+     `refused:contract_changed` once 0.6.6 is served.
+  2. Move every caller that pins a cartridge version to 0.6.6. A pin on 0.6.5
+     gets `cartridge_pin_mismatch`. EIE serves one version, so a consumer must
+     accept 0.6.6 before this release serves it.
+- **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
+  sets `tier` (2026-12-23). No flag.**
+  - Mirrors the `processed_polymers` line of CEG's pack 1.9.0: `mfi_min`, `mfi_max`, `density_min`
+    and `density_max`, on the item and in `edgeproperties`. EIE declares them and
+    copies none from a material profile. A researched line has no `line_id`, so
+    it stays evidence and is never sent.
+  - `tier` is `managed_by: computed`: converge and the sweep ask no provider for
+    it, and drop one a reply volunteers. `material_grade` is not: the rules grade
+    HDPE only, and a source may state a grade.
+  - The `enrich` action does not read the cartridge. A request that names `tier`
+    there still gets the provider's answer; it writes no graph row.
+  - CEG's `approved_research_fields` is written by the CRM. EIE does not declare
+    it, so it can be neither requested nor sent.
+  - Contract: `docs/contracts/data/graph-schema.yaml` 2.2.0 (`line_facts`),
+    pinned by `tests/contracts/test_plasticos_line_facts_and_computed_tier.py`.
+- **Three addresses move from the deployment contract to the secret store, for production too
+  (#635).** Set them in Infisical before dispatching the next release to either environment:
+
+  | Variable | `prod` | `staging` |
+  |---|---|---|
+  | `REDIS_URL` | `redis://enrichment-inference-engine-redis:6379/0` | `redis://enrichment-inference-engine-staging-redis:6379/0` |
+  | `GATE_URL` | `http://constellation-gate-app-1:9000` | `http://constellation-gate-staging-app-1:9000` |
+  | `GATE_INTERNAL_URL` | `http://enrichment-inference-engine-app-1:8000` | `http://enrichment-inference-engine-staging-app-1:8000` |
+
+  A release without one of them is refused by its service probes and not promoted, but the
+  database migration has already run by then and is not undone. Staging's `DATABASE_URL` names
+  the host `enrichment-inference-engine-staging-postgres` and has a password of its own.
+- **Converge stops when only computed fields are missing. No flag.** Once every field a provider
+  can answer is ready, a field no rule derived costs no further provider call. The
+  `convergence_reason` is `only_computed_fields_missing`.
+
+### Fixed
+- **Replies that differ in a line's number no longer lose the line. No flag.**
+  - Replies agree on a list element without its optional numbers; each number is then voted on by
+    itself. One without enough agreement is left out and named in the new, optional
+    `field_evidence[*].disputed_properties`, because a missing bound reads as "no limit".
+  - An optional number that cannot be read ("0.3 g/10min", NaN, true) costs that number, not the
+    whole list. This holds for a provider's line and for the caller's own.
+  - What an element is (its text and its required properties) must still be agreed on.
+  - Contract: `docs/contracts/converge/response.v2.md` Revision 5 (section 14).
+
 ## [3.1.1] - 2026-12-24 — Production on the rebuilt C2
 
 Patch release, and the first that can deploy to the rebuilt C2. It also carries every fix

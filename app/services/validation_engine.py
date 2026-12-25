@@ -16,7 +16,7 @@ from typing import Any
 
 import structlog
 
-from app.engines.spec_types import value_defects
+from app.engines.spec_types import is_optional_number, value_defects
 from app.utils.safe_convert import is_placeholder, normalize_confidence
 
 logger = structlog.get_logger("validation_engine")
@@ -353,7 +353,13 @@ def _coerce_map(value: Mapping[str, Any], decl: Mapping[str, Any] | None) -> dic
         if not isinstance(name, str):
             continue
         if not _states_no_value(value.get(name), prop):
-            result[name] = _coerce_property(value[name], prop)
+            try:
+                result[name] = _coerce_property(value[name], prop)
+            except (ValueError, TypeError):
+                # An optional number qualifies the member; a bad one is not the member.
+                if not is_optional_number(prop):
+                    raise
+                logger.warning("optional_number_unusable", property=name)
         elif prop.get("required") is True:
             # A member without a required property is incomplete, never a fact (F22).
             raise TypeError(f"declared map property {name} is required")

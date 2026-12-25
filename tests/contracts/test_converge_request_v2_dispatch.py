@@ -111,10 +111,10 @@ async def test_typed_targets_direct_the_run_from_the_pinned_cartridge(
     assert (result["state"], result["failure_reason"]) == ("completed", None)
     # Exactly the targets: no entity echo and no untargeted or derived field.
     # The values are the deterministic provider's synthetic ones, not real data.
-    assert set(result["fields"]) == TARGET_NAMES
+    # `tier` is computed (0.6.6): the provider's is never taken, and no rule fires here.
+    assert set(result["fields"]) == TARGET_NAMES - {"tier"}
     assert isinstance(result["fields"]["contamination_tolerance"], float)
     assert isinstance(result["fields"]["capacity_tons_month"], float)
-    assert isinstance(result["fields"]["tier"], str)
     assert runtime["persist"].call_count == 1
 
 
