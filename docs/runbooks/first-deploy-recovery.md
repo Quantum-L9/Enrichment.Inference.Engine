@@ -49,6 +49,10 @@ Alembic runs every pending revision inside one transaction (`migrations/env.py:4
 PostgreSQL DDL is transactional. So a `migration` step that **failed** leaves the schema as it was.
 A `migration` step that **passed** leaves it upgraded.
 
+Since l9-deploy ADR 0026 a `bootstrap` step runs between steps 1 and 2. It creates the role `enrich`
+and the empty database `enrich` when they are absent, and changes neither when they exist. `enrich`
+owns that database but is not a superuser and cannot create databases.
+
 ## Step 1. Read the FAIL receipt (no host access)
 
 Download the artifact `deployment-receipts-<run id>` from the failed **Deploy Dispatch** run in
@@ -68,7 +72,7 @@ Then decide:
 
 | Receipt shows | Database touched by this deploy? | Do |
 |---|---|---|
-| no `backup` PASS | No: nothing after `conformance` ran, and no container was started | Nothing to recover; stop |
+| no `backup` PASS | No: at most `bootstrap` ran after `conformance`, and no release container was started | Nothing to recover; stop |
 | `backup` PASS, no `migration` PASS, no `deploy` PASS | No: a failed upgrade rolled back | Step 2 only if a container exists; Step 5 to confirm; no restore |
 | `migration` PASS (with or without `deploy`) | **Yes** | Steps 2 to 5 |
 | `promote` PASS | The candidate is the current release | Out of scope here: l9-deploy's Backup workflows now work against it; decide with the operator |
@@ -117,26 +121,32 @@ The dump is plain SQL taken with `--no-owner --no-privileges` and **without** `-
 (`.l9/deployment.yaml:174`). So it must be loaded into an empty database. Keep the failed database
 for incident evidence by renaming it, not dropping it.
 
-**Precondition.** Role `enrich` must be able to rename and create databases. With the official
-image provisioned as `POSTGRES_USER=enrich` (Gate runbook, section 1, step 3) it is the superuser.
-Confirm; if this prints anything but `t`, stop and ask the operator who provisioned the container:
+**Who runs what.** The contract's container keeps the image's own superuser, `postgres`, and
+l9-deploy's bootstrap creates `enrich` as an ordinary role that owns the database `enrich`. So
+`postgres` renames, creates and drops databases, and `enrich` loads the dump and owns what it
+loads. Both connect through the container's local socket, which needs no password.
+
+**Precondition.** Confirm it. If this prints anything but `t|enrich`, stop: the container was not
+provisioned by the contract, and the operator who provisioned it decides.
 
 ```bash
-docker exec enrichment-inference-engine-postgres psql -U enrich -d postgres -tAc "select rolsuper from pg_roles where rolname = 'enrich'"
+docker exec enrichment-inference-engine-postgres psql -U postgres -d postgres -tAc \
+  "select (select rolsuper from pg_roles where rolname = 'postgres'), pg_get_userbyid(datdba) from pg_database where datname = 'enrich'"
 ```
 
-Then, with the container from Step 2 gone, run the block as one unit. `ON_ERROR_STOP` stops only
-the `psql` that failed, not the shell, so the subshell runs with `set -euo pipefail`. A failed
-rename stops everything before `CREATE DATABASE` or the load can touch the original `enrich`:
+Then, with the container from Step 2 gone, run the block as one unit. The commands are joined with
+`&&`, so a failed rename stops everything before `CREATE DATABASE` or the load can touch the original
+`enrich`. Do not replace that with `set -e`: bash ignores it inside `( … ) && … || …`.
 
 ```bash
 ts=$(date -u +%Y%m%d%H%M)
 (
-  set -euo pipefail
-  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
-    -c "ALTER DATABASE enrich RENAME TO enrich_failed_${ts}"
-  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U enrich -d postgres \
-    -c "CREATE DATABASE enrich OWNER enrich"
+  set -uo pipefail
+  test -s "$f" &&
+  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c "ALTER DATABASE enrich RENAME TO enrich_failed_${ts}" &&
+  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c "CREATE DATABASE enrich OWNER enrich" &&
   gzip -dc "$f" | docker exec -i enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -q -U enrich -d enrich >/dev/null
 ) && echo "RESTORED: failed database kept as enrich_failed_${ts}" \
   || echo "STOPPED: see the first error above"
@@ -144,23 +154,35 @@ ts=$(date -u +%Y%m%d%H%M)
 
 Only `RESTORED` means the load completed. On `STOPPED`, list the databases before acting, to see
 which statement failed:
-`docker exec enrichment-inference-engine-postgres psql -U enrich -d postgres -tAc "select datname from pg_database where datname like 'enrich%'"`.
 
-- Only `enrich`: the rename failed and nothing changed.
-- `enrich_failed_${ts}` and no `enrich`: the create failed. Rename it back.
+```bash
+docker exec enrichment-inference-engine-postgres psql -U postgres -d postgres -tAc "select datname from pg_database where datname like 'enrich%'"
+```
+
+- Only `enrich`: the dump file is missing or the rename failed, and nothing changed.
+- `enrich_failed_${ts}` and no `enrich`: the create failed. Rename it back with the second command
+  under "If the load fails".
 - Both: the load failed. Use the recovery below.
 
 - **The load line** is the restore test's (`.l9/deployment.yaml:203`) with the target changed from
   the throwaway container's `postgres` database to the live `enrich`. It runs through the
   container's local socket, so no credential is on any command line (`:158-161`).
-- **If the rename fails** because sessions are still connected, find them with
-  `select pid, application_name, client_addr from pg_stat_activity where datname = 'enrich'`. Do not
-  terminate them blindly: a connection still open means something besides the removed container
+- **If the rename fails** because sessions are still connected, find them with the query below. Do
+  not terminate them blindly: a connection still open means something besides the removed container
   uses `enrich`, and the operator decides.
+
+  ```bash
+  docker exec enrichment-inference-engine-postgres psql -U postgres -d postgres -c "select pid, usename, application_name, client_addr from pg_stat_activity where datname = 'enrich'"
+  ```
+
 - **If the load fails** (`ON_ERROR_STOP`), the new `enrich` is partial. To get back to the state
-  before Step 4:
-  1. `DROP DATABASE enrich`;
-  2. `ALTER DATABASE enrich_failed_${ts} RENAME TO enrich`.
+  before Step 4, in the same shell so `ts` is still set:
+
+  ```bash
+  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "DROP DATABASE enrich"
+  docker exec enrichment-inference-engine-postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "ALTER DATABASE enrich_failed_${ts} RENAME TO enrich"
+  ```
+
 - `enrich_failed_${ts}` is dropped only after the incident closes, by the operator.
 
 ## Step 5. Confirm the Alembic state
