@@ -18,6 +18,7 @@ that only records.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -47,7 +48,7 @@ PRODUCTION_ENVIRONMENT = {
     "L9_ENFORCE_GATE_ONLY_INGRESS": "true",
     "HOST": "0.0.0.0",
     "L9_ENRICHMENT_PROVIDER": "perplexity",
-    "REDIS_URL": "redis://eie-redis:6379/0",
+    "REDIS_URL": "redis://enrichment-inference-engine-redis:6379/0",
     "L9_ENRICHMENT_SWEEP_ENABLED": "false",
     "CONVERGE_GRAPH_SYNC_ENABLED": "false",
     "L9_SONAR_MODEL_CLAMP": "sonar",
@@ -68,12 +69,20 @@ def _container(target: str) -> str:
     return f"{PROJECT}{SUFFIX[target]}-app-1"
 
 
+def _database(target: str, service: str) -> str:
+    """The container of a target's PostgreSQL or Redis, as the contract declares it."""
+    declared = _profile()["targets"][target]["host"]["prerequisites"]["containers"]
+    (name,) = [item["name"] for item in declared if item["name"].endswith(f"-{service}")]
+    return name
+
+
 def _stored(target: str) -> dict[str, str]:
     """The addresses an environment's secret store holds."""
     suffix = SUFFIX[target]
+    postgres, redis = _database(target, "postgres"), _database(target, "redis")
     return {
-        "DATABASE_URL": f"postgresql+asyncpg://enrich:{PASSWORD}@eie-postgres{suffix}:5432/enrich",
-        "REDIS_URL": f"redis://eie-redis{suffix}:6379/0",
+        "DATABASE_URL": f"postgresql+asyncpg://enrich:{PASSWORD}@{postgres}:5432/enrich",
+        "REDIS_URL": f"redis://{redis}:6379/0",
         "GATE_URL": f"http://constellation-gate{suffix}-app-1:9000",
         "GATE_INTERNAL_URL": f"http://{_container(target)}:8000",
     }
@@ -86,9 +95,23 @@ def _probe(command: list[str], target: str) -> list[str]:
 # --- the targets and the settings ---------------------------------------------
 
 
-def test_staging_differs_from_production_only_in_its_secrets() -> None:
+def test_staging_differs_from_production_only_in_its_names_and_secrets() -> None:
+    """Same host, key and database settings; nothing it can write to is shared."""
     targets = _profile()["targets"]
-    assert targets["staging"] == {**targets["production"], "secrets_environment": "staging"}
+    renamed = json.loads(
+        re.sub(
+            rf"{PROJECT}-(postgres|redis)",
+            rf"{PROJECT}-staging-\1",
+            json.dumps(targets["production"]),
+        )
+    )
+    assert targets["staging"] == {**renamed, "secrets_environment": "staging"}
+    for kind in ("containers", "volumes"):
+        names = [
+            {item["name"] for item in targets[target]["host"]["prerequisites"][kind]}
+            for target in TARGETS
+        ]
+        assert len(names[0]) == 2 and not names[0] & names[1]
 
 
 def test_the_contract_fixes_no_address_that_differs_per_environment() -> None:
@@ -147,7 +170,7 @@ def test_a_service_probe_reaches_its_own_environments_database(
     done = _run_service_probe(tmp_path, target, service, _stored(target))
     port = SERVICES[service][1]
     assert (done.returncode, done.stderr) == (0, "")
-    assert done.stdout == f"connected eie-{service}{SUFFIX[target]} {port}\n"
+    assert done.stdout == f"connected {_database(target, service)} {port}\n"
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -167,11 +190,11 @@ def test_a_service_probe_refuses_any_other_address(
         other = _stored(OTHER[target])[name]
         stored[name] = {
             "empty": "",
-            "unreadable": f"{scheme}://enrich:x@eie-{service}{SUFFIX[target]}:not-real/0",
+            "unreadable": f"{scheme}://enrich:x@{_database(target, service)}:not-real/0",
             "other_environment": other,
             "code_default": f"{scheme}://enrich:{PASSWORD}@localhost/0",
             # Both clients connect to the host a query names.
-            "host_in_query": f"{scheme}:///0?host=eie-{service}{SUFFIX[OTHER[target]]}",
+            "host_in_query": f"{scheme}:///0?host={_database(OTHER[target], service)}",
         }[case]
     done = _run_service_probe(tmp_path, target, service, stored)
     assert done.returncode == 1
@@ -261,7 +284,7 @@ def test_backup_commands_address_only_their_own_environment(tmp_path: Path, targ
     printed, calls = run("command")
     assert printed == f"{dump}\n"
     assert calls == [
-        f"exec eie-postgres{SUFFIX[target]} pg_dump --format=plain --no-owner --no-privileges"
+        f"exec {_database(target, 'postgres')} pg_dump --format=plain --no-owner --no-privileges"
         " -U enrich -d enrich"
     ]
     assert sorted(p.name for p in dump.parent.iterdir()) == ["req-1.sql.gz", "req-1.sql.gz.sha256"]
@@ -271,7 +294,7 @@ def test_backup_commands_address_only_their_own_environment(tmp_path: Path, targ
     assert calls
     # The throwaway container carries the environment's name; no live one is touched.
     assert all(f"l9-restore-{PROJECT}-{target}" in call for call in calls)
-    assert not re.search(r"eie-|-app-1", "\n".join(calls))
+    assert not re.search(r"-app-1|-postgres\b|-redis\b", "\n".join(calls))
 
 
 # --- the release workflow -----------------------------------------------------

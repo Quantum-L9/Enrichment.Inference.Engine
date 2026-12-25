@@ -15,6 +15,7 @@ The doubles exist only here and are never wired into the running app.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -45,8 +46,9 @@ from app.score.score_models import (
 
 pytestmark = pytest.mark.unit
 
-# sha256("pass"), the key tests/test_api.py authenticates with.
-_KEY_HASH = "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1"
+# The made-up key tests/test_api.py also authenticates with. The digest is computed,
+# not pasted: a pasted one reads as a credential to every secret scanner.
+_KEY_HASH = hashlib.sha256(b"pass").hexdigest()
 AUTH = {"X-API-Key": "pass"}
 ENTITY = "acct-1"
 DOMAIN = "plastics"

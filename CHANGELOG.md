@@ -9,7 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-24 — Production on the rebuilt C2
+
+Patch release, and the first that can deploy to the rebuilt C2. It also carries every fix
+merged since 3.1.0, which was tagged but never deployed.
+
 ### Changed
+- **The deployment brings its own databases.** C2 was rebuilt on 2026-12-24 with an empty disk
+  and a new SSH host key. The contract pins that key and declares PostgreSQL 16 and Redis 7
+  under `targets.production.host.prerequisites`; l9-deploy creates them, with the `enrich` role
+  and database (l9-deploy ADR 0014, 0022, 0024).
+- **`DATABASE_URL` names a new host.** The containers are now
+  `enrichment-inference-engine-postgres` and `enrichment-inference-engine-redis`, because
+  l9-deploy accepts only names that carry the project id. In Infisical, `DATABASE_URL` is
+  `postgresql+asyncpg://enrich:<password>@enrichment-inference-engine-postgres:5432/enrich`.
+  A deploy with the old host stops before the image is pulled.
+- `docker: managed`, as l9-deploy ADR 0013 requires on C2.
 - **A published cartridge revision is parsed and validated once per identity,
   not on every load (2026-12-22, work package CIC01-C1). No flag.**
   - Every load still reads the pointer, the receipt and the spec bytes, hashes
@@ -42,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     id. How a worker failure packet is classified is also unchanged.
   - Contract: `docs/contracts/data/graph_sync_intents.md` (*Ref namespace*)
     and `docs/contracts/dependencies/constellation-gate.yaml` (`sync.refusal`).
+
+- **Converge admits only what it can stand behind.** A reply that describes another company is
+  refused (#628). Values are asked for in units and only confident answers are admitted (#632).
+  Providers are shown identity facts only (#631). A derivation states evidence for every input
+  it names (#633).
+- A repeated, completed converge request is answered from the store instead of being researched
+  again (#630).
+- Readiness checks the database, and EIE's own limits no longer block work it accepted (#625).
+- A graph write that Gate refuses for a missing permission is held, and carries its correlation
+  id (#626).
 
 ## [3.1.0] - 2026-12-21 — PlasticOS relationship endpoint
 

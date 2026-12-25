@@ -32,7 +32,7 @@ PROFILE = ROOT / ".l9" / "deployment.yaml"
 PROD_DOCKERFILE = ROOT / "Dockerfile.prod"
 C1_ADDRESS = "46.62.243.82"
 C2_PRIVATE_ADDRESS = "10.90.20.10"
-C2_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv"
+C2_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFM29p3jRz8V87LTyq1szc+nTwJ3+ivR5bYpwuo7jALy"
 # The v2 profile's host-key pattern (l9-deploy schemas/v2/deployment-profile.schema.json).
 HOST_KEY_PATTERN = re.compile(
     r"^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa)"
@@ -67,10 +67,10 @@ def test_no_target_names_c1() -> None:
 
 
 def test_host_key_is_c2s_pinned_key() -> None:
-    """The recreated, hardened C2's ed25519 host key, delivered after Provision Apply."""
-    host_key = _profile()["targets"]["production"]["server"]["host_key"]
-    assert HOST_KEY_PATTERN.fullmatch(host_key)
-    assert host_key == C2_HOST_KEY
+    """C2's ed25519 host key after its rebuild, the same for every target on it."""
+    assert HOST_KEY_PATTERN.fullmatch(C2_HOST_KEY)
+    for name, target in _profile()["targets"].items():
+        assert target["server"]["host_key"] == C2_HOST_KEY, name
 
 
 def test_unknown_never_satisfies_the_host_key_pattern() -> None:
@@ -111,3 +111,36 @@ def test_production_image_names_a_numeric_user() -> None:
     assert _profile()["runtime"]["user"] == "non_root"
     users = re.findall(r"^USER (\S+)$", PROD_DOCKERFILE.read_text(encoding="utf-8"), re.M)
     assert users and users[-1].isdecimal() and int(users[-1]) != 0
+
+
+@pytest.mark.parametrize(("target", "stack"), [("production", ""), ("staging", "-staging")])
+def test_the_deployment_brings_the_databases_the_release_names(target: str, stack: str) -> None:
+    """C2 starts empty and nobody sets it up by hand (l9-deploy ADR 0014, 0022, 0024).
+
+    That the probes and the backup use these names is run in test_deployment_staging.py.
+    """
+    profile = _profile()
+    host = profile["targets"][target]["host"]
+    assert host["docker"] == "managed", "verify cannot deploy to a host without Docker"
+    prerequisites = host["prerequisites"]
+    containers = {item["name"]: item for item in prerequisites["containers"]}
+    stack = profile["project"]["id"] + stack
+    assert set(containers) == {f"{stack}-postgres", f"{stack}-redis"}
+    assert containers[f"{stack}-postgres"]["bootstrap"] == {
+        "kind": "postgresql-database",
+        "role": "enrich",
+        "database": "enrich",
+        "dsn_env": "DATABASE_URL",
+    }
+    volumes = {item["name"] for item in prerequisites["volumes"]}
+    mounted = {mount["source"] for item in containers.values() for mount in item["mounts"]}
+    assert mounted == volumes == {f"{stack}-postgres-data", f"{stack}-redis-data"}
+
+
+@pytest.mark.parametrize("target", ["production", "staging"])
+def test_the_restore_test_uses_the_declared_postgres_image(target: str) -> None:
+    profile = _profile()
+    containers = profile["targets"][target]["host"]["prerequisites"]["containers"]
+    postgres = next(item for item in containers if item["name"].endswith("-postgres"))
+    digest = postgres["image"].split("@")[1]
+    assert digest in profile["backup"]["restore_test_command"][-1]

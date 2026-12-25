@@ -1,4 +1,4 @@
-"""Exercise native descriptor ownership with real Linux descriptors and failures.
+"""Exercise native descriptor ownership with real descriptors and failures.
 
 L9_META:
   tier: 2
@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import sys
 
 import pytest
 
@@ -22,6 +23,9 @@ from scripts import domain_spec_operator as operator
 _REAL_FSTAT = os.fstat
 # File identity (st_dev, st_ino) of every descriptor the tracked open handed out.
 _OPENED_IDENTITY: dict[int, tuple[int, int]] = {}
+# Where the platform lists this process's descriptors. macOS has no procfs; this is
+# the same choice CPython's own test.support.os_helper.fd_count makes.
+_FD_DIRECTORY = "/dev/fd" if sys.platform == "darwin" else "/proc/self/fd"
 
 
 def _fd_snapshot() -> set[int]:
@@ -32,10 +36,10 @@ def _fd_snapshot() -> set[int]:
     descriptors are excluded: background threads (the OpenTelemetry gRPC
     exporter retrying its collector, for one) open and close them on their own
     schedule, which made a whole-process comparison fail at random. The
-    transient descriptor used to enumerate procfs itself is ignored too.
+    transient descriptor used to enumerate the listing itself is ignored too.
     """
     descriptors: set[int] = set()
-    for name in os.listdir("/proc/self/fd"):
+    for name in os.listdir(_FD_DIRECTORY):
         descriptor = int(name)
         try:
             mode = os.fstat(descriptor).st_mode
@@ -72,12 +76,13 @@ def _track_open(monkeypatch: pytest.MonkeyPatch, opened: list[int], fail_at: int
     real_open = os.open
     calls = 0
 
-    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+    def tracked_open(*args, **kwargs):
         nonlocal calls
         calls += 1
         if calls == fail_at:
             raise OSError(errno.EACCES, "injected native descriptor open failure")
-        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        # The caller's own arguments: a mode invented here would be the one used.
+        descriptor = real_open(*args, **kwargs)
         st = _REAL_FSTAT(descriptor)
         _OPENED_IDENTITY[descriptor] = (st.st_dev, st.st_ino)
         opened.append(descriptor)
