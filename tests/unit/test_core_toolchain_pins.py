@@ -6,8 +6,8 @@ Core is prohibited org-wide. EIE therefore names none of them: they are absent
 from pyproject.toml, excluded from uv.lock ([tool.uv] exclude-dependencies,
 which also stops pytest plugins and pip-audit pulling them in transitively),
 run by local system pre-commit hooks, and installed by
-tools/deps/install_locked.sh from Core's installer pins at the v2 tag. Core's
-pin-file PR plus the v2 move is the whole bump.
+tools/deps/install_locked.sh from Core's installer pins, at the commit ci.yml
+pins install-consumer-ci to. Moving the workflows' pins is the whole bump.
 
 They also keep the Dependabot rules that stop drift recurring: the file is the
 org render, Core-owned tools are ignored, semver-major bumps are never
@@ -17,7 +17,10 @@ step runs one version.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -27,6 +30,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 ROOT = Path(__file__).resolve().parents[2]
+INSTALLER = ROOT / "tools" / "deps" / "install_locked.sh"
 
 pytestmark = pytest.mark.unit
 
@@ -104,21 +108,69 @@ def test_pre_commit_names_no_core_tool_revision() -> None:
 
 
 def test_install_script_takes_core_tools_from_core() -> None:
-    script = (ROOT / "tools" / "deps" / "install_locked.sh").read_text(encoding="utf-8")
-    # Pinned to the commit install-consumer-ci is pinned to; the override stays.
-    default = re.search(r'^CORE_REF="\$\{L9_CI_CORE_REF:-([^}]*)\}"$', script, re.M)
-    assert default, "CORE_REF must default from L9_CI_CORE_REF"
-    assert re.fullmatch(r"[0-9a-f]{40}", default.group(1)), f"CORE_REF={default.group(1)}"
-    workflows = "\n".join(
-        w.read_text(encoding="utf-8") for w in (ROOT / ".github" / "workflows").glob("*.y*ml")
-    )
-    assert f"install-consumer-ci@{default.group(1)}" in workflows
+    script = INSTALLER.read_text(encoding="utf-8")
     assert _INSTALLER_PINS in script
     assert "--only-binary :all:" in script
     # Without --no-config, `uv pip` applies exclude-dependencies and installs nothing.
     assert "uv pip install --no-config" in script
     # The profile CI, the Makefile and the dev image use to run the tools.
     assert re.search(r"^\s*full\) ;;$", script, re.M), "full must install the Core tools"
+    # A commit written here is a second pin that a Core bump leaves behind.
+    assert not re.search(r"[0-9a-f]{40}", script)
+
+
+def _core_ref(tmp_path: Path, workflow: str, **env: str) -> subprocess.CompletedProcess[str]:
+    """Run the script's own CORE_REF block against a workflow file."""
+    script = INSTALLER.read_text(encoding="utf-8")
+    block = script[
+        script.index('if [[ -n "${L9_CI_CORE_REF:-}" ]]') : script.index("CORE_PINS_URL=")
+    ]
+    target = tmp_path / ".github" / "workflows" / "ci.yml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(workflow, encoding="utf-8")
+    return subprocess.run(
+        ["bash", "-c", f'set -euo pipefail\n{block}\nprintf "%s" "$CORE_REF"'],
+        env={"PATH": os.environ["PATH"], "PYTHON": sys.executable, "ROOT": str(tmp_path), **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _uses(ref: str) -> str:
+    return f"      - uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@{ref}  # v2\n"
+
+
+def test_install_script_follows_the_workflow_pin(tmp_path: Path) -> None:
+    """A bump that moves only the workflows' pins moves the installer with them."""
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    pinned = re.findall(r"install-consumer-ci@([0-9a-f]{40})", ci)
+    assert pinned
+    assert _core_ref(tmp_path, ci).stdout == pinned[0]
+    moved = "b" * 40
+    assert _core_ref(tmp_path, ci.replace(pinned[0], moved)).stdout == moved
+    assert _core_ref(tmp_path, ci, L9_CI_CORE_REF="c" * 40).stdout == "c" * 40
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    ["", _uses("v2"), _uses("a" * 40) + _uses("b" * 40), "# " + _uses("a" * 40)],
+    ids=["no_pin", "moving_tag", "two_commits", "commented_out"],
+)
+def test_install_script_refuses_an_unclear_workflow_pin(tmp_path: Path, workflow: str) -> None:
+    done = _core_ref(tmp_path, workflow)
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "must pin install-consumer-ci to one commit" in done.stderr
+
+
+def test_every_workflow_pins_install_consumer_ci_to_the_same_commit() -> None:
+    refs = {
+        ref
+        for workflow in (ROOT / ".github" / "workflows").glob("*.y*ml")
+        for ref in re.findall(r"install-consumer-ci@(\S+)", workflow.read_text(encoding="utf-8"))
+    }
+    assert len(refs) == 1, f"the installer reads ci.yml's pin only: {sorted(refs)}"
 
 
 def test_no_workflow_chooses_a_core_tool_version() -> None:

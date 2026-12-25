@@ -22,8 +22,8 @@
 #
 # Core-owned tools (pip, pre-commit, ruff, mypy, pytest) are not in uv.lock
 # ([tool.uv] exclude-dependencies). The full profile installs them from
-# Quantum-L9/l9-ci-core's installer pins at CORE_REF below, the same commit
-# the workflows' install-consumer-ci step is pinned to. Every line must be an
+# Quantum-L9/l9-ci-core's installer pins at the commit ci.yml's
+# install-consumer-ci step is pinned to (CORE_REF below). Every line must be an
 # exact name==version pin.
 #
 # Target environment: UV_PROJECT_ENVIRONMENT when set (Docker: /opt/venv),
@@ -84,11 +84,27 @@ case "$1" in
   *) exit 0 ;;
 esac
 
-# The commit Core's former v2 tag named (SCAN-WF): a moving tag let whoever
-# moved it change what this script installs. Core's pin tooling (CORE-TAG-PIN)
-# advances this default with the workflows' install-consumer-ci pin.
-# L9_CI_CORE_REF still overrides it.
-CORE_REF="${L9_CI_CORE_REF:-ff4d6c9a11c28db306caf053463a1e8a705a0048}"
+# The Core commit is the one ci.yml's install-consumer-ci step is pinned to, read
+# from that line: a Core bump moves the workflows' pins, and a copy here would be
+# left behind. No pin, a moving tag, or two different commits stops the install.
+# L9_CI_CORE_REF overrides it. Only this profile needs the workflow file: the
+# Docker images install `runtime` and copy no .github/.
+if [[ -n "${L9_CI_CORE_REF:-}" ]]; then
+  CORE_REF="$L9_CI_CORE_REF"
+else
+  CORE_REF="$("$PYTHON" - "$ROOT/.github/workflows/ci.yml" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+uses = r"^\s*(?:-\s+)?uses:\s*Quantum-L9/l9-ci-core/\.github/actions/install-consumer-ci@(\S+)"
+refs = sorted(set(re.findall(uses, text, re.M)))
+if len(refs) != 1 or not re.fullmatch(r"[0-9a-f]{40}", refs[0]):
+    sys.exit(f"install_locked: ci.yml must pin install-consumer-ci to one commit, found {refs}")
+print(refs[0])
+PY
+)"
+fi
 CORE_PINS_URL="https://raw.githubusercontent.com/Quantum-L9/l9-ci-core/${CORE_REF}/.github/actions/install-consumer-ci/requirements-consumer-ci.txt"
 pins="$(mktemp)"
 trap 'rm -f "$pins"' EXIT

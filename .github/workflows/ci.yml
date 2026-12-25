@@ -194,7 +194,7 @@ jobs:
           python-version: "3.12"
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@ff4d6c9a11c28db306caf053463a1e8a705a0048  # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@e065ed588d266687cdd5951cadd8cdd6b836df0c  # v2
       - name: Run Semgrep
         env:
           SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
