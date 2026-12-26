@@ -442,32 +442,46 @@ def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) ->
         "| Field | Repositories with an observation | Left unstated (unknown) |",
         "|---|---|---|",
         *(
-            f"| `{name}` | {count} | {len(requests) - count} |"
-            for name, count in per_field.items()
-            if name not in ("provides_capabilities", "has_observed_dependents")
+            (
+                f"| `{name}` | {count} | {len(requests) - count} |"
+                for name, count in per_field.items()
+                if name not in ("provides_capabilities", "has_observed_dependents")
+            )
         ),
         "",
-        "`provides_capabilities` and `has_observed_dependents` are never observed: only a rule "
-        "of the cartridge derives them.",
+        (
+            "`provides_capabilities` and `has_observed_dependents` are never observed: only a rule "
+            "of the cartridge derives them."
+        ),
         "",
         "## Not expressible, and why",
         "",
-        f"- **{len(batches['capabilities'])} Capability rows and the individual "
-        f"{len(batches['provides'])} PROVIDES and {len(batches['depends-on'])} DEPENDS_ON edges.** "
-        "The cartridge declares one node and EIE evaluates scalar fields of one entity. Relations "
-        "and traversal are CEG's. Only per-repository counts and kinds are carried.",
-        "- **A zero.** A repository with no lowered edge of a kind gets no observation for that "
-        "field, so it stays unknown. A packet that carries no edge does not say there is none.",
-        "- **`publication_run_id`, `observed_at`, `source_class`, `record_ref` as fields.** They "
-        "are provenance of a value, carried in `source_ref` and `observed_at`, not values of the "
-        "repository.",
-        "- **Withdrawal.** The lowering emitted none, and this producer refuses a manifest that "
-        "does.",
-        "- **A graph write, by this run.** The producer writes requests and sends nothing. The "
-        "cartridge declares `revision_provenance` and `packet_id_provenance`, as CEG's pack does, "
-        "so a converge on these requests may sync those two values labelled `observed`. No such "
-        "sync to CEG has been run. The counts, the kinds and the two computed fields are not CEG "
-        "properties and are never sent.",
+        (
+            f"- **{len(batches['capabilities'])} Capability rows and the individual "
+            f"{len(batches['provides'])} PROVIDES and {len(batches['depends-on'])} DEPENDS_ON edges.** "
+            "The cartridge declares one node and EIE evaluates scalar fields of one entity. Relations "
+            "and traversal are CEG's. Only per-repository counts and kinds are carried."
+        ),
+        (
+            "- **A zero.** A repository with no lowered edge of a kind gets no observation for that "
+            "field, so it stays unknown. A packet that carries no edge does not say there is none."
+        ),
+        (
+            "- **`publication_run_id`, `observed_at`, `source_class`, `record_ref` as fields.** They "
+            "are provenance of a value, carried in `source_ref` and `observed_at`, not values of the "
+            "repository."
+        ),
+        (
+            "- **Withdrawal.** The lowering emitted none, and this producer refuses a manifest that "
+            "does."
+        ),
+        (
+            "- **A graph write, by this run.** The producer writes requests and sends nothing. The "
+            "cartridge declares `revision_provenance` and `packet_id_provenance`, as CEG's pack does, "
+            "so a converge on these requests may sync those two values labelled `observed`. No such "
+            "sync to CEG has been run. The counts, the kinds and the two computed fields are not CEG "
+            "properties and are never sent."
+        ),
         "",
     ]
     return "\n".join(lines)
