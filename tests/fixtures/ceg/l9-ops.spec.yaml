@@ -1,0 +1,129 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, design-pack, l9-ops, l9-domain-operationalization-01]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# L9-DOMAIN-OPERATIONALIZATION-01 slice 1 (operator mission of 2026-12-26): the L9 engineering
+# organization as an operational domain. A successor of tests/fixtures/design_packs/l9-org-r, which
+# stays frozen with the CEG-DOMAIN-NEUTRAL-DOGFOOD records that bind it; this is a new domain id, not
+# a revision that rescores that campaign. Record:
+# docs/campaigns/l9-domain-operationalization-01-12-26-26/README.md. A test and design pack;
+# "-proposed" is deliberate and must not be relabelled reviewed/production.
+#
+# The ontology holds only what an accepted Topology Packet (l9.topology 1.2.0) asserts and
+# tools/lower_topology_packets.py lowers: repositories, the capabilities they expose or implement, and
+# repository-to-repository dependencies the packet carries with a repository target. Interventions,
+# objectives, findings, decisions and contracts of l9-org-r are not carried over: no continuously
+# published source supplies them yet. Ids are the packet's own (repo:<owner>/<name>,
+# capability:<kind>:<hash>).
+#
+# One match direction, capability_providers: which repositories provide a capability of a kind. Both
+# dimensions are counts over synced edges with proposed weights, not a validated ranking. A repository
+# with no observed dependent scores that dimension null (not observed), never a known zero: a packet
+# carrying no dependency edge does not say there is none.
+domain:
+  id: l9-ops
+  name: L9 engineering organization operational domain
+  version: 0.3.0-proposed
+  description: L9 repositories, the capabilities they provide and their repository dependencies, from accepted Topology Packets.
+ontology:
+  nodes:
+    - label: Repository
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: repository_id, type: string, required: true, nullable: false}
+        - {name: revision, type: string}
+        # Provenance of the row: the Topology Packet it was lowered from and the publication that
+        # delivered it. observed_at is the publishing run's time, never the packet's created_at.
+        - {name: packet_id, type: string}
+        - {name: publication_run_id, type: string}
+        - {name: observed_at, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Capability
+      managedby: sync
+      queryentity: true
+      properties:
+        - {name: capability_id, type: string, required: true, nullable: false}
+        - {name: capability_kind, type: string}
+        - {name: name, type: string}
+        - {name: description, type: string}
+        - {name: packet_id, type: string}
+        - {name: publication_run_id, type: string}
+        - {name: observed_at, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+  edges:
+    - {type: PROVIDES, from: Repository, to: Capability, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: DEPENDS_ON, from: Repository, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+matchentities:
+  candidate:
+    - {label: Repository, matchdirection: capability_providers}
+  queryentity:
+    - {label: Capability, matchdirection: capability_providers}
+queryschema:
+  matchdirections: [capability_providers]
+  fields:
+    - {name: capability_kind, type: string, required: true}
+traversal:
+  steps:
+    - name: repository_capability
+      pattern: '(candidate:Repository)-[:PROVIDES]->(capability:Capability)'
+      required: true
+      matchdirections: [capability_providers]
+gates:
+  - name: provides_capability_kind
+    type: traversal
+    edgetype: PROVIDES
+    tonode: Capability
+    candidateprop: capability_kind
+    queryparam: capability_kind
+    nullbehavior: fail
+    matchdirections: [capability_providers]
+scoring:
+  dimensions:
+    - name: capability_breadth
+      description: Distinct capabilities the repository provides, n/(n+2).
+      source: computed
+      computation: customcypher
+      expression: >-
+        1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], cid IN
+        [(candidate)-[:PROVIDES]->(provided:Capability) | provided.capability_id]
+        | CASE WHEN cid IN seen THEN seen ELSE seen + cid END))))
+      weightkey: w_breadth
+      defaultweight: 0.5
+      evidence_edges:
+        paths:
+          - - {type: PROVIDES, direction: out, to_label: Capability}
+    - name: observed_dependents
+      description: Distinct repositories observed to depend on this one, n/(n+2); unknown when none is observed.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN NOT EXISTS { (candidate)<-[:DEPENDS_ON]-(:Repository) } THEN null ELSE
+        1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], rid IN
+        [(candidate)<-[:DEPENDS_ON]-(dependent:Repository) | dependent.repository_id]
+        | CASE WHEN rid IN seen THEN seen ELSE seen + rid END)))) END
+      weightkey: w_dependents
+      defaultweight: 0.5
+      evidence_edges:
+        paths:
+          - - {type: DEPENDS_ON, direction: in, to_label: Repository}
+sync:
+  endpoints:
+    - {path: /v1/sync/repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/capabilities, targetnode: Capability, idproperty: capability_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/provides, targetedge: PROVIDES, fromnode: Repository, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/depends-on, targetedge: DEPENDS_ON, fromnode: Repository, tonode: Repository, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: l9_ops_match, actions: ['match:read'], allowed_subjects: [l9-ops]}
+  - {name: l9_ops_sync, actions: ['sync:write'], allowed_subjects: [l9-ops]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}

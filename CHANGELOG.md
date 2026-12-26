@@ -9,12 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- **Staging on C2 (#635).** `targets.staging` deploys beside production with its own container,
-  PostgreSQL, Redis, volumes, secret store environment and backup folder. Its databases are
-  created by the deployment, like production's. **L9 Release** offers `staging`; both targets
-  need a `v<MAJOR.MINOR.PATCH>` tag.
-
 ### Changed
 - **Before deploying this release.** In this order:
   1. Deliver the graph writes still queued in `graph_sync_intents`, held ones
@@ -38,18 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     it, so it can be neither requested nor sent.
   - Contract: `docs/contracts/data/graph-schema.yaml` 2.2.0 (`line_facts`),
     pinned by `tests/contracts/test_plasticos_line_facts_and_computed_tier.py`.
-- **Three addresses move from the deployment contract to the secret store, for production too
-  (#635).** Set them in Infisical before dispatching the next release to either environment:
-
-  | Variable | `prod` | `staging` |
-  |---|---|---|
-  | `REDIS_URL` | `redis://enrichment-inference-engine-redis:6379/0` | `redis://enrichment-inference-engine-staging-redis:6379/0` |
-  | `GATE_URL` | `http://constellation-gate-app-1:9000` | `http://constellation-gate-staging-app-1:9000` |
-  | `GATE_INTERNAL_URL` | `http://enrichment-inference-engine-app-1:8000` | `http://enrichment-inference-engine-staging-app-1:8000` |
-
-  A release without one of them is refused by its service probes and not promoted, but the
-  database migration has already run by then and is not undone. Staging's `DATABASE_URL` names
-  the host `enrichment-inference-engine-staging-postgres` and has a password of its own.
 - **Converge stops when only computed fields are missing. No flag.** Once every field a provider
   can answer is ready, a field no rule derived costs no further provider call. The
   `convergence_reason` is `only_computed_fields_missing`.
@@ -63,6 +45,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     whole list. This holds for a provider's line and for the caller's own.
   - What an element is (its text and its required properties) must still be agreed on.
   - Contract: `docs/contracts/converge/response.v2.md` Revision 5 (section 14).
+
+## [3.2.0] - 2026-12-26 — Telemetry reaches C2, and staging has its own target
+
+### Before deploying this release
+- **Three addresses moved from the deployment contract to the secret store, for production too
+  (#635).** The target's Infisical environment must hold `REDIS_URL`, `GATE_URL` and
+  `GATE_INTERNAL_URL`; their values are in `readme/CICD_PIPELINE.md`. A release without one of them, or
+  with one that names another environment's host, is refused by its service probes and rolled back.
+- There is no new database migration since 3.1.1.
+
+### Added
+- **Staging on C2 (#635).** `targets.staging` deploys beside production with its own container,
+  PostgreSQL, Redis, volumes, secret store environment and backup folder. **L9 Release** offers
+  `staging`; both targets need a `v<MAJOR.MINOR.PATCH>` tag.
+- **A fixture cartridge and a request tool for the L9 operational domain (#645, #646).** They are test
+  material and a tool. No running service loads them.
+
+### Security
+- **Published domain files are readable by their owner only (#639).** The store wrote them readable by
+  their group; publisher and reader are one user.
+
+### Fixed
+- **A release rendered by today's l9-deploy keeps its telemetry.** l9-deploy (ADR 0030) names the
+  collector's HTTP port and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. EIE sent gRPC to whatever
+  address it was given, so its next release would have lost every trace and metric with the collector
+  running. EIE now sends OTLP over HTTP when the deployment asks for it, and gRPC as before otherwise.
+- **Telemetry names the running release.** The service name, version, environment and commit that
+  l9-deploy declares win over EIE's own defaults; the version was recorded as `unknown`.
+- The deployment contract turns FastAPI's own exporter off, so nothing is sent twice.
 
 ## [3.1.1] - 2026-12-24 — Production on the rebuilt C2
 

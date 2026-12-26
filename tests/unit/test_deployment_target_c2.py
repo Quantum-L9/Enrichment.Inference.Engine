@@ -52,12 +52,13 @@ def _deployed_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
     return Settings()
 
 
-def test_the_only_target_is_production_on_c2() -> None:
+def test_production_and_staging_are_the_targets_and_both_are_c2() -> None:
+    """What sets staging apart on that host: tests/unit/test_deployment_staging.py."""
     targets = _profile()["targets"]
-    assert list(targets) == ["production"], "staging is not declared (see the profile comment)"
-    server = targets["production"]["server"]
-    assert server["address"] == C2_PRIVATE_ADDRESS
-    assert server["ssh"] == {"user": "l9deploy", "port": 22}
+    assert list(targets) == ["production", "staging"]
+    for target in targets.values():
+        assert target["server"]["address"] == C2_PRIVATE_ADDRESS
+        assert target["server"]["ssh"] == {"user": "l9deploy", "port": 22}
     assert targets["production"]["secrets_environment"] == "prod"
 
 
@@ -66,10 +67,10 @@ def test_no_target_names_c1() -> None:
 
 
 def test_host_key_is_c2s_pinned_key() -> None:
-    """The recreated, hardened C2's ed25519 host key, delivered after Provision Apply."""
-    host_key = _profile()["targets"]["production"]["server"]["host_key"]
-    assert HOST_KEY_PATTERN.fullmatch(host_key)
-    assert host_key == C2_HOST_KEY
+    """C2's ed25519 host key after its rebuild, the same for every target on it."""
+    assert HOST_KEY_PATTERN.fullmatch(C2_HOST_KEY)
+    for name, target in _profile()["targets"].items():
+        assert target["server"]["host_key"] == C2_HOST_KEY, name
 
 
 def test_unknown_never_satisfies_the_host_key_pattern() -> None:
@@ -112,33 +113,34 @@ def test_production_image_names_a_numeric_user() -> None:
     assert users and users[-1].isdecimal() and int(users[-1]) != 0
 
 
-def test_the_deployment_brings_the_databases_the_release_names() -> None:
-    """C2 starts empty and nobody sets it up by hand (l9-deploy ADR 0014, 0022, 0024)."""
+@pytest.mark.parametrize(("target", "stack"), [("production", ""), ("staging", "-staging")])
+def test_the_deployment_brings_the_databases_the_release_names(target: str, stack: str) -> None:
+    """C2 starts empty and nobody sets it up by hand (l9-deploy ADR 0014, 0022, 0024).
+
+    That the probes and the backup use these names is run in test_deployment_staging.py.
+    """
     profile = _profile()
-    host = profile["targets"]["production"]["host"]
+    host = profile["targets"][target]["host"]
     assert host["docker"] == "managed", "verify cannot deploy to a host without Docker"
     prerequisites = host["prerequisites"]
     containers = {item["name"]: item for item in prerequisites["containers"]}
-    project = profile["project"]["id"]
-    assert set(containers) == {f"{project}-postgres", f"{project}-redis"}
-    assert profile["runtime"]["environment"]["REDIS_URL"] == f"redis://{project}-redis:6379/0"
-    assert containers[f"{project}-postgres"]["bootstrap"] == {
+    stack = profile["project"]["id"] + stack
+    assert set(containers) == {f"{stack}-postgres", f"{stack}-redis"}
+    assert containers[f"{stack}-postgres"]["bootstrap"] == {
         "kind": "postgresql-database",
         "role": "enrich",
         "database": "enrich",
         "dsn_env": "DATABASE_URL",
     }
-    for service, name in (("postgres", f"{project}-postgres"), ("redis", f"{project}-redis")):
-        assert f"('{name}'," in profile["services"][service]["probe"]["command"][-1]
     volumes = {item["name"] for item in prerequisites["volumes"]}
     mounted = {mount["source"] for item in containers.values() for mount in item["mounts"]}
-    assert mounted == volumes
+    assert mounted == volumes == {f"{stack}-postgres-data", f"{stack}-redis-data"}
 
 
-def test_the_backup_and_restore_use_the_declared_postgres() -> None:
+@pytest.mark.parametrize("target", ["production", "staging"])
+def test_the_restore_test_uses_the_declared_postgres_image(target: str) -> None:
     profile = _profile()
-    containers = profile["targets"]["production"]["host"]["prerequisites"]["containers"]
+    containers = profile["targets"][target]["host"]["prerequisites"]["containers"]
     postgres = next(item for item in containers if item["name"].endswith("-postgres"))
-    assert f"docker exec {postgres['name']} pg_dump" in profile["backup"]["command"][-1]
     digest = postgres["image"].split("@")[1]
     assert digest in profile["backup"]["restore_test_command"][-1]

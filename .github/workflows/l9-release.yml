@@ -14,8 +14,9 @@
 # Core's container-release action builds one immutable image, binds it to that
 # analysis and sends l9.deployment-request/v2 (event l9.release.requested.v2)
 # to Quantum-L9/l9-deploy. l9-deploy validates the request against
-# .l9/deployment.yaml and still requires its protected-environment approval.
-# Nothing here deploys, approves or reaches a server.
+# .l9/deployment.yaml and then deploys it: no separate approval follows
+# (l9-deploy ADR 0010), so dispatching this workflow is the decision to deploy.
+# Nothing here reaches a server itself.
 #
 # The template's reusable container-release.yml@v1 does not exist in
 # l9-ci-core; the composite action below is the published interface.
@@ -30,6 +31,7 @@ on:
         type: choice
         options:
           - production
+          - staging
 
 permissions:
   contents: read
@@ -45,14 +47,14 @@ jobs:
     steps:
       # Mirrors the profile's allowed_source_refs so a wrong ref fails here,
       # before an image is published, rather than at l9-deploy.
-      - name: Production releases only from a v<MAJOR.MINOR.PATCH> tag
+      - name: Releases only from a v<MAJOR.MINOR.PATCH> tag
         shell: bash
         env:
           TARGET: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          if [[ "$TARGET" == production && ! "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "dispatch a production release on a v<MAJOR.MINOR.PATCH> tag, not $GITHUB_REF" >&2
+          if [[ ! "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "dispatch a $TARGET release on a v<MAJOR.MINOR.PATCH> tag, not $GITHUB_REF" >&2
             exit 1
           fi
 
