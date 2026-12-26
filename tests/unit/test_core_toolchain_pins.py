@@ -18,10 +18,12 @@ step runs one version.
 from __future__ import annotations
 
 import http.server
+import io
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import threading
 import tomllib
 from collections.abc import Iterator
@@ -168,21 +170,35 @@ def test_install_script_refuses_an_unclear_workflow_pin(tmp_path: Path, workflow
 
 
 PINS = "ruff==0.16.1\npytest==9.1.1\n"
+PINS_PATH = ".github/actions/install-consumer-ci/requirements-consumer-ci.txt"
+Answer = int | bytes | None
+
+
+def _archive(path: str = PINS_PATH, content: str = PINS) -> bytes:
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as archive:
+        member = tarfile.TarInfo(f"l9-ci-core-{'a' * 40}/{path}")
+        member.size = len(content)
+        archive.addfile(member, io.BytesIO(content.encode()))
+    return packed.getvalue()
 
 
 @pytest.fixture
-def served() -> Iterator[tuple[str, list[int | None]]]:
-    """A local server: each request takes the next status, None drops the connection."""
-    answers: list[int | None] = []
+def served() -> Iterator[tuple[str, dict[str, list[Answer]]]]:
+    """A local server with one queue of answers per source.
+
+    A status is sent as it is, bytes with a 200, and None drops the connection.
+    """
+    queues: dict[str, list[Answer]] = {"/file": [], "/archive": []}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            status = answers.pop(0)
-            if status is None:
+            answer = queues[self.path].pop(0)
+            if answer is None:
                 self.connection.close()
                 return
-            body = PINS.encode() if status == 200 else b""
-            self.send_response(status)
+            body = answer if isinstance(answer, bytes) else b""
+            self.send_response(200 if isinstance(answer, bytes) else answer)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -192,14 +208,14 @@ def served() -> Iterator[tuple[str, list[int | None]]]:
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        yield f"http://127.0.0.1:{server.server_address[1]}/pins.txt", answers
+        yield f"http://127.0.0.1:{server.server_address[1]}", queues
         server.shutdown()
 
 
-def _download(tmp_path: Path, url: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+def _download(tmp_path: Path, server: str) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the script's own download step; a wait is reported, not waited."""
     script = INSTALLER.read_text(encoding="utf-8")
-    start = script.index('"$PYTHON" - "$CORE_PINS_URL" "$pins" <<\'PY\'\n')
+    start = script.index('"$PYTHON" - "$CORE_PINS_URL" "$pins"')
     source = script[script.index("\n", start) + 1 : script.index("\nPY\n", start)]
     (tmp_path / "sitecustomize.py").write_text(
         "import sys, time\ntime.sleep = lambda s: print('waited', s, file=sys.stderr)\n",
@@ -207,7 +223,7 @@ def _download(tmp_path: Path, url: str) -> tuple[subprocess.CompletedProcess[str
     )
     dest = tmp_path / "pins.txt"
     done = subprocess.run(
-        [sys.executable, "-", url, str(dest)],
+        [sys.executable, "-", f"{server}/file", str(dest), f"{server}/archive"],
         input=source,
         env={"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path), "no_proxy": "*"},
         capture_output=True,
@@ -218,38 +234,66 @@ def _download(tmp_path: Path, url: str) -> tuple[subprocess.CompletedProcess[str
 
 
 @pytest.mark.parametrize(
-    "answers",
-    [[200], [503, 200], [429, 200], [None, 200], [503, 502, None, 200]],
-    ids=["first", "busy", "rate_limited", "dropped", "fourth"],
+    ("file", "archive", "waits"),
+    [
+        ([PINS.encode()], [], 0),
+        ([503], [_archive()], 0),
+        ([429], [_archive()], 0),
+        ([None], [_archive()], 0),
+        ([503, PINS.encode()], [502], 1),
+        ([503, PINS.encode()], [b"not an archive"], 1),
+        ([503] * 4, [503, 503, 503, _archive()], 3),
+    ],
+    ids=["first", "busy", "rate_limited", "dropped", "both_busy", "broken_archive", "last"],
 )
-def test_a_busy_server_is_asked_again(
-    tmp_path: Path, served: tuple[str, list[int | None]], answers: list[int | None]
+def test_the_pins_come_from_whichever_source_answers(
+    tmp_path: Path,
+    served: tuple[str, dict[str, list[Answer]]],
+    file: list[Answer],
+    archive: list[Answer],
+    waits: int,
 ) -> None:
-    url, queue = served
-    queue.extend(answers)
-    done, dest = _download(tmp_path, url)
+    server, queues = served
+    queues["/file"], queues["/archive"] = list(file), list(archive)
+    done, dest = _download(tmp_path, server)
     assert done.returncode == 0, done.stderr
     assert dest.read_text(encoding="utf-8") == PINS
-    assert not queue
-    assert done.stderr.count("waited") == len(answers) - 1
+    assert queues == {"/file": [], "/archive": []}
+    assert done.stderr.count("waited") == waits
 
 
 @pytest.mark.parametrize(
-    ("answers", "unasked"),
-    [([503, 503, 503, 503, 200], 1), ([404, 200], 1), ([403, 200], 1)],
-    ids=["still_busy", "missing", "forbidden"],
+    ("file", "archive"),
+    [
+        ([503] * 4, [503] * 4),
+        ([404], []),
+        ([403], []),
+        ([503], [404]),
+        ([503], [_archive("elsewhere.txt")]),
+    ],
+    ids=["both_stay_busy", "missing", "forbidden", "no_archive", "not_in_the_archive"],
 )
 def test_a_download_that_cannot_succeed_stops_the_install(
-    tmp_path: Path, served: tuple[str, list[int | None]], answers: list[int | None], unasked: int
+    tmp_path: Path,
+    served: tuple[str, dict[str, list[Answer]]],
+    file: list[Answer],
+    archive: list[Answer],
 ) -> None:
-    url, queue = served
-    queue.extend(answers)
-    done, dest = _download(tmp_path, url)
+    server, queues = served
+    queues["/file"], queues["/archive"] = list(file), list(archive)
+    done, dest = _download(tmp_path, server)
     assert done.returncode != 0
-    assert len(queue) == unasked
-    assert "cannot download Core's pins" in done.stderr
+    assert queues == {"/file": [], "/archive": []}
+    assert "install_locked: " in done.stderr
     assert "Traceback" not in done.stderr
     assert not dest.exists()
+
+
+def test_the_second_source_is_the_same_commit() -> None:
+    script = INSTALLER.read_text(encoding="utf-8")
+    archive = "https://codeload.github.com/Quantum-L9/l9-ci-core/tar.gz/${CORE_REF}"
+    assert f'CORE_ARCHIVE_URL="{archive}"' in script
+    assert f'PINS_PATH = "{PINS_PATH}"' in script
 
 
 def test_every_workflow_pins_install_consumer_ci_to_the_same_commit() -> None:
