@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## [Unreleased]
+
+## [3.2.0] - 2026-12-26 — Telemetry reaches C2, and staging has its own target
+
+### Before deploying this release
+- **Three addresses moved from the deployment contract to the secret store, for production too
+  (#635).** The target's Infisical environment must hold `REDIS_URL`, `GATE_URL` and
+  `GATE_INTERNAL_URL`; their values are in `readme/CICD_PIPELINE.md`. A release without one of them, or
+  with one that names another environment's host, is refused by its service probes and rolled back.
+- There is no new database migration since 3.1.1.
+
+### Added
+- **Staging on C2 (#635).** `targets.staging` deploys beside production with its own container,
+  PostgreSQL, Redis, volumes, secret store environment and backup folder. **L9 Release** offers
+  `staging`; both targets need a `v<MAJOR.MINOR.PATCH>` tag.
+- **A fixture cartridge and a request tool for the L9 operational domain (#645, #646).** They are test
+  material and a tool. No running service loads them.
+
+### Security
+- **Published domain files are readable by their owner only (#639).** The store wrote them readable by
+  their group; publisher and reader are one user.
+
 ### Fixed
 - **A release rendered by today's l9-deploy keeps its telemetry.** l9-deploy (ADR 0030) names the
   collector's HTTP port and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. EIE sent gRPC to whatever

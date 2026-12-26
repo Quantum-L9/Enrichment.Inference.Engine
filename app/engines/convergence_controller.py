@@ -1555,7 +1555,7 @@ def _assemble_convergence_response(
         ),
         uncertainty_score=state.uncertainty_score,  # Actual uncertainty metric
         pass_count=len(state.pass_results),  # Number of passes executed
-        inference_version="v3.1.1-convergence",
+        inference_version="v3.2.0-convergence",
         processing_time_ms=elapsed,
         tokens_used=state.total_tokens,
         state=response_state,
