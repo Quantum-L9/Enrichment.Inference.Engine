@@ -17,11 +17,14 @@ step runs one version.
 
 from __future__ import annotations
 
+import http.server
 import os
 import re
 import subprocess
 import sys
+import threading
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -162,6 +165,91 @@ def test_install_script_refuses_an_unclear_workflow_pin(tmp_path: Path, workflow
     assert done.returncode != 0
     assert done.stdout == ""
     assert "must pin install-consumer-ci to one commit" in done.stderr
+
+
+PINS = "ruff==0.16.1\npytest==9.1.1\n"
+
+
+@pytest.fixture
+def served() -> Iterator[tuple[str, list[int | None]]]:
+    """A local server: each request takes the next status, None drops the connection."""
+    answers: list[int | None] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            status = answers.pop(0)
+            if status is None:
+                self.connection.close()
+                return
+            body = PINS.encode() if status == 200 else b""
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_address[1]}/pins.txt", answers
+        server.shutdown()
+
+
+def _download(tmp_path: Path, url: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the script's own download step; a wait is reported, not waited."""
+    script = INSTALLER.read_text(encoding="utf-8")
+    start = script.index('"$PYTHON" - "$CORE_PINS_URL" "$pins" <<\'PY\'\n')
+    source = script[script.index("\n", start) + 1 : script.index("\nPY\n", start)]
+    (tmp_path / "sitecustomize.py").write_text(
+        "import sys, time\ntime.sleep = lambda s: print('waited', s, file=sys.stderr)\n",
+        encoding="utf-8",
+    )
+    dest = tmp_path / "pins.txt"
+    done = subprocess.run(
+        [sys.executable, "-", url, str(dest)],
+        input=source,
+        env={"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path), "no_proxy": "*"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done, dest
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [[200], [503, 200], [429, 200], [None, 200], [503, 502, None, 200]],
+    ids=["first", "busy", "rate_limited", "dropped", "fourth"],
+)
+def test_a_busy_server_is_asked_again(
+    tmp_path: Path, served: tuple[str, list[int | None]], answers: list[int | None]
+) -> None:
+    url, queue = served
+    queue.extend(answers)
+    done, dest = _download(tmp_path, url)
+    assert done.returncode == 0, done.stderr
+    assert dest.read_text(encoding="utf-8") == PINS
+    assert not queue
+    assert done.stderr.count("waited") == len(answers) - 1
+
+
+@pytest.mark.parametrize(
+    ("answers", "unasked"),
+    [([503, 503, 503, 503, 200], 1), ([404, 200], 1), ([403, 200], 1)],
+    ids=["still_busy", "missing", "forbidden"],
+)
+def test_a_download_that_cannot_succeed_stops_the_install(
+    tmp_path: Path, served: tuple[str, list[int | None]], answers: list[int | None], unasked: int
+) -> None:
+    url, queue = served
+    queue.extend(answers)
+    done, dest = _download(tmp_path, url)
+    assert done.returncode != 0
+    assert len(queue) == unasked
+    assert "cannot download Core's pins" in done.stderr
+    assert "Traceback" not in done.stderr
+    assert not dest.exists()
 
 
 def test_every_workflow_pins_install_consumer_ci_to_the_same_commit() -> None:

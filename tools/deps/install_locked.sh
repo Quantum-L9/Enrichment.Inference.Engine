@@ -109,14 +109,34 @@ CORE_PINS_URL="https://raw.githubusercontent.com/Quantum-L9/l9-ci-core/${CORE_RE
 pins="$(mktemp)"
 trap 'rm -f "$pins"' EXIT
 # Python, not curl: the slim Docker base images carry no curl.
+# About fifteen jobs of one run ask for this file at once, and GitHub sometimes
+# answers "503 Backend.max_conn reached". A busy server or a dropped connection
+# is asked again, three times; any other answer (a 404) fails at once.
 "$PYTHON" - "$CORE_PINS_URL" "$pins" <<'PY'
+import http.client
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 
 url, dest = sys.argv[1], sys.argv[2]
-with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed https URL
-    text = response.read().decode("utf-8")
+
+
+def download():
+    for wait in (2, 5, 15, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed https URL
+                return response.read().decode("utf-8")
+        except (OSError, http.client.HTTPException) as exc:
+            refused = isinstance(exc, urllib.error.HTTPError) and exc.code != 429 and exc.code < 500
+            if refused or wait is None:
+                sys.exit(f"install_locked: cannot download Core's pins from {url}: {exc}")
+            print(f"install_locked: {exc}; asking again in {wait}s", file=sys.stderr)
+            time.sleep(wait)
+
+
+text = download()
 pins = []
 for raw in text.splitlines():
     line = raw.strip()
