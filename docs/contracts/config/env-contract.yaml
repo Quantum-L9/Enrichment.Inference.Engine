@@ -788,6 +788,9 @@ other_runtime_env:
   description: |
     Not loaded by app/core/config.py Settings. Examples: OTEL_EXPORTER_OTLP_ENDPOINT,
     OTEL_SERVICE_NAME, ENVIRONMENT, VERSION — see app/core/telemetry.py.
+    A deployment's OTEL_* values come from l9-deploy (its ADR 0030) and win over
+    ENVIRONMENT and VERSION. OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf sends OTLP
+    over HTTP; unset or grpc sends gRPC.
 
 # ═══════════════════════════════════════════════════════════════
 # GitHub Actions — secrets & variables (CI / deploy / review bots)

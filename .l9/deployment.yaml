@@ -87,6 +87,9 @@ runtime:
     # them here once accuracy, speed and cost at a dearer setting are measured.
     L9_SONAR_MODEL_CLAMP: sonar
     L9_SONAR_CONTEXT_CLAMP: low
+    # EIE owns its exporters (app/bootstrap/telemetry.py). l9-deploy also turns on
+    # FastAPI's own (its ADR 0030), which would send every span and metric twice.
+    FASTAPI_OTEL_AUTO_CONFIGURE: "false"
 health:
   # No published ingress: EIE is reached only by Gate. HTTP probes run on the
   # deployment runner and need published ingress, so these run on the host and
