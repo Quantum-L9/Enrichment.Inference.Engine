@@ -60,7 +60,7 @@ from typing import Any
 
 LOWER_SCHEMA = "l9-ops.topology-lower/v1"
 CARTRIDGE_ID = "l9-ops"
-CARTRIDGE_VERSION = "0.1.0"
+CARTRIDGE_VERSION = "0.2.0"
 NODE = "Repository"
 CONTRACT = "eie.converge.request/v2"
 SOURCE_KIND = "l9.observed.topology"
@@ -463,8 +463,11 @@ def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) ->
         "repository.",
         "- **Withdrawal.** The lowering emitted none, and this producer refuses a manifest that "
         "does.",
-        "- **A graph write.** The cartridge's sync fields are in legacy mode (CEG's pack declares "
-        "no `_provenance` companion), so an observed value is never sent to CEG.",
+        "- **A graph write, by this run.** The producer writes requests and sends nothing. The "
+        "cartridge declares `revision_provenance` and `packet_id_provenance`, as CEG's pack does, "
+        "so a converge on these requests may sync those two values labelled `observed`. No such "
+        "sync to CEG has been run. The counts, the kinds and the two computed fields are not CEG "
+        "properties and are never sent.",
         "",
     ]
     return "\n".join(lines)

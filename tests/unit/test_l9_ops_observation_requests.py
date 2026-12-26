@@ -181,7 +181,7 @@ def test_every_request_has_the_v2_members_and_a_stable_id(tmp_path: Path) -> Non
     assert list(requests) == sorted(requests)
     for repository_id, request in requests.items():
         assert request["contract"] == "eie.converge.request/v2"
-        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.1.0"}
+        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.2.0"}
         assert request["node"] == "Repository"
         assert request["entity"] == {"id": repository_id, "repository_id": repository_id}
         assert "name" not in request["entity"]
@@ -404,7 +404,7 @@ async def test_real_request_converges_on_observations_alone(
     monkeypatch.setattr(get_settings(), FLAG, True)
     result, seam, graph_sync = await _converge(request_body)
 
-    # No provider or LLM call, and nothing sent to the graph.
+    # No provider or LLM call, and no graph sync awaited by the converge itself.
     assert seam.calls == 0
     assert result["tokens_used"] == 0
     assert result["state"] == "completed"
@@ -480,6 +480,45 @@ async def test_without_the_flag_the_same_request_still_plans_a_provider_pass(
         assert off["field_evidence"][name]["value"] == on["field_evidence"][name]["value"]
     for name in COMPUTED:
         assert off["field_evidence"][name]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("request_body", REAL, ids=REAL_IDS)
+async def test_real_request_graph_row_is_the_two_observed_values_only(
+    request_body: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The field set the real converge path builds for CEG, projected onto the declared row.
+
+    `revision` and `packet_id` declare their provenance companion (as CEG's pack
+    0.5.0 does), so the observation is eligible and labelled `observed`. The
+    counts, the kinds and the computed fields are not row properties: never sent.
+    Nothing is sent here: the Gate router is a stub and no CEG is involved.
+    """
+    from app.engines import handlers
+    from app.engines.packet_router import project_graph_sync_row, resolve_graph_sync_contract
+
+    monkeypatch.setattr(get_settings(), FLAG, True)
+    spy = AsyncMock(side_effect=handlers.converge_graph_fields)
+    with patch("app.engines.handlers.converge_graph_fields", spy):
+        result, seam, _sync = await _converge(request_body)
+    assert (result["state"], seam.calls) == ("completed", 0)
+    (call,) = spy.await_args_list
+    labelled = await handlers.converge_graph_fields(**call.kwargs)
+
+    spec = DomainYamlReader(CARTRIDGES).load(DOMAIN_ID).raw_spec
+    contract = resolve_graph_sync_contract(dict(spec), node_label="Repository")
+    assert contract is not None
+    repository_id = request_body["entity"]["repository_id"]
+    projection = project_graph_sync_row(entity_id=repository_id, fields=labelled, contract=contract)
+    assert projection.defects == ()
+    stated = {o["field"]: o["value"] for o in request_body["observations"]}
+    assert projection.row == {
+        "repository_id": repository_id,
+        "revision": stated["revision"],
+        "revision_provenance": "observed",
+        "packet_id": stated["packet_id"],
+        "packet_id_provenance": "observed",
+    }
+    assert set(projection.row).isdisjoint(set(producer.TARGETS) - {"revision", "packet_id"})
 
 
 async def test_an_observation_of_another_class_is_refused_as_evidence(
