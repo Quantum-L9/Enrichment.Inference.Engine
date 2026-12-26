@@ -1,0 +1,106 @@
+name: l9-ops
+version: "0.1.0"
+description: >
+  TEST FIXTURE cartridge for mission L9-DOMAIN-OPERATIONALIZATION-01, EIE slice 2
+  (docs/campaigns/l9-domain-operationalization-01-12-26-26/README.md). The L9
+  engineering organization as an operational domain: one Repository per stable
+  repository id, with the facts an accepted Topology Packet carries about it. A
+  successor of the frozen `l9-org-eie` fixture, which is not changed. Not under
+  `domains/`, never published, not a deployed tenant: publication needs a named
+  reviewer and an approval reference. The id equals CEG's `l9-ops` design pack;
+  every term is mapped in MAPPING.md beside this file.
+
+ontology:
+  nodes:
+  - label: Repository
+    description: >
+      One repository of the organization, keyed by the stable id the Topology
+      Packet and CEG use (`repo:<owner>/<name>`). Every value is stated by a
+      source (source_kind l9.observed.topology) except the two computed fields.
+      A field no source states stays unknown: a count is observed only when at
+      least one lowered edge carries it, so no field ever holds a known zero.
+    properties:
+    - {name: repository_id, type: string, required: true}
+    # The source revision the packet was compiled from (`git:<40 hex>`).
+    - name: revision
+      type: string
+      evidence_classes: [l9.observed.topology]
+    # The accepted Topology Packet the facts below were read from.
+    - name: packet_id
+      type: string
+      evidence_classes: [l9.observed.topology]
+    # Distinct capabilities the repository provides, over lowered PROVIDES edges.
+    - name: provided_capability_count
+      type: int
+      evidenceonly: true
+      evidence_classes: [l9.observed.topology]
+    # Distinct kinds of those capabilities, sorted.
+    - name: provided_capability_kinds
+      type: list
+      items: {type: string}
+      evidenceonly: true
+      evidence_classes: [l9.observed.topology]
+    # Distinct repositories this one is observed to depend on (DEPENDS_ON out).
+    - name: repository_dependency_count
+      type: int
+      evidenceonly: true
+      evidence_classes: [l9.observed.topology]
+    # Distinct repositories observed to depend on this one (DEPENDS_ON in).
+    - name: repository_dependent_count
+      type: int
+      evidenceonly: true
+      evidence_classes: [l9.observed.topology]
+    # Computed only. True when a rule derives it; never false: the absence of
+    # an observed edge is unknown, not a known "no".
+    - {name: provides_capabilities, type: bool, evidenceonly: true, managed_by: computed}
+    - {name: has_observed_dependents, type: bool, evidenceonly: true, managed_by: computed}
+    enrichment_hints:
+      objective_template: "Establish the observed topology facts of one repository"
+      priority_fields:
+      - revision
+      - provided_capability_count
+      - repository_dependent_count
+
+semantic_registry:
+  enabled: true
+  canonical_entities:
+  - entity_type: Repository
+    resolution_strategy: exact
+    resolution_threshold: 1.0
+    key_fields:
+    - repository_id
+
+# Two derivations, each a restatement of one observed count as a boolean. They
+# hold for any repository and name none. Neither can derive `false`: a rule
+# fires only on a present premise, so a repository with no observed edge stays
+# unknown. No rule states readiness, health, risk or a dependency verdict:
+# nothing in the evidence supports one.
+inference_rules:
+- rule_id: repository-provides-capabilities
+  node: Repository
+  conditions:
+  - {field: provided_capability_count, operator: GTE, value: 1}
+  outputs:
+  - {field: provides_capabilities, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 10
+  rule_or_model_version: l9-ops-inference-0.1.0
+
+- rule_id: repository-has-observed-dependents
+  node: Repository
+  conditions:
+  - {field: repository_dependent_count, operator: GTE, value: 1}
+  outputs:
+  - {field: has_observed_dependents, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 10
+  rule_or_model_version: l9-ops-inference-0.1.0
+
+# The Repository node endpoint of CEG's `l9-ops` pack, key for key. The row is
+# the three properties above that are not `evidenceonly`; CEG declares each with
+# the identical shape. No `F_provenance` companion is declared, because CEG's
+# pack declares none: the fields sync in legacy mode, so an observed value is
+# never sent (MAPPING.md "Sync").
+sync:
+  endpoints:
+  - {path: /v1/sync/repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}
