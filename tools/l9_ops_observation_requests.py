@@ -222,6 +222,15 @@ def load_evidence(directory: Path) -> Evidence:
     )
 
 
+def _confidence(value: object, where: str) -> float:
+    """A stated confidence as a float; evidence that states none usable is refused."""
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        msg = f"{where}: confidence {value!r} is not a number"
+        raise EvidenceError(msg) from exc
+
+
 def _edge_packet(edge: Mapping[str, Any], packets: Mapping[str, Packet]) -> Packet:
     """The packet an edge row was lowered from (`topology:<packet id>/<edge id>`)."""
     reference = str(edge["evidence_ref"])
@@ -258,7 +267,7 @@ def _aggregate(
     best: dict[str, float] = {}
     for edge in edges:
         key = str(edge[counterpart])
-        best[key] = max(best.get(key, 0.0), float(edge["confidence"]))
+        best[key] = max(best.get(key, 0.0), _confidence(edge["confidence"], f"edge to {key}"))
     cited = ",".join(f"{p.packet_id}@{p.manifest_digest}" for p in contributing)
     return {
         "field": field,
@@ -424,7 +433,10 @@ def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) ->
         + ", ".join(f"`{t}`" for t in sorted({str(o["observed_at"]) for o in observations}))
         + " (the publishing run; never a packet `created_at`).",
         "- Confidences stated: "
-        + ", ".join(str(c) for c in sorted({float(o["confidence"]) for o in observations}))
+        + ", ".join(
+            str(c)
+            for c in sorted({_confidence(o["confidence"], "observation") for o in observations})
+        )
         + ".",
         "",
         "| Field | Repositories with an observation | Left unstated (unknown) |",
