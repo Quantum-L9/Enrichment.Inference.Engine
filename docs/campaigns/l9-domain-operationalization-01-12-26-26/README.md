@@ -14,14 +14,16 @@ unchanged. A test pins its bytes.
 The CEG record is `docs/campaigns/l9-domain-operationalization-01-12-26-26/` in
 `Quantum-L9/Cognitive.Engine.Graphs`, branch `claude/gallant-goodall-ptbv66`.
 Its slice-1 evidence was read at commit `da3b8dbff39da86a604e337f731772102dd494fd`
-and its `l9-ops` pack at `78244782693e9ef059c601e87e7942cfc3b1b777`. Neither is
-merged to CEG `main` yet.
+and its `l9-ops` pack first at `78244782693e9ef059c601e87e7942cfc3b1b777`
+(`0.3.0-proposed`, then unmerged). The pack is now vendored from CEG `main` at
+`24f651a6ca069c631241636803db64afe79066b2` (`0.5.0-proposed`); see
+"Update: provenance companions" below.
 
 ## Slice 2: an `l9-ops` cartridge fed by deterministic observations
 
 | Piece | File |
 |---|---|
-| Fixture cartridge `l9-ops` 0.1.0 | [`tests/fixtures/cartridges/l9-ops/spec.yaml`](../../../tests/fixtures/cartridges/l9-ops/spec.yaml) |
+| Fixture cartridge `l9-ops` 0.2.0 | [`tests/fixtures/cartridges/l9-ops/spec.yaml`](../../../tests/fixtures/cartridges/l9-ops/spec.yaml) |
 | Term mapping to CEG's pack | [`tests/fixtures/cartridges/l9-ops/MAPPING.md`](../../../tests/fixtures/cartridges/l9-ops/MAPPING.md) |
 | CEG `l9-ops` pack, vendored read-only | [`tests/fixtures/ceg/l9-ops.spec.yaml`](../../../tests/fixtures/ceg/l9-ops.spec.yaml) |
 | Producer | [`tools/l9_ops_observation_requests.py`](../../../tools/l9_ops_observation_requests.py) |
@@ -79,9 +81,10 @@ capabilities, 57 `PROVIDES`, 5 `DEPENDS_ON`).
 - **Nothing is deployed, and no production flag changed.**
   `L9_OBSERVATION_PREMISES_ENABLED` is off by default. With it off, the same
   request still plans one provider pass; a test asserts that.
-- **Graph sync to CEG is not exercised live, and would send nothing.** The sync
-  declaration passes `eie-ceg-sync/v2` against CEG's pack, but its fields are in
-  legacy mode, which never sends an observed value. See MAPPING.md "Sync".
+- **Graph sync to CEG is not exercised live.** The sync declaration passes
+  `eie-ceg-sync/v2` against CEG's pack, and `revision` and `packet_id` are now
+  eligible to sync labelled `observed` (see the update below). No row has been
+  sent to a CEG.
 - **No new intelligence.** The two rules restate an observed count as a boolean.
   They are a proof that the path derives with lineage, not a finding about L9.
   No readiness, risk or dependency verdict is derived, because no evidence
@@ -94,7 +97,44 @@ capabilities, 57 `PROVIDES`, 5 `DEPENDS_ON`).
 
 | Decision | Owner |
 |---|---|
-| Whether CEG's `l9-ops` pack declares properties for EIE-derived values, or `_provenance` companions for `revision` and `packet_id` (then with `syncobserved: false` here). Until then EIE adds nothing to the graph. | CEG pack owner |
+| Whether CEG's `l9-ops` pack declares properties for EIE-derived values (the counts, the kinds, the two booleans). Until then EIE can add no value the lowering does not already write. The `_provenance` companions for `revision` and `packet_id` are decided: CEG `0.5.0-proposed` declares them. | CEG pack owner |
+| Running a live sync of `l9-ops` rows to a CEG: `CONVERGE_GRAPH_SYNC_ENABLED` (pinned false in production) for the tenant. | Operator |
 | Reviewer and approval reference to publish `l9-ops` under `domains/`. | Operator |
 | Turning on `L9_OBSERVATION_PREMISES_ENABLED` for the `l9-ops` tenant in any deployed environment. | Operator |
 | What runs the producer on each Topology publication, and how a dropped edge is withdrawn. | Operator, with Topology and CEG |
+
+## Update: provenance companions (cartridge 0.2.0, CEG pack 0.5.0-proposed)
+
+What changed, in fixtures, tests, the producer's receipt text and docs only. No
+file under `app/` changed, and `domains/plasticos` is unchanged.
+
+- The vendored CEG pack is CEG `main`'s `0.5.0-proposed`, byte for byte. Since
+  `0.3.0` it added the Strategic Plan types (`0.4.0`; not mapped here, another
+  writer's) and `revision_provenance` and `packet_id_provenance` on Repository
+  (`0.5.0`).
+- The cartridge is 0.2.0 and declares the same two companions.
+  `check_compatibility` passes, and exactly `revision` and `packet_id` are in
+  full mode.
+- `syncobserved` stays at its default (true). The earlier plan to set it false
+  is withdrawn; [MAPPING.md](../../../tests/fixtures/cartridges/l9-ops/MAPPING.md)
+  "Sync" says why.
+- The producer was re-run, not hand-edited. `requests.jsonl` changed only in the
+  cartridge version each request pins (0.1.0 to 0.2.0); the 54 observations are
+  identical. The receipt's "A graph write" line was false and is corrected in
+  the tool.
+
+What is now eligible to sync: for each of the 14 real requests, the field set
+the existing converge path builds projects onto the declared row as
+`repository_id`, `revision`, `revision_provenance: observed`, `packet_id` and
+`packet_id_provenance: observed`, and nothing else. A test asserts this through
+`handle_converge` and `project_graph_sync_row`.
+
+What is still not sent, and not exercised:
+
+- The four aggregates and the two computed fields are never on the row. They are
+  not CEG properties.
+- No live sync to CEG has been run. The tests stub the Gate router.
+- `CONVERGE_GRAPH_SYNC_ENABLED` is pinned false in production
+  ([`.l9/deployment.yaml`](../../../.l9/deployment.yaml)), and
+  `L9_OBSERVATION_PREMISES_ENABLED` is off by default. Turning either on for
+  `l9-ops` is an operator decision. Nothing is published or deployed.

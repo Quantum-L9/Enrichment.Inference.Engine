@@ -30,7 +30,7 @@ from app.engines.domain_yaml_reader import DomainYamlReader, validate_native_spe
 from app.engines.inference.rule_engine import infer
 from app.engines.inference.rule_loader import parse_rules
 from app.engines.spec_types import row_properties
-from app.engines.sync_field_set import full_mode
+from app.engines.sync_field_set import full_mode, label, select
 from tools.cartridge_contract import validate_file
 
 pytestmark = pytest.mark.unit
@@ -43,7 +43,9 @@ SPEC_PATH = ROOT / "spec.yaml"
 MAPPING_PATH = ROOT / "MAPPING.md"
 NODE = "Repository"
 KEY = "repository_id"
-ROW = (KEY, "revision", "packet_id")
+FULL_MODE = ("revision", "packet_id")
+COMPANIONS = ("revision_provenance", "packet_id_provenance")
+ROW = (KEY, "revision", "revision_provenance", "packet_id", "packet_id_provenance")
 OBSERVABLE = (
     "revision",
     "packet_id",
@@ -60,8 +62,9 @@ SOURCE_KIND = "l9.observed.topology"
 
 # CEG's `l9-ops` design pack, vendored read-only (MAPPING.md pins the commit).
 CEG_PACK = REPO / "tests/fixtures/ceg/l9-ops.spec.yaml"
-CEG_PACK_SHA256 = "42f08e4efc9c6a3162e70eb960e05393501983546ceceedbdb51976621d609a1"
-CEG_REVISION = "78244782693e9ef059c601e87e7942cfc3b1b777"
+CEG_PACK_SHA256 = "49c933ea16b041640d33950fcb9a984b611a4b678ac8d32e6d6217652301fbe8"
+CEG_REVISION = "24f651a6ca069c631241636803db64afe79066b2"
+CEG_PACK_VERSION = "0.5.0-proposed"
 # The frozen predecessor: this slice must not change it.
 FROZEN = {
     "tests/fixtures/cartridges/l9-org-eie/spec.yaml": (
@@ -119,10 +122,15 @@ def test_cartridge_passes_the_cartridge_contract_cli() -> None:
 
 def test_cartridge_loads_through_the_existing_reader() -> None:
     config = DomainYamlReader(CARTRIDGES).load(DOMAIN_ID)
-    assert (config.domain_id, config.version) == (DOMAIN_ID, "0.1.0")
+    assert (config.domain_id, config.version) == (DOMAIN_ID, "0.2.0")
     assert list(config.node_schemas) == [NODE]
     schema = config.node_schemas[NODE]
-    assert list(schema.properties) == [KEY, *OBSERVABLE, *COMPUTED]
+    assert [name for name in schema.properties if name not in COMPANIONS] == [
+        KEY,
+        *OBSERVABLE,
+        *COMPUTED,
+    ]
+    assert sorted(set(schema.properties) & set(COMPANIONS)) == sorted(COMPANIONS)
     assert schema.required_fields == [KEY]
 
 
@@ -181,13 +189,15 @@ def test_cartridge_names_no_real_repository_or_revision() -> None:
     assert HEX_TOKEN.findall(text) == []
 
 
-# ── Sync: consistent with CEG's pack, and silent ─────────────────────────────
+# ── Sync: consistent with CEG's pack; two observed values are eligible ───────
 
 
 def test_vendored_ceg_pack_is_the_pinned_bytes() -> None:
     assert hashlib.sha256(CEG_PACK.read_bytes()).hexdigest() == CEG_PACK_SHA256
     mapping = MAPPING_PATH.read_text(encoding="utf-8")
     assert CEG_PACK_SHA256 in mapping and CEG_REVISION in mapping
+    assert _ceg()["domain"]["version"] == CEG_PACK_VERSION
+    assert f"`{CEG_PACK_VERSION}`" in mapping
 
 
 def test_sync_declaration_is_compatible_with_the_ceg_pack() -> None:
@@ -196,25 +206,69 @@ def test_sync_declaration_is_compatible_with_the_ceg_pack() -> None:
     assert (verdict["verdict"], verdict["endpoints_checked"]) == ("pass", 1)
     assert verdict["tenant_id"] == _ceg()["domain"]["id"] == DOMAIN_ID
     # CEG's lowering owns the other endpoints and the row's provenance properties.
-    assert verdict["ceg_endpoints_not_produced"] == [
-        "/v1/sync/capabilities",
-        "/v1/sync/depends-on",
-        "/v1/sync/provides",
-    ]
+    # (0.4.0 added the Strategic Plan endpoints: another writer's, not EIE's.)
+    assert verdict["ceg_endpoints_not_produced"] == sorted(
+        e["path"] for e in _ceg()["sync"]["endpoints"] if e["path"] != "/v1/sync/repositories"
+    )
+    assert {"/v1/sync/capabilities", "/v1/sync/depends-on", "/v1/sync/provides"} <= set(
+        verdict["ceg_endpoints_not_produced"]
+    )
+    assert "/v1/sync/repositories" not in verdict["ceg_endpoints_not_produced"]
     assert verdict["ceg_properties_not_produced"] == {
         "/v1/sync/repositories": ["observed_at", "publication_run_id", "record_ref", "source_class"]
     }
 
 
-def test_sync_row_is_legacy_mode_so_no_observed_value_is_ever_sent() -> None:
-    """CEG declares no `F_provenance`; declaring one here would break compatibility."""
+def test_exactly_revision_and_packet_id_sync_in_full_mode() -> None:
+    """Both sides declare the `F_provenance` companion of those two fields, and of no other."""
     spec = _spec()
     row = row_properties(spec, NODE)
     assert row is not None and tuple(row) == ROW
-    assert not any(name.endswith("_provenance") for name in _properties(spec))
-    assert not any(full_mode(name, row) for name in row)
+    assert tuple(name for name in row if full_mode(name, row)) == FULL_MODE
+    props = _properties(spec)
+    assert sorted(n for n in props if n.endswith("_provenance")) == sorted(COMPANIONS)
     ceg_repository = next(n for n in _ceg()["ontology"]["nodes"] if n["label"] == NODE)
-    assert not any(p["name"].endswith("_provenance") for p in ceg_repository["properties"])
+    ceg_props = {p["name"]: p for p in ceg_repository["properties"]}
+    for companion in COMPANIONS:
+        ours, theirs = props[companion], ceg_props[companion]
+        assert (ours["type"], ours["values"]) == (theirs["type"], theirs["values"])
+        assert ours["values"] == ["observed", "enriched"]
+        assert "evidence_classes" not in ours and "managed_by" not in ours
+    # `syncobserved` is left at its default (true) so the observation may sync.
+    assert not any("syncobserved" in p for p in props.values())
+    # The aggregates and the computed fields are not row properties, on either side.
+    not_sent = set(OBSERVABLE) - set(FULL_MODE) | set(COMPUTED)
+    assert not_sent.isdisjoint(row) and not_sent.isdisjoint(ceg_props)
+    assert all(props[name]["evidenceonly"] is True for name in not_sent)
+
+
+def test_an_observed_only_row_selects_the_two_values_labelled_observed() -> None:
+    row = row_properties(_spec(), NODE)
+    assert row is not None
+    observed = {
+        KEY: "repo:x/y",
+        "revision": "git:" + "0" * 40,
+        "packet_id": "packet:" + "0" * 64,
+        "provided_capability_count": 3,
+        "provided_capability_kinds": ["command"],
+        "repository_dependency_count": 1,
+        "repository_dependent_count": 2,
+    }
+    selection = select(
+        admitted={}, observed=observed, graph_origin=(), row_schema=row, id_property=KEY
+    )
+    assert selection.provenance == {"revision": "observed", "packet_id": "observed"}
+    assert selection.values == {name: observed[name] for name in FULL_MODE}
+    assert (selection.rejected, selection.states) == ((), {})
+    assert label(selection.values, selection.provenance, row) == {
+        "revision": observed["revision"],
+        "revision_provenance": "observed",
+        "packet_id": observed["packet_id"],
+        "packet_id_provenance": "observed",
+    }
+    # Nothing observed for the two fields: nothing selected, never a default.
+    empty = select(admitted={}, observed={KEY: "repo:x/y"}, graph_origin=(), row_schema=row)
+    assert (empty.values, empty.provenance) == ({}, {})
 
 
 # ── A test fixture, a successor, and nothing else touched ────────────────────
