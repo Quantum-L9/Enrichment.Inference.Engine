@@ -349,7 +349,7 @@ components:
           example: ok
         version:
           type: string
-          example: "3.1.1"
+          example: "3.2.0"
         kb_loaded:
           type: boolean
           description: Whether the knowledge base index is loaded.
@@ -407,7 +407,7 @@ components:
           enum: [registered, failed, not_attempted, disabled]
         version:
           type: string
-          example: "3.1.1"
+          example: "3.2.0"
       x-source-file: app/models/schemas.py:172
       additionalProperties: false
 
@@ -1080,7 +1080,7 @@ paths:
                 $ref: "#/components/schemas/HealthCheckResponse"
               example:
                 status: ok
-                version: "3.1.1"
+                version: "3.2.0"
                 kb_loaded: true
                 kb_polymers: 12
                 kb_grades: 47
@@ -1123,7 +1123,7 @@ paths:
                 ready: true
                 status: ready
                 gate_registration: registered
-                version: "3.1.1"
+                version: "3.2.0"
         "503":
           description: Not routable, or a dependency the node needs is missing
           content:
@@ -1134,7 +1134,7 @@ paths:
                 ready: false
                 status: not_ready
                 gate_registration: not_attempted
-                version: "3.1.1"
+                version: "3.2.0"
       x-source-file: app/main.py:424
 
   /api/v1/enrich:
