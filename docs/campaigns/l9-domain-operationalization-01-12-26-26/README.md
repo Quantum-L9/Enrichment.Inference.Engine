@@ -28,7 +28,7 @@ merged to CEG `main` yet.
 | CEG slice-1 evidence, copied verbatim | [`slice-2/inputs/`](slice-2/inputs/) |
 | Real run: 14 requests and the receipt | [`slice-2/requests.jsonl`](slice-2/requests.jsonl), [`slice-2/RECEIPT.md`](slice-2/RECEIPT.md) |
 | Cartridge contract tests | [`tests/contracts/test_l9_ops_cartridge.py`](../../../tests/contracts/test_l9_ops_cartridge.py) |
-| Producer and converge tests | `tests/unit/test_l9_ops_observation_requests.py` (lands in the PR after #646) |
+| Producer and converge tests | [`tests/unit/test_l9_ops_observation_requests.py`](../../../tests/unit/test_l9_ops_observation_requests.py) |
 
 Replay:
 
