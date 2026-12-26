@@ -8,7 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## [Unreleased]
-
 ### Fixed
 - **A release rendered by today's l9-deploy keeps its telemetry.** l9-deploy (ADR 0030) names the
   collector's HTTP port and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. EIE sent gRPC to whatever
