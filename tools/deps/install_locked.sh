@@ -109,14 +109,55 @@ CORE_PINS_URL="https://raw.githubusercontent.com/Quantum-L9/l9-ci-core/${CORE_RE
 pins="$(mktemp)"
 trap 'rm -f "$pins"' EXIT
 # Python, not curl: the slim Docker base images carry no curl.
-"$PYTHON" - "$CORE_PINS_URL" "$pins" <<'PY'
+# GitHub's file server sometimes answers one runner "503 Backend.max_conn reached"
+# for as long as it asks, while other runners get the file. So the same commit's
+# archive, which another GitHub service serves, is the second source of each
+# round. Any other refusal (a 404) means the commit or path is wrong: it fails at once.
+CORE_ARCHIVE_URL="https://codeload.github.com/Quantum-L9/l9-ci-core/tar.gz/${CORE_REF}"
+"$PYTHON" - "$CORE_PINS_URL" "$pins" "$CORE_ARCHIVE_URL" <<'PY'
+import http.client
+import io
 import re
 import sys
+import tarfile
+import time
+import urllib.error
 import urllib.request
 
-url, dest = sys.argv[1], sys.argv[2]
-with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed https URL
-    text = response.read().decode("utf-8")
+url, dest, archive_url = sys.argv[1:]
+PINS_PATH = ".github/actions/install-consumer-ci/requirements-consumer-ci.txt"
+
+
+def fetch(source):
+    with urllib.request.urlopen(source, timeout=60) as response:  # noqa: S310 - fixed https URL
+        return response.read()
+
+
+def from_archive():
+    with tarfile.open(fileobj=io.BytesIO(fetch(archive_url)), mode="r:gz") as archive:
+        for member in archive:
+            # The archive has one top folder, <repository>-<commit>.
+            if member.isfile() and member.name.partition("/")[2] == PINS_PATH:
+                return archive.extractfile(member).read()
+    sys.exit(f"install_locked: no {PINS_PATH} in {archive_url}")
+
+
+def download():
+    for wait in (2, 5, 15, None):
+        for source, read in ((url, lambda: fetch(url)), (archive_url, from_archive)):
+            try:
+                return read().decode("utf-8")
+            except (OSError, EOFError, tarfile.TarError, http.client.HTTPException) as exc:
+                failure = f"{source}: {exc}"
+                if isinstance(exc, urllib.error.HTTPError) and exc.code != 429 and exc.code < 500:
+                    sys.exit(f"install_locked: cannot download Core's pins from {failure}")
+                print(f"install_locked: {failure}", file=sys.stderr)
+        if wait is None:
+            sys.exit("install_locked: cannot download Core's pins from either source")
+        time.sleep(wait)
+
+
+text = download()
 pins = []
 for raw in text.splitlines():
     line = raw.strip()
