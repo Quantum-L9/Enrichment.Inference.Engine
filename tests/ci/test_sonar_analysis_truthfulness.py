@@ -91,11 +91,17 @@ def test_only_approved_triggers_and_read_permissions_remain() -> None:
     assert "pull_request" in ci_triggers
     caller = _ci_jobs()["sonar"]
     assert caller["uses"] == "./.github/workflows/sonarcloud.yml"
-    assert caller["needs"] == "test"
+    # POST-MERGE-REUSE: on a push whose Test Suite is reused, `coverage-reuse`
+    # supplies the same artifact from the proving pull request run.
+    assert caller["needs"] == ["test", "coverage-reuse"]
     assert caller["secrets"] == {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}
     assert caller["permissions"] == {"contents": "read"}
     # Same events as the old standalone workflow: no deep-plan dispatch scan.
-    assert caller["if"] == "${{ github.event_name != 'workflow_dispatch' }}"
+    # It scans only when one of the two produced the coverage report.
+    assert caller["if"] == (
+        "${{ !cancelled() && github.event_name != 'workflow_dispatch' && "
+        "(needs.test.result == 'success' || needs.coverage-reuse.result == 'success') }}"
+    )
     # Sonar is not a required check; ci-gate must not wait on it.
     assert "sonar" not in _ci_jobs()["ci-gate"]["needs"]
 

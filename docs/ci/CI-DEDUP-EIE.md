@@ -389,3 +389,51 @@ Auditor sign-off: _pending_.
 
 `tests/ci/test_changed_integration.py` holds the rule, the validation, the two
 jobs, `CI Gate` and the plugin.
+
+## Post-merge reuse (POST-MERGE-REUSE, 2026-12-29)
+
+**Rule.** On a push to main, ci.yml skips `Test Suite` when the merged pull
+request already ran and passed it on the same git tree. Every other push runs it.
+
+**Measured.** In the last 30 merged pull requests the merge commit's tree was the
+pull request head's tree 24 times. `CI Pipeline` cost about 292 wall-minutes of
+push runs in the week 2026-12-22 to 2026-12-29; `Test Suite` is about 8 of the
+10 minutes of one push run (run 52246552871).
+
+**How.** The job `reuse` (push only, `tools/post_merge_reuse.py`) answers
+`proven` or `run`. `proven` needs all of:
+
+- the push carried one commit, the landing of one merged pull request from this
+  repository into main (`merge_commit_sha` is the pushed commit);
+- that commit's tree is the pull request head's tree;
+- the head already contained main's previous tip, so the merge GitHub tested had
+  the head's tree;
+- a successful `pull_request` run of ci.yml at that head, from this repository,
+  in which the job `Test Suite` and every one of its steps succeeded;
+- that run still holds its `coverage-pr-fast` artifact.
+
+Any doubt runs the job: a direct push, a fork, another tree, a head behind main,
+a run that is missing, unfinished, failed or cancelled, a skipped job or step, an
+expired artifact, an unreadable answer, an API error, or a failed `reuse` job.
+
+**Reporting.** A reused `test` reports `skipped`, never `success`. `reuse`'s
+summary and `CI Gate`'s summary say "reused from pull request #N run <id>".
+`CI Gate` accepts that skip only on a push, only with `reuse` successful and
+naming the pull request and the run. A `test` skipped for any other reason fails
+the gate as before.
+
+**SonarCloud on main.** It still runs. `coverage-reuse` copies the
+`coverage-pr-fast` report from the proving run into the push run, and `sonar`
+runs after whichever of `test` and `coverage-reuse` succeeded.
+
+**Not reused, and why.**
+
+| Job | Reason |
+|---|---|
+| `validate` | 15 s; `lint` and the tests need it |
+| `lint`, `sdk-channel` | do not run on a pull request; main's only per-push run |
+| `pg-integration` | PG-IN-CI: every `_pg` module on every event; about 70 s |
+| `scorecard` | security scanner |
+| `semgrep`, the deep plan | not push jobs |
+
+`tests/ci/test_post_merge_reuse.py` holds the rule, the jobs and `CI Gate`.
