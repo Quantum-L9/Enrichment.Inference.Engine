@@ -97,7 +97,7 @@ jobs:
       # reachable from that repository's default branch. Anything else fails closed
       # before git runs, and no credential is left in a checkout.
       - name: Checkout EIE at eie_revision
-        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@2959218b34231a3a75cf3e01d46a27eac68c7d1a # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@1f2873c9ac758fa1eef341f0a09ab62234520f84 # v2
         with:
           repository: Quantum-L9/Enrichment.Inference.Engine
           ref: ${{ inputs.eie_revision }}
@@ -122,13 +122,13 @@ jobs:
             uv.lock
             pyproject.toml
       - name: Checkout the calling Cognitive.Engine.Graphs commit
-        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@2959218b34231a3a75cf3e01d46a27eac68c7d1a # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@1f2873c9ac758fa1eef341f0a09ab62234520f84 # v2
         with:
           repository: ${{ github.repository }}
           ref: ${{ github.sha }}
           path: .ci-subjects/ceg-peer
       - name: Checkout EIE's pinned Constellation.Gate peer
-        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@2959218b34231a3a75cf3e01d46a27eac68c7d1a # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@1f2873c9ac758fa1eef341f0a09ab62234520f84 # v2
         with:
           repository: Quantum-L9/Constellation.Gate
           ref: ${{ env.GATE_SUBJECT_SHA }}
