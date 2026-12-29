@@ -509,12 +509,14 @@ _MAIN_PR = {
 }
 
 
-def _sonar_evaluate(condition: object) -> bool:
+def _sonar_evaluate(condition: object, jobs: dict | None = None) -> bool:
     """A narrow GitHub-expression evaluator for a pull request into main.
 
     ==, !=, &&, ||, !, () over the contexts above; always() and success() are
-    true; an absent condition runs. An unknown token raises, so a condition
-    this model cannot read fails the test instead of passing it.
+    true, cancelled() and failure() false; an absent condition runs. With
+    *jobs*, `needs.<job>.result` is `success` when that job runs on the pull
+    request and `skipped` when it does not. An unknown token raises, so a
+    condition this model cannot read fails the test instead of passing it.
     """
     if condition is None:
         return True
@@ -543,6 +545,12 @@ def _sonar_evaluate(condition: object) -> bool:
             return token[1:-1], index + 1
         if token in ("always()", "success()"):
             return True, index + 1
+        if token in ("cancelled()", "failure()"):
+            return False, index + 1
+        result_of = re.fullmatch(r"needs\.([\w-]+)\.result", token)
+        if kind == "ctx" and result_of and jobs is not None:
+            needed = jobs[result_of[1]]
+            return "success" if _sonar_evaluate(needed.get("if"), jobs) else "skipped", index + 1
         if kind == "ctx" and token.startswith("needs."):
             # A job output another job sets: on a pull request into main the
             # deep-plan admission sets none, so it reads as the empty string.
@@ -583,7 +591,8 @@ def test_a_default_base_pull_request_runs_a_sonar_scan_with_coverage() -> None:
     sonar = [
         (job_id, job)
         for job_id, job in jobs.items()
-        if str(job.get("uses") or "").endswith("/sonarcloud.yml") and _sonar_evaluate(job.get("if"))
+        if str(job.get("uses") or "").endswith("/sonarcloud.yml")
+        and _sonar_evaluate(job.get("if"), jobs)
     ]
     assert len(sonar) == 1, "no SonarCloud scan runs on a pull request into main"
     job_id, job = sonar[0]
@@ -592,7 +601,7 @@ def test_a_default_base_pull_request_runs_a_sonar_scan_with_coverage() -> None:
     producers = []
     for need in needs:
         producer = jobs[need]
-        if not _sonar_evaluate(producer.get("if")):
+        if not _sonar_evaluate(producer.get("if"), jobs):
             continue
         steps = [s for s in producer.get("steps", []) if _sonar_evaluate(s.get("if"))]
         writes = any("coverage.xml" in str(s.get("run") or "") for s in steps)
