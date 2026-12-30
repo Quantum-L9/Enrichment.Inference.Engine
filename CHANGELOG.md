@@ -9,12 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- **`L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to named tenants.** With
-  `L9_OBSERVATION_PREMISES_ENABLED` on, a request that carries observations plans no provider pass.
-  Odoo's requests carry them, so the flag alone would end PlasticOS research. Empty by default: the
-  flag then covers every tenant, as before. The flag itself stays off.
-
 ## [3.2.0] - 2026-12-26 — Telemetry reaches C2, and staging has its own target
 
 ### Before deploying this release
