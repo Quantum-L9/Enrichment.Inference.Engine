@@ -177,7 +177,7 @@ jobs:
       # Its installer and validator run in this job. trusted-checkout fetches the
       # pin only if it is reachable from CEG's main (CodeQL #1755).
       - name: Checkout pinned native CEG subject
-        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@461d37d94ea8db716710f10f9dfae5fc1f90d33c  # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@ddc51fc1f942343395262e3ef883890976cbb401  # v2
         with:
           repository: Quantum-L9/Cognitive.Engine.Graphs
           ref: ${{ steps.ceg_pin.outputs.sha }}
