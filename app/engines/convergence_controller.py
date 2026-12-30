@@ -76,7 +76,7 @@ from .convergence.observation_evidence import (
     observation_evidence,
     qualified_observation_evidence,
 )
-from .convergence.observation_premises import Qualification, qualify
+from .convergence.observation_premises import Qualification, premises_enabled, qualify
 from .enrichment_orchestrator import NON_JSON_REPLY_KEY
 from .field_classifier import DomainClassification, auto_classify_domain
 from .inference.rule_loader import build_unlock_index
@@ -327,7 +327,7 @@ async def run_convergence_loop(
     # `qualification` is None and nothing below reads observations.
     qualification: Qualification | None = None
     premises: dict[str, Any] = {}
-    if observations and getattr(settings, "l9_observation_premises_enabled", False):
+    if observations and premises_enabled(settings, tenant_id):
         qualification = qualify(observations, declarations)
         state.observation_qualification = qualification
         premises = _typed_entries(
