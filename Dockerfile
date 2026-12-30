@@ -1,6 +1,6 @@
 # Dev image. Same digest-pinned python:3.12-slim base as Dockerfile.prod (the
 # project requires Python 3.12, which uv.lock is resolved for).
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS base
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS base
 
 WORKDIR /app
 
