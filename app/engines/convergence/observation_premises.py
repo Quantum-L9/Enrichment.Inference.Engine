@@ -14,6 +14,8 @@ Qualification of request v2.1 observations into inference premises.
 Behind ``settings.l9_observation_premises_enabled`` (env
 ``L9_OBSERVATION_PREMISES_ENABLED``, default off). With the flag off nothing here
 runs, and observations are evidence only (``observation_evidence``).
+``settings.l9_observation_premises_tenants`` narrows the flag to the tenants it
+names; for every other tenant it is off (``premises_enabled``).
 
 With the flag on, the observations of one field are qualified before inference.
 
@@ -43,15 +45,28 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .observation_evidence import _value_key
+
+if TYPE_CHECKING:
+    from app.core.config import Settings
 
 OBSERVED = "observed"
 SUPERSEDED = "superseded"
 CONFLICTING = "conflicting"
 INADMISSIBLE = "inadmissible"
 EVIDENCE_CLASSES_KEY = "evidence_classes"
+
+
+def premises_enabled(settings: Settings, tenant_id: str | None) -> bool:
+    """Is the flag on for this tenant? A nonempty list covers exactly the tenants it names."""
+    if not getattr(settings, "l9_observation_premises_enabled", False):
+        return False
+    listed = getattr(settings, "l9_observation_premises_tenants", "")
+    if not isinstance(listed, str) or not listed.strip():
+        return True
+    return tenant_id in {name.strip() for name in listed.split(",") if name.strip()}
 
 
 @dataclass(frozen=True)
