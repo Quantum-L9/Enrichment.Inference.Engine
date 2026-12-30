@@ -9,19 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- **The public image tags name the production variant.** `docker-build.yml` builds `Dockerfile.prod`. Until
-  now `latest`, `3.2` and `3.2.0` were the development image, whose entrypoint migrates the database, and the
-  vulnerability scan described that image. l9-deploy was not affected: it runs the release's own digest.
-- The images use the `python:3.12-slim` of 2026-12-19, and the production image no longer carries `curl`; its
-  health check uses Python. High findings of the scanner go from 83 to 53 for the production image, none of
-  them with a fix in Debian on 2026-12-30.
-- `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665).
-
-### Fixed
-- `docker-compose.prod.yml` checked `/health`, which the API answers with 404, so its container never became
-  healthy. It checks `/api/v1/health`.
-
 ## [3.2.0] - 2026-12-26 — Telemetry reaches C2, and staging has its own target
 
 ### Before deploying this release
