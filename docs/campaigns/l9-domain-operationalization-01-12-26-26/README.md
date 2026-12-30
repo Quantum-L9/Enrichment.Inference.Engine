@@ -27,8 +27,8 @@ updates below.
 | Term mapping to CEG's pack | [`tests/fixtures/cartridges/l9-ops/MAPPING.md`](../../../tests/fixtures/cartridges/l9-ops/MAPPING.md) |
 | CEG `l9-ops` pack, vendored read-only | [`tests/fixtures/ceg/l9-ops.spec.yaml`](../../../tests/fixtures/ceg/l9-ops.spec.yaml) |
 | Producer | [`tools/l9_ops_observation_requests.py`](../../../tools/l9_ops_observation_requests.py) |
-| CEG slice-1 evidence, copied verbatim | [`slice-2/inputs/`](slice-2/inputs/) |
-| Real run: 14 requests and the receipt | [`slice-2/requests.jsonl`](slice-2/requests.jsonl), [`slice-2/RECEIPT.md`](slice-2/RECEIPT.md) |
+| Real run: counts and digests | [`REAL-RUN.md`](REAL-RUN.md) |
+| Run of the same shape, identifiers replaced | [`tests/fixtures/l9_ops_topology/`](../../../tests/fixtures/l9_ops_topology/) |
 | Cartridge contract tests | [`tests/contracts/test_l9_ops_cartridge.py`](../../../tests/contracts/test_l9_ops_cartridge.py) |
 | Producer and converge tests | [`tests/unit/test_l9_ops_observation_requests.py`](../../../tests/unit/test_l9_ops_observation_requests.py) |
 
@@ -36,8 +36,8 @@ Replay:
 
 ```bash
 python tools/l9_ops_observation_requests.py \
-  --evidence docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-2/inputs \
-  --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-2 --check
+  --evidence tests/fixtures/l9_ops_topology/inputs \
+  --out tests/fixtures/l9_ops_topology --check
 ```
 
 No file under `app/` changed. `domains/plasticos` is unchanged.
@@ -151,3 +151,15 @@ What is still not sent, and not exercised:
 - Two open decisions above are answered. Observation premises go on for `l9-ops` only, through
   `L9_OBSERVATION_PREMISES_TENANTS` (#665): the flag alone would end PlasticOS research. The graph write
   stays off for `l9-ops`: it would repeat what CEG's own feed writes.
+
+## Update 2026-12-30: interoperation proven, no publication
+
+- **Proof in an isolated stand.** EIE 3.2.0 and CEG 2.6.2 as released, over the same 13 packets. The 14 requests
+  through EIE's packet ingress with observation premises on: 0 provider calls, 54 observed, 13 inferred, 45
+  unknown. With premises off: 14 provider calls. For each of the three capability kinds both name the same
+  repositories, and the revision and packet are equal for all 11 repositories CEG returned. Unsigned requests,
+  a made-up reviewer, not a live result.
+- **The cartridge is not put up for approval now.** Nobody asks EIE for `l9-ops`, it finds nothing new, and CEG
+  gains nothing from it. It is published when a consumer needs it.
+- **Never turn `L9_OBSERVATION_PREMISES_ENABLED` on without `L9_OBSERVATION_PREMISES_TENANTS`.** Alone it ends
+  PlasticOS research, because Odoo's requests carry observations (#665).
