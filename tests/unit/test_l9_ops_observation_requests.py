@@ -181,7 +181,7 @@ def test_every_request_has_the_v2_members_and_a_stable_id(tmp_path: Path) -> Non
     assert list(requests) == sorted(requests)
     for repository_id, request in requests.items():
         assert request["contract"] == "eie.converge.request/v2"
-        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.2.0"}
+        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.3.0"}
         assert request["node"] == "Repository"
         assert request["entity"] == {"id": repository_id, "repository_id": repository_id}
         assert "name" not in request["entity"]

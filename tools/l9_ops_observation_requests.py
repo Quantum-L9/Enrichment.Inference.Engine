@@ -60,7 +60,7 @@ from typing import Any
 
 LOWER_SCHEMA = "l9-ops.topology-lower/v1"
 CARTRIDGE_ID = "l9-ops"
-CARTRIDGE_VERSION = "0.2.0"
+CARTRIDGE_VERSION = "0.3.0"
 NODE = "Repository"
 CONTRACT = "eie.converge.request/v2"
 SOURCE_KIND = "l9.observed.topology"
