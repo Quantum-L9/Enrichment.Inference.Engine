@@ -35,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Converge stops when only computed fields are missing. No flag.** Once every field a provider
   can answer is ready, a field no rule derived costs no further provider call. The
   `convergence_reason` is `only_computed_fields_missing`.
+- **The public image tags name the production variant.** `docker-build.yml` builds `Dockerfile.prod`. Until
+  now `latest`, `3.2` and `3.2.0` were the development image, whose entrypoint migrates the database, and the
+  vulnerability scan described that image. l9-deploy was not affected: it runs the release's own digest (#668).
+- The images use the `python:3.12-slim` of 2026-12-19, and the production image no longer carries `curl`; its
+  health check uses Python. High findings of the scanner go from 83 to 53 for the production image, none of
+  them with a fix in Debian on 2026-12-30 (#668).
+- `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665).
 
 ### Fixed
 - **Replies that differ in a line's number no longer lose the line. No flag.**
@@ -45,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     whole list. This holds for a provider's line and for the caller's own.
   - What an element is (its text and its required properties) must still be agreed on.
   - Contract: `docs/contracts/converge/response.v2.md` Revision 5 (section 14).
+- `docker-compose.prod.yml` checked `/health`, which the API answers with 404, so its container never became
+  healthy. It checks `/api/v1/health` (#668).
 
 ## [3.2.0] - 2026-12-26 — Telemetry reaches C2, and staging has its own target
 
