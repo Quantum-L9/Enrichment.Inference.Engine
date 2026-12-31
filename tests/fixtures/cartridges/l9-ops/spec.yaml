@@ -1,5 +1,5 @@
 name: l9-ops
-version: "0.3.0"
+version: "0.4.0"
 description: >
   The L9 engineering organization as an operational domain: one Repository per
   stable repository id, with the facts an accepted Topology Packet carries about
@@ -54,6 +54,18 @@ ontology:
     # an observed edge is unknown, not a known "no".
     - {name: provides_capabilities, type: bool, evidenceonly: true, managed_by: computed}
     - {name: has_observed_dependents, type: bool, evidenceonly: true, managed_by: computed}
+    - {name: has_observed_dependencies, type: bool, evidenceonly: true, managed_by: computed}
+    # Per-kind capability surface (0.4.0): classification of the observed
+    # `provided_capability_kinds` list, one flag per kind the Topology
+    # lowering emits. A kind with no flag here stays observable through
+    # `provided_capability_kinds` itself; no flag is ever derived false.
+    - {name: provides_command_capability, type: bool, evidenceonly: true, managed_by: computed}
+    - {name: provides_http_route_capability, type: bool, evidenceonly: true, managed_by: computed}
+    - {name: provides_library_export_capability, type: bool, evidenceonly: true, managed_by: computed}
+    - {name: has_multi_kind_capability_surface, type: bool, evidenceonly: true, managed_by: computed}
+    # Chained posture (0.4.0): derived from the two computed booleans above,
+    # never directly from a count, so its lineage names the chain.
+    - {name: is_dependency_integration_point, type: bool, evidenceonly: true, managed_by: computed}
     enrichment_hints:
       objective_template: "Establish the observed topology facts of one repository"
       priority_fields:
@@ -70,11 +82,13 @@ semantic_registry:
     key_fields:
     - repository_id
 
-# Two derivations, each a restatement of one observed count as a boolean. They
-# hold for any repository and name none. Neither can derive `false`: a rule
-# fires only on a present premise, so a repository with no observed edge stays
-# unknown. No rule states readiness, health, risk or a dependency verdict:
-# nothing in the evidence supports one.
+# Derivations over observed topology premises. The first two restate one
+# observed count as a boolean; the 0.4.0 rules classify the capability
+# surface from the observed kinds list and chain two computed booleans into
+# a dependency posture. They hold for any repository and name none. No rule
+# can derive `false`: a rule fires only on a present premise, so a
+# repository with no observed edge stays unknown. No rule states readiness,
+# health, risk or a dependency verdict: nothing in the evidence supports one.
 inference_rules:
 - rule_id: repository-provides-capabilities
   node: Repository
@@ -95,6 +109,94 @@ inference_rules:
   confidence: 1.0
   priority: 10
   rule_or_model_version: l9-ops-inference-0.1.0
+
+- rule_id: repository-has-observed-dependencies
+  node: Repository
+  conditions:
+  - {field: repository_dependency_count, operator: GTE, value: 1}
+  outputs:
+  - {field: has_observed_dependencies, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 10
+  rule_or_model_version: l9-ops-inference-0.2.0
+
+- rule_id: repository-provides-command-capability
+  node: Repository
+  conditions:
+  - {field: provided_capability_kinds, operator: CONTAINS, value: command}
+  outputs:
+  - {field: provides_command_capability, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 10
+  rule_or_model_version: l9-ops-inference-0.2.0
+
+- rule_id: repository-provides-http-route-capability
+  node: Repository
+  conditions:
+  - {field: provided_capability_kinds, operator: CONTAINS, value: http-route}
+  outputs:
+  - {field: provides_http_route_capability, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 10
+  rule_or_model_version: l9-ops-inference-0.2.0
+
+- rule_id: repository-provides-library-export-capability
+  node: Repository
+  conditions:
+  - {field: provided_capability_kinds, operator: CONTAINS, value: library-export}
+  outputs:
+  - {field: provides_library_export_capability, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 10
+  rule_or_model_version: l9-ops-inference-0.2.0
+
+# Multi-kind surface: any pair of known kinds. Three pair rules, so no rule
+# needs a count the evidence does not carry as a premise.
+- rule_id: repository-multi-kind-command-http-route
+  node: Repository
+  conditions:
+  - {field: provided_capability_kinds, operator: CONTAINS, value: command}
+  - {field: provided_capability_kinds, operator: CONTAINS, value: http-route}
+  outputs:
+  - {field: has_multi_kind_capability_surface, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 9
+  rule_or_model_version: l9-ops-inference-0.2.0
+
+- rule_id: repository-multi-kind-command-library-export
+  node: Repository
+  conditions:
+  - {field: provided_capability_kinds, operator: CONTAINS, value: command}
+  - {field: provided_capability_kinds, operator: CONTAINS, value: library-export}
+  outputs:
+  - {field: has_multi_kind_capability_surface, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 9
+  rule_or_model_version: l9-ops-inference-0.2.0
+
+- rule_id: repository-multi-kind-http-route-library-export
+  node: Repository
+  conditions:
+  - {field: provided_capability_kinds, operator: CONTAINS, value: http-route}
+  - {field: provided_capability_kinds, operator: CONTAINS, value: library-export}
+  outputs:
+  - {field: has_multi_kind_capability_surface, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 9
+  rule_or_model_version: l9-ops-inference-0.2.0
+
+# Chained posture: both computed booleans must hold. The lineage of this
+# value names this rule and, through the cascade, the two count rules.
+- rule_id: repository-is-dependency-integration-point
+  node: Repository
+  conditions:
+  - {field: has_observed_dependents, operator: ISTRUE}
+  - {field: has_observed_dependencies, operator: ISTRUE}
+  outputs:
+  - {field: is_dependency_integration_point, value_expr: true, derivation_type: classification}
+  confidence: 1.0
+  priority: 8
+  rule_or_model_version: l9-ops-inference-0.2.0
 
 # The Repository node endpoint of CEG's `l9-ops` pack, key for key. The row is
 # the properties above that are not `evidenceonly`; CEG declares each with the

@@ -44,7 +44,7 @@ ROOT = CARTRIDGES / DOMAIN_ID
 SPEC_PATH = ROOT / "spec.yaml"
 MAPPING_PATH = ROOT / "MAPPING.md"
 REVIEW_PACKET = (
-    REPO / "docs/campaigns/l9-domain-operationalization-01-12-26-26/CARTRIDGE-REVIEW-0.3.0.md"
+    REPO / "docs/campaigns/l9-domain-operationalization-01-12-26-26/CARTRIDGE-REVIEW-0.4.0.md"
 )
 NODE = "Repository"
 KEY = "repository_id"
@@ -59,9 +59,16 @@ OBSERVABLE = (
     "repository_dependency_count",
     "repository_dependent_count",
 )
+# Computed output -> the premise its primary rule reads, in declaration order.
 COMPUTED = {
     "provides_capabilities": "provided_capability_count",
     "has_observed_dependents": "repository_dependent_count",
+    "has_observed_dependencies": "repository_dependency_count",
+    "provides_command_capability": "provided_capability_kinds",
+    "provides_http_route_capability": "provided_capability_kinds",
+    "provides_library_export_capability": "provided_capability_kinds",
+    "has_multi_kind_capability_surface": "provided_capability_kinds",
+    "is_dependency_integration_point": "has_observed_dependents",
 }
 SOURCE_KIND = "l9.observed.topology"
 
@@ -127,7 +134,7 @@ def test_cartridge_passes_the_cartridge_contract_cli() -> None:
 
 def test_cartridge_loads_through_the_existing_reader() -> None:
     config = DomainYamlReader(CARTRIDGES).load(DOMAIN_ID)
-    assert (config.domain_id, config.version) == (DOMAIN_ID, "0.3.0")
+    assert (config.domain_id, config.version) == (DOMAIN_ID, "0.4.0")
     assert list(config.node_schemas) == [NODE]
     schema = config.node_schemas[NODE]
     assert [name for name in schema.properties if name not in COMPANIONS] == [
@@ -164,27 +171,151 @@ def test_no_ceg_owned_policy_is_declared() -> None:
         assert key not in spec, key
 
 
-# ── Rules: only honest restatements, never a `false` ─────────────────────────
+# ── Rules: honest derivations over present premises, never a `false` ────────
+
+# Count rules: one GTE condition on the observed count the output restates.
+COUNT_RULES = {
+    "provides_capabilities": "provided_capability_count",
+    "has_observed_dependents": "repository_dependent_count",
+    "has_observed_dependencies": "repository_dependency_count",
+}
+# Kind rules: CONTAINS on the observed kinds list.
+KIND_RULES = {
+    "provides_command_capability": "command",
+    "provides_http_route_capability": "http-route",
+    "provides_library_export_capability": "library-export",
+}
 
 
-def test_rules_only_restate_an_observed_count_as_true() -> None:
+def test_every_rule_outputs_true_on_the_repository_node() -> None:
     rules = _spec()["inference_rules"]
-    assert len(rules) == len(COMPUTED)
+    assert {rule["outputs"][0]["field"] for rule in rules} == set(COMPUTED)
     for rule in rules:
-        (condition,) = rule["conditions"]
         (output,) = rule["outputs"]
-        assert COMPUTED[output["field"]] == condition["field"]
-        assert (condition["operator"], condition["value"]) == ("GTE", 1)
         assert output["value_expr"] is True
+        assert rule["node"] == NODE
+
+
+def test_count_rules_restate_one_observed_count() -> None:
+    by_output = {r["outputs"][0]["field"]: r for r in _spec()["inference_rules"]}
+    for output, premise in COUNT_RULES.items():
+        (condition,) = by_output[output]["conditions"]
+        assert (condition["field"], condition["operator"], condition["value"]) == (
+            premise,
+            "GTE",
+            1,
+        )
+
+
+def test_kind_rules_classify_the_observed_kinds_list() -> None:
+    by_output = {r["outputs"][0]["field"]: r for r in _spec()["inference_rules"]}
+    for output, kind in KIND_RULES.items():
+        (condition,) = by_output[output]["conditions"]
+        assert (condition["field"], condition["operator"], condition["value"]) == (
+            "provided_capability_kinds",
+            "CONTAINS",
+            kind,
+        )
+
+
+def test_multi_kind_rules_cover_each_pair_of_known_kinds() -> None:
+    pairs = [
+        r
+        for r in _spec()["inference_rules"]
+        if r["outputs"][0]["field"] == "has_multi_kind_capability_surface"
+    ]
+    seen = {frozenset(c["value"] for c in rule["conditions"]) for rule in pairs}
+    assert seen == {
+        frozenset({"command", "http-route"}),
+        frozenset({"command", "library-export"}),
+        frozenset({"http-route", "library-export"}),
+    }
+    for rule in pairs:
+        assert all(
+            (c["field"], c["operator"]) == ("provided_capability_kinds", "CONTAINS")
+            for c in rule["conditions"]
+        )
+
+
+def test_posture_rule_chains_the_two_computed_booleans() -> None:
+    (rule,) = [
+        r
+        for r in _spec()["inference_rules"]
+        if r["outputs"][0]["field"] == "is_dependency_integration_point"
+    ]
+    assert {(c["field"], c["operator"]) for c in rule["conditions"]} == {
+        ("has_observed_dependents", "ISTRUE"),
+        ("has_observed_dependencies", "ISTRUE"),
+    }
 
 
 @pytest.mark.parametrize(("output", "premise"), sorted(COMPUTED.items()))
 def test_rule_fires_on_a_present_premise_and_abstains_otherwise(output: str, premise: str) -> None:
     rules = parse_rules(_spec()["inference_rules"], strict=True)
-    assert infer({KEY: "repo:x/y", premise: 3}, rules).derived_fields == {output: True}
-    # Absent, or a zero a caller should never have stated: no derivation, never False.
+    if premise == "provided_capability_kinds":
+        # Each kind output needs its own kind present; multi-kind needs a pair.
+        kinds_by_output = {
+            "provides_command_capability": ["command"],
+            "provides_http_route_capability": ["http-route"],
+            "provides_library_export_capability": ["library-export"],
+            "has_multi_kind_capability_surface": ["command", "http-route"],
+        }
+        fired = infer({KEY: "repo:x/y", premise: kinds_by_output[output]}, rules).derived_fields
+        assert fired.get(output) is True
+    elif premise == "has_observed_dependents":
+        fired = infer(
+            {
+                KEY: "repo:x/y",
+                "repository_dependent_count": 1,
+                "repository_dependency_count": 1,
+            },
+            rules,
+        ).derived_fields
+        assert fired.get(output) is True
+    else:
+        assert infer({KEY: "repo:x/y", premise: 3}, rules).derived_fields.get(output) is True
+    # Absent: no derivation, never False. A zero a caller should never have
+    # stated also derives nothing for the count rules.
     assert infer({KEY: "repo:x/y"}, rules).derived_fields == {}
-    assert infer({KEY: "repo:x/y", premise: 0}, rules).derived_fields == {}
+    if premise.endswith("_count"):
+        assert infer({KEY: "repo:x/y", premise: 0}, rules).derived_fields == {}
+
+
+def test_cascade_posture_requires_both_sides() -> None:
+    rules = parse_rules(_spec()["inference_rules"], strict=True)
+    both = infer(
+        {
+            KEY: "repo:x/y",
+            "repository_dependent_count": 2,
+            "repository_dependency_count": 1,
+        },
+        rules,
+    )
+    assert both.derived_fields["is_dependency_integration_point"] is True
+    assert both.derivation_chains["is_dependency_integration_point"] == [
+        "repository-is-dependency-integration-point"
+    ]
+    one_side = infer({KEY: "repo:x/y", "repository_dependent_count": 2}, rules)
+    assert "is_dependency_integration_point" not in one_side.derived_fields
+    assert one_side.derived_fields == {"has_observed_dependents": True}
+
+
+def test_producer_unlock_map_matches_the_cartridge_rules() -> None:
+    """The receipt's missing-evidence ranking must describe these exact rules."""
+    from tools import l9_ops_observation_requests as producer
+
+    spec_rules = {r["rule_id"]: r for r in _spec()["inference_rules"]}
+    assert set(producer.RULE_PREMISES) == set(spec_rules)
+    assert set(producer.RULE_OUTPUTS) == set(spec_rules)
+    for rule_id, rule in spec_rules.items():
+        assert set(producer.RULE_PREMISES[rule_id]) == {c["field"] for c in rule["conditions"]}, (
+            rule_id
+        )
+        assert producer.RULE_OUTPUTS[rule_id] == rule["outputs"][0]["field"], rule_id
+    assert set(producer.COMPUTED_FIELDS) == set(COMPUTED)
+    assert tuple(producer.COMPUTED_FIELDS) == tuple(COMPUTED)
+    assert set(producer.OBSERVABLE_FIELDS) == set(OBSERVABLE)
+    assert tuple(producer.TARGETS) == (*OBSERVABLE, *COMPUTED)
 
 
 def test_cartridge_names_no_real_repository_or_revision() -> None:

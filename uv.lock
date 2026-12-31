@@ -210,8 +210,8 @@ wheels = [
 
 [[package]]
 name = "constellation-node-sdk"
-version = "1.4.0"
-source = { git = "https://github.com/Quantum-L9/Gate_SDK.git?tag=v1#e0b2e027a6511bb38cd7e77f398c5b70afdd84b0" }
+version = "1.4.1"
+source = { git = "https://github.com/Quantum-L9/Gate_SDK.git?tag=v1#8e48349c00ab77d503a5c043f1660d0554694102" }
 dependencies = [
     { name = "cryptography" },
     { name = "fastapi" },

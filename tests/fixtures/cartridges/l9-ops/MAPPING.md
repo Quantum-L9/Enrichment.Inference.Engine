@@ -36,6 +36,12 @@ premise and never sends to CEG.
 | `repository_dependent_count` | EIE evidence only | none; CEG holds the `DEPENDS_ON` edges | Distinct repositories whose lowered `DEPENDS_ON` rows point here. |
 | `provides_capabilities` | EIE evidence only | none | Computed: true when `provided_capability_count` ≥ 1. Never false. |
 | `has_observed_dependents` | EIE evidence only | none | Computed: true when `repository_dependent_count` ≥ 1. Never false. |
+| `has_observed_dependencies` | EIE evidence only | none | Computed (0.4.0): true when `repository_dependency_count` ≥ 1. Never false. |
+| `provides_command_capability` | EIE evidence only | none | Computed (0.4.0): true when `provided_capability_kinds` contains `command`. Never false. |
+| `provides_http_route_capability` | EIE evidence only | none | Computed (0.4.0): true when `provided_capability_kinds` contains `http-route`. Never false. |
+| `provides_library_export_capability` | EIE evidence only | none | Computed (0.4.0): true when `provided_capability_kinds` contains `library-export`. Never false. |
+| `has_multi_kind_capability_surface` | EIE evidence only | none | Computed (0.4.0): true when the kinds list holds any pair of known kinds. Never false. |
+| `is_dependency_integration_point` | EIE evidence only | none | Computed (0.4.0): true when both `has_observed_dependents` and `has_observed_dependencies` hold (cascade). Never false. |
 
 CEG properties the cartridge does not declare as fields: `publication_run_id`,
 `observed_at`, `source_class` and `record_ref`. They are provenance of a row.
