@@ -111,6 +111,7 @@ def synthesize(
     variations: list[dict[str, Any]],
     threshold: float = 0.6,
     total_attempted: int = 5,
+    optional_numbers: Mapping[str, frozenset[str]] | None = None,
 ) -> dict[str, Any]:
     """
     Synthesize consensus from multiple enrichment variations.
@@ -124,6 +125,10 @@ def synthesize(
     total_attempted : int
         Replies the agreement ratio is measured over (the caller passes the
         valid replies, so a failed call is never a dissenting vote)
+    optional_numbers : Mapping[str, frozenset[str]] | None
+        Per list field, the optional number properties of its elements. The
+        replies agree on the elements without them; each number is then voted
+        on by itself (``_settle_numbers``)
 
     Returns
     -------
@@ -132,6 +137,8 @@ def synthesize(
         - confidence: float — mean of the per-field scores
         - per_field_confidence: dict[str, float] — bounded uncalibrated
           per-field score (``_field_score``), never a calibrated probability
+        - disputed_properties: dict[str, list] — per field, the numbers left out
+          for want of agreement; the key is absent when there are none
     """
     if not variations:
         return {
@@ -143,6 +150,7 @@ def synthesize(
     all_fields = _get_all_fields(variations)
     consensus_fields: dict[str, Any] = {}
     per_field_confidence: dict[str, float] = {}
+    disputed_properties: dict[str, list[dict[str, Any]]] = {}
 
     for field in all_fields:
         # An empty value is the absence of an answer, not an answer: it neither
@@ -151,6 +159,11 @@ def synthesize(
 
         if not values:
             continue
+
+        numbers = (optional_numbers or {}).get(field, frozenset())
+        stated = values
+        if numbers:
+            values = [_without_numbers(v, numbers) for v in stated]
 
         # Agreement among the replies is the admission gate only.
         agreement = _calculate_field_confidence(values, total_attempted)
@@ -164,13 +177,29 @@ def synthesize(
             continue
 
         winning_value = _select_value(values)
-        observations = [
-            (v.get(field), normalize_confidence(v.get("confidence")))
+        confidences = [
+            normalize_confidence(v.get("confidence"))
             for v in variations
             if field in v and not _is_empty(v.get(field))
         ]
+        per_field_confidence[field] = _field_score(
+            winning_value, list(zip(values, confidences, strict=True))
+        )
+        if numbers:
+            winner = _value_key(winning_value)
+            winning_value, disputed = _settle_numbers(
+                winning_value,
+                [
+                    full
+                    for full, bare in zip(stated, values, strict=True)
+                    if _value_key(bare) == winner
+                ],
+                numbers,
+                threshold,
+            )
+            if disputed:
+                disputed_properties[field] = disputed
         consensus_fields[field] = winning_value
-        per_field_confidence[field] = _field_score(winning_value, observations)
 
     # Calculate aggregate confidence
     aggregate_confidence = (
@@ -190,7 +219,101 @@ def synthesize(
         "fields": consensus_fields,
         "confidence": aggregate_confidence,
         "per_field_confidence": per_field_confidence,
+        **({"disputed_properties": disputed_properties} if disputed_properties else {}),
     }
+
+
+def _without_numbers(value: Any, numbers: frozenset[str]) -> Any:
+    """A list value without its elements' optional numbers; equal elements become one."""
+    if not isinstance(value, list):
+        return value
+    bare: list[Any] = []
+    for element in value:
+        kept = _bare(element, numbers)
+        if kept not in bare:
+            bare.append(kept)
+    return bare
+
+
+def _bare(element: Any, numbers: frozenset[str]) -> Any:
+    if not isinstance(element, Mapping):
+        return element
+    return {key: value for key, value in element.items() if key not in numbers}
+
+
+def _settle_numbers(
+    agreed: Any, replies: list[Any], numbers: frozenset[str], threshold: float
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Give the agreed elements back the numbers enough of ``replies`` state alike.
+
+    ``replies`` are the full values of the replies that agreed. A number needs the
+    same share of them as a field needs of all replies, and one clear winner. One
+    that falls short is left out and returned as disputed with every value stated:
+    a consumer may read a missing bound as "no limit", which no reply said.
+    """
+    if not isinstance(agreed, list):
+        return agreed, []
+    settled: list[Any] = []
+    disputed: list[dict[str, Any]] = []
+    for element in agreed:
+        if not isinstance(element, Mapping):
+            settled.append(element)
+            continue
+        # Per reply, the numbers of each of its elements that is this one.
+        stated = [
+            [
+                {name: member[name] for name in sorted(numbers) if member.get(name) is not None}
+                for member in reply
+                if _bare(member, numbers) == element
+            ]
+            for reply in replies
+        ]
+        ranges = _agreed_ranges(stated, numbers, threshold)
+        settled.extend({**element, **kept} for kept in ranges)
+        given = [one for each in stated for one in each]
+        for name in sorted(numbers):
+            values = _distinct([one[name] for one in given if name in one])
+            if values and not any(name in kept for kept in ranges):
+                disputed.append({"element": dict(element), "property": name, "values": values})
+    return settled, disputed
+
+
+def _agreed_ranges(
+    stated: list[list[dict[str, Any]]], numbers: frozenset[str], threshold: float
+) -> list[dict[str, Any]]:
+    """The numbers of one element, given what each reply states for it.
+
+    A reply that states the element more than once gives alternative ranges.
+    Those are judged together and never mixed into a range no reply stated.
+    """
+    if any(len(each) != 1 for each in stated):
+        whole: list[dict[str, Any]] | None = _clear_winner(stated, len(stated), threshold)
+        return whole or [{}]
+    kept: dict[str, Any] = {}
+    for name in sorted(numbers):
+        winner = _clear_winner(
+            [each[0][name] for each in stated if name in each[0]], len(stated), threshold
+        )
+        if winner is not None:
+            kept[name] = winner
+    return [kept]
+
+
+def _clear_winner(values: list[Any], total: int, threshold: float) -> Any:
+    """The one value enough of ``total`` replies gave; None on a tie or too few."""
+    ranked = Counter(_value_key(v) for v in values).most_common(2)
+    if not ranked or ranked[0][1] / total < threshold:
+        return None
+    if len(ranked) > 1 and ranked[1][1] == ranked[0][1]:
+        return None
+    return next(v for v in values if _value_key(v) == ranked[0][0])
+
+
+def _distinct(values: list[Any]) -> list[Any]:
+    first: dict[tuple[str, Any], Any] = {}
+    for value in values:
+        first.setdefault(_value_key(value), value)
+    return list(first.values())
 
 
 def _value_key(value: Any) -> tuple[str, Any]:

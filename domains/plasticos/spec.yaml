@@ -1,5 +1,5 @@
 name: plasticos
-version: "0.6.5"
+version: "0.6.6"
 description: >
   PlasticOS evidence and inference domain for EIE.
   Candidate ranking, matching gates, and scoring dimensions are owned by CEG
@@ -27,7 +27,9 @@ ontology:
     # shape for typed shape. CEG-owned properties EIE never produces (entity_ref, lat, lon, credit_score,
     # food_grade_certified, community_id -- written by CEG's GDS job --
     # rate_per_ton, rate_confidence, last_transaction_date) are deliberately
-    # not declared, so EIE can never send or overwrite them. packet_router
+    # not declared, so EIE can never send or overwrite them. Neither is
+    # approved_research_fields: the CRM writes which of its values are approved
+    # research, and EIE neither researches nor writes that. packet_router
     # builds each sync row from exactly these declarations and refuses a value
     # that does not match one.
     properties:
@@ -59,14 +61,19 @@ ontology:
     # supersedes the metric tonne of 2026-11-13. CEG's Facility.capacity_tons_month declares the same.
     - {name: capacity_tons_month, type: float, unit: short_ton/month, syncobserved: false}
     - {name: capacity_tons_month_provenance, type: enum, values: [observed, enriched]}
-    - {name: tier, type: string, syncobserved: false}
+    # managed_by: computed -- only tier-1-high-capacity sets a tier. EIE never
+    # asks a provider for one and drops a tier one volunteers. material_grade is
+    # not computed: the rules grade HDPE only, and a source may state a grade.
+    - {name: tier, type: string, managed_by: computed, syncobserved: false}
     - {name: tier_provenance, type: enum, values: [observed, enriched]}
     # Wire-only shape: one element is one Odoo capability line
     # (plasticos.capability) and the polymer code that line names. line_id is
     # the bare decimal Odoo material profile id (CEG's edgeidentity). direction
     # is the profile's stored direction (in enters a buyer). form is copied
-    # only when Odoo stored one. Capacity, contamination, grade, and color
-    # stay off this element; CEG owns those decisions.
+    # only when Odoo stored one. The four bounds are what the line accepts, both
+    # ends included; an absent bound is open. EIE declares them because CEG's
+    # line carries them, and copies none from a profile. Capacity, contamination,
+    # grade, and color stay off this element; CEG owns those decisions.
     # Full mode (0.6.3): the item `provenance` makes every line EIE sends carry
     # `enriched`. syncobserved: false -- Odoo writes its own (observed) lines
     # to CEG, so EIE never re-emits an Odoo profile list it only observed.
@@ -80,6 +87,10 @@ ontology:
         - {name: line_id, type: string}
         - {name: direction, type: string}
         - {name: form, type: string}
+        - {name: mfi_min, type: float, unit: g/10min, description: "Lowest melt flow index this line accepts"}
+        - {name: mfi_max, type: float, unit: g/10min, description: "Highest melt flow index this line accepts"}
+        - {name: density_min, type: float, unit: g/cm3, description: "Lowest density this line accepts"}
+        - {name: density_max, type: float, unit: g/cm3, description: "Highest density this line accepts"}
         - {name: provenance, type: enum, values: [observed, enriched]}
     # EIE-only evidence: enrichment, inference and resolution inputs. CEG does
     # not declare them, so they are never projected onto a sync row.
@@ -224,6 +235,10 @@ sync:
       - line_id
       - direction
       - form
+      - mfi_min
+      - mfi_max
+      - density_min
+      - density_max
       - provenance
   # EIE's mirror of CEG's observed-association mapping (gate G3, UP-9; OD-29
   # item 1, admitted for staging qualification): one observed trade relationship
@@ -252,7 +267,7 @@ sync:
 # identity, the row's transport metadata (sync_version, line_provenance -- the
 # intent version and the writer, never a converge target) and the `F_provenance`
 # companions of governed fields belongs to exactly one concern. `ceg_owned` names the properties of
-# CEG's node that CEG alone writes: EIE does not declare them, so they can
+# CEG's node that EIE never writes: EIE does not declare them, so they can
 # never be a converge target, and matching, ranking and scoring stay with CEG.
 # Both concerns bind to Facility: a second node would leave a request that
 # names no node (every v1 request) without an implicit one.
@@ -310,6 +325,7 @@ subjects:
     - rate_confidence
     - last_transaction_date
     - entity_ref
+    - approved_research_fields
   - name: material
     node: Facility
     fields:

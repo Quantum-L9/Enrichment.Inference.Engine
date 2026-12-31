@@ -9,7 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Before deploying this release
+**No EIE release that serves cartridge 0.6.6 goes to production before every production consumer that pins a cartridge version accepts 0.6.6.**
+
+**Before the EIE and CEG pair with cartridge 0.6.6 is released, an explicitly identified authorized human has reviewed both candidates as exact bytes, as `docs/runbooks/native-domain-pair-release.md` requires.** The receipt of 0.6.6 names an AI session and does not meet that. Merging the cartridge does not waive it.
+
+In this order:
+1. Deliver the graph writes still queued in `graph_sync_intents`, held ones included, while cartridge 0.6.5
+   is served. A write recorded under 0.6.5 ends `refused:contract_changed` once 0.6.6 is served.
+2. At the moment the release goes live, the production consumer changes its two matching settings. EIE serves
+   one version, so a pin on 0.6.5 gets `cartridge_pin_mismatch` from then on.
+
 ### Changed
+- **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
+  sets `tier` (2026-12-23). No flag.**
+  - Mirrors the `processed_polymers` line of CEG's pack 1.9.0 (the same in 1.10.0): `mfi_min`, `mfi_max`, `density_min`
+    and `density_max`, on the item and in `edgeproperties`. EIE declares them and
+    copies none from a material profile. A researched line has no `line_id`, so
+    it stays evidence and is never sent.
+  - `tier` is `managed_by: computed`: converge and the sweep ask no provider for
+    it, and drop one a reply volunteers. `material_grade` is not: the rules grade
+    HDPE only, and a source may state a grade.
+  - The `enrich` action does not read the cartridge. A request that names `tier`
+    there still gets the provider's answer; it writes no graph row.
+  - CEG's `approved_research_fields` is written by the CRM. EIE does not declare
+    it, so it can be neither requested nor sent.
+  - Contract: `docs/contracts/data/graph-schema.yaml` 2.2.0 (`line_facts`),
+    pinned by `tests/contracts/test_plasticos_line_facts_and_computed_tier.py`.
+- **Converge stops when only computed fields are missing. No flag.** Once every field a provider
+  can answer is ready, a field no rule derived costs no further provider call. The
+  `convergence_reason` is `only_computed_fields_missing`.
 - **The public image tags name the production variant.** `docker-build.yml` builds `Dockerfile.prod`. Until
   now `latest`, `3.2` and `3.2.0` were the development image, whose entrypoint migrates the database, and the
   vulnerability scan described that image. l9-deploy was not affected: it runs the release's own digest (#668).
@@ -19,6 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665).
 
 ### Fixed
+- **Replies that differ in a line's number no longer lose the line. No flag.**
+  - Replies agree on a list element without its optional numbers; each number is then voted on by
+    itself. One without enough agreement is left out and named in the new, optional
+    `field_evidence[*].disputed_properties`, because a missing bound reads as "no limit".
+  - An optional number that cannot be read ("0.3 g/10min", NaN, true) costs that number, not the
+    whole list. This holds for a provider's line and for the caller's own.
+  - What an element is (its text and its required properties) must still be agreed on.
+  - Contract: `docs/contracts/converge/response.v2.md` Revision 5 (section 14).
 - `docker-compose.prod.yml` checked `/health`, which the API answers with 404, so its container never became
   healthy. It checks `/api/v1/health` (#668).
 

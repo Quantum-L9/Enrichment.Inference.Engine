@@ -336,6 +336,43 @@ def _iso(text: str, kind: type[date]) -> bool:
     return True
 
 
+_NUMBER_TYPES = frozenset({"float", "number", "decimal", "currency", "integer", "int"})
+
+
+def is_optional_number(prop: Mapping[str, Any]) -> bool:
+    """A number that qualifies a list element and is not needed to state it."""
+    return prop.get("required") is not True and str(prop.get("type")).lower() in _NUMBER_TYPES
+
+
+def optional_numbers(decl: object) -> frozenset[str]:
+    """The optional number properties of a declared list of maps; empty for anything else."""
+    items = decl.get("items") if isinstance(decl, Mapping) else None
+    properties = items.get("properties") if isinstance(items, Mapping) else None
+    return frozenset(
+        prop["name"]
+        for prop in (properties if isinstance(properties, list) else [])
+        if isinstance(prop, Mapping) and prop.get("name") and is_optional_number(prop)
+    )
+
+
+def without_unusable_numbers(value: object, decl: Mapping[str, Any]) -> object:
+    """``value`` with each optional number that does not conform left out of its element."""
+    names = optional_numbers(decl)
+    if not names or not isinstance(value, (list, tuple)):
+        return value
+    declared = {prop["name"]: prop for prop in decl["items"]["properties"]}
+    return [
+        {
+            key: member
+            for key, member in element.items()
+            if key not in names or not value_defects(member, declared[key], str(key))
+        }
+        if isinstance(element, Mapping)
+        else element
+        for element in value
+    ]
+
+
 def value_defects(value: object, decl: Mapping[str, Any], path: str) -> list[TypeDefect]:
     """Every place ``value`` departs from ``decl``; empty when it conforms.
 

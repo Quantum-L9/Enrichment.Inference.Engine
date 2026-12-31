@@ -26,6 +26,7 @@ import structlog
 from ..core.config import Settings
 from ..core.sonar_clamp import clamp_from, effective_model
 from ..engines.convergence.field_evidence import withheld_fields
+from ..engines.spec_types import optional_numbers
 from ..engines.subject_check import (
     MISMATCHED,
     SUBJECT_MISMATCH,
@@ -487,6 +488,9 @@ async def enrich_entity(
             valid,
             request.consensus_threshold,
             total_attempted=len(valid),
+            optional_numbers={
+                name: optional_numbers(declared) for name, declared in (target_schema or {}).items()
+            },
         )
         # The bar applies to the score the response carries as well, so dissent
         # or a synthetic median never delivers a field below it (post-#320 F1).
@@ -511,6 +515,13 @@ async def enrich_entity(
             **({} if withheld is None else {"withheld_fields": withheld}),
             **({} if notes is None else {"subject_notes": notes}),
         }
+        disputed = {
+            name: record
+            for name, record in synthesis.get("disputed_properties", {}).items()
+            if name in synthesis["fields"]
+        }
+        if disputed:
+            evidence_notes["disputed_properties"] = disputed
 
         if not synthesis["fields"]:
             return _costed(
