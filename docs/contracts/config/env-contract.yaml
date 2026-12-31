@@ -193,6 +193,14 @@ variables:
     sensitive: false
     source: env
 
+  - name: L9_OBSERVATION_PREMISES_TENANTS
+    type: string
+    required: false
+    default: ""
+    description: "Tenants L9_OBSERVATION_PREMISES_ENABLED applies to, comma-separated tenant ids. Empty: every tenant. It only narrows the flag. A covered tenant's observation-bearing request plans no provider pass, so do not name a tenant whose requests carry observations and also ask for research."
+    sensitive: false
+    source: env
+
   - name: L9_RULE_FIELD_REFERENCES_ENABLED
     type: boolean
     required: false

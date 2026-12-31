@@ -60,6 +60,39 @@ env:
   SOURCE_DIR: ${{ vars.SOURCE_DIR || 'app' }}
 
 jobs:
+  # POST-MERGE-REUSE (2026-12-29; docs/ci/CI-DEDUP-EIE.md "Post-merge reuse").
+  # Push to main only. It asks whether the push is the landing of one merged
+  # pull request from this repository whose head had the same tree and whose
+  # pull request run of this workflow passed `Test Suite`
+  # (tools/post_merge_reuse.py). Only then is `test` skipped on this push, never
+  # reported as passed: this job's summary and CI Gate name the pull request and
+  # the run. Any doubt, an API error or a failure of this job included, runs it.
+  reuse:
+    name: Which checks did the pull request already pass on this tree?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Read-only lookups: the pull request that landed, and its run of this workflow.
+      actions: read
+      pull-requests: read
+    outputs:
+      test: ${{ steps.reuse.outputs.test }}
+      test-pull: ${{ steps.reuse.outputs.test-pull }}
+      test-run: ${{ steps.reuse.outputs.test-run }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 tools/post_merge_reuse.py
+
   validate:
     name: Validate Structure
     runs-on: ubuntu-latest
@@ -194,7 +227,7 @@ jobs:
           python-version: "3.12"
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@2959218b34231a3a75cf3e01d46a27eac68c7d1a  # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@a86b0154cb17e94ee6b2d146ad65b56363e80636  # v2
       - name: Run Semgrep
         env:
           SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
@@ -206,11 +239,17 @@ jobs:
           fi
           "${SEMGREP}" --config .semgrep/ --error --quiet --metrics=off --disable-version-check
 
+  # Skipped on a push to main only when `reuse` proved the pull request's run on
+  # this tree (POST-MERGE-REUSE). `!cancelled()` because `reuse` is skipped on
+  # every other event, and a skipped need skips this job by default; `validate`
+  # must still have succeeded, as before. A failed `reuse` leaves the output
+  # empty, so the job runs.
   test:
     name: Test Suite
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: validate
+    needs: [validate, reuse]
+    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.reuse.outputs.test != 'proven' }}
     permissions:
       contents: read
     steps:
@@ -583,15 +622,54 @@ jobs:
           export L9_SEAM_EIE_DATABASE_URL="$EIE_TEST_DATABASE_URL"
           PYTHONPATH=. .venv/bin/python -m pytest tests/integration -p tests.deep_guard_selection -p no:xdist --timeout=300 --tb=short -rfEs -v
 
+  # POST-MERGE-REUSE: when `test` is reused, main's SonarCloud analysis still
+  # runs. This job copies the coverage report the proving pull request run
+  # measured, on the same tree, into this run under the same artifact name.
+  # `reuse` proves `test` only while that artifact exists.
+  coverage-reuse:
+    name: PR-fast coverage from the reused pull request run
+    needs: reuse
+    if: ${{ needs.reuse.outputs.test == 'proven' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Read the artifact of another run of this repository.
+      actions: read
+    steps:
+      - name: Download the pull request run's coverage report
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: coverage-pr-fast
+          path: .
+          run-id: ${{ needs.reuse.outputs.test-run }}
+          github-token: ${{ github.token }}
+      - name: Require the PR-fast coverage report
+        run: |
+          set -euo pipefail
+          if [ ! -s coverage.xml ]; then
+            echo "::error::the reused pull request run holds no coverage.xml; SonarCloud would read 0% coverage" >&2
+            exit 1
+          fi
+      - name: Upload PR-fast coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-pr-fast
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 3
+
   # SonarCloud analysis. It reads the coverage the Test Suite job above
   # measured, so it runs after it in this workflow (it was a separate
   # workflow with no test run and imported 0% coverage). It stays outside
   # ci-gate's needs: Sonar is not a required check. Same events as before:
   # push to main and same-repository pull requests; not workflow_dispatch.
+  # On a push whose `test` is reused, the coverage is `coverage-reuse`'s copy
+  # (POST-MERGE-REUSE); exactly one of the two jobs succeeds.
   sonar:
     name: SonarCloud
-    needs: test
-    if: ${{ github.event_name != 'workflow_dispatch' }}
+    needs: [test, coverage-reuse]
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (needs.test.result == 'success' || needs.coverage-reuse.result == 'success') }}
     permissions:
       contents: read
     uses: ./.github/workflows/sonarcloud.yml
@@ -1208,7 +1286,7 @@ jobs:
           results_format: sarif
           publish_results: true
       - name: Upload SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           sarif_file: scorecard.sarif
 
@@ -1265,6 +1343,7 @@ jobs:
       - pg-integration
       - changed-select
       - scorecard
+      - reuse
     permissions:
       contents: read
     steps:
@@ -1300,14 +1379,31 @@ jobs:
           runs_on["changed-select"] = {"pull_request"}
           event = os.environ["EVENT_NAME"]
           excluded = {job for job, events in runs_on.items() if event not in events}
+          # POST-MERGE-REUSE: `reuse` decides nothing here by its own result. On
+          # a push, a job it proved (output `proven`, with the pull request and
+          # the run) must report `skipped`, and is reported as reused, not as
+          # passed. Without that proof a skipped job fails the gate as before.
+          decided = needs.pop("reuse", {})
+          proof = decided.get("outputs") or {}
+          reused = {}
+          if event == "push" and decided.get("result") == "success":
+              for job in ("test",):
+                  pull, run = proof.get(f"{job}-pull"), proof.get(f"{job}-run")
+                  if proof.get(job) == "proven" and pull and run:
+                      reused[job] = f"reused from pull request #{pull} run {run}"
           print("CI Pipeline Results")
+          print(f"  {'reuse':12} {decided.get('result')} (decides nothing here)")
           bad = []
           for job, data in sorted(needs.items()):
               result = data.get("result")
-              print(f"  {job:12} {result}")
-              expected = "skipped" if job in excluded else "success"
+              print(f"  {job:12} {result}" + (f" ({reused[job]})" if job in reused else ""))
+              expected = "skipped" if job in excluded or job in reused else "success"
               if result != expected:
                   bad.append(f"{job}={result}")
+          if reused and os.environ.get("GITHUB_STEP_SUMMARY"):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  for job, why in sorted(reused.items()):
+                      summary.write(f"- `{job}` did not run on this push: {why}\n")
           if not needs or bad:
               print("CI gate failed: " + (", ".join(bad) or "no job results"))
               sys.exit(1)

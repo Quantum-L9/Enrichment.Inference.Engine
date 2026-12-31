@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ from app.engines.inference.rule_engine import infer
 from app.engines.inference.rule_loader import parse_rules
 from app.engines.spec_types import row_properties
 from app.engines.sync_field_set import full_mode, label, select
+from app.services.domain_spec_workflow import publish_effective_spec
 from tools.cartridge_contract import validate_file
 
 pytestmark = pytest.mark.unit
@@ -41,6 +43,9 @@ DOMAIN_ID = "l9-ops"
 ROOT = CARTRIDGES / DOMAIN_ID
 SPEC_PATH = ROOT / "spec.yaml"
 MAPPING_PATH = ROOT / "MAPPING.md"
+REVIEW_PACKET = (
+    REPO / "docs/campaigns/l9-domain-operationalization-01-12-26-26/CARTRIDGE-REVIEW-0.3.0.md"
+)
 NODE = "Repository"
 KEY = "repository_id"
 FULL_MODE = ("revision", "packet_id")
@@ -62,9 +67,9 @@ SOURCE_KIND = "l9.observed.topology"
 
 # CEG's `l9-ops` design pack, vendored read-only (MAPPING.md pins the commit).
 CEG_PACK = REPO / "tests/fixtures/ceg/l9-ops.spec.yaml"
-CEG_PACK_SHA256 = "49c933ea16b041640d33950fcb9a984b611a4b678ac8d32e6d6217652301fbe8"
-CEG_REVISION = "24f651a6ca069c631241636803db64afe79066b2"
-CEG_PACK_VERSION = "0.5.0-proposed"
+CEG_PACK_SHA256 = "ff4e01de74bdce9a3d80f88360acc9279aa3fd5841c39192529176c6db6b031c"
+CEG_REVISION = "b78f7cee577c492b5a54c392c18de34b78389b3c"
+CEG_PACK_VERSION = "0.7.0-proposed"
 # The frozen predecessor: this slice must not change it.
 FROZEN = {
     "tests/fixtures/cartridges/l9-org-eie/spec.yaml": (
@@ -122,7 +127,7 @@ def test_cartridge_passes_the_cartridge_contract_cli() -> None:
 
 def test_cartridge_loads_through_the_existing_reader() -> None:
     config = DomainYamlReader(CARTRIDGES).load(DOMAIN_ID)
-    assert (config.domain_id, config.version) == (DOMAIN_ID, "0.2.0")
+    assert (config.domain_id, config.version) == (DOMAIN_ID, "0.3.0")
     assert list(config.node_schemas) == [NODE]
     schema = config.node_schemas[NODE]
     assert [name for name in schema.properties if name not in COMPANIONS] == [
@@ -283,6 +288,34 @@ def test_cartridge_is_a_test_fixture_only() -> None:
         if DOMAIN_ID in path.read_text(encoding="utf-8")
     ]
     assert mentions == [], f"shared code must not know the fixture cartridge: {mentions}"
+
+
+def test_the_review_packet_names_the_exact_bytes_and_ceg_pack() -> None:
+    """A reviewer approves a digest: it must be this file's, and it goes stale with any change."""
+    packet = REVIEW_PACKET.read_text(encoding="utf-8")
+    assert packet.count(hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest()) == 2
+    assert f"`{DOMAIN_ID}` {_spec()['version']}" in packet
+    assert CEG_PACK_SHA256 in packet
+
+
+def test_the_reviewed_bytes_publish_beside_plasticos_and_leave_it_unchanged(tmp_path: Path) -> None:
+    """The existing publisher, in a throwaway copy of the store. The reviewer here is not a real one."""
+    store = tmp_path / "domains"
+    shutil.copytree(REPO / "domains", store)
+    before = {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()}
+    digest = hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest()
+    publish_effective_spec(
+        store,
+        DOMAIN_ID,
+        SPEC_PATH.read_bytes(),
+        reviewed_input_sha256=digest,
+        reviewed_by="Test Reviewer",
+        approval_ref="test-only:approval",
+    )
+    reader = DomainYamlReader(store, require_published=True)
+    assert reader.list_directory_domains() == [DOMAIN_ID, "plasticos"]
+    assert reader.load(DOMAIN_ID).source_sha256 == digest
+    assert {path: (store / path).read_bytes() for path in before} == before
 
 
 def test_the_frozen_predecessor_is_unchanged() -> None:

@@ -7,14 +7,15 @@ listed as **EIE evidence only**: a per-repository aggregate that EIE reads as a
 premise and never sends to CEG.
 
 - **CEG source:** `Quantum-L9/Cognitive.Engine.Graphs` `main` @
-  `24f651a6ca069c631241636803db64afe79066b2`,
-  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.5.0-proposed`), sha256
-  `49c933ea16b041640d33950fcb9a984b611a4b678ac8d32e6d6217652301fbe8`. The bytes
+  `b78f7cee577c492b5a54c392c18de34b78389b3c`,
+  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.7.0-proposed`), sha256
+  `ff4e01de74bdce9a3d80f88360acc9279aa3fd5841c39192529176c6db6b031c`. The bytes
   are vendored read-only at `tests/fixtures/ceg/l9-ops.spec.yaml`. The pack is a
   proposed design pack, not a reviewed or deployed one. Since the `0.3.0` this
   cartridge was first written against, it gained the Strategic Plan nodes,
   edges and direction (`0.4.0`, another writer's; this cartridge maps none of
-  them) and the two provenance companions below (`0.5.0`).
+  them) and the two provenance companions below (`0.5.0`). `0.6.0` and `0.7.0`
+  took the Plan's text and names out of those nodes; Repository did not change.
 - **Predecessor:** `tests/fixtures/cartridges/l9-org-eie` stays frozen. This
   cartridge carries none of its terms: `RepositoryDependency` and its witness
   fields need a dependency vocabulary no published source supplies yet.
@@ -50,7 +51,7 @@ On the EIE side they travel on each observation (`source_ref`, `observed_at`).
 
 ## Sync
 
-The cartridge (0.2.0) declares CEG's Repository endpoint key for key, and
+The cartridge (since 0.2.0) declares CEG's Repository endpoint key for key, and
 `check_compatibility` passes against the vendored pack
 (`tests/contracts/test_l9_ops_cartridge.py`). The row is `repository_id`,
 `revision`, `packet_id` and the two companions.

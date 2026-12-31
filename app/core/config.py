@@ -209,6 +209,12 @@ class Settings(BaseSettings):
     # pass with no provider pass. Off: byte-identical to before.
     # Env L9_OBSERVATION_PREMISES_ENABLED.
     l9_observation_premises_enabled: bool = False
+    # Which tenants the flag above applies to, comma-separated tenant ids. Empty:
+    # every tenant, as before. It only narrows: with the flag off it does nothing.
+    # A tenant whose requests carry observations and also want provider research
+    # must not be covered, because such a request then plans no provider pass.
+    # Env L9_OBSERVATION_PREMISES_TENANTS.
+    l9_observation_premises_tenants: str = ""
     # Campaign eie-domain-neutral-dogfood E5b (proposed, not yet a contract): a
     # rule condition may compare two fields of the same entity (`value_from`)
     # with EQUALS, GT, LT, GTE or LTE. Its own flag, not the observation one:

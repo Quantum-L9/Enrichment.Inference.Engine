@@ -16,19 +16,19 @@ The CEG record is `docs/campaigns/l9-domain-operationalization-01-12-26-26/` in
 Its slice-1 evidence was read at commit `da3b8dbff39da86a604e337f731772102dd494fd`
 and its `l9-ops` pack first at `78244782693e9ef059c601e87e7942cfc3b1b777`
 (`0.3.0-proposed`, then unmerged). The pack is now vendored from CEG `main` at
-`24f651a6ca069c631241636803db64afe79066b2` (`0.5.0-proposed`); see
-"Update: provenance companions" below.
+`b78f7cee577c492b5a54c392c18de34b78389b3c` (`0.7.0-proposed`); see the two
+updates below.
 
 ## Slice 2: an `l9-ops` cartridge fed by deterministic observations
 
 | Piece | File |
 |---|---|
-| Fixture cartridge `l9-ops` 0.2.0 | [`tests/fixtures/cartridges/l9-ops/spec.yaml`](../../../tests/fixtures/cartridges/l9-ops/spec.yaml) |
+| Fixture cartridge `l9-ops` 0.3.0 | [`tests/fixtures/cartridges/l9-ops/spec.yaml`](../../../tests/fixtures/cartridges/l9-ops/spec.yaml) |
 | Term mapping to CEG's pack | [`tests/fixtures/cartridges/l9-ops/MAPPING.md`](../../../tests/fixtures/cartridges/l9-ops/MAPPING.md) |
 | CEG `l9-ops` pack, vendored read-only | [`tests/fixtures/ceg/l9-ops.spec.yaml`](../../../tests/fixtures/ceg/l9-ops.spec.yaml) |
 | Producer | [`tools/l9_ops_observation_requests.py`](../../../tools/l9_ops_observation_requests.py) |
-| CEG slice-1 evidence, copied verbatim | [`slice-2/inputs/`](slice-2/inputs/) |
-| Real run: 14 requests and the receipt | [`slice-2/requests.jsonl`](slice-2/requests.jsonl), [`slice-2/RECEIPT.md`](slice-2/RECEIPT.md) |
+| Real run: counts and digests | [`REAL-RUN.md`](REAL-RUN.md) |
+| Run of the same shape, identifiers replaced | [`tests/fixtures/l9_ops_topology/`](../../../tests/fixtures/l9_ops_topology/) |
 | Cartridge contract tests | [`tests/contracts/test_l9_ops_cartridge.py`](../../../tests/contracts/test_l9_ops_cartridge.py) |
 | Producer and converge tests | [`tests/unit/test_l9_ops_observation_requests.py`](../../../tests/unit/test_l9_ops_observation_requests.py) |
 
@@ -36,8 +36,8 @@ Replay:
 
 ```bash
 python tools/l9_ops_observation_requests.py \
-  --evidence docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-2/inputs \
-  --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-2 --check
+  --evidence tests/fixtures/l9_ops_topology/inputs \
+  --out tests/fixtures/l9_ops_topology --check
 ```
 
 No file under `app/` changed. `domains/plasticos` is unchanged.
@@ -138,3 +138,28 @@ What is still not sent, and not exercised:
   ([`.l9/deployment.yaml`](../../../.l9/deployment.yaml)), and
   `L9_OBSERVATION_PREMISES_ENABLED` is off by default. Turning either on for
   `l9-ops` is an operator decision. Nothing is published or deployed.
+
+## Update 2026-12-30: cartridge 0.3.0, ready for review
+
+- The vendored CEG pack is `0.7.0-proposed`. Between `0.5.0` and `0.7.0` only the Strategic Plan nodes
+  changed; Repository, and so the sync declaration, did not.
+- The cartridge's terms and rules are those of 0.2.0. Only its version and description changed, so that
+  the published bytes do not call themselves a test fixture.
+- The producer was re-run. `requests.jsonl` changed only in the cartridge version.
+- [CARTRIDGE-REVIEW-0.3.0.md](CARTRIDGE-REVIEW-0.3.0.md) holds the digest to approve and the order of
+  release.
+- Two open decisions above are answered. Observation premises go on for `l9-ops` only, through
+  `L9_OBSERVATION_PREMISES_TENANTS` (#665): the flag alone would end PlasticOS research. The graph write
+  stays off for `l9-ops`: it would repeat what CEG's own feed writes.
+
+## Update 2026-12-30: interoperation proven, no publication
+
+- **Proof in an isolated stand.** EIE 3.2.0 and CEG 2.6.2 as released, over the same 13 packets. The 14 requests
+  through EIE's packet ingress with observation premises on: 0 provider calls, 54 observed, 13 inferred, 45
+  unknown. With premises off: 14 provider calls. For each of the three capability kinds both name the same
+  repositories, and the revision and packet are equal for all 11 repositories CEG returned. Unsigned requests,
+  a made-up reviewer, not a live result.
+- **The cartridge is not put up for approval now.** Nobody asks EIE for `l9-ops`, it finds nothing new, and CEG
+  gains nothing from it. It is published when a consumer needs it.
+- **Never turn `L9_OBSERVATION_PREMISES_ENABLED` on without `L9_OBSERVATION_PREMISES_TENANTS`.** Alone it ends
+  PlasticOS research, because Odoo's requests carry observations (#665).
