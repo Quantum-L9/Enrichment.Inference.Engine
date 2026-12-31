@@ -40,9 +40,39 @@ SLICE = REPO / "tests/fixtures/l9_ops_topology"
 INPUTS = SLICE / "inputs"
 FLAG = "l9_observation_premises_enabled"
 DOMAIN_ID = "l9-ops"
+# Count-derived fields: output -> (premise, rule_id, rule version).
 COMPUTED = {
-    "provides_capabilities": ("provided_capability_count", "repository-provides-capabilities"),
-    "has_observed_dependents": ("repository_dependent_count", "repository-has-observed-dependents"),
+    "provides_capabilities": (
+        "provided_capability_count",
+        "repository-provides-capabilities",
+        "l9-ops-inference-0.1.0",
+    ),
+    "has_observed_dependents": (
+        "repository_dependent_count",
+        "repository-has-observed-dependents",
+        "l9-ops-inference-0.1.0",
+    ),
+    "has_observed_dependencies": (
+        "repository_dependency_count",
+        "repository-has-observed-dependencies",
+        "l9-ops-inference-0.2.0",
+    ),
+}
+# Kind-derived fields: output -> (kind, rule_id).
+KIND_COMPUTED = {
+    "provides_command_capability": ("command", "repository-provides-command-capability"),
+    "provides_http_route_capability": (
+        "http-route",
+        "repository-provides-http-route-capability",
+    ),
+    "provides_library_export_capability": (
+        "library-export",
+        "repository-provides-library-export-capability",
+    ),
+}
+ALL_COMPUTED = set(COMPUTED) | set(KIND_COMPUTED) | {
+    "has_multi_kind_capability_surface",
+    "is_dependency_integration_point",
 }
 # The run in CEG's tests/fixtures/l9_ops_topology/slice-1: the shape of a real one, every identifier replaced.
 INPUT_SHA256 = {
@@ -181,7 +211,7 @@ def test_every_request_has_the_v2_members_and_a_stable_id(tmp_path: Path) -> Non
     assert list(requests) == sorted(requests)
     for repository_id, request in requests.items():
         assert request["contract"] == "eie.converge.request/v2"
-        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.3.0"}
+        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.4.0"}
         assert request["node"] == "Repository"
         assert request["entity"] == {"id": repository_id, "repository_id": repository_id}
         assert "name" not in request["entity"]
@@ -443,24 +473,66 @@ async def test_real_request_converges_on_observations_alone(
         assert source["observed_at"] == observation["observed_at"]
         assert entry["identity"]["subject_ref"] == request_body["entity"]["id"]
 
-    # Inference: a computed field is inferred exactly when its premise was observed.
-    for name, (premise, rule_id) in COMPUTED.items():
+    # Inference: a computed field is inferred exactly when its premises were
+    # observed — count >= 1, kind present, a kind pair, or both sides of the
+    # dependency cascade. Absence derives nothing and never a false.
+    values = {name: obs["value"] for name, obs in stated.items()}
+    kinds = set(values.get("provided_capability_kinds") or [])
+    expected_derived: set[str] = set()
+    for name, (premise, _rule_id, _version) in COMPUTED.items():
+        if premise in values and isinstance(values[premise], int) and values[premise] >= 1:
+            expected_derived.add(name)
+    for name, (kind, _rule_id) in KIND_COMPUTED.items():
+        if kind in kinds:
+            expected_derived.add(name)
+    if len(kinds) >= 2:
+        expected_derived.add("has_multi_kind_capability_surface")
+    if {"has_observed_dependents", "has_observed_dependencies"} <= expected_derived:
+        expected_derived.add("is_dependency_integration_point")
+
+    for name, (premise, rule_id, version) in COMPUTED.items():
         entry = evidence[name]
-        if premise not in stated:
+        if name not in expected_derived:
             assert entry["state"] == "unknown", name
             continue
         assert (entry["state"], entry["value"], entry["admitted"]) == ("inferred", True, True)
         derivation = entry["derivation"]
         assert derivation["method"] == rule_id
-        assert derivation["rule_or_model_version"] == "l9-ops-inference-0.1.0"
+        assert derivation["rule_or_model_version"] == version
         assert derivation["inputs"] == [premise]
         assert derivation["input_sources"] == {premise: [stated[premise]["source_ref"]]}
         assert derivation["confidence_basis"] == "stated_premises"
         # Bounded by the weakest premise: never above what the evidence stated.
         assert entry["confidence"] == stated[premise]["confidence"]
 
+    for name, (kind, rule_id) in KIND_COMPUTED.items():
+        entry = evidence[name]
+        if name not in expected_derived:
+            assert entry["state"] == "unknown", name
+            continue
+        assert (entry["state"], entry["value"], entry["admitted"]) == ("inferred", True, True)
+        derivation = entry["derivation"]
+        assert derivation["method"] == rule_id
+        assert derivation["rule_or_model_version"] == "l9-ops-inference-0.2.0"
+        assert derivation["inputs"] == ["provided_capability_kinds"]
+        assert derivation["input_sources"] == {
+            "provided_capability_kinds": [stated["provided_capability_kinds"]["source_ref"]]
+        }
+        assert entry["confidence"] == stated["provided_capability_kinds"]["confidence"]
+
+    for name in ("has_multi_kind_capability_surface", "is_dependency_integration_point"):
+        entry = evidence[name]
+        if name not in expected_derived:
+            assert entry["state"] == "unknown", name
+        else:
+            assert (entry["state"], entry["value"], entry["admitted"]) == (
+                "inferred",
+                True,
+                True,
+            ), name
+
     # Unknown stays unknown: every other field, with a reason, and no invented value.
-    derived = {n for n, (premise, _rule) in COMPUTED.items() if premise in stated}
+    derived = expected_derived
     for name in set(producer.TARGETS) - set(stated) - derived:
         entry = evidence[name]
         assert entry["state"] == "unknown", name
@@ -487,7 +559,7 @@ async def test_without_the_flag_the_same_request_still_plans_a_provider_pass(
         name = observation["field"]
         assert off["field_evidence"][name]["state"] == "observed"
         assert off["field_evidence"][name]["value"] == on["field_evidence"][name]["value"]
-    for name in COMPUTED:
+    for name in ALL_COMPUTED:
         assert off["field_evidence"][name]["state"] == "unknown"
 
 

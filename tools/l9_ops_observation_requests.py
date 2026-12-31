@@ -60,7 +60,7 @@ from typing import Any
 
 LOWER_SCHEMA = "l9-ops.topology-lower/v1"
 CARTRIDGE_ID = "l9-ops"
-CARTRIDGE_VERSION = "0.3.0"
+CARTRIDGE_VERSION = "0.4.0"
 NODE = "Repository"
 CONTRACT = "eie.converge.request/v2"
 SOURCE_KIND = "l9.observed.topology"
@@ -78,10 +78,75 @@ TARGETS = (
     "repository_dependent_count",
     "provides_capabilities",
     "has_observed_dependents",
+    "has_observed_dependencies",
+    "provides_command_capability",
+    "provides_http_route_capability",
+    "provides_library_export_capability",
+    "has_multi_kind_capability_surface",
+    "is_dependency_integration_point",
 )
 ROW_CONFIDENCE = 1.0
 _EARLIEST_YEAR = 2000
 _EDGE_BATCHES = ("provides", "depends-on")
+
+#: Fields a rule derives; never observed. Mirrors the cartridge's
+#: `managed_by: computed` properties (tests pin the two sets equal).
+COMPUTED_FIELDS = (
+    "provides_capabilities",
+    "has_observed_dependents",
+    "has_observed_dependencies",
+    "provides_command_capability",
+    "provides_http_route_capability",
+    "provides_library_export_capability",
+    "has_multi_kind_capability_surface",
+    "is_dependency_integration_point",
+)
+
+#: Observable premise fields, in declaration order.
+OBSERVABLE_FIELDS = (
+    "revision",
+    "packet_id",
+    "provided_capability_count",
+    "provided_capability_kinds",
+    "repository_dependency_count",
+    "repository_dependent_count",
+)
+
+#: Which observable premises each computed field's rules read (the unlock
+#: map for evidence targeting). Computed-to-computed chaining is resolved
+#: transitively by `_premise_unlocks`, so a missing count is credited with
+#: every derivation it would unlock, including chained ones. Kept beside
+#: the cartridge spec; the cartridge contract test pins it against the
+#: spec's rules so the two cannot drift apart silently.
+RULE_PREMISES: dict[str, tuple[str, ...]] = {
+    "repository-provides-capabilities": ("provided_capability_count",),
+    "repository-has-observed-dependents": ("repository_dependent_count",),
+    "repository-has-observed-dependencies": ("repository_dependency_count",),
+    "repository-provides-command-capability": ("provided_capability_kinds",),
+    "repository-provides-http-route-capability": ("provided_capability_kinds",),
+    "repository-provides-library-export-capability": ("provided_capability_kinds",),
+    "repository-multi-kind-command-http-route": ("provided_capability_kinds",),
+    "repository-multi-kind-command-library-export": ("provided_capability_kinds",),
+    "repository-multi-kind-http-route-library-export": ("provided_capability_kinds",),
+    "repository-is-dependency-integration-point": (
+        "has_observed_dependents",
+        "has_observed_dependencies",
+    ),
+}
+
+#: Computed field each rule outputs (one output per rule in this cartridge).
+RULE_OUTPUTS: dict[str, str] = {
+    "repository-provides-capabilities": "provides_capabilities",
+    "repository-has-observed-dependents": "has_observed_dependents",
+    "repository-has-observed-dependencies": "has_observed_dependencies",
+    "repository-provides-command-capability": "provides_command_capability",
+    "repository-provides-http-route-capability": "provides_http_route_capability",
+    "repository-provides-library-export-capability": "provides_library_export_capability",
+    "repository-multi-kind-command-http-route": "has_multi_kind_capability_surface",
+    "repository-multi-kind-command-library-export": "has_multi_kind_capability_surface",
+    "repository-multi-kind-http-route-library-export": "has_multi_kind_capability_surface",
+    "repository-is-dependency-integration-point": "is_dependency_integration_point",
+}
 
 
 class EvidenceError(ValueError):
@@ -399,6 +464,52 @@ def _stated(request: Mapping[str, Any]) -> set[str]:
     return {str(o["field"]) for o in request["observations"]}
 
 
+def _premise_unlocks(stated: set[str]) -> dict[str, list[str]]:
+    """Missing observable premise → sorted computed fields it would unlock.
+
+    For one missing premise ``M``, a computed field is unlocked when a rule
+    producing it reads only premises that are stated, equal ``M``, or
+    themselves unlocked by ``M`` (the cascade). Evaluated per missing
+    premise to a fixpoint, so a chained output is credited only to the
+    premise that actually feeds it — never to unrelated missing fields.
+    Pure function of the stated set: the same evidence ranks the same way.
+    """
+    unlocks: dict[str, list[str]] = {}
+    for missing in OBSERVABLE_FIELDS:
+        if missing in stated:
+            continue
+        available: set[str] = set(stated) | {missing}
+        unlocked: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for rule_id, premises in RULE_PREMISES.items():
+                output = RULE_OUTPUTS[rule_id]
+                if output in unlocked:
+                    continue
+                if all(p in available or p in unlocked for p in premises):
+                    unlocked.add(output)
+                    changed = True
+        # Credit only derivations that need this premise: those the fixpoint
+        # reaches with it and cannot reach without it.
+        available_without = set(stated)
+        unlocked_without: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for rule_id, premises in RULE_PREMISES.items():
+                output = RULE_OUTPUTS[rule_id]
+                if output in unlocked_without:
+                    continue
+                if all(p in available_without or p in unlocked_without for p in premises):
+                    unlocked_without.add(output)
+                    changed = True
+        credited = sorted(unlocked - unlocked_without)
+        if credited:
+            unlocks[missing] = credited
+    return unlocks
+
+
 def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) -> str:
     """The run's counts and digests, and what the cartridge cannot express."""
     body = render_requests(requests)
@@ -445,14 +556,40 @@ def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) ->
             (
                 f"| `{name}` | {count} | {len(requests) - count} |"
                 for name, count in per_field.items()
-                if name not in ("provides_capabilities", "has_observed_dependents")
+                if name not in COMPUTED_FIELDS
             )
         ),
         "",
         (
-            "`provides_capabilities` and `has_observed_dependents` are never observed: only a rule "
-            "of the cartridge derives them."
+            "The computed fields are never observed: only a rule of the cartridge derives them. "
+            "They are: " + ", ".join(f"`{name}`" for name in COMPUTED_FIELDS) + "."
         ),
+        "",
+        "## Missing evidence, ranked by inference unlock",
+        "",
+        (
+            "Per repository, the observable premises no source stated, ranked by how many "
+            "computed fields each would unlock if a Topology Packet stated it (chained "
+            "derivations credited to the premise that feeds them). This is acquisition "
+            "guidance for the next packet, not a value: an unstated premise stays unknown "
+            "in the answer and is never counted as zero."
+        ),
+        "",
+    ]
+    for request in requests:
+        repository_id = str(request["entity"]["id"])
+        unlocks = _premise_unlocks(_stated(request))
+        if not unlocks:
+            lines.append(f"- `{repository_id}`: no missing premise unlocks a derivation.")
+            continue
+        ranked = sorted(unlocks.items(), key=lambda item: (-len(item[1]), item[0]))
+        for field, outputs in ranked:
+            lines.append(
+                f"- `{repository_id}`: `{field}` would unlock "
+                + ", ".join(f"`{name}`" for name in outputs)
+                + f" ({len(outputs)} derivation{'s' if len(outputs) != 1 else ''})."
+            )
+    lines += [
         "",
         "## Not expressible, and why",
         "",
@@ -479,7 +616,7 @@ def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) ->
             "- **A graph write, by this run.** The producer writes requests and sends nothing. The "
             "cartridge declares `revision_provenance` and `packet_id_provenance`, as CEG's pack does, "
             "so a converge on these requests may sync those two values labelled `observed`. No such "
-            "sync to CEG has been run. The counts, the kinds and the two computed fields are not CEG "
+            "sync to CEG has been run. The counts, the kinds and the computed fields are not CEG "
             "properties and are never sent."
         ),
         "",

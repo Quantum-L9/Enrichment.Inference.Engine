@@ -163,3 +163,27 @@ What is still not sent, and not exercised:
   gains nothing from it. It is published when a consumer needs it.
 - **Never turn `L9_OBSERVATION_PREMISES_ENABLED` on without `L9_OBSERVATION_PREMISES_TENANTS`.** Alone it ends
   PlasticOS research, because Odoo's requests carry observations (#665).
+
+## Update 2026-12-31: EIE intelligence census, cartridge 0.4.0 (fixture only)
+
+- [EIE-INTELLIGENCE-CENSUS.md](EIE-INTELLIGENCE-CENSUS.md) ranks the internal-evidence
+  opportunities, names the authoritative producers (Topology today; CI, telemetry, state,
+  memory and deployment have no lowering into EIE yet), and records which EIE machinery was
+  unconsumed by `l9-ops` — notably unlock-ranked missing-field targeting, which steered
+  provider prompts but had no consumer surface for this tenant.
+- The fixture cartridge is 0.4.0. Six computed fields are added, all `evidenceonly`, all
+  derived only from present premises, none able to derive `false`:
+  `has_observed_dependencies`, per-kind surface flags for `command`, `http-route` and
+  `library-export`, `has_multi_kind_capability_surface`, and the chained
+  `is_dependency_integration_point`. The sync row is unchanged: the new fields are not CEG
+  properties and are never sent. [CARTRIDGE-REVIEW-0.4.0.md](CARTRIDGE-REVIEW-0.4.0.md) holds
+  the new digest; the 0.3.0 packet stands in history.
+- The producer was re-run, not hand-edited. The synthetic run now carries 14 targets per
+  request; its receipt gains a missing-evidence section ranking each repository's unstated
+  premises by the derivations they would unlock. On the synthetic evidence the derivations
+  are 33 inferred (was 13), 0 provider calls, every unstated slot unknown with reason
+  `no_evidence` — asserted through the real converge path in
+  `tests/unit/test_l9_ops_observation_requests.py`.
+- Nothing is published, deployed or enabled by this update. `domains/plasticos` and `app/`
+  are unchanged. The open decisions above stand, with one sharpened: publication now waits
+  on a named consumer for these qualified answers, not only on a reviewer.
