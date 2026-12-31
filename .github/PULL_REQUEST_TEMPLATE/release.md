@@ -39,6 +39,7 @@ CI run:
 - [ ] Docs and README reflect the new behavior
 - [ ] Consumers notified or bump PRs opened
 - [ ] No EIE release that serves cartridge 0.6.6 goes to production before every production consumer that pins a cartridge version accepts 0.6.6.
+- [ ] Before the EIE and CEG pair with cartridge 0.6.6 is released: an explicitly identified authorized human has reviewed both candidates as exact bytes, as `docs/runbooks/native-domain-pair-release.md` requires. The receipt names an AI session and does not meet that; merging does not waive it.
 - [ ] Before a release first serves cartridge 0.6.6 in production: the graph writes still queued in `graph_sync_intents`, held ones included, are delivered while cartridge 0.6.5 is served
 - [ ] When that release goes live: the production consumer changes its two matching settings at the same moment
 

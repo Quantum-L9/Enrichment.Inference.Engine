@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Before deploying this release
 **No EIE release that serves cartridge 0.6.6 goes to production before every production consumer that pins a cartridge version accepts 0.6.6.**
 
+**Before the EIE and CEG pair with cartridge 0.6.6 is released, an explicitly identified authorized human has reviewed both candidates as exact bytes, as `docs/runbooks/native-domain-pair-release.md` requires.** The receipt of 0.6.6 names an AI session and does not meet that. Merging the cartridge does not waive it.
+
 In this order:
 1. Deliver the graph writes still queued in `graph_sync_intents`, held ones included, while cartridge 0.6.5
    is served. A write recorded under 0.6.5 ends `refused:contract_changed` once 0.6.6 is served.
