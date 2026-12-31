@@ -36,7 +36,7 @@ pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
 CARTRIDGES = REPO / "tests/fixtures/cartridges"
-SLICE = REPO / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-2"
+SLICE = REPO / "tests/fixtures/l9_ops_topology"
 INPUTS = SLICE / "inputs"
 FLAG = "l9_observation_premises_enabled"
 DOMAIN_ID = "l9-ops"
@@ -44,11 +44,11 @@ COMPUTED = {
     "provides_capabilities": ("provided_capability_count", "repository-provides-capabilities"),
     "has_observed_dependents": ("repository_dependent_count", "repository-has-observed-dependents"),
 }
-# CEG slice-1 evidence as committed at CEG da3b8dbf, copied verbatim.
+# The run in CEG's tests/fixtures/l9_ops_topology/slice-1: the shape of a real one, every identifier replaced.
 INPUT_SHA256 = {
-    "batches.jsonl": "2c84cc9fa9e7e4898c0814778b0a4cd7555c1e4bc1bdd5dbea4ecd7ddedab17b",
-    "manifest.jsonl": "15984428354d68c35ee31bf164aa61d7c864df82ae6f1aa06ab0c1df890d7368",
-    "publication-index.jsonl": "8859b44563526e3582b5e45ebed707aa21a5fc48cbac9895a174c60535b126e2",
+    "batches.jsonl": "5e4ab01e90241d866c88c4cd8bea33da913ae13dca1f7679ee9e740f4d9bac36",
+    "manifest.jsonl": "b7e9f2cbf593e2eea996a79ea2cb99816c56a725cae912d5def97c7556d1e355",
+    "publication-index.jsonl": "dcfe4bf0c68fb8c50ae1628e7d76d09792198de6a3ef35e1d3b7b747f99a4ae2",
 }
 PUBLISHED = "2026-12-26T00:58:23Z"
 
@@ -181,7 +181,7 @@ def test_every_request_has_the_v2_members_and_a_stable_id(tmp_path: Path) -> Non
     assert list(requests) == sorted(requests)
     for repository_id, request in requests.items():
         assert request["contract"] == "eie.converge.request/v2"
-        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.1.0"}
+        assert request["cartridge"] == {"id": DOMAIN_ID, "version": "0.3.0"}
         assert request["node"] == "Repository"
         assert request["entity"] == {"id": repository_id, "repository_id": repository_id}
         assert "name" not in request["entity"]
@@ -297,7 +297,7 @@ def test_check_mode_reports_a_stale_output_and_writes_nothing(tmp_path: Path) ->
     assert producer.main([*arguments, "--check"]) == 1
 
 
-# ── The committed real run ───────────────────────────────────────────────────
+# ── The committed run of real shape ───────────────────────────────────────────────────
 
 
 def _real_requests() -> list[dict[str, Any]]:
@@ -309,9 +309,18 @@ REAL = _real_requests()
 REAL_IDS = [r["entity"]["repository_id"] for r in REAL]
 
 
-def test_committed_inputs_are_the_pinned_ceg_evidence() -> None:
+def test_committed_inputs_are_the_pinned_ceg_fixture() -> None:
     for name, digest in INPUT_SHA256.items():
         assert hashlib.sha256((INPUTS / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_no_real_run_is_committed_in_this_public_repository() -> None:
+    """A real run names files, routes and revisions of private repositories (removed 2026-12-30)."""
+    campaign = REPO / "docs/campaigns/l9-domain-operationalization-01-12-26-26"
+    assert [p.name for p in campaign.rglob("*") if p.is_file() and p.suffix != ".md"] == []
+    fixtures = [p.read_text(encoding="utf-8") for p in SLICE.rglob("*") if p.is_file()]
+    assert fixtures
+    assert [text for text in fixtures if "quantum-l9" in text.lower()] == []
 
 
 def test_committed_requests_and_receipt_replay_byte_for_byte() -> None:
@@ -404,7 +413,7 @@ async def test_real_request_converges_on_observations_alone(
     monkeypatch.setattr(get_settings(), FLAG, True)
     result, seam, graph_sync = await _converge(request_body)
 
-    # No provider or LLM call, and nothing sent to the graph.
+    # No provider or LLM call, and no graph sync awaited by the converge itself.
     assert seam.calls == 0
     assert result["tokens_used"] == 0
     assert result["state"] == "completed"
@@ -480,6 +489,45 @@ async def test_without_the_flag_the_same_request_still_plans_a_provider_pass(
         assert off["field_evidence"][name]["value"] == on["field_evidence"][name]["value"]
     for name in COMPUTED:
         assert off["field_evidence"][name]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("request_body", REAL, ids=REAL_IDS)
+async def test_real_request_graph_row_is_the_two_observed_values_only(
+    request_body: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The field set the real converge path builds for CEG, projected onto the declared row.
+
+    `revision` and `packet_id` declare their provenance companion (as CEG's pack
+    0.5.0 does), so the observation is eligible and labelled `observed`. The
+    counts, the kinds and the computed fields are not row properties: never sent.
+    Nothing is sent here: the Gate router is a stub and no CEG is involved.
+    """
+    from app.engines import handlers
+    from app.engines.packet_router import project_graph_sync_row, resolve_graph_sync_contract
+
+    monkeypatch.setattr(get_settings(), FLAG, True)
+    spy = AsyncMock(side_effect=handlers.converge_graph_fields)
+    with patch("app.engines.handlers.converge_graph_fields", spy):
+        result, seam, _sync = await _converge(request_body)
+    assert (result["state"], seam.calls) == ("completed", 0)
+    (call,) = spy.await_args_list
+    labelled = await handlers.converge_graph_fields(**call.kwargs)
+
+    spec = DomainYamlReader(CARTRIDGES).load(DOMAIN_ID).raw_spec
+    contract = resolve_graph_sync_contract(dict(spec), node_label="Repository")
+    assert contract is not None
+    repository_id = request_body["entity"]["repository_id"]
+    projection = project_graph_sync_row(entity_id=repository_id, fields=labelled, contract=contract)
+    assert projection.defects == ()
+    stated = {o["field"]: o["value"] for o in request_body["observations"]}
+    assert projection.row == {
+        "repository_id": repository_id,
+        "revision": stated["revision"],
+        "revision_provenance": "observed",
+        "packet_id": stated["packet_id"],
+        "packet_id_provenance": "observed",
+    }
+    assert set(projection.row).isdisjoint(set(producer.TARGETS) - {"revision", "packet_id"})
 
 
 async def test_an_observation_of_another_class_is_refused_as_evidence(

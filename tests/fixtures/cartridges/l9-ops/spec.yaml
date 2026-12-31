@@ -1,14 +1,12 @@
 name: l9-ops
-version: "0.1.0"
+version: "0.3.0"
 description: >
-  TEST FIXTURE cartridge for mission L9-DOMAIN-OPERATIONALIZATION-01, EIE slice 2
-  (docs/campaigns/l9-domain-operationalization-01-12-26-26/README.md). The L9
-  engineering organization as an operational domain: one Repository per stable
-  repository id, with the facts an accepted Topology Packet carries about it. A
-  successor of the frozen `l9-org-eie` fixture, which is not changed. Not under
-  `domains/`, never published, not a deployed tenant: publication needs a named
-  reviewer and an approval reference. The id equals CEG's `l9-ops` design pack;
-  every term is mapped in MAPPING.md beside this file.
+  The L9 engineering organization as an operational domain: one Repository per
+  stable repository id, with the facts an accepted Topology Packet carries about
+  it. Every value is an observation or a rule's restatement of one; no provider
+  can know these facts, so none may be asked. Serve this tenant only where
+  L9_OBSERVATION_PREMISES_ENABLED covers it. The id equals CEG's `l9-ops` pack.
+  Record: docs/campaigns/l9-domain-operationalization-01-12-26-26/README.md.
 
 ontology:
   nodes:
@@ -25,10 +23,12 @@ ontology:
     - name: revision
       type: string
       evidence_classes: [l9.observed.topology]
+    - {name: revision_provenance, type: enum, values: [observed, enriched]}
     # The accepted Topology Packet the facts below were read from.
     - name: packet_id
       type: string
       evidence_classes: [l9.observed.topology]
+    - {name: packet_id_provenance, type: enum, values: [observed, enriched]}
     # Distinct capabilities the repository provides, over lowered PROVIDES edges.
     - name: provided_capability_count
       type: int
@@ -97,10 +97,11 @@ inference_rules:
   rule_or_model_version: l9-ops-inference-0.1.0
 
 # The Repository node endpoint of CEG's `l9-ops` pack, key for key. The row is
-# the three properties above that are not `evidenceonly`; CEG declares each with
-# the identical shape. No `F_provenance` companion is declared, because CEG's
-# pack declares none: the fields sync in legacy mode, so an observed value is
-# never sent (MAPPING.md "Sync").
+# the properties above that are not `evidenceonly`; CEG declares each with the
+# identical shape. `revision` and `packet_id` declare their `F_provenance`
+# companion, as CEG's pack does since 0.5.0, so they sync in full mode.
+# `syncobserved` stays at its default (true): the value EIE holds for them is an
+# observation, and it is sent labelled `observed`.
 sync:
   endpoints:
   - {path: /v1/sync/repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}

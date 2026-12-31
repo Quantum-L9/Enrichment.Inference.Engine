@@ -298,6 +298,8 @@ Campaign `eie-domain-neutral-dogfood`, lane E5 (OD-4). The constant stays
 `L9_OBSERVATION_PREMISES_ENABLED` is on (`Settings.l9_observation_premises_enabled`,
 default `false`). With it off, a response is byte-identical to Revision 1, and a
 consumer that ignores unknown members reads every response exactly as before.
+`L9_OBSERVATION_PREMISES_TENANTS` narrows the flag to the tenants it names; for
+every other tenant the flag counts as off.
 
 **Request v2.1 observations become inference premises.** With the flag on, the
 observations of one field are qualified before inference. A qualified value may
