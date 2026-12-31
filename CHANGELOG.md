@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
      accept 0.6.6 before this release serves it.
 - **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
   sets `tier` (2026-12-23). No flag.**
-  - Mirrors the `processed_polymers` line of CEG's pack 1.9.0: `mfi_min`, `mfi_max`, `density_min`
+  - Mirrors the `processed_polymers` line of CEG's pack 1.9.0 (the same in 1.10.0): `mfi_min`, `mfi_max`, `density_min`
     and `density_max`, on the item and in `edgeproperties`. EIE declares them and
     copies none from a material profile. A researched line has no `line_id`, so
     it stays evidence and is never sent.

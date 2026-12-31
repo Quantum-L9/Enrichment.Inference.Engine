@@ -1,7 +1,7 @@
 # --- EIE TEST SNAPSHOT of a Cognitive.Engine.Graphs tenant spec ---
 # source:   Quantum-L9/Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
-# commit:   1ae2dbd807f06e4fa2f7658d82b31ed81116f0b8 (CEG main 1ae2dbd8, #872 merged 2026-12-23; pack 1.9.0)
-# source sha256: 766477f5ef25385009a4052e9cdb1812df9c6de44a4e5630788bd143cf72ebd5
+# commit:   411616ea169a9ae492c2d29e4c15109f2a5fc3a5 (CEG main 411616ea, CEG 2.8.0; pack 1.10.0, #880)
+# source sha256: e544decd974652ce4aebda17e78553b406409a9d3326349edf31ae84a63d791f
 # overlay:  none -- the bytes below this header are the source commit's, unmodified.
 # REFRESH REQUIRED whenever the pinned CEG revision moves: replace the bytes below
 # with that commit's, keep this header, and update plasticos.spec.provenance.json,
@@ -21,7 +21,7 @@
 # PlasticOS Domain Specification — Plastics Recycling Marketplace
 # Primary test domain for the L9 Graph Cognitive Engine
 #
-# Entity Model: MaterialIntake (RFQ) → Facility (Supplier)
+# Entity Model: MaterialIntake (material a supplier offers) → Facility (buyer)
 # Match Directions:
 #   - supply_opportunity_to_buyer_facility (MaterialIntake → Facility capability)
 #   - buyer_demand_to_supply_opportunity (BuyerDemand → active SupplyOpportunity)
@@ -30,10 +30,11 @@
 domain:
   id: plasticos
   name: PlasticOS Recycling Marketplace
-  version: 1.9.0
-  description: 'Domain specification for matching material intake requests (RFQs)
-    from buyers to recycling facilities (suppliers) based on polymer compatibility,
+  version: 1.10.0
+  description: 'Domain specification for matching material that suppliers offer
+    to the buyer facilities that can take it, based on polymer compatibility,
     geographic proximity, capacity, certifications, and historical transaction success.
+    It also matches a buyer''s demand to the active supply on offer.
 
     '
 ontology:
@@ -158,7 +159,7 @@ ontology:
     managedby: api
     queryentity: true
     matchdirection: supply_opportunity_to_buyer_facility
-    description: Material intake request (RFQ) from a buyer
+    description: Material a supplier offers, to be matched to buyer facilities
     properties:
     - name: intake_id
       type: string
@@ -180,13 +181,13 @@ ontology:
       description: Whether food-grade certification is required
     - name: volume_tons
       type: float
-      description: Requested volume in tons
+      description: Offered volume in tons
     - name: lat
       type: float
-      description: Buyer location latitude
+      description: Latitude of the offered material (the supplier side)
     - name: lon
       type: float
-      description: Buyer location longitude
+      description: Longitude of the offered material (the supplier side)
     - name: target_price
       type: float
       description: Target price per ton
@@ -372,20 +373,20 @@ queryschema:
   - name: volume_tons
     type: float
     unit: short_ton
-    description: Requested volume in US short tons (2000 lb)
+    description: Volume of the load or demand in US short tons (2000 lb)
   - name: lat
     type: float
   - name: lon
     type: float
   - name: target_price
     type: float
-  # The requesting buyer's Facility community (CEG-COR-070, DEC-18 option A):
+  # The requesting party's own Facility community (CEG-COR-070, DEC-18 option A):
   # the louvain_community GDS job writes community_id on every Facility from
-  # TRANSACTED_WITH, so a buyer that is itself a Facility can supply its own.
+  # TRANSACTED_WITH, so a party that is itself a Facility can send its own.
   # Omitted, community_match scores the neutral 0.5 as before.
   - name: community_id
     type: int
-    description: Louvain community_id of the requesting buyer's Facility
+    description: Louvain community_id of the requesting party's own Facility
   - name: requires_active_supply
     type: bool
     # Declared default true (CEG-COR-004, DEC-12 option A'): omitted, the field
@@ -453,7 +454,7 @@ gates:
   matchdirections:
   - supply_opportunity_to_buyer_facility
   description: >
-    A missing contamination tolerance stays eligible so it can be enriched.
+    A missing contamination tolerance stays eligible: that buyer counts as tolerant.
     When both the tolerance and the load contamination are known, a failed
     comparison still excludes the buyer.
 - name: food_grade_check
@@ -598,15 +599,19 @@ scoring:
     - supply_opportunity_to_buyer_facility
   - name: contamination_tolerance_score
     source: candidateproperty
-    computation: inverselinear
-    candidateprop: contamination_tolerance
-    minvalue: 0.0
-    maxvalue: 100.0
+    # Founder decision 2026-12-24: favor the tolerant buyer, and read a blank
+    # tolerance as tolerant. Full marks from 10 percent up. A blank is a decided
+    # value here, not missing evidence; contamination_threshold alone decides
+    # who can take a load.
+    computation: customcypher
+    expression: CASE WHEN coalesce(candidate.contamination_tolerance, 10.0) >= 10.0
+      THEN 1.0 ELSE candidate.contamination_tolerance / 10.0 END
     weightkey: w_contamination
     defaultweight: 0.1
     matchdirections:
     - supply_opportunity_to_buyer_facility
-    description: Lower contamination tolerance = more selective = higher quality
+    description: Higher contamination tolerance = less risk of a rejected load; a
+      buyer with no recorded tolerance counts as tolerant
   - name: community_match
     source: candidateproperty
     computation: communitymatch
@@ -836,7 +841,7 @@ feature_catalog:
 - feature_id: contamination_tolerance_score
   owner: ceg
   scoring_dimension: contamination_tolerance_score
-  evidence_required: true
+  evidence_required: false
 - feature_id: community_match
   owner: ceg
   scoring_dimension: community_match

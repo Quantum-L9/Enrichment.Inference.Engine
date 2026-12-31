@@ -2,10 +2,10 @@
   "schema": "eie.ceg-spec-snapshot/v1",
   "source_repository": "Quantum-L9/Cognitive.Engine.Graphs",
   "source_path": "tests/fixtures/design_packs/plasticos/spec.yaml",
-  "source_commit": "1ae2dbd807f06e4fa2f7658d82b31ed81116f0b8",
-  "source_sha256": "766477f5ef25385009a4052e9cdb1812df9c6de44a4e5630788bd143cf72ebd5",
-  "snapshot_sha256": "da5e14bc7873ca1743a59fa134037351e0098e9e0709fac4b5cf136ec891ca27",
+  "source_commit": "411616ea169a9ae492c2d29e4c15109f2a5fc3a5",
+  "source_sha256": "e544decd974652ce4aebda17e78553b406409a9d3326349edf31ae84a63d791f",
+  "snapshot_sha256": "ddd51aeebb9eeb53c149fb01727115c939628d0a208ff549ab68e1142fb4a4d6",
   "overlay": [],
   "refresh_required": "replace with the pinned CEG revision's bytes whenever CEG_REVISION moves (tests/contracts/ceg_revision.py)",
-  "source_provenance": "CEG main 1ae2dbd8, #872 merged 2026-12-23; pack 1.9.0"
+  "source_provenance": "CEG main 411616ea, CEG 2.8.0; pack 1.10.0 (#880)"
 }
