@@ -250,9 +250,7 @@ def test_posture_rule_chains_the_two_computed_booleans() -> None:
 
 
 @pytest.mark.parametrize(("output", "premise"), sorted(COMPUTED.items()))
-def test_rule_fires_on_a_present_premise_and_abstains_otherwise(
-    output: str, premise: str
-) -> None:
+def test_rule_fires_on_a_present_premise_and_abstains_otherwise(output: str, premise: str) -> None:
     rules = parse_rules(_spec()["inference_rules"], strict=True)
     if premise == "provided_capability_kinds":
         # Each kind output needs its own kind present; multi-kind needs a pair.
@@ -310,7 +308,9 @@ def test_producer_unlock_map_matches_the_cartridge_rules() -> None:
     assert set(producer.RULE_PREMISES) == set(spec_rules)
     assert set(producer.RULE_OUTPUTS) == set(spec_rules)
     for rule_id, rule in spec_rules.items():
-        assert set(producer.RULE_PREMISES[rule_id]) == {c["field"] for c in rule["conditions"]}, rule_id
+        assert set(producer.RULE_PREMISES[rule_id]) == {c["field"] for c in rule["conditions"]}, (
+            rule_id
+        )
         assert producer.RULE_OUTPUTS[rule_id] == rule["outputs"][0]["field"], rule_id
     assert set(producer.COMPUTED_FIELDS) == set(COMPUTED)
     assert tuple(producer.COMPUTED_FIELDS) == tuple(COMPUTED)

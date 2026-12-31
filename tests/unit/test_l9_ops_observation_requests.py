@@ -70,10 +70,14 @@ KIND_COMPUTED = {
         "repository-provides-library-export-capability",
     ),
 }
-ALL_COMPUTED = set(COMPUTED) | set(KIND_COMPUTED) | {
-    "has_multi_kind_capability_surface",
-    "is_dependency_integration_point",
-}
+ALL_COMPUTED = (
+    set(COMPUTED)
+    | set(KIND_COMPUTED)
+    | {
+        "has_multi_kind_capability_surface",
+        "is_dependency_integration_point",
+    }
+)
 # The run in CEG's tests/fixtures/l9_ops_topology/slice-1: the shape of a real one, every identifier replaced.
 INPUT_SHA256 = {
     "batches.jsonl": "5e4ab01e90241d866c88c4cd8bea33da913ae13dca1f7679ee9e740f4d9bac36",
