@@ -9,14 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Before deploying this release
+**No EIE release that serves cartridge 0.6.6 goes to production before every production consumer that pins a cartridge version accepts 0.6.6.**
+
+In this order:
+1. Deliver the graph writes still queued in `graph_sync_intents`, held ones included, while cartridge 0.6.5
+   is served. A write recorded under 0.6.5 ends `refused:contract_changed` once 0.6.6 is served.
+2. Move every caller that pins a cartridge version to 0.6.6. EIE serves one version, so a pin on 0.6.5 gets
+   `cartridge_pin_mismatch`.
+
 ### Changed
-- **Before deploying this release.** In this order:
-  1. Deliver the graph writes still queued in `graph_sync_intents`, held ones
-     included, while cartridge 0.6.5 is served. A write recorded under 0.6.5 ends
-     `refused:contract_changed` once 0.6.6 is served.
-  2. Move every caller that pins a cartridge version to 0.6.6. A pin on 0.6.5
-     gets `cartridge_pin_mismatch`. EIE serves one version, so a consumer must
-     accept 0.6.6 before this release serves it.
 - **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
   sets `tier` (2026-12-23). No flag.**
   - Mirrors the `processed_polymers` line of CEG's pack 1.9.0 (the same in 1.10.0): `mfi_min`, `mfi_max`, `density_min`

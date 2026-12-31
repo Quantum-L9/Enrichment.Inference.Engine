@@ -38,6 +38,7 @@ CI run:
 - [ ] Artifacts build reproducibly (wheel, image digest, tag)
 - [ ] Docs and README reflect the new behavior
 - [ ] Consumers notified or bump PRs opened
+- [ ] No EIE release that serves cartridge 0.6.6 goes to production before every production consumer that pins a cartridge version accepts 0.6.6.
 
 ## Reviewer focus
 
