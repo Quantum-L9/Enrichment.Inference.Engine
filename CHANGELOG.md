@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 In this order:
 1. Deliver the graph writes still queued in `graph_sync_intents`, held ones included, while cartridge 0.6.5
    is served. A write recorded under 0.6.5 ends `refused:contract_changed` once 0.6.6 is served.
-2. Move every caller that pins a cartridge version to 0.6.6. EIE serves one version, so a pin on 0.6.5 gets
-   `cartridge_pin_mismatch`.
+2. At the moment the release goes live, the production consumer changes its two matching settings. EIE serves
+   one version, so a pin on 0.6.5 gets `cartridge_pin_mismatch` from then on.
 
 ### Changed
 - **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
