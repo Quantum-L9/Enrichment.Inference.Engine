@@ -92,6 +92,9 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          # What production runs. Without this line the version tags and the scan described ./Dockerfile,
+          # the development image, whose entrypoint migrates the database.
+          file: Dockerfile.prod
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -148,7 +151,7 @@ jobs:
           exit-code: '0'
 
       - name: Upload Trivy Results to Security Tab
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         if: always()
         with:
           sarif_file: trivy-results.sarif
