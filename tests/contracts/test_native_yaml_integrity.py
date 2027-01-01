@@ -25,10 +25,11 @@ import yaml
 
 from app.engines.domain_yaml_reader import DomainPublicationError, DomainYamlReader
 from tests.contracts.ceg_revision import CEG_REVISION, CEG_SPECIMEN
+from tests.contracts.plasticos_unserved import SPEC_0_6_6
 
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
-GOOD = (ROOT / "domains/plasticos/spec.yaml").read_bytes()
+GOOD = SPEC_0_6_6.read_bytes()
 # The specimen's own version line, whatever revision it is at: the anchor must
 # not go stale each time the cartridge version is bumped.
 VERSION_LINE = next(line for line in GOOD.splitlines() if line.startswith(b"version: "))
