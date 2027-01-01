@@ -1,4 +1,4 @@
-"""Monotonic end-to-end request deadline for the canonical Odoo converge path.
+"""Monotonic end-to-end request deadline for `converge`, `enrich` and `discover`.
 
 Odoo calls Gate with a 30 s budget. EIE must finish the *complete* convergence
 request — preprocessing, provider work, retries, convergence logic, persistence
@@ -22,7 +22,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import Context, ContextVar, copy_context
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Odoo caller budget is 30 s. EIE keeps 25 s so Gate hop + error propagation fit.
 CANONICAL_CONVERGE_BUDGET_SECONDS = 25.0
@@ -31,28 +31,66 @@ CANONICAL_CONVERGE_BUDGET_SECONDS = 25.0
 # return a structured response/error to Gate instead of being killed mid-write.
 RESPONSE_RESERVE_SECONDS = 2.0
 
+# The last part of the reserve. Work still running then is cut, so the answer
+# leaves before the caller's own timer, which started a moment earlier, fires.
+ANSWER_MARGIN_SECONDS = 0.5
+
 # Hard ceiling on a single provider attempt, independent of remaining budget.
 PROVIDER_ATTEMPT_CAP_SECONDS = 20.0
 
 # An attempt shorter than this cannot plausibly complete; do not start one.
 MIN_PROVIDER_ATTEMPT_SECONDS = 1.0
 
+# What a retry, a fallback or a further variation needs in a `whole_time` run. Such a
+# call searches the web and writes an answer, which takes seconds, and it is billed
+# whether or not its answer arrives. The first call may try with less, because without
+# it there is no answer at all. 5 s is a judgement: no run times were measured for it.
+MIN_FURTHER_CALL_SECONDS = 5.0
+
 
 @dataclass(frozen=True)
 class Deadline:
-    """A monotonic end-to-end deadline with a reserved tail for the response."""
+    """A monotonic end-to-end deadline with a reserved tail for the response.
+
+    `whole_time` is the rule of `enrich` and `discover`, which make one pass: a call
+    may use all the time that is left, and a further call starts only with a real
+    chance to finish. `converge` makes several passes and keeps the fixed cap.
+    """
 
     expires_at: float
     reserve: float
+    whole_time: bool = False
+    minimum: float = MIN_PROVIDER_ATTEMPT_SECONDS
+    further_minimum: float = MIN_PROVIDER_ATTEMPT_SECONDS
 
     @classmethod
     def start(
         cls,
         budget_seconds: float = CANONICAL_CONVERGE_BUDGET_SECONDS,
         reserve_seconds: float = RESPONSE_RESERVE_SECONDS,
+        *,
+        whole_time: bool = False,
     ) -> Deadline:
         """Open a deadline `budget_seconds` from now, measured monotonically."""
-        return cls(expires_at=time.monotonic() + budget_seconds, reserve=reserve_seconds)
+        return cls(
+            expires_at=time.monotonic() + budget_seconds,
+            reserve=reserve_seconds,
+            whole_time=whole_time,
+            further_minimum=(
+                MIN_FURTHER_CALL_SECONDS if whole_time else MIN_PROVIDER_ATTEMPT_SECONDS
+            ),
+        )
+
+    def for_further_call(self, took_seconds: float = 0.0) -> Deadline:
+        """This deadline for a call after the first one.
+
+        `took_seconds` is how long the same question took to answer before: with
+        less than that left, the next answer would most likely come too late.
+        """
+        if not self.whole_time:
+            return self
+        needed = max(self.further_minimum, took_seconds)
+        return replace(self, minimum=needed, further_minimum=needed)
 
     def remaining(self) -> float:
         """Seconds until the deadline itself. May be negative."""
@@ -62,22 +100,25 @@ class Deadline:
         """Seconds usable for work, excluding the response/error reserve."""
         return self.remaining() - self.reserve
 
+    def remaining_until_answer(self) -> float:
+        """Seconds until the answer must leave. Never negative."""
+        return max(self.remaining() - ANSWER_MARGIN_SECONDS, 0.0)
+
     def expired(self) -> bool:
         """True once no usable work time is left."""
         return self.remaining_for_work() <= 0.0
 
-    def attempt_timeout(
-        self,
-        cap_seconds: float = PROVIDER_ATTEMPT_CAP_SECONDS,
-        min_seconds: float = MIN_PROVIDER_ATTEMPT_SECONDS,
-    ) -> float | None:
+    def attempt_timeout(self, *, further: bool = False) -> float | None:
         """Transport timeout for the next attempt, or None when there is no room.
 
         Returning None is the E5 guard: a new provider attempt must not start if
         the remaining budget cannot accommodate it plus the response reserve.
+        `further` marks an attempt that repeats an earlier one.
         """
-        budget = min(cap_seconds, self.remaining_for_work())
-        if budget < min_seconds:
+        budget = self.remaining_for_work()
+        if not self.whole_time:
+            budget = min(PROVIDER_ATTEMPT_CAP_SECONDS, budget)
+        if budget < (self.further_minimum if further else self.minimum):
             return None
         return budget
 
@@ -155,8 +196,19 @@ def detached_context() -> Context:
     return ctx
 
 
-def provider_attempt_timeout(fallback_seconds: float) -> float | None:
-    """Transport timeout for the next provider attempt.
+@contextmanager
+def further_call_scope(took_seconds: float = 0.0) -> Iterator[None]:
+    """Hold the calls made in the block to what a further call needs."""
+    deadline = current_deadline()
+    if deadline is None:
+        yield
+        return
+    with deadline_scope(deadline.for_further_call(took_seconds)):
+        yield
+
+
+def provider_attempt_timeout(fallback_seconds: float, *, further: bool = False) -> float | None:
+    """Transport timeout for the next provider attempt; `further` marks a retry.
 
     With a deadline installed, the value is derived from what is left of it.
     Without one (non-canonical callers), fall back to the configured ceiling —
@@ -165,4 +217,4 @@ def provider_attempt_timeout(fallback_seconds: float) -> float | None:
     deadline = current_deadline()
     if deadline is None:
         return max(fallback_seconds, MIN_PROVIDER_ATTEMPT_SECONDS)
-    return deadline.attempt_timeout()
+    return deadline.attempt_timeout(further=further)

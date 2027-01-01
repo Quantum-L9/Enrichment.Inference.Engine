@@ -52,7 +52,11 @@ from ..services.idempotency import (
     IdempotencyStore,
     request_fingerprint,
 )
-from ..services.perplexity_client import SonarResponse, query_perplexity
+from ..services.perplexity_client import (
+    RequestDeadlineError,
+    SonarResponse,
+    query_perplexity,
+)
 from ..services.prompt_builder import build_prompt, build_schema_hash, shown_to_provider
 from ..services.providers.catalog import (
     PERPLEXITY,
@@ -63,13 +67,21 @@ from ..services.providers.catalog import (
 from ..services.providers.lookup import query_lookup
 from ..services.providers.spend import RequestCounter, counting_requests, record_spend
 from ..services.providers.transport import query_llm
-from ..services.request_deadline import current_deadline, provider_attempt_timeout
+from ..services.request_deadline import (
+    current_deadline,
+    further_call_scope,
+    provider_attempt_timeout,
+)
 from ..services.uncertainty_engine import compute_uncertainty
 from ..services.validation_engine import ValidationError, validate_response
 from ..utils.safe_convert import normalize_confidence
 
 logger = structlog.get_logger("orchestrator")
 
+# Starts every failure_reason of a run the request deadline stopped.
+REQUEST_DEADLINE_EXHAUSTED = "request_deadline_exhausted"
+# feature_vector key: how many provider calls the deadline cut or never let start.
+DEADLINE_CUT_CALLS = "deadline_cut_calls"
 # failure_reason when the count owner authorized no provider variation.
 NO_VARIATIONS_AUTHORIZED = "no_variations_authorized"
 
@@ -306,7 +318,7 @@ async def enrich_entity(
             )
             return EnrichResponse(
                 state="failed",
-                failure_reason="request_deadline_exhausted_before_provider_call",
+                failure_reason=f"{REQUEST_DEADLINE_EXHAUSTED}_before_provider_call",
                 variation_count=0,
                 consensus_threshold=request.consensus_threshold,
                 uncertainty_score=0.0,
@@ -393,6 +405,8 @@ async def enrich_entity(
                 request, shown, target_schema, settings, lookup_timeout, requests_sent
             )
 
+        cut_calls = _deadline_cut_calls(results)
+        cut_prefix = f"{REQUEST_DEADLINE_EXHAUSTED}: " if cut_calls else ""
         voting, off_subject = _split_by_subject(results, expected_subject)
         valid, raw_payloads, errors, total_tokens = _process_variation_results(
             voting, target_schema
@@ -430,7 +444,8 @@ async def enrich_entity(
                         f"{SUBJECT_MISMATCH}: every usable reply ({len(off_subject)} of "
                         f"{len(results)}) does not match the requested name and city"
                         if off_subject
-                        else f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})"
+                        else cut_prefix
+                        + f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})"
                     ),
                     feature_vector=None
                     if notes is None
@@ -514,6 +529,7 @@ async def enrich_entity(
         evidence_notes = {
             **({} if withheld is None else {"withheld_fields": withheld}),
             **({} if notes is None else {"subject_notes": notes}),
+            **({DEADLINE_CUT_CALLS: cut_calls} if cut_calls else {}),
         }
         disputed = {
             name: record
@@ -653,7 +669,10 @@ async def _with_fallback(
     last: BaseException | None = None
     for index, name in enumerate(chain):
         try:
-            return await call_one(name)
+            if index == 0:
+                return await call_one(name)
+            with further_call_scope():
+                return await call_one(name)
         except Exception as exc:
             last = exc
             if index + 1 < len(chain):
@@ -679,7 +698,7 @@ async def _collect_lookups(
     """One reply from each configured lookup; unconfigured ones are skipped.
 
     `timeout` None means the shared request deadline leaves no room for an
-    attempt: every lookup is skipped, none is started.
+    attempt: none is started. `enrich` and `discover` count each as a cut call.
     """
     names = []
     for name in settings.l9_enrichment_lookup_providers:
@@ -693,7 +712,9 @@ async def _collect_lookups(
     if timeout is None:
         for name in names:
             logger.info("provider_skipped", provider=name, role="lookup", reason="deadline")
-        return []
+        if not _whole_time_run():
+            return []
+        return [RequestDeadlineError(f"{name}: lookup not started, no time left") for name in names]
     # C-K1: each adapter counts the requests it sends; a lookup that sends
     # nothing (no adapter domain, no identifier) counts nothing.
     with counting_requests(requests_sent):
@@ -712,6 +733,24 @@ async def _collect_lookups(
             return_exceptions=True,
         )
     return [r for r in replies if r is not None]
+
+
+def _whole_time_run() -> bool:
+    """Whether this is one `enrich` or `discover` run with a deadline."""
+    deadline = current_deadline()
+    return deadline is not None and deadline.whole_time
+
+
+def _deadline_cut_calls(results: list[Any]) -> int:
+    """Calls the deadline of an `enrich` or `discover` run cut or never let start.
+
+    EIE raises a `TimeoutError` for each: `RequestDeadlineError`, or a plain one
+    where the provider's own failure counts too. A provider's error is not one.
+    0 in `converge`, which names its deadline stop itself, and without a deadline.
+    """
+    if not _whole_time_run():
+        return 0
+    return sum(1 for result in results if isinstance(result, TimeoutError))
 
 
 def _priced_spend(results: list[Any]) -> tuple[int, float]:
@@ -912,7 +951,10 @@ async def _collect_variations(
         except Exception as exc:
             return exc
 
+    started = time.monotonic()
     first = await _one()
+    # How long a failed call took says nothing about how long an answer takes.
+    took = 0.0 if isinstance(first, Exception) else time.monotonic() - started
     results: list[Any] = [first]
     bars = (
         threshold,
@@ -933,7 +975,8 @@ async def _collect_variations(
     remaining = variation_count - 1
     if remaining <= 0:
         return results
-    rest = await asyncio.gather(*[_one() for _ in range(remaining)])
+    with further_call_scope(took):
+        rest = await asyncio.gather(*[_one() for _ in range(remaining)])
     results.extend(rest)
     return results
 

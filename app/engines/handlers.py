@@ -19,7 +19,7 @@ Integration fixes applied (PR#21/PR#22 merge pass):
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from typing import TYPE_CHECKING, Any
 
 import aiofiles
@@ -58,7 +58,11 @@ from ..engines.domain_yaml_reader import (
     enrichment_hints_for,
     resolve_cartridge_id,
 )
-from ..engines.enrichment_orchestrator import enrich_batch, enrich_entity
+from ..engines.enrichment_orchestrator import (
+    REQUEST_DEADLINE_EXHAUSTED,
+    enrich_batch,
+    enrich_entity,
+)
 from ..engines.native_yaml import parse_native_yaml
 from ..engines.schema_discovery import SchemaDiscoveryEngine
 from ..models.schemas import (
@@ -81,6 +85,7 @@ from ..services.request_deadline import (
     CANONICAL_CONVERGE_BUDGET_SECONDS,
     Deadline,
     deadline_scope,
+    detached_context,
     effective_budget_seconds,
     packet_timeout_ms,
 )
@@ -1362,8 +1367,12 @@ async def handle_enrich(
     """SDK handler for action='enrich' (SEAM-02 consumer).
 
     Declaring a third parameter makes the SDK call it as
-    `(tenant, payload, packet)`; the packet is read only for
-    `header.packet_id`, the operation identity side effects key on (D-7).
+    `(tenant, payload, packet)`; the packet is read for `header.packet_id`, the
+    operation identity side effects key on (D-7), the correlation id, and
+    `header.timeout_ms`, the time the caller waits.
+
+    That time bounds the action (`_bounded_enrich`): a provider call may use all
+    that is left of it, and a further call starts only with a real chance to finish.
 
     The producer's EnrichRequest body carries identity at the top level
     (`entity_id`) and in `entity.id`; `entity.entity_id` is the last accepted
@@ -1374,26 +1383,94 @@ async def handle_enrich(
     if resolve_entity_identity(payload) is None:
         msg = f"enrich: entity identity required: one of {', '.join(ENTITY_IDENTITY_ORDER)}"
         raise ValueError(msg)
+    deadline = Deadline.start(effective_budget_seconds(packet_timeout_ms(packet)), whole_time=True)
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
     correlation_id = _correlation_id(packet)
     with structlog.contextvars.bound_contextvars(**_log_context(correlation_id)):
-        response = await enrich_entity(
-            request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
-        )
+        response = await _bounded_enrich(tenant, request, settings, deadline)
         result = response.model_dump()
 
         if response.state == "completed":
-            await _persist_and_sync(
-                tenant,
-                payload,
-                result,
-                request.object_type,
-                operation_id=_operation_id(packet),
-                correlation_id=correlation_id,
+            await _within_deadline(
+                _persist_and_sync(
+                    tenant,
+                    payload,
+                    result,
+                    request.object_type,
+                    operation_id=_operation_id(packet),
+                    correlation_id=correlation_id,
+                ),
+                deadline,
+                tenant=tenant,
             )
 
     return result
+
+
+async def _bounded_enrich(
+    tenant: str, request: EnrichRequest, settings: Any, deadline: Deadline
+) -> EnrichResponse:
+    """One enrichment of `enrich` or `discover` in its time; a run that is stopped says so.
+
+    The deadline gives each provider attempt its transport timeout, and that is
+    what ends a provider call: a call runs on a worker thread, which cancelling
+    does not stop. `wait_for` only makes sure that an answer leaves in time.
+    """
+    try:
+        with deadline_scope(deadline):
+            return await asyncio.wait_for(
+                enrich_entity(
+                    request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
+                ),
+                timeout=deadline.remaining_until_answer(),
+            )
+    except TimeoutError:
+        logger.warning("handlers.enrich_timeout", tenant=tenant)
+        return EnrichResponse(
+            state="failed",
+            failure_reason=f"{REQUEST_DEADLINE_EXHAUSTED}: the run was stopped; "
+            "provider calls it had sent may be billed",
+        )
+
+
+# Side effects still running after their `enrich` was answered; the event loop
+# itself holds a task only weakly.
+_late_side_effects: set[asyncio.Task[SideEffectReport]] = set()
+
+
+async def _within_deadline(
+    side_effects: Coroutine[Any, Any, SideEffectReport], deadline: Deadline, *, tenant: str
+) -> None:
+    """Wait for the side effects while there is time; never cancel them.
+
+    The result is paid for by now. Losing it because saving it or writing it to
+    the graph is slow would mean paying again, so the answer leaves in time and
+    the side effects end by their own timeouts (`detached_context`).
+    """
+    task = asyncio.create_task(side_effects, context=detached_context())
+    _late_side_effects.add(task)
+    task.add_done_callback(_late_side_effects.discard)
+    done, _ = await asyncio.wait({task}, timeout=deadline.remaining_until_answer())
+    if done:
+        task.result()
+        return
+    logger.warning("handlers.enrich_side_effects_late", tenant=tenant)
+    task.add_done_callback(_log_late_failure)
+
+
+async def drain_late_side_effects(timeout_seconds: float = 5.0) -> None:
+    """Give late side effects a last chance before the stores close (shutdown)."""
+    if not _late_side_effects:
+        return
+    _, unfinished = await asyncio.wait(set(_late_side_effects), timeout=timeout_seconds)
+    if unfinished:
+        logger.error("handlers.enrich_side_effects_unfinished", count=len(unfinished))
+
+
+def _log_late_failure(task: asyncio.Task[SideEffectReport]) -> None:
+    if not task.cancelled() and (error := task.exception()) is not None:
+        logger.error("handlers.enrich_side_effects_failed_late", error=str(error))
 
 
 async def handle_enrichbatch(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -2160,12 +2237,25 @@ def _rules_section(document: Any) -> Any:
     return document or []
 
 
-async def handle_discover(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def handle_discover(
+    tenant: str, payload: dict[str, Any], packet: Any = None
+) -> dict[str, Any]:
+    """SDK handler for action='discover'; its one enrichment is bounded as `enrich` is.
+
+    `POST /api/v1/discover` calls it without a packet. No caller's timer is known
+    there, so that route has no limit, like the other HTTP routes.
+    """
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
-    response = await enrich_entity(
-        request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
-    )
+    if packet is None:
+        response = await enrich_entity(
+            request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
+        )
+    else:
+        budget = effective_budget_seconds(packet_timeout_ms(packet))
+        response = await _bounded_enrich(
+            tenant, request, settings, Deadline.start(budget, whole_time=True)
+        )
 
     current_schema = payload.get("current_schema", {})
     version = payload.get("schema_version", "0.1.0-seed")
