@@ -62,6 +62,11 @@ PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 #: added on 2026-12-06 after the freeze and which, like its sibling
 #: test_observed_relationship_producer.py, needs Gate and CEG checkouts. A
 #: changed-integration over-count hid it until the stale-path fix.
+#: One more addition: test_l9_ops_live_converge.py (2026-12-31, increment 5),
+#: env-gated like test_live_ceg_typed_row_contract.py, was registered here
+#: then moved to tests/unit: under tests/integration the changed-integration
+#: job runs it under EIE_REQUIRE_INTEGRATION=1, where its operator-supplied
+#: skip becomes an error. PR-fast runs the tests/unit copy as a clean skip.
 FROZEN_SERVICE_BOUND = frozenset(
     {
         "tests/e2e/test_converge_through_gate.py",

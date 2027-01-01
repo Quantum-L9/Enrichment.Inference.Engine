@@ -227,9 +227,12 @@ def test_sync_version_is_stamped_because_the_endpoint_declares_it() -> None:
 def test_withdrawal_is_refused_for_l9_ops_not_emitted() -> None:
     contract = _contract()
     assert contract.row_schema is not None
-    # The Repository node declares per-field companions but no line_provenance,
-    # so the joint retraction Half B precondition cannot hold for this tenant.
+    # Pack 0.11.0 declares line_provenance on Repository, but the cartridge
+    # contract's row schema does not: the sender stamps the marker only when
+    # the schema declares it, so the Half B precondition still cannot hold
+    # for this tenant until the contract adopts it (a reviewer decision).
     assert "line_provenance" not in contract.row_schema
+    assert "line_provenance" in _ceg_repository_properties()
     rest, names, refusal = _split_withdrawal(
         {"revision": REVISION, "withdrawn_fields": ["revision"]}, contract
     )
