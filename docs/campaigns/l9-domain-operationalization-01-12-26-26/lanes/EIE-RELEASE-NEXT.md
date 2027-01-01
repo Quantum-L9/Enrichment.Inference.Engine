@@ -48,14 +48,65 @@ each request pinned to 0.6.5 is refused.
 The code of `enrichment-sweep`, `enrichment-sweep-results` and `observed-association-ingest` did not change since 3.2.0,
 apart from the converge loop the sweep uses. `outcomes` is answered by CEG, not by EIE.
 
-**Not run:** a real provider call, a deployed environment, and the consumer itself.
+**The deployment and the way back, with images.** The image 3.2.0 that production runs, and one of this release, ran on
+one machine with production's contract: its environment settings, its own PostgreSQL and Redis, and the contract's own
+commands for bootstrap, backup, restore test, migration and probes. The keys were made for the run, and there was no
+telemetry collector and no Gate.
 
-## Deploying and going back
+| Step | Result |
+|---|---|
+| 3.2.0 starts and stores a row | every probe passes |
+| Backup, its check and the restore test | pass |
+| Migration with 3.3.0 | 0 steps, schema stays `010` |
+| 3.3.0 starts, reads that row and stores one | every probe passes, ready after 8 s |
+| 3.2.0 starts again on the same database, with no database step | every probe passes, ready after 8 s; it reads both rows and stores a third |
 
-- A merge releases and deploys nothing. The release is started for this repository; then `L9 Release` is dispatched on
-  the tag, once for `staging` and once for `production`.
-- The deployment takes a database backup, checks it and restores it into a separate container before the new version starts.
+The image of this release was the one `main` published, with this branch's files in it; the dependencies are the same.
+The live seam did the same at code level: 136 tests with 3.3.0, then 136 with 3.2.0 on the database it left.
+
+**Not run:** a real provider call, a deployed environment, and the consumer itself. The image the release workflow builds
+does not exist before the release.
+
+## Run sheet
+
+A merge releases and deploys nothing. Each step is started on purpose and waits for the one before.
+
+1. **Before.** Note what Gate and the telemetry say of this service: version, requests and failures in the last hour.
+2. **Merge, then release.** The release is started for this repository from the tip of `main`. It ends with the tag
+   `v3.3.0` and a GitHub release. It deploys nothing.
+3. **Deploy.** Dispatch `L9 Release` on the tag `v3.3.0` with `production`. That is the decision to deploy: no approval
+   follows. `l9-deploy` then runs, in this order: bootstrap, backup with its check, pull, migration, start, probes, promotion.
+4. **Note the way back at once:** the run id and the `plan_digest` from the artifact `deployment-receipts-<run id>`.
+5. **After.**
+
+```bash
+make -C "$HOME/.cursor-governance" release WS="$PWD" DEPLOY_RESULT=v3.3.0 WAIT=1   # DEPLOYED, version 3.3.0
+curl -s https://gate.quantumaipartners.com/v1/ready   # converge, enrich, enrich-and-sync, graph-inference-result: routable
+```
+
+   Then compare requests and failures of the first hour with step 1, and read one answer to a real request when one comes.
+
+**Staging** has never received this service, and its secret store is not known to be complete. Each name below has to be
+there first; `l9-deploy` does not check for a missing one before it starts.
+
+| Names the store must hold | When it is missing (each tried on its own, same local setup) |
+|---|---|
+| `DATABASE_URL` | The bootstrap refuses, before the backup and the migration. It also refuses an address of another server, so a staging release cannot migrate production's database. |
+| `L9_SIGNING_ALGORITHM`, `L9_SIGNING_PRIVATE_KEY`, `L9_GATE_SIGNING_KEY_IDS`, `L9_VERIFYING_KEYS_JSON` | The migration has run. The service refuses to start. |
+| `REDIS_URL`, `GATE_URL`, `GATE_INTERNAL_URL` | The migration has run. A service probe refuses the release and names the setting. |
+| `PERPLEXITY_API_KEY` | The migration has run. The readiness probe refuses the release. |
+| **`L9_ENVIRONMENT`, `L9_SIGNING_KEY_ID`, `L9_VERIFYING_KEY_ALGORITHMS_JSON`** | **Nothing notices: the service starts and every probe passes.** Check these three by hand, then with a signed request through Gate. |
+
+A first deployment that fails leaves that environment's database and Redis containers with their volumes, perhaps the
+tables and a backup, and the stopped service. Production shares none of it. Complete the store and deploy again;
+`l9-deploy`'s First-Deploy Recovery removes the stopped service and can restore the backup.
+
+## Going back
+
 - There is no database migration between 3.2.0 and 3.3.0, so 3.2.0 runs on the database 3.3.0 leaves.
-- `l9-deploy`'s `Rollback` restores the release that ran before: 3.2.0, image
+- A deployment that fails its probes puts 3.2.0 back by itself (`automatic_rollback`).
+- By hand, as a decision: `l9-deploy`'s `Rollback` with the environment, the run id and the plan digest of step 4. It restores
+  the release that ran before: 3.2.0, image
   `sha256:9def5226b08f1167fdd690b81d5943a608bf7e1ffd62b694438cf899b2140029`.
+- Never run an old deployment again to go back.
 - A first deployment to staging has no release before it, so there is nothing to roll back to there.
