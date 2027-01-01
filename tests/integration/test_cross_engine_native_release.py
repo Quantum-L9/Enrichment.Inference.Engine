@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from tests.conftest import skip_or_fail_unavailable
+from tests.contracts.plasticos_unserved import SPEC_0_6_6
 
 ROOT = Path(__file__).resolve().parents[2]
 CEG_ROOT = os.environ.get("CEG_REPO") or os.environ.get("L9_CEG_NATIVE_REPO")
@@ -44,7 +45,7 @@ def _inputs(tmp_path):
     ceg = tmp_path / "ceg-root/plasticos/spec.yaml"
     eie.parent.mkdir(parents=True)
     ceg.parent.mkdir(parents=True)
-    eie.write_bytes((ROOT / "domains/plasticos/spec.yaml").read_bytes())
+    eie.write_bytes(SPEC_0_6_6.read_bytes())  # the revision that pairs with CEG's pack
     ceg.write_bytes((Path(str(CEG_ROOT)) / CEG_PLASTICOS_SPEC).read_bytes())
     return eie, ceg
 
