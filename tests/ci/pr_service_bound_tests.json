@@ -56,18 +56,6 @@
       "reason": "1 skipped: no live CEG checkout supplied (CEG_REPO)"
     },
     {
-      "file": "tests/integration/test_l9_ops_live_converge.py",
-      "owner": {
-        "workflow": ".github/workflows/ci.yml",
-        "job": "integration",
-        "steps": [
-          "Run Integration Tests"
-        ]
-      },
-      "service": "Live EIE base URL and API key, plus producer evidence directory",
-      "reason": "1 skipped: live converge not supplied (EIE_LIVE_BASE_URL / EIE_LIVE_API_KEY / L9_OPS_LIVE_EVIDENCE_DIR)"
-    },
-    {
       "file": "tests/integration/test_observed_association_ingest_rail.py",
       "owner": {
         "workflow": ".github/workflows/ci.yml",

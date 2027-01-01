@@ -263,7 +263,7 @@ Founder/reviewer decision (see OPERATOR-DECISIONS).
 
 ### Live consumption acceptance
 
-`tests/integration/test_l9_ops_live_converge.py` posts the deterministic
+`tests/unit/test_l9_ops_live_converge.py` posts the deterministic
 producer's request to a live EIE (`/v1/converge`) when
 `EIE_LIVE_BASE_URL`/`EIE_LIVE_API_KEY`/`L9_OPS_LIVE_EVIDENCE_DIR` are
 supplied, and asserts the v2 `field_evidence` shape. It skips — never

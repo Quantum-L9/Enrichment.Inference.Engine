@@ -11,7 +11,12 @@ and every admitted field carries sources. Unknowns stay unknown — present
 with state `unknown`, never invented values.
 
 Skipped — never failed — when the environment is absent, matching
-`test_live_ceg_typed_row_contract.py`.
+`test_live_ceg_typed_row_contract.py`. It lives under tests/unit, not
+tests/integration, on purpose: CI's changed-integration job runs every
+changed tests/integration file under EIE_REQUIRE_INTEGRATION=1, which turns
+this operator-supplied skip into an error. Under tests/unit the PR-fast
+selection runs it as a clean skip and an operator runs it live by supplying
+the environment above.
 
 L9_META:
   tier: 2
