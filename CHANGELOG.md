@@ -48,6 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A run can complete on what it found although time cut a later pass. `feature_vector.passes_cut_by_deadline`
     then names those passes.
   - The answer leaves 0.5 s before the limit, so the caller gets it and not its own timeout.
+  - Contract: `docs/contracts/api/openapi.yaml` 2.6.2, descriptions only.
+- **What the 5 s rule costs.** It applies to `enrich`, `discover` and `converge`. 5 s is a judgement, no run times
+  were measured for it.
+  - A first call that fails after about 17 s gets no second attempt.
+  - With a limit below about 8 s, one early failure ends the run.
+  - When the first reply of a pass takes about 11.5 s or more, no second one is asked. Two replies that would
+    have contradicted each other are then not compared, and the confidence does not show it. Only
+    `deadline_cut_calls`, or `passes_cut_by_deadline`, does.
 
 ### Before cartridge 0.6.6 is served
 Revision 0.6.6 of the PlasticOS cartridge is in this repository and is not served. Serving it means pointing

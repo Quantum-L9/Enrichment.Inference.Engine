@@ -98,6 +98,29 @@ async def test_a_silent_provider_gets_one_call_and_the_stop_is_named(
     assert persisted == []
 
 
+@pytest.mark.parametrize("perplexity", [True, False])
+async def test_an_error_without_time_for_its_retry_names_the_time_and_the_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    persisted: list[dict[str, Any]],
+    clock: FakeClock,  # noqa: F811
+    perplexity: bool,
+) -> None:
+    """A 503 after 18.5 s: 4.5 s are left and a retry needs 5 s. `enrich` shows the text."""
+    provider = _provider(monkeypatch, 18.5, FULL, 503, clock=clock)
+    if perplexity:
+        _use_perplexity(monkeypatch, provider)
+    else:
+        settings = handlers.get_settings().model_copy(
+            update={"l9_enrichment_fallback_providers": []}
+        )
+        monkeypatch.setattr(handlers, "get_settings", lambda: settings)
+    answer = await handlers.handle_enrich("acme", {**V1, "max_variations": 1}, _packet(25_000))
+    assert len(provider.hosts) == 1
+    assert answer["failure_reason"].startswith("request_deadline_exhausted: ")
+    assert "no time left for a retry" in answer["failure_reason"]
+    assert ("perplexity: " if perplexity else "openai: ") in answer["failure_reason"]
+
+
 async def test_a_reply_shortly_before_the_end_is_an_answer(
     monkeypatch: pytest.MonkeyPatch,
     persisted: list[dict[str, Any]],

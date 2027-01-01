@@ -252,9 +252,7 @@ def _sync_chat(
             logger.warning("provider_attempt_skipped_deadline", provider=name, attempt=attempt)
             # After a real provider failure the breaker still counts this call.
             error = RequestDeadlineError if last is None else TimeoutError
-            raise error(
-                "provider attempt skipped: remaining request budget below reserve"
-            ) from last
+            raise error(f"{name}: attempt skipped, too little time left") from last
         logger.info("provider_attempt", provider=name, model=body.get("model"), attempt=attempt)
         can_retry = attempt < _MAX_RETRIES - 1
         count_request(name)
@@ -262,7 +260,7 @@ def _sync_chat(
             resp = _post(url, headers, body, attempt_timeout)
         except httpx.HTTPError as exc:
             if isinstance(exc, httpx.TimeoutException):
-                _raise_if_out_of_time(exc, attempt_timeout, first=last is None)
+                _raise_if_out_of_time(exc, attempt_timeout, first=last is None, provider=name)
             last = ProviderError(name, f"transport error: {type(exc).__name__}")
             last.__cause__ = exc
         else:
@@ -272,7 +270,7 @@ def _sync_chat(
         if not can_retry:
             raise last
         if not _sleep_within_deadline(backoff):
-            _raise_without_retry(last)
+            _raise_without_retry(last, provider=name)
         logger.warning("retrying", provider=name, status=last.status_code, attempt=attempt + 1)
         backoff *= 2
     raise ProviderError(name, "no attempt made") from last

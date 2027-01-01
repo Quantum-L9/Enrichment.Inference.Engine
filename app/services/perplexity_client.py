@@ -197,7 +197,9 @@ class RequestDeadlineError(TimeoutError):
     """
 
 
-def _raise_if_out_of_time(error: Exception, attempt_timeout: float, *, first: bool) -> None:
+def _raise_if_out_of_time(
+    error: Exception, attempt_timeout: float, *, first: bool, provider: str = "perplexity"
+) -> None:
     """Raise when a timed-out attempt ended because the request's time was over.
 
     An attempt that got less than a full one says nothing about the provider
@@ -209,14 +211,16 @@ def _raise_if_out_of_time(error: Exception, attempt_timeout: float, *, first: bo
     if deadline is None:
         return
     if first and attempt_timeout < FULL_PROVIDER_ATTEMPT_SECONDS:
-        raise RequestDeadlineError("provider attempt cut short by the request deadline") from error
+        raise RequestDeadlineError(
+            f"{provider}: attempt cut short by the request deadline"
+        ) from error
     if deadline.attempt_timeout(further=True) is None:
-        raise TimeoutError("no provider answer in the time the request had left") from error
+        raise TimeoutError(f"{provider}: no answer in the time the request had left") from error
 
 
-def _raise_without_retry(error: Exception) -> NoReturn:
+def _raise_without_retry(error: Exception, *, provider: str = "perplexity") -> NoReturn:
     """A retry was due and there is no time for it: say so where the run reports it."""
-    raise TimeoutError(f"no time left for a retry after: {error}") from error
+    raise TimeoutError(f"{provider}: no time left for a retry after: {error}") from error
 
 
 def _next_attempt_timeout(fallback: float, *, further: bool = False) -> float | None:
@@ -264,9 +268,7 @@ def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarRe
             )
             # After a real provider failure the breaker still counts this call.
             error = RequestDeadlineError if last_err is None else TimeoutError
-            raise error(
-                "provider attempt skipped: remaining request budget below reserve"
-            ) from last_err
+            raise error("perplexity: attempt skipped, too little time left") from last_err
 
         # C-K1: one count per request sent, retries included.
         count_request("perplexity")
