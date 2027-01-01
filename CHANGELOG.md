@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - An `enrichbatch` answer carries it only when every entry in it failed.
   - Nothing is sent again by itself. A caller that repeats a failed request under the same key now starts a new
     attempt, which can cost a provider call. Before, it got the stored failure.
-  - Contract: `docs/contracts/api/openapi.yaml` 2.6.0, `docs/contracts/converge/v1.md` rule 2,
-    `docs/contracts/converge/response.v2.md` Revision 6.
+  - Contract: `docs/contracts/api/openapi.yaml` 2.6.0 (`EnrichResponse` and `BatchEnrichResponse`),
+    `docs/contracts/converge/v1.md` rule 2, `docs/contracts/converge/response.v2.md` Revision 6.
 
 ### Before cartridge 0.6.6 is served
 Revision 0.6.6 of the PlasticOS cartridge is in this repository and is not served. Serving it means pointing

@@ -221,6 +221,10 @@ async def test_a_batch_is_a_failure_only_when_every_entry_is(
     assert answer["failed"] == states.count("failed")
     assert answer.get("status") == ("failed" if failure else None)
     assert ("status" in answer) is failure
+    text = (ROOT / "docs/contracts/api/openapi.yaml").read_text(encoding="utf-8")
+    published = yaml.safe_load(text)["components"]["schemas"]["BatchEnrichResponse"]
+    assert published["additionalProperties"] is False
+    assert set(answer) <= set(published["properties"])
 
 
 def test_the_locked_sdk_counts_a_partial_answer_as_answered(loop: AsyncMock) -> None:

@@ -344,6 +344,13 @@ components:
           type: integer
         total_tokens_used:
           type: integer
+        status:
+          type: string
+          enum: [failed]
+          description: >-
+            Present only on the `enrichbatch` action's answer when every entry in
+            `results` carries `status: failed`. Absent on every other batch answer: one
+            with a usable entry, an empty one, and every answer of the HTTP route.
       x-source-file: app/models/schemas.py:117
       additionalProperties: false
 
