@@ -1404,12 +1404,16 @@ async def handle_enrichbatch(tenant: str, payload: dict[str, Any]) -> dict[str, 
     )
     succeeded = sum(1 for r in results if r.state == "completed")
     failed = sum(1 for r in results if r.state == "failed")
-    return {
-        "results": [r.model_dump() for r in results],
+    answers = [r.model_dump() for r in results]
+    answer = {
+        "results": answers,
         "total": len(results),
         "succeeded": succeeded,
         "failed": failed,
     }
+    if answers and all(entry.get("status") == "failed" for entry in answers):
+        answer["status"] = "failed"
+    return answer
 
 
 async def handle_converge(

@@ -202,14 +202,25 @@ async def test_the_key_is_left_out_or_says_failed_and_nothing_else(loop: AsyncMo
             assert answer["state"] == state
 
 
+@pytest.mark.parametrize(
+    ("states", "failure"),
+    [
+        (("failed", "failed"), True),
+        (("failed", "degraded"), True),
+        (("failed", "completed"), False),
+        ((), False),
+    ],
+)
 @pytest.mark.asyncio
-async def test_a_batch_with_a_failed_entry_is_itself_no_failure(loop: AsyncMock) -> None:
+async def test_a_batch_is_a_failure_only_when_every_entry_is(
+    loop: AsyncMock, states: tuple[str, ...], failure: bool
+) -> None:
     with patch("app.engines.handlers.enrich_batch", new_callable=AsyncMock) as batch:
-        batch.return_value = [EnrichResponse(state="failed", failure_reason="no_valid_responses")]
+        batch.return_value = [EnrichResponse(state=state) for state in states]
         answer = await handlers.handle_enrichbatch("plasticos", {"entities": [V1]})
-    assert answer["failed"] == 1
-    assert answer["results"][0]["status"] == "failed"
-    assert "status" not in answer
+    assert answer["failed"] == states.count("failed")
+    assert answer.get("status") == ("failed" if failure else None)
+    assert ("status" in answer) is failure
 
 
 def test_the_locked_sdk_counts_a_partial_answer_as_answered(loop: AsyncMock) -> None:
