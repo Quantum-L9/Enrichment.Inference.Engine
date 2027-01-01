@@ -74,9 +74,9 @@ SOURCE_KIND = "l9.observed.topology"
 
 # CEG's `l9-ops` design pack, vendored read-only (MAPPING.md pins the commit).
 CEG_PACK = REPO / "tests/fixtures/ceg/l9-ops.spec.yaml"
-CEG_PACK_SHA256 = "6de3e3eedcc231b0103e0d52bb1d19c0f71d82eb8bf34e2b411c8d3be86802df"
-CEG_REVISION = "000572e2"
-CEG_PACK_VERSION = "0.11.0-proposed"
+CEG_PACK_SHA256 = "ee6a887c9be63c4edd2fb9963a327d4b6f1af2fd436b6d8ccd29ee90700d67b1"
+CEG_REVISION = "b51932e1"
+CEG_PACK_VERSION = "0.12.0-proposed"
 # The frozen predecessor: this slice must not change it.
 FROZEN = {
     "tests/fixtures/cartridges/l9-org-eie/spec.yaml": (

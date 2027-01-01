@@ -7,9 +7,9 @@ listed as **EIE evidence only**: a per-repository aggregate that EIE reads as a
 premise and never sends to CEG.
 
 - **CEG source:** `Quantum-L9/Cognitive.Engine.Graphs` `main` @
-  `000572e2` (squash of PR #978),
-  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.11.0-proposed`), sha256
-  `6de3e3eedcc231b0103e0d52bb1d19c0f71d82eb8bf34e2b411c8d3be86802df`. The bytes
+  `b51932e1` (PR #979),
+  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.12.0-proposed`), sha256
+  `ee6a887c9be63c4edd2fb9963a327d4b6f1af2fd436b6d8ccd29ee90700d67b1`. The bytes
   are vendored read-only at `tests/fixtures/ceg/l9-ops.spec.yaml`. The pack is a
   proposed design pack, not a reviewed or deployed one. Since the `0.3.0` this
   cartridge was first written against, it gained the Strategic Plan nodes,
@@ -27,7 +27,11 @@ premise and never sends to CEG.
   else; `sync_version` is row metadata EIE stamps from its durable sync
   intent when it sends, never a cartridge field. The references direction and
   fact-status reporting are CEG read surfaces over Topology-lowered facts;
-  they change no EIE term and send nothing.
+  they change no EIE term and send nothing. `0.12.0` enables the pack's
+  `feedbackloop` block with signal-weight learning and names its outcome
+  label `ProviderOutcome` (the feed-verification loop: CEG #979, producer
+  Cursor-Governance #2542). It changes no EIE term: EIE sends no outcomes,
+  and the cartridge maps none of the feedback block.
 - **Predecessor:** `tests/fixtures/cartridges/l9-org-eie` stays frozen. This
   cartridge carries none of its terms: `RepositoryDependency` and its witness
   fields need a dependency vocabulary no published source supplies yet.
