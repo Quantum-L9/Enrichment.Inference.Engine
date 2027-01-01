@@ -66,6 +66,7 @@ from ..models.schemas import (
     BatchEnrichRequest,
     EnrichRequest,
     EnrichResponse,
+    mark_failed_answer,
     resolve_converge_identity,
     resolve_entity_identity,
 )
@@ -1403,12 +1404,16 @@ async def handle_enrichbatch(tenant: str, payload: dict[str, Any]) -> dict[str, 
     )
     succeeded = sum(1 for r in results if r.state == "completed")
     failed = sum(1 for r in results if r.state == "failed")
-    return {
-        "results": [r.model_dump() for r in results],
+    answers = [r.model_dump() for r in results]
+    answer = {
+        "results": answers,
         "total": len(results),
         "succeeded": succeeded,
         "failed": failed,
     }
+    if answers and all(entry.get("status") == "failed" for entry in answers):
+        answer["status"] = "failed"
+    return answer
 
 
 async def handle_converge(
@@ -1827,6 +1832,8 @@ async def _run_canonical_converge(
     if dropped:
         logger.info("handlers.converge_fields_outside_schema_dropped", dropped=dropped)
     mark_deadline_degraded(result)
+    # Both rules above can change what the mark depends on: the state, and whether a value is left.
+    mark_failed_answer(result)
     if resolved is not None:
         attach_resolution(result, resolved)
 

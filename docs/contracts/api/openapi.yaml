@@ -1,15 +1,15 @@
 # ═══════════════════════════════════════════════════════════════
 # Contract: Unified OpenAPI Specification
 # Source:   app/main.py, app/api/v1/*, app/score/score_api.py, app/models/schemas.py
-# Version:  2.5.0
-# Updated:  2026-11-13
+# Version:  2.6.0
+# Updated:  2027-01-01
 # ═══════════════════════════════════════════════════════════════
 
 openapi: "3.1.0"
 
 info:
   title: L9 ENRICH — Domain Enrichment API
-  version: "2.5.0"
+  version: "2.6.0"
   description: |
     Universal domain-aware entity enrichment. Layer 2 of the L9 three-layer
     intelligence stack. Serves Salesforce Apex callouts, Odoo async_executor,
@@ -266,6 +266,14 @@ components:
           description: >-
             Enrichment outcome state. `degraded` is the converge action's
             deadline stop (docs/contracts/converge/v1.md).
+        status:
+          type: string
+          enum: [failed]
+          description: >-
+            Present only on an answer that is a failure: `state` is `failed`, or it is
+            `degraded` and `fields` is empty. Absent on every other answer, a partial
+            `degraded` one included. Gate and the Gate SDK count an answer by it.
+            Read `state` and `failure_reason` for the outcome and its reason.
         convergence_reason:
           type: string
           nullable: true
@@ -336,6 +344,13 @@ components:
           type: integer
         total_tokens_used:
           type: integer
+        status:
+          type: string
+          enum: [failed]
+          description: >-
+            Present only on the `enrichbatch` action's answer when every entry in
+            `results` carries `status: failed`. Absent on every other batch answer: one
+            with a usable entry, an empty one, and every answer of the HTTP route.
       x-source-file: app/models/schemas.py:117
       additionalProperties: false
 

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A failed answer is counted as failed.** `enrich` and `converge` report a failure in `state`, which Gate and the
+  Gate SDK do not read. So failures were missing from the metrics and traces, and Gate kept one as the answer to its
+  key: the same request got the old failure back and never reached this service. Such an answer now also carries
+  `status: "failed"`. Everything else in it is unchanged, and so is every other answer.
+  - A `degraded` answer carries it only when it holds no value. One with values is a partial result and has none.
+  - An `enrichbatch` answer carries it only when every entry in it failed.
+  - Nothing is sent again by itself. A caller that repeats a failed request under the same key now starts a new
+    attempt, which can cost a provider call. Before, it got the stored failure.
+  - Contract: `docs/contracts/api/openapi.yaml` 2.6.0 (`EnrichResponse` and `BatchEnrichResponse`),
+    `docs/contracts/converge/v1.md` rule 2, `docs/contracts/converge/response.v2.md` Revision 6.
+
 ### Before cartridge 0.6.6 is served
 Revision 0.6.6 of the PlasticOS cartridge is in this repository and is not served. Serving it means pointing
 `domains/plasticos/current.json` and `domains/plasticos/spec.yaml` at it, in a release of its own.
