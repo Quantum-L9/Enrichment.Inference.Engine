@@ -41,6 +41,7 @@ from app.engines.domain_spec_compatibility import check_compatibility
 from app.engines.domain_yaml_reader import DomainYamlReader, validate_native_spec
 from app.engines.spec_types import row_properties, shape
 from app.services.domain_spec_workflow import publish_effective_spec
+from tests.contracts.plasticos_unserved import SPEC_0_6_6
 
 pytestmark = pytest.mark.unit
 
@@ -366,8 +367,8 @@ def test_ceg_sync_row_is_identical_to_0_5_0() -> None:
 
 
 def test_candidate_passes_the_eie_ceg_sync_contract() -> None:
-    current = yaml.safe_load((TENANT_DIR / "spec.yaml").read_bytes())
-    result = check_compatibility(current, CEG)
+    paired = yaml.safe_load(SPEC_0_6_6.read_bytes())
+    result = check_compatibility(paired, CEG)
     assert result["verdict"] == "pass", result["defects"]
     # 0.6.0 declared only code. The pinned specimen's map also names the line.
     historical = check_compatibility(CANDIDATE, CEG)

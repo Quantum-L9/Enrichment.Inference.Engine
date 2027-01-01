@@ -22,8 +22,8 @@ import pytest
 import yaml
 
 from app.engines.domain_spec_compatibility import check_compatibility
+from tests.contracts.plasticos_unserved import SPEC_0_6_6
 
-ROOT = Path(__file__).resolve().parents[2]
 CEG_ROOT = os.environ.get("CEG_REPO")
 CEG_PLASTICOS_SPEC = Path("tests/fixtures/design_packs/plasticos/spec.yaml")
 pytestmark = [
@@ -33,7 +33,8 @@ pytestmark = [
 
 
 def test_eie_row_contract_matches_the_live_ceg_spec() -> None:
-    eie = yaml.safe_load((ROOT / "domains/plasticos/spec.yaml").read_text())
+    # The revision that pairs with CEG's pack; it is not the served one (0.6.5).
+    eie = yaml.safe_load(SPEC_0_6_6.read_text())
     ceg = yaml.safe_load((Path(str(CEG_ROOT)) / CEG_PLASTICOS_SPEC).read_text())
     result = check_compatibility(eie, ceg)
     assert result["verdict"] == "pass", result["defects"]

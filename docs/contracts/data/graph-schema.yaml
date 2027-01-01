@@ -124,7 +124,7 @@ tenants:
         line_facts: >-
           CEG's line also stores what the line accepts: mfi_min, mfi_max,
           density_min and density_max, both ends included, an absent bound open.
-          EIE's cartridge (0.6.6) declares them as CEG does and copies none from
+          Cartridge 0.6.6, not served yet, declares them as CEG does. EIE copies none from
           a material profile. A line a provider describes has no line_id, so it
           stays evidence in the converge answer and is never sent. Pinned by
           tests/contracts/test_plasticos_line_facts_and_computed_tier.py.

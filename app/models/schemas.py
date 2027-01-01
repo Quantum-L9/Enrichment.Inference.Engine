@@ -391,7 +391,7 @@ class BatchEnrichResponse(BaseModel):
 
 class HealthCheckResponse(BaseModel):
     status: str = "ok"
-    version: str = "3.2.0"
+    version: str = "3.3.0"
     kb_loaded: bool = False
     kb_polymers: int = 0
     kb_grades: int = 0
@@ -426,4 +426,4 @@ class ReadinessResponse(BaseModel):
     ready: bool
     status: str  # "ready" | "not_ready"
     gate_registration: str
-    version: str = "3.2.0"
+    version: str = "3.3.0"

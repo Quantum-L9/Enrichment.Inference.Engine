@@ -20,6 +20,7 @@ import yaml
 from app.engines import sync_field_set
 from app.engines.domain_yaml_reader import default_node_label, validate_native_spec
 from app.engines.spec_types import row_properties
+from tests.contracts.plasticos_unserved import SPEC_0_6_6
 
 pytestmark = pytest.mark.unit
 
@@ -56,8 +57,10 @@ def test_every_profile_field_is_declared_and_no_property_is_orphaned_or_shared()
 
 
 def test_ceg_owned_properties_are_cegs_and_never_declared_by_eie() -> None:
-    eie, ceg = set(_props(EIE, "Facility")), set(_props(CEG, "Facility"))
-    owned = [name for entry in TYPES.values() for name in entry["ceg_owned"]]
+    paired = yaml.safe_load(SPEC_0_6_6.read_bytes())  # the revision CEG's pack belongs to
+    eie, ceg = set(_props(paired, "Facility")), set(_props(CEG, "Facility"))
+    types = paired["subjects"]["types"]
+    owned = [name for entry in types for name in entry["ceg_owned"]]
     assert len(owned) == len(set(owned))
     # CEG's `F_provenance` companions are provenance metadata, not properties.
     # EIE declares exactly the companions of the governed fields it sends
@@ -71,7 +74,7 @@ def test_ceg_owned_properties_are_cegs_and_never_declared_by_eie() -> None:
     # not declare it and does not put it on the sync row.
     assert set(owned) == ceg - eie - companions
     assert "entity_ref" in owned
-    row = row_properties(EIE, "Facility")
+    row = row_properties(paired, "Facility")
     assert row is not None
     assert "entity_ref" not in row
 

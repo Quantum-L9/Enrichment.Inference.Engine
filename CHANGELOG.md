@@ -15,15 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key: the same request got the old failure back and never reached this service. Such an answer now also carries
   `status: "failed"`. Everything else in it is unchanged, and so is every other answer.
   - A `degraded` answer carries it only when it holds no value. One with values is a partial result and has none.
+  - An `enrichbatch` answer carries it only when every entry in it failed.
   - Nothing is sent again by itself. A caller that repeats a failed request under the same key now starts a new
     attempt, which can cost a provider call. Before, it got the stored failure.
   - Contract: `docs/contracts/api/openapi.yaml` 2.6.0, `docs/contracts/converge/v1.md` rule 2,
     `docs/contracts/converge/response.v2.md` Revision 6.
 
-### Before deploying this release
+### Before cartridge 0.6.6 is served
+Revision 0.6.6 of the PlasticOS cartridge is in this repository and is not served. Serving it means pointing
+`domains/plasticos/current.json` and `domains/plasticos/spec.yaml` at it, in a release of its own.
+
 **No EIE release that serves cartridge 0.6.6 goes to production before every production consumer that pins a cartridge version accepts 0.6.6.**
 
-**Before the EIE and CEG pair with cartridge 0.6.6 is released, an explicitly identified authorized human has reviewed both candidates as exact bytes, as `docs/runbooks/native-domain-pair-release.md` requires.** The receipt of 0.6.6 names an AI session and does not meet that. Merging the cartridge does not waive it.
+**Before the EIE and CEG pair with cartridge 0.6.6 is released, an explicitly identified authorized human has reviewed both candidates as exact bytes, as `docs/runbooks/native-domain-pair-release.md` requires.** The receipt of 0.6.6 names an AI session and does not meet that.
 
 In this order:
 1. Deliver the graph writes still queued in `graph_sync_intents`, held ones included, while cartridge 0.6.5
@@ -31,64 +35,66 @@ In this order:
 2. At the moment the release goes live, the production consumer changes its two matching settings. EIE serves
    one version, so a pin on 0.6.5 gets `cartridge_pin_mismatch` from then on.
 
+What 0.6.6 changes against 0.6.5:
+- A line of `processed_polymers` also states what it accepts: `mfi_min`, `mfi_max`, `density_min` and
+  `density_max`, as CEG's pack does since 1.9.0. The pair check of 0.6.5 with CEG's packs 1.10.0 and
+  1.11.1 names these four properties and nothing else. Production runs 0.6.5 beside 1.10.0 today.
+- `tier` is `managed_by: computed`: converge and the sweep ask no provider for it, and drop one a reply
+  volunteers. **Whether only the rule may set the tier is still to be decided.** `material_grade` is not
+  computed: the rules grade HDPE only, and a source may state a grade.
+- The `enrich` action does not read the cartridge. A request that names `tier` there still gets the
+  provider's answer; it writes no graph row.
+- CEG's `approved_research_fields` is written by the CRM. EIE does not declare it, so it can be neither
+  requested nor sent.
+
+## [3.3.0] - 2027-01-01 — Steadier research answers, and a smaller production image
+
+Production keeps the PlasticOS cartridge it serves today, 0.6.5. Requests and their answers keep their form.
+
+### Before deploying this release
+- Nothing to set. There is no new database migration since 3.1.1, so 3.2.0 runs on the same database if this
+  release is taken back.
+
 ### Changed
-- **`l9-ops` fixture: CEG pack reconciled 0.7.0-proposed → 0.10.0-proposed;
-  EIE→CEG consumer path qualified (2026-12-31). No flag, no publication.**
-  - Vendored pack bytes now match CEG `main` `fe722b28` (sha256 `48aac1da…c458`).
-    `check_compatibility` still verdicts `pass`; exactly `revision` + `packet_id`
-    sync in full mode; the only new not-produced property is `sync_version`
-    (pack 0.10.0 stale guard — sender-stamped row metadata, never a cartridge field).
-  - New `tests/unit/test_l9_ops_ceg_consumer_path.py` proves the existing sender
-    (`select`/`label`/`project_graph_sync_row`) for `l9-ops`: observed and enriched
-    values labelled, absent stays absent, evidence-only fields structurally
-    excluded, and withdrawal refused (not emitted) because the Repository node
-    declares no `line_provenance`.
-  - Record: `docs/campaigns/l9-domain-operationalization-01-12-26-26/CONSUMER-QUALIFICATION.md`
-    increment 3. `app/`, `domains/`, the cartridge bytes and PlasticOS are untouched.
-- **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
-  sets `tier` (2026-12-23). No flag.**
-  - Mirrors the `processed_polymers` line of CEG's pack 1.9.0 (the same in 1.10.0): `mfi_min`, `mfi_max`, `density_min`
-    and `density_max`, on the item and in `edgeproperties`. EIE declares them and
-    copies none from a material profile. A researched line has no `line_id`, so
-    it stays evidence and is never sent.
-  - `tier` is `managed_by: computed`: converge and the sweep ask no provider for
-    it, and drop one a reply volunteers. `material_grade` is not: the rules grade
-    HDPE only, and a source may state a grade.
-  - The `enrich` action does not read the cartridge. A request that names `tier`
-    there still gets the provider's answer; it writes no graph row.
-  - CEG's `approved_research_fields` is written by the CRM. EIE does not declare
-    it, so it can be neither requested nor sent.
-  - Contract: `docs/contracts/data/graph-schema.yaml` 2.2.0 (`line_facts`),
-    pinned by `tests/contracts/test_plasticos_line_facts_and_computed_tier.py`.
-- **Converge stops when only computed fields are missing. No flag.** Once every field a provider
-  can answer is ready, a field no rule derived costs no further provider call. The
-  `convergence_reason` is `only_computed_fields_missing`.
+- **The PlasticOS cartridge stays 0.6.5.** 0.6.6 was merged after 3.2.0 and is not served; the conditions for
+  it stand under Unreleased. A consumer that pins 0.6.5 needs no change.
+- **The served cartridge lacks four limits that CEG's pack states for a line:** `mfi_min`, `mfi_max`, `density_min` and
+  `density_max`. A caller sees no change from 3.2.0: research neither asks for these limits nor returns them, and EIE sends
+  no research result to the graph.
+- **Converge can stop when only computed fields are missing. No flag.** Once every field a provider can
+  answer is ready, a field that no rule derived costs no further provider call. The `convergence_reason` is
+  `only_computed_fields_missing`. Cartridge 0.6.5 declares no computed field, so PlasticOS sees no difference
+  yet.
 - **The public image tags name the production variant.** `docker-build.yml` builds `Dockerfile.prod`. Until
   now `latest`, `3.2` and `3.2.0` were the development image, whose entrypoint migrates the database, and the
   vulnerability scan described that image. l9-deploy was not affected: it runs the release's own digest (#668).
 - The images use the `python:3.12-slim` of 2026-12-19, and the production image no longer carries `curl`; its
   health check uses Python. High findings of the scanner go from 83 to 53 for the production image, none of
   them with a fix in Debian on 2026-12-30 (#668).
-- `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665).
-- **The `l9-ops` producer receipt ranks missing evidence by EIE's canonical unlock credit (#671
-  follow-up). No flag, fixture only.** The receipt previously counted distinct computed fields
-  per missing premise; it now reports the sole-blocker credit the engine computes at converge
-  time (divergent on 3 of 14 fixture repositories). Cross-publication supersession,
-  contradiction surfacing and withdrawal-manifest refusal are qualified for `l9-ops` through
-  the real converge path. Nothing is published or enabled; `app/` and `domains/plasticos`
-  are unchanged.
+- `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665). The deployment
+  contract now states both settings: the premises stay off, and the list names `l9-ops` only (#675).
+- Gate_SDK 1.3.4 to 1.4.1 (#651, #671), FastAPI 0.168.0 to 0.168.4, httpx 0.28.1 to 0.29.0, OpenTelemetry
+  1.46.1 to 1.46.2 and smaller updates (#658).
 
 ### Fixed
-- **Replies that differ in a line's number no longer lose the line. No flag.**
+- **Replies that differ in an optional number of a list element no longer lose the element. No flag.**
   - Replies agree on a list element without its optional numbers; each number is then voted on by
     itself. One without enough agreement is left out and named in the new, optional
     `field_evidence[*].disputed_properties`, because a missing bound reads as "no limit".
   - An optional number that cannot be read ("0.3 g/10min", NaN, true) costs that number, not the
     whole list. This holds for a provider's line and for the caller's own.
   - What an element is (its text and its required properties) must still be agreed on.
-  - Contract: `docs/contracts/converge/response.v2.md` Revision 5 (section 14).
+  - Contract: `docs/contracts/converge/response.v2.md` Revision 5 (section 14). The lines of cartridge 0.6.5
+    have no such number, so PlasticOS sees no difference yet.
 - `docker-compose.prod.yml` checked `/health`, which the API answers with 404, so its container never became
   healthy. It checks `/api/v1/health` (#668).
+
+### Test material and tools for the L9 domain
+No running service loads any of it, and nothing of it is published or enabled (#647, #649, #666, #667, #671,
+#673, #674, #675).
+- The `l9-ops` fixture cartridge 0.4.0, with its census and the path from EIE to CEG tested against CEG's
+  proposed pack 0.11.0. Record: `docs/campaigns/l9-domain-operationalization-01-12-26-26/`.
+- The request tool ranks missing evidence by the credit the engine computes for the one field that blocks it.
 
 ## [3.2.0] - 2026-12-26 — Telemetry reaches C2, and staging has its own target
 
