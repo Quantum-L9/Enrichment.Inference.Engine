@@ -466,3 +466,13 @@ properties say what the element is: replies that differ there are `conflicting`,
 Every requested field a provider can answer is ready, and the rules did not derive the
 rest. The run makes no further provider call. The missing fields stay `unknown` with
 `no_evidence`.
+
+## 15. Revision 6 (2027-01-01, additive)
+
+The constant stays `eie.converge.response/v2`. Every other member is unchanged, and a
+consumer that ignores unknown members reads every response exactly as before.
+
+A response that is a failure also carries the top-level member **`status: "failed"`**. The
+rule is that of converge v1 (`v1.md`, rule 2): `state` is `failed`, or it is `degraded` and
+`fields` is empty. What `field_evidence` holds does not change that, because it then
+carries no admitted value. On every other response the member is absent.

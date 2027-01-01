@@ -296,6 +296,21 @@ class BatchEnrichRequest(BaseModel):
 # ── Response ─────────────────────────────────────────────────
 
 
+def mark_failed_answer(answer: dict[str, Any]) -> None:
+    """State `status: "failed"` on an answer that is a failure; on every other, no `status`.
+
+    Gate and the Gate SDK count an answer by its `status` and read no `state`. Without the
+    mark a failed run counts as a success, and Gate answers a repeat of the key with it.
+    A `degraded` answer fails when it carries no value: nothing of it was saved (converge
+    v1 rule 2), so nothing of it can be used. One with values is a partial result.
+    """
+    state = answer.get("state")
+    if state == "failed" or (state == "degraded" and not answer.get("fields")):
+        answer["status"] = "failed"
+    else:
+        answer.pop("status", None)
+
+
 class EnrichResponse(BaseModel):
     """Full enrichment response.
 
@@ -361,6 +376,7 @@ class EnrichResponse(BaseModel):
         elif self.resolution is None:
             # Revision 1: absent, never null, where nothing was resolved.
             data.pop("resolution", None)
+        mark_failed_answer(data)
         return data
 
 

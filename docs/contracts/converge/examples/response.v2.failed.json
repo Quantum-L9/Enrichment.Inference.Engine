@@ -19,6 +19,7 @@
   "tokens_used": 0,
   "failure_reason": "no_valid_responses",
   "state": "failed",
+  "status": "failed",
   "convergence_reason": null,
   "field_evidence": {
     "polymer_type": {

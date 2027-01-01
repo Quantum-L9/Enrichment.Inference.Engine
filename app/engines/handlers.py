@@ -66,6 +66,7 @@ from ..models.schemas import (
     BatchEnrichRequest,
     EnrichRequest,
     EnrichResponse,
+    mark_failed_answer,
     resolve_converge_identity,
     resolve_entity_identity,
 )
@@ -1827,6 +1828,8 @@ async def _run_canonical_converge(
     if dropped:
         logger.info("handlers.converge_fields_outside_schema_dropped", dropped=dropped)
     mark_deadline_degraded(result)
+    # Both rules above can change what the mark depends on: the state, and whether a value is left.
+    mark_failed_answer(result)
     if resolved is not None:
         attach_resolution(result, resolved)
 
