@@ -144,6 +144,23 @@ Explicitly not in increment 1: publishing `domains/l9-ops`, enabling any
 flag, graph sync to CEG, new source kinds, continuous feed/retraction,
 readiness/risk verdicts (no evidence supports them), and any `app/` change.
 
+## Increment 2 (consumer qualification, PR #671 baseline)
+
+Recorded in [CONSUMER-QUALIFICATION.md](CONSUMER-QUALIFICATION.md). The
+existing consumer surface (converge `field_evidence`/`fields`) was qualified
+end-to-end: cross-publication supersession and equal-time contradiction
+through the real converge path, withdrawal-manifest refusal, and unlock
+parity. One divergence was found and fixed: the producer receipt ranked by
+distinct-field count, while EIE's canonical credit
+(`inference_bridge_adapter._condition_unlock_values`) counts solely-blocked
+rules — divergent on 3 of 14 fixture repositories
+(`provided_capability_kinds` 4 vs 6). The receipt now reports the canonical
+credit; parity is asserted per request. CI/telemetry/deployment census:
+the dogfood taxonomy (`l9.executed.ci`, `l9.demonstrated.runtime`, …)
+exists, but no executed-CI or runtime producer does, so those lowerings
+remain producer-blocked, not machinery-blocked. Nothing published or
+enabled; `app/` and `domains/plasticos` untouched.
+
 ## Remaining blockers (operator-owned)
 
 1. Reviewer + approval reference to publish `l9-ops` (unchanged gate).
