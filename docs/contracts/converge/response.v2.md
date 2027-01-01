@@ -477,3 +477,11 @@ rule is that of converge v1 (`v1.md`, rule 2): `state` is `failed`, or it is `de
 `fields` is empty. What `field_evidence` holds does not change that, because it then
 carries no admitted value. On every other response the member is absent, never `null`. Its
 only value is `failed`; `state` is never copied into it.
+
+## 16. Revision 7 (2027-01-01, additive)
+
+The constant stays `eie.converge.response/v2`, and no top-level member is added. When a
+later pass was started and then cut by the deadline, a run that had found usable values is
+`completed`, as v1 clarifies (`v1.md`, rule 2). `feature_vector.passes_cut_by_deadline`
+lists the numbers of the passes that were cut. The key is absent when there was none.
+`feature_vector` is open: a consumer ignores keys it does not know.

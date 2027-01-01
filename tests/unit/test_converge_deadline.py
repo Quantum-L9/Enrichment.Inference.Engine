@@ -20,6 +20,7 @@ from app.services import perplexity_client
 from app.services.kb_resolver import KBResolver
 from app.services.providers import transport
 from app.services.side_effect_coordinator import SideEffectReport
+from tests.contracts.test_converge_request_v2_dispatch import _v2
 from tests.contracts.test_failed_answer_status import V1
 from tests.unit.test_enrich_deadline import (  # noqa: F401 (fixtures)
     FakeClock,
@@ -148,10 +149,12 @@ async def test_a_pass_that_cannot_finish_is_not_started_and_what_was_found_is_ke
     assert "status" not in answer, "a partial answer counts as answered"
 
 
+@pytest.mark.parametrize("v2", [False, True])
 async def test_a_completed_run_names_the_pass_that_time_cut(
     monkeypatch: pytest.MonkeyPatch,
     persisted: list[dict[str, Any]],
     clock: FakeClock,  # noqa: F811
+    v2: bool,
 ) -> None:
     """The second pass had 13 s and got no answer. What the first one found stays usable."""
     provider = _provider(monkeypatch, 10.0, HALF, clock=clock)
@@ -162,9 +165,17 @@ async def test_a_completed_run_names_the_pass_that_time_cut(
         return reply
 
     monkeypatch.setattr(transport, "HTTP_TRANSPORT", httpx.MockTransport(silent_after_the_first))
-    answer = await _converge()
+    found: dict[str, Any] = {"zip": "28202"}
+    body = {**V1, "max_variations": 1}
+    if v2:
+        found = {"capacity_tons_month": 400.0}
+        provider.reply = {"confidence": 0.95, **found}
+        targets = [{"field": "capacity_tons_month"}, {"field": "contamination_tolerance"}]
+        body = _v2(targets=targets, max_variations=1)
+    answer = await handlers.handle_converge("plasticos", body, _packet(25_000))
     assert len(provider.hosts) == 2
-    assert (answer["state"], answer["fields"]) == ("completed", {"zip": "28202"})
+    assert (answer["state"], answer["fields"]) == ("completed", found)
+    assert ("contract_version" in answer) is v2
     assert answer["feature_vector"]["passes_cut_by_deadline"] == [2]
     assert len(persisted) == 1
 

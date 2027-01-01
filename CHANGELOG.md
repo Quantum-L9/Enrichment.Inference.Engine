@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - When no pass got an answer and time ended the last one, the answer is `degraded` with
     `deadline_exhausted`. With one variation it used to be `failed` with `all_passes_failed`.
   - A run can complete on what it found although time cut a later pass. `feature_vector.passes_cut_by_deadline`
-    then names those passes.
+    then names those passes. `docs/contracts/converge/v1.md` rule 2 and `response.v2.md` Revision 7 say so.
   - The answer leaves 0.5 s before the limit, so the caller gets it and not its own timeout.
   - Contract: `docs/contracts/api/openapi.yaml` 2.6.2, descriptions only.
 - **What the 5 s rule costs.** It applies to `enrich`, `discover` and `converge`. 5 s is a judgement, no run times
