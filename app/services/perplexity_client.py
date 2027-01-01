@@ -38,7 +38,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import structlog
 from perplexity import APITimeoutError, Perplexity, PerplexityError
@@ -47,7 +47,6 @@ from ..core.config import get_settings
 from ..core.sonar_clamp import clamp_from, clamp_payload
 from .providers.spend import count_request
 from .request_deadline import (
-    MIN_PROVIDER_ATTEMPT_SECONDS,
     PROVIDER_ATTEMPT_CAP_SECONDS,
     current_deadline,
     provider_attempt_timeout,
@@ -198,14 +197,33 @@ class RequestDeadlineError(TimeoutError):
     """
 
 
-def _cut_by_deadline(attempt_timeout: float) -> bool:
-    """Whether the request deadline gave this attempt less than a full one."""
-    return current_deadline() is not None and attempt_timeout < PROVIDER_ATTEMPT_CAP_SECONDS
+def _raise_if_out_of_time(error: Exception, attempt_timeout: float, *, first: bool) -> None:
+    """Raise when a timed-out attempt ended because the request's time was over.
+
+    An attempt that got less than a full one says nothing about the provider
+    (`RequestDeadlineError`). Where a call may use the whole time, a longer one that
+    timed out also ended the run, and the breaker still counts it (`TimeoutError`).
+    """
+    deadline = current_deadline()
+    if deadline is None:
+        return
+    if first and attempt_timeout < PROVIDER_ATTEMPT_CAP_SECONDS:
+        raise RequestDeadlineError("provider attempt cut short by the request deadline") from error
+    if deadline.whole_time:
+        raise TimeoutError("no provider answer in the time the request had left") from error
 
 
-def _next_attempt_timeout(fallback: float) -> float | None:
+def _raise_without_retry(error: Exception) -> NoReturn:
+    """A retry was due and there is no time for it: say so where the run reports it."""
+    deadline = current_deadline()
+    if deadline is not None and deadline.whole_time:
+        raise TimeoutError(f"no time left for a retry after: {error}") from error
+    raise error
+
+
+def _next_attempt_timeout(fallback: float, *, further: bool = False) -> float | None:
     """Timeout for the next attempt, or None when the deadline leaves no room."""
-    return provider_attempt_timeout(fallback)
+    return provider_attempt_timeout(fallback, further=further)
 
 
 def _sleep_within_deadline(backoff: float) -> bool:
@@ -219,8 +237,8 @@ def _sleep_within_deadline(backoff: float) -> bool:
     if deadline is None:
         time.sleep(backoff)
         return True
-    usable = deadline.remaining_for_work() - MIN_PROVIDER_ATTEMPT_SECONDS
-    if usable <= 0:
+    usable = deadline.remaining_for_work() - deadline.further_minimum
+    if usable <= 0 or (deadline.whole_time and usable < backoff):
         return False
     time.sleep(min(backoff, usable))
     return not deadline.expired()
@@ -241,7 +259,7 @@ def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarRe
 
     for attempt in range(_MAX_RETRIES):
         # E5: never start an attempt the remaining budget cannot accommodate.
-        attempt_timeout = _next_attempt_timeout(timeout)
+        attempt_timeout = _next_attempt_timeout(timeout, further=attempt > 0)
         if attempt_timeout is None:
             logger.warning(
                 "provider_attempt_skipped_deadline",
@@ -266,26 +284,22 @@ def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarRe
             return parsed
 
         except PerplexityError as e:
-            if (
-                last_err is None
-                and isinstance(e, APITimeoutError)
-                and _cut_by_deadline(attempt_timeout)
-            ):
-                raise RequestDeadlineError(
-                    "provider attempt cut short by the request deadline"
-                ) from e
+            if isinstance(e, APITimeoutError):
+                _raise_if_out_of_time(e, attempt_timeout, first=last_err is None)
             last_err = e
-            if _should_retry_perplexity(e, attempt, backoff) and _sleep_within_deadline(backoff):
-                backoff *= 2
-                continue
-            raise
+            if not _should_retry_perplexity(e, attempt, backoff):
+                raise
+            if not _sleep_within_deadline(backoff):
+                _raise_without_retry(e)
+            backoff *= 2
 
         except Exception as e:
             last_err = e
-            if attempt < _MAX_RETRIES - 1 and _sleep_within_deadline(backoff):
-                backoff *= 2
-                continue
-            raise
+            if attempt >= _MAX_RETRIES - 1:
+                raise
+            if not _sleep_within_deadline(backoff):
+                _raise_without_retry(e)
+            backoff *= 2
 
     if last_err is None:  # only reachable when _MAX_RETRIES < 1
         raise RuntimeError("perplexity call made no attempt")

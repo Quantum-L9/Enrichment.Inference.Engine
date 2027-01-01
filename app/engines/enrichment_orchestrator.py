@@ -67,7 +67,11 @@ from ..services.providers.catalog import (
 from ..services.providers.lookup import query_lookup
 from ..services.providers.spend import RequestCounter, counting_requests, record_spend
 from ..services.providers.transport import query_llm
-from ..services.request_deadline import current_deadline, provider_attempt_timeout
+from ..services.request_deadline import (
+    current_deadline,
+    further_call_scope,
+    provider_attempt_timeout,
+)
 from ..services.uncertainty_engine import compute_uncertainty
 from ..services.validation_engine import ValidationError, validate_response
 from ..utils.safe_convert import normalize_confidence
@@ -665,7 +669,10 @@ async def _with_fallback(
     last: BaseException | None = None
     for index, name in enumerate(chain):
         try:
-            return await call_one(name)
+            if index == 0:
+                return await call_one(name)
+            with further_call_scope():
+                return await call_one(name)
         except Exception as exc:
             last = exc
             if index + 1 < len(chain):
@@ -691,7 +698,7 @@ async def _collect_lookups(
     """One reply from each configured lookup; unconfigured ones are skipped.
 
     `timeout` None means the shared request deadline leaves no room for an
-    attempt: none is started, and each is reported as a call the deadline cut.
+    attempt: none is started. `enrich` and `discover` count each as a cut call.
     """
     names = []
     for name in settings.l9_enrichment_lookup_providers:
@@ -705,6 +712,8 @@ async def _collect_lookups(
     if timeout is None:
         for name in names:
             logger.info("provider_skipped", provider=name, role="lookup", reason="deadline")
+        if not _whole_time_run():
+            return []
         return [RequestDeadlineError(f"{name}: lookup not started, no time left") for name in names]
     # C-K1: each adapter counts the requests it sends; a lookup that sends
     # nothing (no adapter domain, no identifier) counts nothing.
@@ -726,14 +735,20 @@ async def _collect_lookups(
     return [r for r in replies if r is not None]
 
 
-def _deadline_cut_calls(results: list[Any]) -> int:
-    """Calls the request deadline cut or never let start; 0 without a deadline.
+def _whole_time_run() -> bool:
+    """Whether this is one `enrich` or `discover` run with a deadline."""
+    deadline = current_deadline()
+    return deadline is not None and deadline.whole_time
 
-    EIE's own guard raises a `TimeoutError` (`RequestDeadlineError`, or a plain
-    one when an earlier attempt had failed). A provider that used up a full
-    attempt raises its client's error, which is not one.
+
+def _deadline_cut_calls(results: list[Any]) -> int:
+    """Calls the deadline of an `enrich` or `discover` run cut or never let start.
+
+    EIE raises a `TimeoutError` for each: `RequestDeadlineError`, or a plain one
+    where the provider's own failure counts too. A provider's error is not one.
+    0 in `converge`, which names its deadline stop itself, and without a deadline.
     """
-    if current_deadline() is None:
+    if not _whole_time_run():
         return 0
     return sum(1 for result in results if isinstance(result, TimeoutError))
 
@@ -936,7 +951,10 @@ async def _collect_variations(
         except Exception as exc:
             return exc
 
+    started = time.monotonic()
     first = await _one()
+    # How long a failed call took says nothing about how long an answer takes.
+    took = 0.0 if isinstance(first, Exception) else time.monotonic() - started
     results: list[Any] = [first]
     bars = (
         threshold,
@@ -957,7 +975,8 @@ async def _collect_variations(
     remaining = variation_count - 1
     if remaining <= 0:
         return results
-    rest = await asyncio.gather(*[_one() for _ in range(remaining)])
+    with further_call_scope(took):
+        rest = await asyncio.gather(*[_one() for _ in range(remaining)])
     results.extend(rest)
     return results
 

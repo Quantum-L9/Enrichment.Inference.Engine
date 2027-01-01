@@ -1371,8 +1371,8 @@ async def handle_enrich(
     operation identity side effects key on (D-7), the correlation id, and
     `header.timeout_ms`, the time the caller waits.
 
-    That time bounds the action as it bounds `converge` (`_bounded_enrich`):
-    no provider call starts that could not end inside it.
+    That time bounds the action (`_bounded_enrich`): a provider call may use all
+    that is left of it, and a further call starts only with a real chance to finish.
 
     The producer's EnrichRequest body carries identity at the top level
     (`entity_id`) and in `entity.id`; `entity.entity_id` is the last accepted
@@ -1383,7 +1383,7 @@ async def handle_enrich(
     if resolve_entity_identity(payload) is None:
         msg = f"enrich: entity identity required: one of {', '.join(ENTITY_IDENTITY_ORDER)}"
         raise ValueError(msg)
-    deadline = Deadline.start(effective_budget_seconds(packet_timeout_ms(packet)))
+    deadline = Deadline.start(effective_budget_seconds(packet_timeout_ms(packet)), whole_time=True)
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
     correlation_id = _correlation_id(packet)
@@ -2240,11 +2240,22 @@ def _rules_section(document: Any) -> Any:
 async def handle_discover(
     tenant: str, payload: dict[str, Any], packet: Any = None
 ) -> dict[str, Any]:
-    """SDK handler for action='discover'; its one enrichment is bounded as `enrich` is."""
-    deadline = Deadline.start(effective_budget_seconds(packet_timeout_ms(packet)))
+    """SDK handler for action='discover'; its one enrichment is bounded as `enrich` is.
+
+    `POST /api/v1/discover` calls it without a packet. No caller's timer is known
+    there, so that route has no limit, like the other HTTP routes.
+    """
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
-    response = await _bounded_enrich(tenant, request, settings, deadline)
+    if packet is None:
+        response = await enrich_entity(
+            request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
+        )
+    else:
+        budget = effective_budget_seconds(packet_timeout_ms(packet))
+        response = await _bounded_enrich(
+            tenant, request, settings, Deadline.start(budget, whole_time=True)
+        )
 
     current_schema = payload.get("current_schema", {})
     version = payload.get("schema_version", "0.1.0-seed")

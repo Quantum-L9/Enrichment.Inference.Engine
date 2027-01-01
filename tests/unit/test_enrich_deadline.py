@@ -12,6 +12,7 @@ import asyncio
 import json
 import threading
 import time
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,20 +22,20 @@ from constellation_node_sdk import NodeRuntimeConfig, create_node_app
 from constellation_node_sdk.runtime.handlers import clear_handlers, register_handler
 from constellation_node_sdk.transport import create_transport_packet
 from constellation_node_sdk.transport.provenance import RoutingProvenance
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
+from app.api.v1 import discover
+from app.core.auth import require_direct_tenant_read
 from app.core.config import Settings
 from app.engines import enrichment_orchestrator as orch
 from app.engines import handlers
 from app.models.schemas import EnrichRequest, EnrichResponse
+from app.services import perplexity_client, request_deadline
 from app.services.perplexity_client import RequestDeadlineError
 from app.services.providers import transport
-from app.services.request_deadline import (
-    PROVIDER_ATTEMPT_CAP_SECONDS,
-    Deadline,
-    deadline_scope,
-)
+from app.services.request_deadline import Deadline, deadline_scope
 
 pytestmark = [pytest.mark.unit]
 
@@ -52,12 +53,42 @@ COMPLETE = {"confidence": 0.9, "industry": "Recycling", "employee_count": 120}
 PARTIAL = {"confidence": 0.9, "industry": "Recycling"}
 
 
-class SlowProvider:
-    """Answers after `seconds`, or times out the way a socket read does."""
+class FakeClock:
+    """`time` for the modules that keep the deadline; sleeping moves it, nothing waits."""
 
-    def __init__(self, seconds: float, reply: dict[str, Any]) -> None:
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    """For the real 25 s limit. One call at a time only: threads share this clock."""
+    fake = FakeClock()
+    for module in (request_deadline, perplexity_client, transport, orch):
+        monkeypatch.setattr(module, "time", fake)
+    return fake
+
+
+class SlowProvider:
+    """Answers after `seconds`, or times out the way a socket read does.
+
+    `statuses` are the HTTP statuses of its first answers; later ones are 200.
+    """
+
+    def __init__(self, seconds: float, reply: dict[str, Any], statuses: tuple[int, ...]) -> None:
         self.seconds = seconds
         self.reply = reply
+        self.statuses = list(statuses)
+        self.sleep: Callable[[float], None] = time.sleep
         self.hosts: list[str] = []
         self.timeouts: list[float] = []
         self.running = 0
@@ -70,14 +101,14 @@ class SlowProvider:
             self.timeouts.append(allowed)
             self.running += 1
         try:
-            time.sleep(min(self.seconds, allowed))
+            self.sleep(min(self.seconds, allowed))
             if self.seconds > allowed:
                 raise httpx.ReadTimeout("no answer yet", request=request)
         finally:
             with self._lock:
                 self.running -= 1
         return httpx.Response(
-            200,
+            self.statuses.pop(0) if self.statuses else 200,
             json={
                 "model": json.loads(request.content)["model"],
                 "choices": [{"message": {"content": json.dumps(self.reply)}}],
@@ -115,10 +146,23 @@ def saved(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return results
 
 
-def _provider(monkeypatch: pytest.MonkeyPatch, seconds: float, reply: dict[str, Any]):
-    provider = SlowProvider(seconds, reply)
+def _provider(
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: float,
+    reply: dict[str, Any],
+    *statuses: int,
+    clock: FakeClock | None = None,
+) -> SlowProvider:
+    provider = SlowProvider(seconds, reply, statuses)
+    if clock is not None:
+        provider.sleep = clock.sleep
     monkeypatch.setattr(transport, "HTTP_TRANSPORT", httpx.MockTransport(provider))
     return provider
+
+
+async def _enrich(timeout_ms: int, variations: int) -> dict[str, Any]:
+    payload = {**PAYLOAD, "max_variations": variations}
+    return await handlers.handle_enrich("acme", payload, _packet(timeout_ms))
 
 
 def _packet(timeout_ms: int | None) -> Any:
@@ -159,11 +203,12 @@ async def test_a_usable_first_reply_is_kept_and_the_missing_calls_are_named(
     assert saved == [answer]
 
 
-async def test_without_room_for_one_call_none_is_sent(
-    monkeypatch: pytest.MonkeyPatch, saved: list[dict[str, Any]]
+@pytest.mark.parametrize("timeout_ms", [2_500, 3_000])
+async def test_a_limit_of_three_seconds_or_less_sends_no_call(
+    monkeypatch: pytest.MonkeyPatch, saved: list[dict[str, Any]], timeout_ms: int
 ) -> None:
     provider = _provider(monkeypatch, 0.0, COMPLETE)
-    answer, _ = await _timed(2_500)
+    answer, _ = await _timed(timeout_ms)
     assert provider.hosts == []
     assert answer["failure_reason"] == "request_deadline_exhausted_before_provider_call"
 
@@ -174,9 +219,82 @@ async def test_a_longer_or_absent_limit_leaves_the_ceiling(
 ) -> None:
     provider = _provider(monkeypatch, 0.0, COMPLETE)
     answer, _ = await _timed(timeout_ms)
-    assert provider.timeouts == [PROVIDER_ATTEMPT_CAP_SECONDS]
+    assert provider.timeouts == [pytest.approx(23.0, abs=0.5)], "all of 25 s but the reserve"
     assert answer["state"] == "completed"
     assert "deadline_cut_calls" not in answer["feature_vector"]
+
+
+@pytest.mark.parametrize("variations", [1, 3])
+async def test_a_call_that_used_all_the_time_is_the_only_one_and_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+    saved: list[dict[str, Any]],
+    clock: FakeClock,
+    variations: int,
+) -> None:
+    provider = _provider(monkeypatch, 60.0, COMPLETE, clock=clock)
+    answer = await _enrich(25_000, variations)
+    assert provider.hosts == [PRIMARY], "no fallback, retry or further variation"
+    assert answer["failure_reason"].startswith("request_deadline_exhausted: ")
+    breaker = transport.breaker_for("openai", handlers.get_settings())
+    assert breaker.failures == 1, "a provider silent for a full attempt still counts"
+
+
+async def test_a_reply_shortly_before_the_end_is_an_answer(
+    monkeypatch: pytest.MonkeyPatch, saved: list[dict[str, Any]], clock: FakeClock
+) -> None:
+    provider = _provider(monkeypatch, 22.5, COMPLETE, clock=clock)
+    answer = await _enrich(25_000, 3)
+    assert provider.hosts == [PRIMARY]
+    assert answer["state"] == "completed"
+    assert saved == [answer]
+
+
+@pytest.mark.parametrize(("seconds", "calls"), [(8.0, 2), (12.0, 1)])
+async def test_a_further_variation_needs_the_time_the_first_one_took(
+    monkeypatch: pytest.MonkeyPatch,
+    saved: list[dict[str, Any]],
+    clock: FakeClock,
+    seconds: float,
+    calls: int,
+) -> None:
+    """After 12 s only 11 s are left for work; after 8 s there are 15 s."""
+    provider = _provider(monkeypatch, seconds, PARTIAL, clock=clock)
+    answer = await _enrich(25_000, 2)
+    assert provider.hosts == [PRIMARY] * calls
+    assert answer["state"] == "completed"
+    assert answer["feature_vector"].get("deadline_cut_calls", 0) == 2 - calls
+
+
+@pytest.mark.parametrize(("seconds", "calls"), [(1.0, 2), (18.5, 1)])
+async def test_a_retry_or_fallback_starts_only_with_five_seconds_left(
+    monkeypatch: pytest.MonkeyPatch,
+    saved: list[dict[str, Any]],
+    clock: FakeClock,
+    seconds: float,
+    calls: int,
+) -> None:
+    provider = _provider(monkeypatch, seconds, COMPLETE, 503, clock=clock)
+    answer = await _enrich(25_000, 1)
+    assert provider.hosts == [PRIMARY] * calls
+    if calls == 2:
+        assert answer["state"] == "completed"
+    else:
+        assert answer["failure_reason"].startswith("request_deadline_exhausted: ")
+
+
+def test_the_discover_route_has_no_limit(
+    monkeypatch: pytest.MonkeyPatch, saved: list[dict[str, Any]]
+) -> None:
+    """It sends no packet, so one call may take the configured 120 s, as before."""
+    provider = _provider(monkeypatch, 0.0, COMPLETE)
+    app = FastAPI()
+    app.include_router(discover.router)
+    app.dependency_overrides[require_direct_tenant_read] = lambda: None
+    body = {"entity_id": "1", "domain": "plasticos", "object_type": "Account", "tenant_id": "acme"}
+    reply = TestClient(app).post("/api/v1/discover", json=body)
+    assert reply.status_code == 200, reply.text
+    assert provider.timeouts
+    assert set(provider.timeouts) == {120.0}
 
 
 async def test_work_that_ignores_the_deadline_is_cut_before_the_callers_timer(
@@ -249,12 +367,18 @@ async def test_a_lookup_without_time_is_counted_as_cut(saved: list[dict[str, Any
         l9_lookup_asserted_confidence=0.9,
         apollo_api_key="k",
     )
-    replies = await orch._collect_lookups(
-        EnrichRequest(**PAYLOAD), {}, PAYLOAD["schema"], settings, None, orch.RequestCounter()
-    )
-    assert [type(reply) for reply in replies] == [RequestDeadlineError]
-    with deadline_scope(Deadline.start(1.0)):
+    request, counter = EnrichRequest(**PAYLOAD), orch.RequestCounter()
+    with deadline_scope(Deadline.start(1.0, whole_time=True)):
+        replies = await orch._collect_lookups(
+            request, {}, PAYLOAD["schema"], settings, None, counter
+        )
+        assert [type(reply) for reply in replies] == [RequestDeadlineError]
         assert orch._deadline_cut_calls(replies) == 1
+    with deadline_scope(Deadline.start(1.0)):  # converge: as before
+        assert orch._deadline_cut_calls(replies) == 0
+        assert not await orch._collect_lookups(
+            request, {}, PAYLOAD["schema"], settings, None, counter
+        )
 
 
 def test_the_caller_gets_this_answer_and_not_its_own_timeout(

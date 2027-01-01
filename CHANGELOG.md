@@ -22,18 +22,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `docs/contracts/converge/v1.md` rule 2, `docs/contracts/converge/response.v2.md` Revision 6.
 - **`enrich` ends inside the time its caller waits.** The action ignored the packet's `timeout_ms`. A
   provider call could take 120 s and be sent up to three times, while Gate waits 25 s at most. Those calls
-  were paid for and their answers reached nobody. `enrich`, `enrich-and-sync` and `discover` now keep the
-  limit `converge` keeps: `timeout_ms`, and never more than 25 s.
-  - No call, retry, fallback, further variation or lookup starts that could not end in time. One provider
-    call gets 20 s at most.
+  were paid for and their answers reached nobody. `enrich`, `enrich-and-sync` and `discover` now end
+  within `timeout_ms`, and never take more than 25 s.
+  - One provider call may use all the time that is left, except 2 s that are kept for the answer. So a
+    reply after 21.5 s is still an answer.
+  - A retry, a fallback or a further variation starts only when 5 s are left for it. A further variation
+    also needs at least the time the first reply took.
+  - **A request with a limit of 3 s or less gets no provider call:** 2 s are kept for the answer, and a
+    call needs 1 s.
   - A run stopped for time answers `failed`, and its `failure_reason` starts with
     `request_deadline_exhausted`. A usable reply that did arrive is kept: the answer is `completed`, and
     `feature_vector.deadline_cut_calls` says how many calls are missing from it.
   - Saving a completed result and its graph write no longer hold the answer past the limit. They go on
     after it, and a failure is logged. A stopping service waits 5 s for them.
-  - **A request that needs more than 25 s now fails where it used to go on.** A call from inside the
-    process, without a packet, has the same 25 s. `enrichbatch` and the HTTP routes are unchanged:
-    their calls can still outlast the caller.
+  - `enrichbatch` and the HTTP routes, `POST /api/v1/discover` included, are unchanged: their calls can
+    still outlast the caller. `converge` is unchanged too.
   - Contract: `docs/contracts/api/openapi.yaml` 2.6.1, descriptions only.
 
 ### Before cartridge 0.6.6 is served

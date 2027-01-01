@@ -38,9 +38,10 @@ from ..circuit_breaker import CircuitBreaker
 from ..perplexity_client import (
     RequestDeadlineError,
     SonarResponse,
-    _cut_by_deadline,
     _json_text,
     _next_attempt_timeout,
+    _raise_if_out_of_time,
+    _raise_without_retry,
     _sleep_within_deadline,
 )
 from .catalog import (
@@ -244,9 +245,9 @@ def _sync_chat(
     """Blocking request with EIE's retry policy. Runs in a worker thread."""
     start = time.monotonic()
     backoff = 1.0
-    last: Exception | None = None
+    last: ProviderError | None = None
     for attempt in range(_MAX_RETRIES):
-        attempt_timeout = _next_attempt_timeout(timeout)
+        attempt_timeout = _next_attempt_timeout(timeout, further=attempt > 0)
         if attempt_timeout is None:
             logger.warning("provider_attempt_skipped_deadline", provider=name, attempt=attempt)
             # After a real provider failure the breaker still counts this call.
@@ -260,25 +261,19 @@ def _sync_chat(
         try:
             resp = _post(url, headers, body, attempt_timeout)
         except httpx.HTTPError as exc:
-            if (
-                last is None
-                and isinstance(exc, httpx.TimeoutException)
-                and _cut_by_deadline(attempt_timeout)
-            ):
-                raise RequestDeadlineError(
-                    f"{name}: attempt cut short by the request deadline"
-                ) from exc
-            last = exc
-            if can_retry and _sleep_within_deadline(backoff):
-                backoff *= 2
-                continue
-            raise ProviderError(name, f"transport error: {type(exc).__name__}") from exc
-        if resp.status_code not in _RETRY_STATUS:
-            return _parse(name, str(body.get("model", "")), _reply_body(name, resp), start)
-        last = ProviderError(name, f"HTTP {resp.status_code}", resp.status_code)
-        if not (can_retry and _sleep_within_deadline(backoff)):
+            if isinstance(exc, httpx.TimeoutException):
+                _raise_if_out_of_time(exc, attempt_timeout, first=last is None)
+            last = ProviderError(name, f"transport error: {type(exc).__name__}")
+            last.__cause__ = exc
+        else:
+            if resp.status_code not in _RETRY_STATUS:
+                return _parse(name, str(body.get("model", "")), _reply_body(name, resp), start)
+            last = ProviderError(name, f"HTTP {resp.status_code}", resp.status_code)
+        if not can_retry:
             raise last
-        logger.warning("retrying", provider=name, status=resp.status_code, attempt=attempt + 1)
+        if not _sleep_within_deadline(backoff):
+            _raise_without_retry(last)
+        logger.warning("retrying", provider=name, status=last.status_code, attempt=attempt + 1)
         backoff *= 2
     raise ProviderError(name, "no attempt made") from last
 
