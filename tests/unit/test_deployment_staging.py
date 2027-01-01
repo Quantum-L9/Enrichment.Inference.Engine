@@ -51,6 +51,11 @@ PRODUCTION_ENVIRONMENT = {
     "REDIS_URL": "redis://enrichment-inference-engine-redis:6379/0",
     "L9_ENRICHMENT_SWEEP_ENABLED": "false",
     "CONVERGE_GRAPH_SYNC_ENABLED": "false",
+    # Tenant-scoped observation premises, declared paired and still off
+    # (2026-12-31, increment 5): enablement is a reviewed change to the
+    # contract, and the tenant list keeps PlasticOS research untouched.
+    "L9_OBSERVATION_PREMISES_ENABLED": "false",
+    "L9_OBSERVATION_PREMISES_TENANTS": "l9-ops",
     "L9_SONAR_MODEL_CLAMP": "sonar",
     "L9_SONAR_CONTEXT_CLAMP": "low",
     # EIE sends its own telemetry; FastAPI's exporter beside it would send everything twice.

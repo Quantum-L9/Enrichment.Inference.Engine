@@ -82,6 +82,15 @@ runtime:
     # are kept and sent later, so turning this on is a reviewed change here.
     # What else it turns off: docs/contracts/config/env-contract.yaml.
     CONVERGE_GRAPH_SYNC_ENABLED: "false"
+    # Observation premises (qualified request observations become inference
+    # premises with per-input lineage; an observation-bearing request plans
+    # no provider pass). Tenant-scoped to l9-ops only, and still OFF: the
+    # pairing is declared here so enablement is a one-line reviewed change,
+    # never an Infisical-only flip. PlasticOS research is untouched either
+    # way; enabling the flag WITHOUT the tenant list would end it (E5b).
+    # Enabling also waits on cartridge publication (issue #677).
+    L9_OBSERVATION_PREMISES_ENABLED: "false"
+    L9_OBSERVATION_PREMISES_TENANTS: "l9-ops"
     # Every Perplexity request is held to the cheapest model and search context,
     # whatever the request planner chose. A safe default: the operator raises
     # them here once accuracy, speed and cost at a dearer setting are measured.

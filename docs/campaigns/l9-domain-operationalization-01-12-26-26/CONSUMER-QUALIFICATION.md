@@ -2,10 +2,10 @@
 
 Mandate: continue L9 domain operationalization toward actual internal
 intelligence consumption, on the merged PR #671 baseline (fixture cartridge
-`l9-ops` 0.4.0, `a846bb5f`). No new campaign, framework or machinery; no
-publication, activation or flag change. `domains/plasticos` and `app/` are
-untouched; the vendored CEG pack (`0.7.0-proposed`,
-`ff4e01de…031c`) is unchanged and re-verified by the existing contract tests.
+`l9-ops` 0.4.0). No new campaign, framework or machinery; no
+publication, activation or flag change. `domains/plasticos` is
+untouched; the vendored CEG pack is pinned by the contract tests
+(0.11.0-proposed since increment 5; see the increment-5 section below).
 
 ## Highest-value existing consumer
 
@@ -225,3 +225,55 @@ transfer: the adapter is code on the existing seam, tested with a fake port.
    chain) and the EIE joint-retraction/conflict-marker flags — activation.
 4. Producer scheduling per Topology publication.
 5. Executed-CI producer; tenant-scoped `value_from`.
+
+## Increment 5 (2026-12-31): closing remaining operationalization obligations
+
+Mandate: close remaining EIE operationalization obligations within existing
+grants — no new campaigns or frameworks, no unauthorized publication or
+activation, zero paid calls, PlasticOS preserved. Three independently
+qualified PRs: CEG #978 (pack 0.11.0), this EIE PR, and an Ops PR
+(feed sidecar + health fix). Operator/Founder decisions are consolidated in
+`OPERATOR-DECISIONS-2026-12-31.md`.
+
+### Withdrawal resolved by declaration (flags still off)
+
+CEG pack `l9-ops` **0.11.0-proposed** (CEG PR #978, squash `000572e2`)
+declares `line_provenance: enum[observed, enriched]` on Repository — the
+one semantic change. EIE re-vendored the bytes exactly (sha256
+`6de3e3ee…8df02df`); `check_compatibility` still verdicts `pass`, exactly
+`revision` + `packet_id` sync, and the not-produced list gains only
+`line_provenance` (row metadata, never a cartridge field). EIE's sender
+still refuses withdrawals for `l9-ops` today: the cartridge contract's row
+schema does not declare the marker, so `_split_withdrawal`'s Half B
+precondition cannot hold — adopting the marker in the contract is a
+reviewer decision. Every withdrawal flag stays **off** in both engines
+(EIE `l9_graph_retraction_enabled`; CEG writer-scoped/precedence chain);
+declaration alone changed no runtime behavior, and the Topology producer
+still refuses any manifest with `withdrawals_emitted != 0`.
+
+### Executed-CI producer qualified (field adoption pending)
+
+`tools/l9_ops_executed_ci_observations.py` validates frozen run records
+against lane E2's contract (digest over the canonical record, workflow
+repository pinned, `conclusion == success`, `head_sha` pinned) and emits
+`l9.executed.ci` observations. `l9.configured.ci` records are refused
+whole — configuration is never execution. The `l9-ops` cartridge declares
+no CI field, so this qualifies the producer only; adopting a field is a
+Founder/reviewer decision (see OPERATOR-DECISIONS).
+
+### Live consumption acceptance
+
+`tests/unit/test_l9_ops_live_converge.py` posts the deterministic
+producer's request to a live EIE (`/v1/converge`) when
+`EIE_LIVE_BASE_URL`/`EIE_LIVE_API_KEY`/`L9_OPS_LIVE_EVIDENCE_DIR` are
+supplied, and asserts the v2 `field_evidence` shape. It skips — never
+fails — without the environment, like the existing live CEG contract test.
+No live run was performed in this increment.
+
+### Remaining irreducible decisions
+
+Cartridge publication (named reviewer + approval reference + named
+consumer), Gate reader provisioning, producer scheduling per Topology
+publication, two-writer flag enablement in both engines, executed-CI field
+adoption, and tenant-scoped `value_from`. Nothing was published, activated,
+or flag-flipped.

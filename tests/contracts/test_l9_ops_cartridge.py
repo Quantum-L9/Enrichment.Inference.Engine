@@ -74,9 +74,9 @@ SOURCE_KIND = "l9.observed.topology"
 
 # CEG's `l9-ops` design pack, vendored read-only (MAPPING.md pins the commit).
 CEG_PACK = REPO / "tests/fixtures/ceg/l9-ops.spec.yaml"
-CEG_PACK_SHA256 = "48aac1dafb0da0dcf41be0d85f25d34a7bacff5fd5e00ba2c13a0bc84214c458"
-CEG_REVISION = "fe722b287ca4de8901251a71404eec6964f87886"
-CEG_PACK_VERSION = "0.10.0-proposed"
+CEG_PACK_SHA256 = "6de3e3eedcc231b0103e0d52bb1d19c0f71d82eb8bf34e2b411c8d3be86802df"
+CEG_REVISION = "000572e2"
+CEG_PACK_VERSION = "0.11.0-proposed"
 # The frozen predecessor: this slice must not change it.
 FROZEN = {
     "tests/fixtures/cartridges/l9-org-eie/spec.yaml": (
@@ -351,9 +351,11 @@ def test_sync_declaration_is_compatible_with_the_ceg_pack() -> None:
     )
     assert "/v1/sync/repositories" not in verdict["ceg_endpoints_not_produced"]
     assert verdict["ceg_properties_not_produced"] == {
-        # `sync_version` (pack 0.10.0 stale guard) is row metadata the sync
-        # sender stamps from its durable intent; it is never a cartridge field.
+        # `sync_version` (pack 0.10.0 stale guard) and `line_provenance`
+        # (pack 0.11.0 row marker) are row metadata the sync sender stamps;
+        # neither is a cartridge field.
         "/v1/sync/repositories": [
+            "line_provenance",
             "observed_at",
             "publication_run_id",
             "record_ref",
