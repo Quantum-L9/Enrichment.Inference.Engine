@@ -1,4 +1,4 @@
-"""Monotonic end-to-end request deadline for the canonical Odoo converge path.
+"""Monotonic end-to-end request deadline for the `converge` and `enrich` actions.
 
 Odoo calls Gate with a 30 s budget. EIE must finish the *complete* convergence
 request — preprocessing, provider work, retries, convergence logic, persistence
@@ -31,6 +31,10 @@ CANONICAL_CONVERGE_BUDGET_SECONDS = 25.0
 # return a structured response/error to Gate instead of being killed mid-write.
 RESPONSE_RESERVE_SECONDS = 2.0
 
+# The last part of the reserve. Work still running then is cut, so the answer
+# leaves before the caller's own timer, which started a moment earlier, fires.
+ANSWER_MARGIN_SECONDS = 0.5
+
 # Hard ceiling on a single provider attempt, independent of remaining budget.
 PROVIDER_ATTEMPT_CAP_SECONDS = 20.0
 
@@ -61,6 +65,10 @@ class Deadline:
     def remaining_for_work(self) -> float:
         """Seconds usable for work, excluding the response/error reserve."""
         return self.remaining() - self.reserve
+
+    def remaining_until_answer(self) -> float:
+        """Seconds until the answer must leave. Never negative."""
+        return max(self.remaining() - ANSWER_MARGIN_SECONDS, 0.0)
 
     def expired(self) -> bool:
         """True once no usable work time is left."""

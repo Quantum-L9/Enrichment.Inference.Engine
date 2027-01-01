@@ -52,7 +52,11 @@ from ..services.idempotency import (
     IdempotencyStore,
     request_fingerprint,
 )
-from ..services.perplexity_client import SonarResponse, query_perplexity
+from ..services.perplexity_client import (
+    RequestDeadlineError,
+    SonarResponse,
+    query_perplexity,
+)
 from ..services.prompt_builder import build_prompt, build_schema_hash, shown_to_provider
 from ..services.providers.catalog import (
     PERPLEXITY,
@@ -70,6 +74,10 @@ from ..utils.safe_convert import normalize_confidence
 
 logger = structlog.get_logger("orchestrator")
 
+# Starts every failure_reason of a run the request deadline stopped.
+REQUEST_DEADLINE_EXHAUSTED = "request_deadline_exhausted"
+# feature_vector key: how many provider calls the deadline cut or never let start.
+DEADLINE_CUT_CALLS = "deadline_cut_calls"
 # failure_reason when the count owner authorized no provider variation.
 NO_VARIATIONS_AUTHORIZED = "no_variations_authorized"
 
@@ -306,7 +314,7 @@ async def enrich_entity(
             )
             return EnrichResponse(
                 state="failed",
-                failure_reason="request_deadline_exhausted_before_provider_call",
+                failure_reason=f"{REQUEST_DEADLINE_EXHAUSTED}_before_provider_call",
                 variation_count=0,
                 consensus_threshold=request.consensus_threshold,
                 uncertainty_score=0.0,
@@ -393,6 +401,8 @@ async def enrich_entity(
                 request, shown, target_schema, settings, lookup_timeout, requests_sent
             )
 
+        cut_calls = _deadline_cut_calls(results)
+        cut_prefix = f"{REQUEST_DEADLINE_EXHAUSTED}: " if cut_calls else ""
         voting, off_subject = _split_by_subject(results, expected_subject)
         valid, raw_payloads, errors, total_tokens = _process_variation_results(
             voting, target_schema
@@ -430,7 +440,8 @@ async def enrich_entity(
                         f"{SUBJECT_MISMATCH}: every usable reply ({len(off_subject)} of "
                         f"{len(results)}) does not match the requested name and city"
                         if off_subject
-                        else f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})"
+                        else cut_prefix
+                        + f"no_valid_responses ({len(errors)} errors: {'; '.join(errors[:3])})"
                     ),
                     feature_vector=None
                     if notes is None
@@ -514,6 +525,7 @@ async def enrich_entity(
         evidence_notes = {
             **({} if withheld is None else {"withheld_fields": withheld}),
             **({} if notes is None else {"subject_notes": notes}),
+            **({DEADLINE_CUT_CALLS: cut_calls} if cut_calls else {}),
         }
         disputed = {
             name: record
@@ -679,7 +691,7 @@ async def _collect_lookups(
     """One reply from each configured lookup; unconfigured ones are skipped.
 
     `timeout` None means the shared request deadline leaves no room for an
-    attempt: every lookup is skipped, none is started.
+    attempt: none is started, and each is reported as a call the deadline cut.
     """
     names = []
     for name in settings.l9_enrichment_lookup_providers:
@@ -693,7 +705,7 @@ async def _collect_lookups(
     if timeout is None:
         for name in names:
             logger.info("provider_skipped", provider=name, role="lookup", reason="deadline")
-        return []
+        return [RequestDeadlineError(f"{name}: lookup not started, no time left") for name in names]
     # C-K1: each adapter counts the requests it sends; a lookup that sends
     # nothing (no adapter domain, no identifier) counts nothing.
     with counting_requests(requests_sent):
@@ -712,6 +724,18 @@ async def _collect_lookups(
             return_exceptions=True,
         )
     return [r for r in replies if r is not None]
+
+
+def _deadline_cut_calls(results: list[Any]) -> int:
+    """Calls the request deadline cut or never let start; 0 without a deadline.
+
+    EIE's own guard raises a `TimeoutError` (`RequestDeadlineError`, or a plain
+    one when an earlier attempt had failed). A provider that used up a full
+    attempt raises its client's error, which is not one.
+    """
+    if current_deadline() is None:
+        return 0
+    return sum(1 for result in results if isinstance(result, TimeoutError))
 
 
 def _priced_spend(results: list[Any]) -> tuple[int, float]:
