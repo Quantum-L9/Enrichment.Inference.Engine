@@ -7,9 +7,9 @@ listed as **EIE evidence only**: a per-repository aggregate that EIE reads as a
 premise and never sends to CEG.
 
 - **CEG source:** `Quantum-L9/Cognitive.Engine.Graphs` `main` @
-  `fe722b287ca4de8901251a71404eec6964f87886`,
-  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.10.0-proposed`), sha256
-  `48aac1dafb0da0dcf41be0d85f25d34a7bacff5fd5e00ba2c13a0bc84214c458`. The bytes
+  `000572e2` (squash of PR #978),
+  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.11.0-proposed`), sha256
+  `6de3e3eedcc231b0103e0d52bb1d19c0f71d82eb8bf34e2b411c8d3be86802df`. The bytes
   are vendored read-only at `tests/fixtures/ceg/l9-ops.spec.yaml`. The pack is a
   proposed design pack, not a reviewed or deployed one. Since the `0.3.0` this
   cartridge was first written against, it gained the Strategic Plan nodes,
@@ -19,7 +19,10 @@ premise and never sends to CEG.
   `0.8.0` added the `RepositoryReference` node and the `repository_references`
   direction, and `0.10.0` added fact currentness (confirmed/unconfirmed/
   retired from stored edge evidence) and a `sync_version` stale guard on the
-  synced nodes. Reconciliation against `0.10.0` (2026-12-31): this cartridge
+  synced nodes. `0.11.0` declares the two-writer row marker `line_provenance`
+  on Repository, so EIE's joint-retraction path can name enriched rows for
+  withdrawal; the marker is row metadata EIE stamps, never a cartridge field.
+  Reconciliation against `0.11.0` (2026-12-31): this cartridge
   still maps exactly `revision` + `packet_id` (with companions) and nothing
   else; `sync_version` is row metadata EIE stamps from its durable sync
   intent when it sends, never a cartridge field. The references direction and
