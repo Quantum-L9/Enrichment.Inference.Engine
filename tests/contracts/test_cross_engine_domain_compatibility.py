@@ -34,9 +34,12 @@ from app.engines.domain_spec_compatibility import (
 )
 from app.engines.observed_association_contract import mirror_drift
 from tests.contracts.ceg_revision import CEG_REVISION, CEG_SPECIMEN
+from tests.contracts.plasticos_unserved import SPEC_0_6_6
 
 ROOT = Path(__file__).resolve().parents[2]
-EIE_SPEC = ROOT / "domains/plasticos/spec.yaml"
+# The pair CEG's pack belongs to. The served cartridge is 0.6.5: see the test of it below.
+EIE_SPEC = SPEC_0_6_6
+SERVED_SPEC = ROOT / "domains/plasticos/spec.yaml"
 CEG_SNAPSHOT = ROOT / "tests/fixtures/ceg/plasticos.spec.yaml"
 CEG_PROVENANCE = ROOT / "tests/fixtures/ceg/plasticos.spec.provenance.json"
 FACILITIES = "/v1/sync/facilities"
@@ -86,6 +89,17 @@ def test_checked_in_plasticos_spec_matches_cegs_typed_row_contract() -> None:
     assert result["endpoints_checked"] == 2
     # Endpoints whose target nodes EIE does not enrich receive no EIE rows.
     assert "/v1/sync/facilities" not in result["ceg_endpoints_not_produced"]
+
+
+def test_the_served_cartridge_lacks_only_the_four_line_bounds_of_cegs_pack() -> None:
+    """0.6.5 is served and CEG's pack states more about a line. Nothing else may differ."""
+    result = check_compatibility(yaml.safe_load(SERVED_SPEC.read_bytes()), _ceg())
+    line = "/v1/sync/facilities: Facility.processed_polymers[]"
+    assert result["eie_version"] == "0.6.5"
+    assert sorted(result["defects"]) == [
+        f"{line}.{bound}: declared by CEG, not by EIE"
+        for bound in ("density_max", "density_min", "mfi_max", "mfi_min")
+    ]
 
 
 def test_row_contract_carries_the_typed_childsync_field() -> None:

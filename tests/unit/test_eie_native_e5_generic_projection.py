@@ -44,6 +44,7 @@ from app.engines.packet_router import (
 )
 from app.engines.polymer_capability import shape_graph_fields
 from app.engines.spec_types import node_properties, row_properties
+from tests.contracts.plasticos_unserved import SPEC_0_6_6
 from tests.unit.l5_guard_live import make_contract_live
 
 pytestmark = pytest.mark.unit
@@ -276,7 +277,8 @@ def test_s05_ceg_owned_facility_fields_are_not_claimed_writable() -> None:
     ceg_facility = next(n for n in _ceg()["ontology"]["nodes"] if n["label"] == "Facility")
     ceg_props = {p["name"]: p for p in ceg_facility["properties"]}
     ceg_names = set(ceg_props)
-    schema = row_properties(PLASTICOS, "Facility")
+    paired = yaml.safe_load(SPEC_0_6_6.read_bytes())  # the revision CEG's pack belongs to
+    schema = row_properties(paired, "Facility")
     assert schema is not None
     # CEG's `F_provenance` companions are provenance metadata, not values. EIE
     # sends exactly the companions of the governed fields it sends (0.6.3, M-F11).
@@ -286,10 +288,10 @@ def test_s05_ceg_owned_facility_fields_are_not_claimed_writable() -> None:
     }
     owned_by_ceg = ceg_names - set(schema) - companions
     assert {"entity_ref", "lat", "lon", "credit_score", "community_id"} <= owned_by_ceg
-    declared = {p["name"] for p in node_properties(PLASTICOS, "Facility") or []}
+    declared = {p["name"] for p in node_properties(paired, "Facility") or []}
     assert owned_by_ceg.isdisjoint(declared)
     ceg_owned_subjects = {
-        name for subject in PLASTICOS["subjects"]["types"] for name in subject["ceg_owned"]
+        name for subject in paired["subjects"]["types"] for name in subject["ceg_owned"]
     }
     assert ceg_owned_subjects == owned_by_ceg
     assert set(schema) <= ceg_names  # nothing EIE sends is unknown to CEG

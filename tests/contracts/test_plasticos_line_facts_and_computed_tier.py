@@ -1,7 +1,8 @@
 """PlasticOS 0.6.6: a line states what it accepts, and only a rule sets ``tier``.
 
-Every case reads the published revision (``domains/plasticos/current.json``), never
-the authoring copy or a modified one. Provider replies are scripted; the loop, the
+0.6.6 is in the repository and not served (``tests/contracts/plasticos_unserved.py``).
+Every case reads its exact bytes through the published-store reader, never a
+modified copy. Provider replies are scripted; the loop, the
 prompt, the rules and the sync row are real.
 
 L9_META:
@@ -13,6 +14,8 @@ L9_META:
 
 from __future__ import annotations
 
+import atexit
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -22,13 +25,16 @@ import yaml
 from app.engines.converge_request_v2 import ConvergeRequestRefusedError, resolve_converge_request_v2
 from app.engines.domain_yaml_reader import DomainYamlReader, enrichment_hints_for
 from app.engines.spec_types import row_properties, shape
+from tests.contracts.plasticos_unserved import store_serving_0_6_6
 from tests.contracts.tier2.test_converge_subject_check_contract import _converge
 from tests.unit.test_plasticos_full_mode_two_writer import _field_set, _sent
 
 pytestmark = [pytest.mark.unit, pytest.mark.enforcement]
 
 ROOT = Path(__file__).resolve().parents[2]
-READER = DomainYamlReader(ROOT / "domains", require_published=True)
+_STORE = tempfile.TemporaryDirectory()
+atexit.register(_STORE.cleanup)
+READER = DomainYamlReader(store_serving_0_6_6(Path(_STORE.name)), require_published=True)
 CONFIG = READER.load("plasticos")
 SPEC = CONFIG.raw_spec
 CEG = yaml.safe_load((ROOT / "tests/fixtures/ceg/plasticos.spec.yaml").read_bytes())
