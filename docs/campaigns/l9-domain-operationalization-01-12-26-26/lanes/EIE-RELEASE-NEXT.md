@@ -38,6 +38,9 @@ one of them and is still to be decided.
 | `main`, 0.6.6 served | 2.8.0 `411616ea` | passed |
 | 3.2.0 | `main` `e15eb070`, PlasticOS pack 1.11.1 | passed |
 | `main`, 0.6.5 served | `main` `e15eb070`, PlasticOS pack 1.11.1 | passed |
+| this release, `f4a29509` | 2.8.0 `411616ea` | passed |
+| this release, `f4a29509` | `main` `5c07ed78`, later the same night | passed |
+| 3.2.0 | `main` `5c07ed78` | passed |
 
 So either of the two may be released first.
 
@@ -72,19 +75,36 @@ does not exist before the release.
 
 A merge releases and deploys nothing. Each step is started on purpose and waits for the one before.
 
+The served cartridge 0.6.5 lacks four limits that CEG's pack states for a line: `mfi_min`, `mfi_max`, `density_min` and
+`density_max`. A caller sees no change from 3.2.0: research neither asks for them nor returns them, and EIE sends no
+research result to the graph.
+
+Production comes directly, without staging: staging cannot run this service yet (below). The rehearsal above stands in its
+place. The whole takes about 20 minutes.
+
 1. **Before.** Note what Gate and the telemetry say of this service: version, requests and failures in the last hour.
-2. **Merge, then release.** The release is started for this repository from the tip of `main`. It ends with the tag
-   `v3.3.0` and a GitHub release. It deploys nothing.
-3. **Deploy.** Dispatch `L9 Release` on the tag `v3.3.0` with `production`. That is the decision to deploy: no approval
-   follows. `l9-deploy` then runs, in this order: bootstrap, backup with its check, pull, migration, start, probes, promotion.
+2. **Merge, then release** (about 7 minutes). Take this pull request out of draft, merge it, and start the release for this
+   repository at once: it releases the tip of `main`. It ends with the tag `v3.3.0` and a GitHub release. It deploys nothing.
+3. **Deploy** (about 9 minutes). Dispatch `L9 Release` on the tag with `production`. That is the decision to deploy: no
+   approval follows, and nothing is started for staging.
+
+   ```bash
+   gh api -X POST repos/Quantum-L9/Enrichment.Inference.Engine/actions/workflows/l9-release.yml/dispatches \
+     -f ref=v3.3.0 -f "inputs[environment]=production"
+   ```
+
+   `l9-deploy` runs, in this order: bootstrap, **backup with its check**, pull, migration, start, probes, promotion. A failed
+   backup stops it before anything changes. A failed probe puts 3.2.0 back.
 4. **Note the way back at once:** the run id and the `plan_digest` from the artifact `deployment-receipts-<run id>`.
+   `previous_release` in it must name `0627a23b`, which is 3.2.0.
 5. **After.**
 
-```bash
-make -C "$HOME/.cursor-governance" release WS="$PWD" DEPLOY_RESULT=v3.3.0 WAIT=1   # DEPLOYED, version 3.3.0
-curl -s https://gate.quantumaipartners.com/v1/ready   # converge, enrich, enrich-and-sync, graph-inference-result: routable
-```
+   ```bash
+   make -C "$HOME/.cursor-governance" release WS="$PWD" DEPLOY_RESULT=v3.3.0 WAIT=1   # DEPLOYED, version 3.3.0
+   curl -s https://gate.quantumaipartners.com/v1/ready   # converge, enrich, enrich-and-sync, graph-inference-result: routable
+   ```
 
+   Gate asks for the service's readiness about every 20 s, so the four actions can be away for that long after the start.
    Then compare requests and failures of the first hour with step 1, and read one answer to a real request when one comes.
 
 **Staging** has never received this service, and its secret store is not known to be complete. Each name below has to be
@@ -109,5 +129,11 @@ tables and a backup, and the stopped service. Production shares none of it. Comp
 - By hand, as a decision: `l9-deploy`'s `Rollback` with the environment, the run id and the plan digest of step 4. It restores
   the release that ran before: 3.2.0, image
   `sha256:9def5226b08f1167fdd690b81d5943a608bf7e1ffd62b694438cf899b2140029`.
+
+  ```bash
+  gh api -X POST repos/Quantum-L9/l9-deploy/actions/workflows/rollback.yml/dispatches -f ref=main \
+    -f "inputs[environment]=production" -f "inputs[deployment-run-id]=<run of step 4>" \
+    -f "inputs[expected-plan-digest]=<plan_digest of step 4>" -f "inputs[incident-id]=eie-330"
+  ```
 - Never run an old deployment again to go back.
 - A first deployment to staging has no release before it, so there is nothing to roll back to there.

@@ -46,6 +46,9 @@ Production keeps the PlasticOS cartridge it serves today, 0.6.5. Requests and th
 ### Changed
 - **The PlasticOS cartridge stays 0.6.5.** 0.6.6 was merged after 3.2.0 and is not served; the conditions for
   it stand under Unreleased. A consumer that pins 0.6.5 needs no change.
+- **The served cartridge lacks four limits that CEG's pack states for a line:** `mfi_min`, `mfi_max`, `density_min` and
+  `density_max`. A caller sees no change from 3.2.0: research neither asks for these limits nor returns them, and EIE sends
+  no research result to the graph.
 - **Converge can stop when only computed fields are missing. No flag.** Once every field a provider can
   answer is ready, a field that no rule derived costs no further provider call. The `convergence_reason` is
   `only_computed_fields_missing`. Cartridge 0.6.5 declares no computed field, so PlasticOS sees no difference
