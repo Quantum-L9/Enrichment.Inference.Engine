@@ -21,6 +21,19 @@ In this order:
    one version, so a pin on 0.6.5 gets `cartridge_pin_mismatch` from then on.
 
 ### Changed
+- **`l9-ops` fixture: CEG pack reconciled 0.7.0-proposed → 0.10.0-proposed;
+  EIE→CEG consumer path qualified (2026-12-31). No flag, no publication.**
+  - Vendored pack bytes now match CEG `main` `fe722b28` (sha256 `48aac1da…c458`).
+    `check_compatibility` still verdicts `pass`; exactly `revision` + `packet_id`
+    sync in full mode; the only new not-produced property is `sync_version`
+    (pack 0.10.0 stale guard — sender-stamped row metadata, never a cartridge field).
+  - New `tests/unit/test_l9_ops_ceg_consumer_path.py` proves the existing sender
+    (`select`/`label`/`project_graph_sync_row`) for `l9-ops`: observed and enriched
+    values labelled, absent stays absent, evidence-only fields structurally
+    excluded, and withdrawal refused (not emitted) because the Repository node
+    declares no `line_provenance`.
+  - Record: `docs/campaigns/l9-domain-operationalization-01-12-26-26/CONSUMER-QUALIFICATION.md`
+    increment 3. `app/`, `domains/`, the cartridge bytes and PlasticOS are untouched.
 - **PlasticOS cartridge 0.6.6: a line states what it accepts, and only a rule
   sets `tier` (2026-12-23). No flag.**
   - Mirrors the `processed_polymers` line of CEG's pack 1.9.0 (the same in 1.10.0): `mfi_min`, `mfi_max`, `density_min`

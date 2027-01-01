@@ -132,3 +132,96 @@ qualified for `l9-ops` while the flag remains global and off.
 5. **`value_from` scope.** Field-reference rules are proven but behind a
    global flag. Binding `l9-ops` derivations to it needs a tenant-scoped
    decision analogous to #665; not taken here.
+
+## Increment 3 (2026-12-31): CEG and Cursor-Governance as first operational consumers
+
+Mandate: qualify CEG and Cursor-Governance as the first operational consumers
+of EIE `l9-ops` intelligence, on the merged PR #673 baseline (`70d0e488`).
+L9-Ops-MCP integration deferred by instruction. No new campaign, framework
+or machinery; no flag change anywhere; no CEG graph writes of derived
+properties; PlasticOS untouched.
+
+### Reconciliation against the authoritative CEG pack
+
+CEG `main` (`fe722b28`) carries `l9-ops` **0.10.0-proposed**; EIE vendored
+0.7.0-proposed. The 0.7→0.10 delta is additive for EIE's purposes:
+`RepositoryReference` node + `repository_references` direction (0.8.0),
+fact currentness from stored edge evidence, withdrawn-aware scoring, and a
+`sync_version` stale guard on synced nodes (0.10.0). Re-vendored byte-exact
+(sha256 `48aac1da…c458`, CEG `fe722b28`); `check_compatibility` still
+verdicts `pass` (1 endpoint checked), exactly `revision` + `packet_id` sync
+in full mode, and the only newly not-produced property is `sync_version` —
+row metadata the sender stamps from its durable intent, never a cartridge
+field. Nothing was removed from the EIE mapping.
+
+### CEG consumption path (qualified, EIE sender side)
+
+The EIE→CEG seam already existed end to end and is now proven for `l9-ops`
+in `tests/unit/test_l9_ops_ceg_consumer_path.py`:
+
+- `sync_field_set.select` + `label` choose each full-mode field's value and
+  provenance (`observed` from a consumer observation, `enriched` from an
+  admitted derived value; absent stays absent — never a default).
+- `packet_router.project_graph_sync_row` projects exactly the row CEG's
+  pack declares; every evidence-only aggregate/computed field is excluded
+  before projection, so derived intelligence cannot reach CEG.
+- `_with_sync_version` stamps the durable intent version only when the
+  endpoint declares `sync_version`, and never sends a data value of that
+  name.
+- **Withdrawal disposition:** refused, not emitted, for `l9-ops`. Joint
+  retraction Half B (`withdrawn_fields`) requires `line_provenance:
+  enriched` on the row; the `l9-ops` Repository node declares per-field
+  provenance companions only, so `_split_withdrawal` refuses. Enabling
+  withdrawal is a CEG pack + operator decision (declare `line_provenance`
+  and enable CEG's `sync_enriched_withdrawal_enabled`), not sender work.
+
+CEG-side admission of these exact row shapes is qualified in CEG's own
+increment-3 test. Both engines' two-writer flags remain **off by default**;
+flipping them is each operator's activation decision and was not done here.
+Until then CEG refuses enriched rows whole (its
+`test_unlive_contract_refusal` behaviour) — a safe default, not a defect.
+
+### Cursor-Governance consumption path (qualified, CG side)
+
+CG already consumes CEG `l9-ops` intelligence through bounded Gate SDK ports
+(`planner_ceg.GateCegPort`, `topology_ceg.ask/dependents`) and qualifies CEG
+readings as hypothesized claims in `strategic_reconcile` — never as
+readiness rungs. EIE's `converge` is a registered Gate action
+(`handlers.py`), so the same port pattern carries EIE intelligence without
+new transport. CG's increment-3 adapter (`ops/autonomy/eie_intelligence.py`)
+calls `converge` through a bounded port (tenant `l9-ops`, action `converge`
+only), translates the response's `field_evidence` into reconcile claims
+with lineage intact (conflicting fields yield no derivation claim; unknowns
+stay unknown), and feeds them beside the existing CEG claims. No manual
+transfer: the adapter is code on the existing seam, tested with a fake port.
+
+### Producer scheduling and executed-CI (unchanged dispositions)
+
+- **Scheduling:** still no scheduler runs the producer; the qualified
+  contract is unchanged (pure function of the three lowered files,
+  `--check` byte-clean on merged `main`). Who runs it per Topology
+  publication remains an operator/Topology-lane decision.
+- **Executed-CI:** contract-supported, producer-blocked (unchanged). No
+  `l9.executed.ci` producer exists; configuration (`l9.configured.ci`) must
+  never stand in for execution evidence. No `value_from` rule was qualified
+  for `l9-ops` while `L9_RULE_FIELD_REFERENCES_ENABLED` remains global/off.
+
+### Measurable utility
+
+- One consistent row shape from EIE converge to CEG admission: observed and
+  enriched values labelled, stale versions guarded, evidence-only fields
+  structurally excluded (proven in both engines' test suites).
+- CG investigation gains EIE's per-field evidence state (known /
+  conflicting / unknown with candidates and lineage) as qualified claims,
+  instead of re-deriving repository facts from prose or transcripts.
+- Zero provider calls; PlasticOS isolation unchanged (tenant narrowing).
+
+### Remaining Founder/operator decisions
+
+1. Publish `l9-ops` (named reviewer + approval reference + named consumer).
+2. CEG pack: declare `line_provenance` on Repository if EIE withdrawal of
+   enriched values is wanted; approve any derived-property sync.
+3. Enable two-writer flags in CEG (`sync_writer_scoped_line_delete_enabled`
+   chain) and the EIE joint-retraction/conflict-marker flags — activation.
+4. Producer scheduling per Topology publication.
+5. Executed-CI producer; tenant-scoped `value_from`.

@@ -7,15 +7,24 @@ listed as **EIE evidence only**: a per-repository aggregate that EIE reads as a
 premise and never sends to CEG.
 
 - **CEG source:** `Quantum-L9/Cognitive.Engine.Graphs` `main` @
-  `b78f7cee577c492b5a54c392c18de34b78389b3c`,
-  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.7.0-proposed`), sha256
-  `ff4e01de74bdce9a3d80f88360acc9279aa3fd5841c39192529176c6db6b031c`. The bytes
+  `fe722b287ca4de8901251a71404eec6964f87886`,
+  `tests/fixtures/design_packs/l9-ops/spec.yaml` (`0.10.0-proposed`), sha256
+  `48aac1dafb0da0dcf41be0d85f25d34a7bacff5fd5e00ba2c13a0bc84214c458`. The bytes
   are vendored read-only at `tests/fixtures/ceg/l9-ops.spec.yaml`. The pack is a
   proposed design pack, not a reviewed or deployed one. Since the `0.3.0` this
   cartridge was first written against, it gained the Strategic Plan nodes,
   edges and direction (`0.4.0`, another writer's; this cartridge maps none of
   them) and the two provenance companions below (`0.5.0`). `0.6.0` and `0.7.0`
   took the Plan's text and names out of those nodes; Repository did not change.
+  `0.8.0` added the `RepositoryReference` node and the `repository_references`
+  direction, and `0.10.0` added fact currentness (confirmed/unconfirmed/
+  retired from stored edge evidence) and a `sync_version` stale guard on the
+  synced nodes. Reconciliation against `0.10.0` (2026-12-31): this cartridge
+  still maps exactly `revision` + `packet_id` (with companions) and nothing
+  else; `sync_version` is row metadata EIE stamps from its durable sync
+  intent when it sends, never a cartridge field. The references direction and
+  fact-status reporting are CEG read surfaces over Topology-lowered facts;
+  they change no EIE term and send nothing.
 - **Predecessor:** `tests/fixtures/cartridges/l9-org-eie` stays frozen. This
   cartridge carries none of its terms: `RepositoryDependency` and its witness
   fields need a dependency vocabulary no published source supplies yet.
