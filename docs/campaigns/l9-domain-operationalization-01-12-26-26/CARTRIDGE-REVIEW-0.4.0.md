@@ -12,7 +12,7 @@ then in production.
 | Cartridge | `l9-ops` 0.4.0 |
 | **sha256 to approve** | **`3988f3148c9644bdffc30fb5c22bd2a4eb95811c61d7a68a4dd3c63d3e9cc2bc`** |
 | File | `tests/fixtures/cartridges/l9-ops/spec.yaml`, unchanged when published |
-| CEG pack it was checked against | `0.7.0-proposed`, sha256 `ff4e01de74bdce9a3d80f88360acc9279aa3fd5841c39192529176c6db6b031c` |
+| CEG pack it was checked against | `0.10.0-proposed`, sha256 `48aac1dafb0da0dcf41be0d85f25d34a7bacff5fd5e00ba2c13a0bc84214c458` (reconciled 2026-12-31 at CEG `fe722b287ca4de8901251a71404eec6964f87886`; compatibility verdict still `pass`, exactly `revision` + `packet_id` sync) |
 | Replaces | nothing. No deployed EIE serves `l9-ops` |
 
 Reproduce the digest: `sha256sum tests/fixtures/cartridges/l9-ops/spec.yaml`
