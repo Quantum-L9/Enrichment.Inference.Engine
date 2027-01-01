@@ -298,3 +298,44 @@ def test_the_caller_gets_this_answer_and_not_its_own_timeout(
     assert answer["header"]["packet_type"] == "response"
     assert answer["payload"]["failure_reason"].startswith("request_deadline_exhausted: ")
     assert provider.hosts == [PRIMARY]
+
+
+async def test_discover_is_bounded_the_same_way(
+    monkeypatch: pytest.MonkeyPatch, saved: list[dict[str, Any]]
+) -> None:
+    provider = _provider(monkeypatch, 30.0, COMPLETE)
+    start = time.monotonic()
+    answer = await handlers.handle_discover("acme", dict(PAYLOAD), _packet(4_000))
+    assert time.monotonic() - start < 4.0
+    assert provider.hosts == [PRIMARY]
+    assert provider.running == 0
+    assert answer["enrichment"]["failure_reason"].startswith("request_deadline_exhausted: ")
+    assert answer["schema_proposal"]["new_properties"] == []
+
+
+async def test_discover_in_time_still_proposes(
+    monkeypatch: pytest.MonkeyPatch, saved: list[dict[str, Any]]
+) -> None:
+    _provider(monkeypatch, 0.0, COMPLETE)
+    answer = await handlers.handle_discover("acme", dict(PAYLOAD), _packet(10_000))
+    assert answer["enrichment"]["state"] == "completed"
+    names = {entry["name"] for entry in answer["schema_proposal"]["new_properties"]}
+    assert names == {"industry", "employee_count"}
+
+
+async def test_a_stopping_service_waits_for_late_side_effects() -> None:
+    finished = []
+
+    async def slow(seconds: float) -> Any:
+        await asyncio.sleep(seconds)
+        finished.append(seconds)
+
+    await handlers._within_deadline(slow(0.2), Deadline.start(0.0), tenant="acme")
+    await handlers.drain_late_side_effects()
+    assert finished == [0.2]
+
+    await handlers._within_deadline(slow(0.5), Deadline.start(0.0), tenant="acme")
+    with capture_logs() as logs:
+        await handlers.drain_late_side_effects(0.05)
+    assert [entry["count"] for entry in logs] == [1]
+    await handlers.drain_late_side_effects()

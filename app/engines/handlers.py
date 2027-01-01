@@ -1411,7 +1411,7 @@ async def handle_enrich(
 async def _bounded_enrich(
     tenant: str, request: EnrichRequest, settings: Any, deadline: Deadline
 ) -> EnrichResponse:
-    """`enrich_entity` inside the request deadline; a run it stops says so.
+    """One enrichment of `enrich` or `discover` in its time; a run that is stopped says so.
 
     The deadline gives each provider attempt its transport timeout, and that is
     what ends a provider call: a call runs on a worker thread, which cancelling
@@ -1457,6 +1457,15 @@ async def _within_deadline(
         return
     logger.warning("handlers.enrich_side_effects_late", tenant=tenant)
     task.add_done_callback(_log_late_failure)
+
+
+async def drain_late_side_effects(timeout_seconds: float = 5.0) -> None:
+    """Give late side effects a last chance before the stores close (shutdown)."""
+    if not _late_side_effects:
+        return
+    _, unfinished = await asyncio.wait(set(_late_side_effects), timeout=timeout_seconds)
+    if unfinished:
+        logger.error("handlers.enrich_side_effects_unfinished", count=len(unfinished))
 
 
 def _log_late_failure(task: asyncio.Task[SideEffectReport]) -> None:
@@ -2228,12 +2237,14 @@ def _rules_section(document: Any) -> Any:
     return document or []
 
 
-async def handle_discover(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def handle_discover(
+    tenant: str, payload: dict[str, Any], packet: Any = None
+) -> dict[str, Any]:
+    """SDK handler for action='discover'; its one enrichment is bounded as `enrich` is."""
+    deadline = Deadline.start(effective_budget_seconds(packet_timeout_ms(packet)))
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
-    response = await enrich_entity(
-        request, settings, _kb, _idem, idempotency_scope=tenant_scope(tenant)
-    )
+    response = await _bounded_enrich(tenant, request, settings, deadline)
 
     current_schema = payload.get("current_schema", {})
     version = payload.get("schema_version", "0.1.0-seed")

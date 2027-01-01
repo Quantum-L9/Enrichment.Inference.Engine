@@ -264,7 +264,7 @@ components:
           description: >-
             Error message if state is 'failed'. It starts with
             `request_deadline_exhausted` when the request's time limit stopped
-            the `enrich` action before it had a usable reply.
+            `enrich` or `discover` before there was a usable reply.
         state:
           type: string
           enum: [completed, degraded, failed, partial]

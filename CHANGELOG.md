@@ -22,18 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `docs/contracts/converge/v1.md` rule 2, `docs/contracts/converge/response.v2.md` Revision 6.
 - **`enrich` ends inside the time its caller waits.** The action ignored the packet's `timeout_ms`. A
   provider call could take 120 s and be sent up to three times, while Gate waits 25 s at most. Those calls
-  were paid for and their answers reached nobody. `enrich` and `enrich-and-sync` now keep the limit
-  `converge` keeps: `timeout_ms`, and never more than 25 s.
+  were paid for and their answers reached nobody. `enrich`, `enrich-and-sync` and `discover` now keep the
+  limit `converge` keeps: `timeout_ms`, and never more than 25 s.
   - No call, retry, fallback, further variation or lookup starts that could not end in time. One provider
     call gets 20 s at most.
   - A run stopped for time answers `failed`, and its `failure_reason` starts with
     `request_deadline_exhausted`. A usable reply that did arrive is kept: the answer is `completed`, and
     `feature_vector.deadline_cut_calls` says how many calls are missing from it.
   - Saving a completed result and its graph write no longer hold the answer past the limit. They go on
-    after it, and a failure is logged.
+    after it, and a failure is logged. A stopping service waits 5 s for them.
   - **A request that needs more than 25 s now fails where it used to go on.** A call from inside the
-    process, without a packet, has the same 25 s. `enrichbatch`, `discover` and the HTTP routes are
-    unchanged.
+    process, without a packet, has the same 25 s. `enrichbatch` and the HTTP routes are unchanged:
+    their calls can still outlast the caller.
   - Contract: `docs/contracts/api/openapi.yaml` 2.6.1, descriptions only.
 
 ### Before cartridge 0.6.6 is served

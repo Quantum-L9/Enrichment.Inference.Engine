@@ -194,8 +194,10 @@ class EnrichmentLifecycle(LifecycleHook):
         global _kb, _idem, _gate_registered, _domain_registry_state
 
         await stop_reregistration_loop()
+        from .engines.handlers import drain_late_side_effects
         from .services.side_effect_coordinator import get_side_effect_coordinator
 
+        await drain_late_side_effects()
         await get_side_effect_coordinator().stop_graph_recovery()
         _domain_registry_state = "not_attempted"
         if _idem:

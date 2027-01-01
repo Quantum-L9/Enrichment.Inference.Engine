@@ -1,4 +1,4 @@
-"""Monotonic end-to-end request deadline for the `converge` and `enrich` actions.
+"""Monotonic end-to-end request deadline for `converge`, `enrich` and `discover`.
 
 Odoo calls Gate with a 30 s budget. EIE must finish the *complete* convergence
 request — preprocessing, provider work, retries, convergence logic, persistence
