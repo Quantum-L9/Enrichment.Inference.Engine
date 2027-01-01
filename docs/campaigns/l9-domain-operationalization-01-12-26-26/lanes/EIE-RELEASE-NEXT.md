@@ -1,7 +1,8 @@
 # Lane EIE-RELEASE-NEXT (campaign L9-DOMAIN-OPERATIONALIZATION-01)
 
-- Repository: Quantum-L9/Enrichment.Inference.Engine. Base: `main` at
-  `fdb6a6567877c406eebe1a806d590f7a90e86e77` (2027-01-01).
+- Repository: Quantum-L9/Enrichment.Inference.Engine. Started from `main` at
+  `fdb6a6567877c406eebe1a806d590f7a90e86e77` (2027-01-01); `main` at `037c50fe` (#675) was merged in later. That one changes
+  no served code. It states two settings in the deployment contract that leave everything as it is.
 - Live in production before this release: 3.2.0, commit `0627a23b7ba99fcc6f6b41490dff2b3efa5e48a6`, with
   cartridge 0.6.5. Staging has never received this service.
 

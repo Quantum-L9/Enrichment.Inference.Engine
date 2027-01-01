@@ -56,8 +56,8 @@ Production keeps the PlasticOS cartridge it serves today, 0.6.5. Requests and th
 - The images use the `python:3.12-slim` of 2026-12-19, and the production image no longer carries `curl`; its
   health check uses Python. High findings of the scanner go from 83 to 53 for the production image, none of
   them with a fix in Debian on 2026-12-30 (#668).
-- `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665). The setting
-  it limits stays off.
+- `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665). The deployment
+  contract now states both settings: the premises stay off, and the list names `l9-ops` only (#675).
 - Gate_SDK 1.3.4 to 1.4.1 (#651, #671), FastAPI 0.168.0 to 0.168.4, httpx 0.28.1 to 0.29.0, OpenTelemetry
   1.46.1 to 1.46.2 and smaller updates (#658).
 
@@ -76,9 +76,9 @@ Production keeps the PlasticOS cartridge it serves today, 0.6.5. Requests and th
 
 ### Test material and tools for the L9 domain
 No running service loads any of it, and nothing of it is published or enabled (#647, #649, #666, #667, #671,
-#673, #674).
+#673, #674, #675).
 - The `l9-ops` fixture cartridge 0.4.0, with its census and the path from EIE to CEG tested against CEG's
-  proposed pack 0.10.0. Record: `docs/campaigns/l9-domain-operationalization-01-12-26-26/`.
+  proposed pack 0.11.0. Record: `docs/campaigns/l9-domain-operationalization-01-12-26-26/`.
 - The request tool ranks missing evidence by the credit the engine computes for the one field that blocks it.
 
 ## [3.2.0] - 2026-12-26 — Telemetry reaches C2, and staging has its own target
