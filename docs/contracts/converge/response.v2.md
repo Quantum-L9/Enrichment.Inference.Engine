@@ -475,4 +475,5 @@ consumer that ignores unknown members reads every response exactly as before.
 A response that is a failure also carries the top-level member **`status: "failed"`**. The
 rule is that of converge v1 (`v1.md`, rule 2): `state` is `failed`, or it is `degraded` and
 `fields` is empty. What `field_evidence` holds does not change that, because it then
-carries no admitted value. On every other response the member is absent.
+carries no admitted value. On every other response the member is absent, never `null`. Its
+only value is `failed`; `state` is never copied into it.

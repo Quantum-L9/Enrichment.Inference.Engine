@@ -189,7 +189,49 @@ async def test_the_crm_reads_a_marked_answer_as_it_reads_one_without_the_mark(
     assert read["failure_reason"] == answer["failure_reason"]
 
 
-def test_the_sdk_counts_the_failure_and_returns_the_whole_answer(loop: AsyncMock) -> None:
+@pytest.mark.asyncio
+async def test_the_key_is_left_out_or_says_failed_and_nothing_else(loop: AsyncMock) -> None:
+    """Never null, which counts as unknown, and never a copy of `state`."""
+    for state in ("completed", "degraded", "failed"):
+        for fields in ({}, {"zip": "28202"}):
+            loop.return_value = EnrichResponse(state=state, failure_reason=None, fields=fields)
+            answer = await handlers.handle_converge("plasticos", V1)
+            failure = state == "failed" or (state == "degraded" and not fields)
+            assert ("status" in answer) is failure, (state, fields)
+            assert answer.get("status", "failed") == "failed", (state, fields)
+            assert answer["state"] == state
+
+
+@pytest.mark.asyncio
+async def test_a_batch_with_a_failed_entry_is_itself_no_failure(loop: AsyncMock) -> None:
+    with patch("app.engines.handlers.enrich_batch", new_callable=AsyncMock) as batch:
+        batch.return_value = [EnrichResponse(state="failed", failure_reason="no_valid_responses")]
+        answer = await handlers.handle_enrichbatch("plasticos", {"entities": [V1]})
+    assert answer["failed"] == 1
+    assert answer["results"][0]["status"] == "failed"
+    assert "status" not in answer
+
+
+def test_the_locked_sdk_counts_a_partial_answer_as_answered(loop: AsyncMock) -> None:
+    loop.return_value = EnrichResponse(**DEADLINE, fields={"zip": "28202"})
+    body, failed = _through_the_sdk(V1)
+    assert failed == 0
+    assert body["hop_trace"][-1]["status"] == "completed"
+    assert body["payload"]["state"] == "degraded"
+
+
+def test_the_locked_sdk_counts_the_failure_and_returns_the_whole_answer(loop: AsyncMock) -> None:
+    body, failed = _through_the_sdk(WRONG_PIN)
+    assert failed == 1
+    assert body["hop_trace"][-1]["status"] == "failed"
+    # An answer, not the SDK's own error packet: state and reason arrive as EIE gave them.
+    assert body["header"]["packet_type"] == "response"
+    assert body["payload"]["state"] == "failed"
+    assert body["payload"]["failure_reason"].startswith("cartridge_pin_mismatch")
+
+
+def _through_the_sdk(payload: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    """One converge through the node runtime EIE locks: its answer, and how many it counts failed."""
     config = NodeRuntimeConfig(
         environment="test",
         node_name=NODE,
@@ -200,7 +242,7 @@ def test_the_sdk_counts_the_failure_and_returns_the_whole_answer(loop: AsyncMock
     )
     packet = create_transport_packet(
         action="converge",
-        payload=WRONG_PIN,
+        payload=payload,
         tenant="plasticos",
         source_node="gate",
         destination_node=NODE,
@@ -224,13 +266,7 @@ def test_the_sdk_counts_the_failure_and_returns_the_whole_answer(loop: AsyncMock
         clear_handlers()
 
     assert reply.status_code == 200, reply.text
-    body = reply.json()
-    assert counted == 1
-    assert body["hop_trace"][-1]["status"] == "failed"
-    # An answer, not the SDK's own error packet: state and reason arrive as EIE gave them.
-    assert body["header"]["packet_type"] == "response"
-    assert body["payload"]["state"] == "failed"
-    assert body["payload"]["failure_reason"].startswith("cartridge_pin_mismatch")
+    return dict(reply.json()), counted
 
 
 def _failed(client: TestClient) -> float:
