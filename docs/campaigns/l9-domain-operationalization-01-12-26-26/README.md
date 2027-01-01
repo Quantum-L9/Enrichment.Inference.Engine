@@ -187,3 +187,19 @@ What is still not sent, and not exercised:
 - Nothing is published, deployed or enabled by this update. `domains/plasticos` and `app/`
   are unchanged. The open decisions above stand, with one sharpened: publication now waits
   on a named consumer for these qualified answers, not only on a reviewer.
+
+## Update 2026-12-31: consumer qualification (increment 2, fixture only)
+
+- [CONSUMER-QUALIFICATION.md](CONSUMER-QUALIFICATION.md) qualifies the existing
+  consumer surface on the merged #671 baseline: cross-publication supersession,
+  equal-time contradiction surfacing, and withdrawal-manifest refusal, all
+  through the real converge path (`tests/unit/test_l9_ops_consumer_path.py`).
+- Unlock verification found one divergence: the producer receipt ranked by
+  distinct-field count while EIE's canonical credit counts solely-blocked
+  rules (divergent on 3 of 14 fixture repositories). The receipt now reports
+  the canonical credit, with per-request parity asserted against
+  `_condition_unlock_values`. No request byte changed.
+- CI/telemetry/deployment census: the dogfood source-kind taxonomy exists
+  (`l9.executed.ci`, `l9.demonstrated.runtime`), but no executed-CI or runtime
+  producer does; those lowerings stay producer-blocked. Nothing is published,
+  deployed or enabled. `domains/plasticos` and `app/` are unchanged.

@@ -464,49 +464,58 @@ def _stated(request: Mapping[str, Any]) -> set[str]:
     return {str(o["field"]) for o in request["observations"]}
 
 
-def _premise_unlocks(stated: set[str]) -> dict[str, list[str]]:
-    """Missing observable premise → sorted computed fields it would unlock.
+def _reachable(stated: set[str], extra: str | None = None) -> set[str]:
+    """Computed fields derivable from `stated` (plus one assumed premise).
 
-    For one missing premise ``M``, a computed field is unlocked when a rule
-    producing it reads only premises that are stated, equal ``M``, or
-    themselves unlocked by ``M`` (the cascade). Evaluated per missing
-    premise to a fixpoint, so a chained output is credited only to the
-    premise that actually feeds it — never to unrelated missing fields.
-    Pure function of the stated set: the same evidence ranks the same way.
+    Presence-only fixpoint over the cartridge's rules: a rule fires when every
+    premise it reads is stated, assumed, or itself reachable. Whether a
+    present premise's *value* satisfies its condition is the engine's call at
+    converge time, not this receipt's.
     """
-    unlocks: dict[str, list[str]] = {}
+    available = set(stated) | ({extra} if extra else set())
+    reached: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for rule_id, premises in RULE_PREMISES.items():
+            output = RULE_OUTPUTS[rule_id]
+            if output in reached:
+                continue
+            if all(p in available or p in reached for p in premises):
+                reached.add(output)
+                changed = True
+    return reached
+
+
+def _premise_unlocks(stated: set[str]) -> dict[str, list[str]]:
+    """Missing observable premise → (canonical credit, sorted fields unlocked).
+
+    The credit is EIE's canonical inference-unlock semantics
+    (`inference_bridge_adapter._condition_unlock_values`, the same
+    sole-blocker credit `inference_bridge_v2` gives a derivation edge): a
+    missing field earns 1.0 for each rule it solely blocks — the rule's
+    output is still unknown, exactly one distinct condition field is absent,
+    and every present condition field is assumed to hold. Computed fields
+    already derivable from the stated premises count as known, as they do in
+    the adapter. The field list names the distinct computed fields that
+    supplying the premise could unlock, cascade included; it is detail for
+    the credit, never the rank. Pure function of the stated set.
+    """
+    known = set(stated) | _reachable(stated)
+    unlocks: dict[str, tuple[float, list[str]]] = {}
     for missing in OBSERVABLE_FIELDS:
-        if missing in stated:
+        if missing in known:
             continue
-        available: set[str] = set(stated) | {missing}
-        unlocked: set[str] = set()
-        changed = True
-        while changed:
-            changed = False
-            for rule_id, premises in RULE_PREMISES.items():
-                output = RULE_OUTPUTS[rule_id]
-                if output in unlocked:
-                    continue
-                if all(p in available or p in unlocked for p in premises):
-                    unlocked.add(output)
-                    changed = True
-        # Credit only derivations that need this premise: those the fixpoint
-        # reaches with it and cannot reach without it.
-        available_without = set(stated)
-        unlocked_without: set[str] = set()
-        changed = True
-        while changed:
-            changed = False
-            for rule_id, premises in RULE_PREMISES.items():
-                output = RULE_OUTPUTS[rule_id]
-                if output in unlocked_without:
-                    continue
-                if all(p in available_without or p in unlocked_without for p in premises):
-                    unlocked_without.add(output)
-                    changed = True
-        credited = sorted(unlocked - unlocked_without)
-        if credited:
-            unlocks[missing] = credited
+        credit = 0.0
+        for rule_id, premises in RULE_PREMISES.items():
+            if RULE_OUTPUTS[rule_id] in known:
+                continue
+            absent = {p for p in premises if p not in known}
+            if absent == {missing}:
+                credit += 1.0
+        if credit:
+            credited = sorted(_reachable(stated, missing) - _reachable(stated))
+            unlocks[missing] = (credit, credited)
     return unlocks
 
 
@@ -568,11 +577,14 @@ def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) ->
         "## Missing evidence, ranked by inference unlock",
         "",
         (
-            "Per repository, the observable premises no source stated, ranked by how many "
-            "computed fields each would unlock if a Topology Packet stated it (chained "
-            "derivations credited to the premise that feeds them). This is acquisition "
-            "guidance for the next packet, not a value: an unstated premise stays unknown "
-            "in the answer and is never counted as zero."
+            "Per repository, the observable premises no source stated, ranked by EIE's "
+            "canonical inference-unlock credit: 1.0 for each cartridge rule the premise "
+            "solely blocks (its output still unknown, every other condition field present; "
+            "the same credit `inference_bridge_adapter` computes at converge time). The "
+            "fields named after each premise are the distinct computed fields supplying "
+            "it could unlock, cascade included. This is acquisition guidance for the next "
+            "packet, not a value: an unstated premise stays unknown in the answer and is "
+            "never counted as zero."
         ),
         "",
     ]
@@ -582,12 +594,12 @@ def render_receipt(evidence: Evidence, requests: Sequence[Mapping[str, Any]]) ->
         if not unlocks:
             lines.append(f"- `{repository_id}`: no missing premise unlocks a derivation.")
             continue
-        ranked = sorted(unlocks.items(), key=lambda item: (-len(item[1]), item[0]))
-        for field, outputs in ranked:
+        ranked = sorted(unlocks.items(), key=lambda item: (-item[1][0], item[0]))
+        for field, (credit, outputs) in ranked:
             lines.append(
                 f"- `{repository_id}`: `{field}` would unlock "
                 + ", ".join(f"`{name}`" for name in outputs)
-                + f" ({len(outputs)} derivation{'s' if len(outputs) != 1 else ''})."
+                + f" (unlock credit {credit:g})."
             )
     lines += [
         "",

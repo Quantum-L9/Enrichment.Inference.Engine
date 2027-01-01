@@ -34,40 +34,40 @@ The computed fields are never observed: only a rule of the cartridge derives the
 
 ## Missing evidence, ranked by inference unlock
 
-Per repository, the observable premises no source stated, ranked by how many computed fields each would unlock if a Topology Packet stated it (chained derivations credited to the premise that feeds them). This is acquisition guidance for the next packet, not a value: an unstated premise stays unknown in the answer and is never counted as zero.
+Per repository, the observable premises no source stated, ranked by EIE's canonical inference-unlock credit: 1.0 for each cartridge rule the premise solely blocks (its output still unknown, every other condition field present; the same credit `inference_bridge_adapter` computes at converge time). The fields named after each premise are the distinct computed fields supplying it could unlock, cascade included. This is acquisition guidance for the next packet, not a value: an unstated premise stays unknown in the answer and is never counted as zero.
 
-- `repo:synthetic-org/r01`: `provided_capability_kinds` would unlock `has_multi_kind_capability_surface`, `provides_command_capability`, `provides_http_route_capability`, `provides_library_export_capability` (4 derivations).
-- `repo:synthetic-org/r01`: `provided_capability_count` would unlock `provides_capabilities` (1 derivation).
-- `repo:synthetic-org/r01`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r01`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
+- `repo:synthetic-org/r01`: `provided_capability_kinds` would unlock `has_multi_kind_capability_surface`, `provides_command_capability`, `provides_http_route_capability`, `provides_library_export_capability` (unlock credit 6).
+- `repo:synthetic-org/r01`: `provided_capability_count` would unlock `provides_capabilities` (unlock credit 1).
+- `repo:synthetic-org/r01`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r01`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
 - `repo:synthetic-org/r02`: no missing premise unlocks a derivation.
-- `repo:synthetic-org/r03`: `provided_capability_kinds` would unlock `has_multi_kind_capability_surface`, `provides_command_capability`, `provides_http_route_capability`, `provides_library_export_capability` (4 derivations).
-- `repo:synthetic-org/r03`: `provided_capability_count` would unlock `provides_capabilities` (1 derivation).
-- `repo:synthetic-org/r03`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r03`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r04`: `provided_capability_kinds` would unlock `has_multi_kind_capability_surface`, `provides_command_capability`, `provides_http_route_capability`, `provides_library_export_capability` (4 derivations).
-- `repo:synthetic-org/r04`: `provided_capability_count` would unlock `provides_capabilities` (1 derivation).
-- `repo:synthetic-org/r04`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r04`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r05`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r05`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
+- `repo:synthetic-org/r03`: `provided_capability_kinds` would unlock `has_multi_kind_capability_surface`, `provides_command_capability`, `provides_http_route_capability`, `provides_library_export_capability` (unlock credit 6).
+- `repo:synthetic-org/r03`: `provided_capability_count` would unlock `provides_capabilities` (unlock credit 1).
+- `repo:synthetic-org/r03`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r03`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r04`: `provided_capability_kinds` would unlock `has_multi_kind_capability_surface`, `provides_command_capability`, `provides_http_route_capability`, `provides_library_export_capability` (unlock credit 6).
+- `repo:synthetic-org/r04`: `provided_capability_count` would unlock `provides_capabilities` (unlock credit 1).
+- `repo:synthetic-org/r04`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r04`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r05`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r05`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
 - `repo:synthetic-org/r06`: no missing premise unlocks a derivation.
-- `repo:synthetic-org/r07`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r07`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r08`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r08`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r09`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r09`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r10`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r10`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r11`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r11`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r12`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r12`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r13`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r13`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
-- `repo:synthetic-org/r14`: `repository_dependency_count` would unlock `has_observed_dependencies` (1 derivation).
-- `repo:synthetic-org/r14`: `repository_dependent_count` would unlock `has_observed_dependents` (1 derivation).
+- `repo:synthetic-org/r07`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r07`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r08`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r08`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r09`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r09`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r10`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r10`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r11`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r11`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r12`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r12`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r13`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r13`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
+- `repo:synthetic-org/r14`: `repository_dependency_count` would unlock `has_observed_dependencies` (unlock credit 1).
+- `repo:synthetic-org/r14`: `repository_dependent_count` would unlock `has_observed_dependents` (unlock credit 1).
 
 ## Not expressible, and why
 

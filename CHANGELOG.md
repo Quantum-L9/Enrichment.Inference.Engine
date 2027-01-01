@@ -46,6 +46,13 @@ In this order:
   health check uses Python. High findings of the scanner go from 83 to 53 for the production image, none of
   them with a fix in Debian on 2026-12-30 (#668).
 - `L9_OBSERVATION_PREMISES_TENANTS` limits observation premises to the tenants it names (#665).
+- **The `l9-ops` producer receipt ranks missing evidence by EIE's canonical unlock credit (#671
+  follow-up). No flag, fixture only.** The receipt previously counted distinct computed fields
+  per missing premise; it now reports the sole-blocker credit the engine computes at converge
+  time (divergent on 3 of 14 fixture repositories). Cross-publication supersession,
+  contradiction surfacing and withdrawal-manifest refusal are qualified for `l9-ops` through
+  the real converge path. Nothing is published or enabled; `app/` and `domains/plasticos`
+  are unchanged.
 
 ### Fixed
 - **Replies that differ in a line's number no longer lose the line. No flag.**
