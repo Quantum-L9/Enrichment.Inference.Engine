@@ -228,7 +228,7 @@ def test_an_attempt_cut_short_by_the_deadline_is_not_counted(
 ) -> None:
     sdk = _ScriptedSDK(_timed_out())
     assert _failures_after(monkeypatch, sdk, budget=8.0) == 0
-    assert sdk.timeouts[0] < perplexity_client.PROVIDER_ATTEMPT_CAP_SECONDS
+    assert sdk.timeouts[0] < perplexity_client.FULL_PROVIDER_ATTEMPT_SECONDS
 
 
 def test_an_attempt_the_deadline_left_no_room_for_is_not_counted(

@@ -24,6 +24,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,7 +49,12 @@ from ..services.graph_return_channel import (
 from ..services.idempotency import IdempotencyStore
 from ..services.prompt_builder import unwrap_envelope
 from ..services.providers.spend import spend_scope
-from ..services.request_deadline import current_deadline
+from ..services.request_deadline import (
+    DEADLINE_CUT_CALLS,
+    REQUEST_DEADLINE_EXHAUSTED,
+    current_deadline,
+    further_call_scope,
+)
 from ..utils.safe_convert import is_placeholder
 from .convergence.acquisition_order import latest_withheld
 from .convergence.confidence_tracker import (
@@ -211,6 +217,7 @@ class PassResult:
     tokens_crm_targets: int = 0
     tokens_graph_only_targets: int = 0
     attribution: str = ATTRIBUTION_BY_TARGET_SET
+    stopped_by_deadline: bool = False
 
 
 @dataclass
@@ -470,7 +477,7 @@ async def run_convergence_loop(
         # E5 at pass granularity: a shared request deadline stops the loop
         # before it opens a pass it cannot finish and still respond.
         deadline = current_deadline()
-        if deadline is not None and deadline.attempt_timeout() is None:
+        if deadline is not None and deadline.attempt_timeout(further=pass_num > 1) is None:
             logger.info(
                 "deadline_exhausted",
                 pass_number=pass_num,
@@ -687,7 +694,8 @@ async def run_convergence_loop(
             if pass_num < config.max_passes:
                 enrich_kwargs["stop_when_partial"] = True
 
-        with spend_scope() as pass_spend:
+        further_call = further_call_scope() if pass_num > 1 else nullcontext()
+        with spend_scope() as pass_spend, further_call:
             pass_response: EnrichResponse = await enricher(
                 pass_request,
                 settings,
@@ -728,6 +736,7 @@ async def run_convergence_loop(
             graph_seeded_fields=graph_seeded,
             state=pass_response.state,
             failure_reason=pass_response.failure_reason,
+            stopped_by_deadline=_stopped_by_deadline(pass_response),
         )
         (
             pass_result.tokens_crm_targets,
@@ -873,6 +882,12 @@ async def run_convergence_loop(
         # The for-loop ran out of passes without any stop condition firing.
         state.convergence_reason = "max_passes_reached"
 
+    # No pass got an answer and time ended the last one: whatever check happened to
+    # end the loop, it was the deadline that stopped the request.
+    passes = state.pass_results
+    if passes and passes[-1].stopped_by_deadline and all(pr.state == "failed" for pr in passes):
+        state.convergence_reason = DEADLINE_EXHAUSTED_REASON
+
     await _settle_graph_consumption(graph_ledger, _consumption_key(request, tenant_id, entity_id))
     elapsed = int((time.monotonic() - start) * 1000)
     response = _assemble_convergence_response(
@@ -900,6 +915,13 @@ async def run_convergence_loop(
         graph_only=graph_only_capture,
     )
     return response
+
+
+def _stopped_by_deadline(response: EnrichResponse) -> bool:
+    """Whether time cut a provider call of this pass, or kept one from starting."""
+    return (response.failure_reason or "").startswith(REQUEST_DEADLINE_EXHAUSTED) or bool(
+        (response.feature_vector or {}).get(DEADLINE_CUT_CALLS)
+    )
 
 
 def _required_fields(request: EnrichRequest) -> list[str] | None:
@@ -1541,6 +1563,10 @@ def _assemble_convergence_response(
     # attribution is not available from the provider calls, so a pass that carried
     # both sets is split in proportion to its targets and the run says so.
     feature_vector["cost_attribution"] = _cost_attribution(state, graph_only_targets)
+    # A run can complete on what it had when time cut a call: it says which passes.
+    cut = [pr.pass_number for pr in state.pass_results if pr.stopped_by_deadline]
+    if cut:
+        feature_vector["passes_cut_by_deadline"] = cut
 
     # A loop that stopped because the shared request deadline ran out has not
     # converged, however many fields it managed to accumulate first. Reporting

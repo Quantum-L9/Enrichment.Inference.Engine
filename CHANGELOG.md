@@ -36,8 +36,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Saving a completed result and its graph write no longer hold the answer past the limit. They go on
     after it, and a failure is logged. A stopping service waits 5 s for them.
   - `enrichbatch` and the HTTP routes, `POST /api/v1/discover` included, are unchanged: their calls can
-    still outlast the caller. `converge` is unchanged too.
+    still outlast the caller.
   - Contract: `docs/contracts/api/openapi.yaml` 2.6.1, descriptions only.
+- **`converge` no longer drops a reply that arrives in time.** One provider call was cut at 20 s, although the
+  limit is 25 s. This has been so since 3.0.0. The rest went to a second call of 2 or 3 s that could not
+  finish and may be billed. `converge` now follows the same rule as `enrich`.
+  - One call may use all the time that is left, except 2 s that are kept for the answer.
+  - A retry, a fallback, a further variation or a further pass starts only when 5 s are left for it.
+  - When no pass got an answer and time ended the last one, the answer is `degraded` with
+    `deadline_exhausted`. With one variation it used to be `failed` with `all_passes_failed`.
+  - A run can complete on what it found although time cut a later pass. `feature_vector.passes_cut_by_deadline`
+    then names those passes.
+  - The answer leaves 0.5 s before the limit, so the caller gets it and not its own timeout.
 
 ### Before cartridge 0.6.6 is served
 Revision 0.6.6 of the PlasticOS cartridge is in this repository and is not served. Serving it means pointing

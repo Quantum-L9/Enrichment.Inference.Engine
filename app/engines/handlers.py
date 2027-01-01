@@ -1383,7 +1383,7 @@ async def handle_enrich(
     if resolve_entity_identity(payload) is None:
         msg = f"enrich: entity identity required: one of {', '.join(ENTITY_IDENTITY_ORDER)}"
         raise ValueError(msg)
-    deadline = Deadline.start(effective_budget_seconds(packet_timeout_ms(packet)), whole_time=True)
+    deadline = Deadline.start(effective_budget_seconds(packet_timeout_ms(packet)))
     settings = get_settings()
     request = EnrichRequest.model_validate(payload)
     correlation_id = _correlation_id(packet)
@@ -1597,7 +1597,9 @@ async def _handle_canonical_converge(
                     after_completed=after_completed,
                     correlation_id=correlation_id,
                 ),
-                timeout=max(deadline.remaining(), 0.0),
+                # Before the node runtime's own timer, which runs on the same
+                # number and started earlier: it would answer with a bare error.
+                timeout=deadline.remaining_until_answer(),
             )
     except TimeoutError:
         logger.warning(
@@ -2253,9 +2255,7 @@ async def handle_discover(
         )
     else:
         budget = effective_budget_seconds(packet_timeout_ms(packet))
-        response = await _bounded_enrich(
-            tenant, request, settings, Deadline.start(budget, whole_time=True)
-        )
+        response = await _bounded_enrich(tenant, request, settings, Deadline.start(budget))
 
     current_schema = payload.get("current_schema", {})
     version = payload.get("schema_version", "0.1.0-seed")
