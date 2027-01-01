@@ -69,7 +69,7 @@
 domain:
   id: l9-ops
   name: L9 engineering organization operational domain
-  version: 0.11.0-proposed
+  version: 0.12.0-proposed
   description: L9 repositories, the capabilities they provide and their repository dependencies, from accepted Topology Packets, and the admitted Strategic Plan revision projected from L9 Memory.
 ontology:
   nodes:
@@ -380,6 +380,24 @@ sync:
 capabilities:
   - {name: l9_ops_match, actions: ['match:read'], allowed_subjects: [l9-ops]}
   - {name: l9_ops_sync, actions: ['sync:write'], allowed_subjects: [l9-ops]}
-feedbackloop: {enabled: false}
+# Feedback loop (0.12.0): the feed-verification producer (Cursor-Governance
+# topology_ceg.py verify) records one outcome per capability kind per run --
+# success when the graph's providers for the kind match the providers the
+# run's packets name, failure when they do not. CEG learns ranking weights
+# from those outcomes; admission stays human (learned_weight_auto_apply off).
+feedbackloop:
+  enabled: true
+  signal_weights:
+    enabled: true
+    recalculation_cadence_days: 7
+    min_outcomes_for_recalculation: 20
+    baseline_weight: 1.0
+    max_weight: 3.0
+    min_weight: 0.1
+    frequency_adjustment: true
+    confidence_dampening: true
+    penalty_threshold: 0.5
+    penalty_factor: 0.3
+  outcome_node_label: ProviderOutcome
 causal: {enabled: false}
 counterfactual: {enabled: false}

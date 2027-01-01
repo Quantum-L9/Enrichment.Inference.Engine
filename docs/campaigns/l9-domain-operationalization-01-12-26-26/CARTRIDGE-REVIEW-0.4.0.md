@@ -12,7 +12,7 @@ then in production.
 | Cartridge | `l9-ops` 0.4.0 |
 | **sha256 to approve** | **`3988f3148c9644bdffc30fb5c22bd2a4eb95811c61d7a68a4dd3c63d3e9cc2bc`** |
 | File | `tests/fixtures/cartridges/l9-ops/spec.yaml`, unchanged when published |
-| CEG pack it was checked against | `0.11.0-proposed`, sha256 `6de3e3eedcc231b0103e0d52bb1d19c0f71d82eb8bf34e2b411c8d3be86802df` (reconciled 2026-12-31 at CEG `000572e2`, PR #978; compatibility verdict still `pass`, exactly `revision` + `packet_id` sync; 0.11.0 adds only the `line_provenance` row marker, which is row metadata, not a cartridge field) |
+| CEG pack it was checked against | `0.12.0-proposed`, sha256 `ee6a887c9be63c4edd2fb9963a327d4b6f1af2fd436b6d8ccd29ee90700d67b1` (reconciled 2027-01-01 at CEG `b51932e1`, PR #979; compatibility verdict still `pass`, exactly `revision` + `packet_id` sync; 0.12.0 adds only the pack `feedbackloop` block + `ProviderOutcome` label, which EIE sends none of) |
 | Replaces | nothing. No deployed EIE serves `l9-ops` |
 
 Reproduce the digest: `sha256sum tests/fixtures/cartridges/l9-ops/spec.yaml`
