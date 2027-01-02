@@ -3,8 +3,8 @@
 The successor of the frozen `l9-org-eie` fixture. It loads and validates through
 the existing, unchanged reader, validator and cartridge contract CLI like any
 tenant, and its sync declaration passes `eie-ceg-sync/v2` against CEG's `l9-ops`
-pack as vendored. It is a test fixture: not under `domains/`, never published,
-unknown to `app/`.
+pack as vendored. `domains/` serves exactly these bytes, published with the
+operator's private approval. It stays unknown to `app/`.
 
 Offline: no network, no provider.
 
@@ -18,6 +18,7 @@ L9_META:
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 from pathlib import Path
@@ -420,9 +421,21 @@ def test_an_observed_only_row_selects_the_two_values_labelled_observed() -> None
 # ── A test fixture, a successor, and nothing else touched ────────────────────
 
 
-def test_cartridge_is_a_test_fixture_only() -> None:
-    assert not (REPO / "domains" / DOMAIN_ID).exists()
-    assert DOMAIN_ID not in DomainYamlReader(REPO / "domains").list_directory_domains()
+def test_cartridge_is_published_as_reviewed_with_the_operators_private_approval() -> None:
+    """Served are these bytes and no others, and the public receipt names a record, not a person."""
+    digest = hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest()
+    served = DomainYamlReader(REPO / "domains", require_published=True).load(DOMAIN_ID)
+    assert served.source_sha256 == digest
+    receipt = json.loads(
+        (REPO / "domains" / DOMAIN_ID / "revisions" / digest / "receipt.json").read_text()
+    )
+    assert receipt["reviewed_by"] == "the operator"
+    record = re.fullmatch(
+        r"release-approval:[\w.-]+@([0-9a-f]{40}) sha256:([0-9a-f]{64})", receipt["approval_ref"]
+    )
+    assert record, receipt["approval_ref"]
+    assert all(set(part) != {"0"} for part in record.groups()), "a rehearsal is not an approval"
+    assert "REHEARSAL" not in receipt["approval_ref"]
     mentions = [
         str(path.relative_to(REPO))
         for path in sorted((REPO / "app").rglob("*.py"))
@@ -442,7 +455,7 @@ def test_the_review_packet_names_the_exact_bytes_and_ceg_pack() -> None:
 def test_the_reviewed_bytes_publish_beside_plasticos_and_leave_it_unchanged(tmp_path: Path) -> None:
     """The existing publisher, in a throwaway copy of the store. The reviewer here is not a real one."""
     store = tmp_path / "domains"
-    shutil.copytree(REPO / "domains", store)
+    shutil.copytree(REPO / "domains", store, ignore=shutil.ignore_patterns(DOMAIN_ID))
     before = {p.relative_to(store): p.read_bytes() for p in store.rglob("*") if p.is_file()}
     digest = hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest()
     publish_effective_spec(

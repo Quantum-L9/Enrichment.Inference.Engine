@@ -623,6 +623,7 @@ async def test_an_observation_of_another_class_is_refused_as_evidence(
 
 async def test_plasticos_is_untouched_by_the_fixture_root() -> None:
     """The published tenant still loads from `domains/`; the fixture root does not hold it."""
-    assert DOMAIN_ID not in DomainYamlReader(REPO / "domains").list_directory_domains()
+    served = DomainYamlReader(REPO / "domains").list_directory_domains()
+    assert served == [DOMAIN_ID, "plasticos"]
     assert "plasticos" not in DomainYamlReader(CARTRIDGES).list_directory_domains()
     assert DomainYamlReader(REPO / "domains").load("plasticos").domain_id == "plasticos"
