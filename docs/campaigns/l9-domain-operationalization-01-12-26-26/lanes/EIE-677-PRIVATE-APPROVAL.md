@@ -52,7 +52,7 @@ would change how PlasticOS is published. Whether it shall be refused is a questi
 
 ## Result
 
-- `tests/integration/test_private_approval_reference.py` holds criteria 1 and 2. The existing publication,
+- `tests/contracts/test_private_approval_reference.py` holds criteria 1 and 2. The existing publication,
   reader and workflow tests pass unchanged; no expectation was changed.
 - Rehearsal in a throwaway clone with an invented, marked record: a free reference and a wrong digest are
   refused and nothing is written; the publication and its repetition give the same receipt; it reads back

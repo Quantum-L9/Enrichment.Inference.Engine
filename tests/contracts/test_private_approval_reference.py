@@ -18,6 +18,8 @@ from app.services import domain_spec_workflow as workflow
 from scripts import domain_spec_operator as operator_cli
 from tests.integration.test_native_domain_publication import _proposal_and_decisions, _spec
 
+pytestmark = pytest.mark.unit
+
 COMMIT, DIGEST = "a" * 40, "b" * 64
 RECORD = f"release-approval:FIXTURE-ONLY-NOT-AN-APPROVAL@{COMMIT} sha256:{DIGEST}"
 
