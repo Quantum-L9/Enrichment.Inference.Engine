@@ -45,3 +45,15 @@ A second pull request, a draft, holds the changed expectations of the four tests
 - Who runs the command. An agent could type "the operator" or a person's name, before this lane and
   after it. The rule that an agent never approves is kept by people: the record quotes the operator's
   message with its time and event, and whoever merges the publication compares it.
+
+Of the nine receipts for PlasticOS, six name an agent or CTO session as the reviewer and a decision as the
+reference. The command accepted that and still does: this lane leaves it as it is, because refusing it
+would change how PlasticOS is published. Whether it shall be refused is a question for the CTO.
+
+## Result
+
+- `tests/integration/test_private_approval_reference.py` holds criteria 1 and 2. The existing publication,
+  reader and workflow tests pass unchanged; no expectation was changed.
+- Rehearsal in a throwaway clone with an invented, marked record: a free reference and a wrong digest are
+  refused and nothing is written; the publication and its repetition give the same receipt; it reads back
+  with the right digest; the 21 files of PlasticOS are unchanged.
