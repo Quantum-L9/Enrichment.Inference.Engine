@@ -1705,7 +1705,7 @@ async def _stored_answer(
         return None
     scope, key = tenant_scope(tenant), f"converge:{request.idempotency_key}"
     try:
-        async with asyncio.timeout(min(_ANSWER_STORE_SECONDS, max(deadline.remaining(), 0.0))):
+        async with asyncio.timeout(min(_ANSWER_STORE_SECONDS, deadline.remaining_until_answer())):
             if answer is not None:
                 return await _idem.set(scope, key, fingerprint, answer)
             stored = await _idem.get(scope, key, fingerprint)
@@ -1906,7 +1906,7 @@ async def _run_canonical_converge(
     undeclared_extra = _undeclared_cut(result, v2_cut, request.schema_, enabled=include_graph_only)
     # Contract v1, applied before persistence so the durable record and the
     # answer are the same object: fields ⊆ request.schema, and a deadline stop
-    # is `degraded`, never `completed`.
+    # that found nothing is `degraded`, never `completed`.
     dropped = restrict_fields_to_schema(result, request.schema_)
     if dropped:
         logger.info("handlers.converge_fields_outside_schema_dropped", dropped=dropped)

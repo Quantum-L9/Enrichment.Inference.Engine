@@ -14,9 +14,11 @@ import httpx
 import pytest
 from perplexity import Perplexity
 
-from app.engines import handlers
+from app.engines import convergence_controller, handlers
 from app.engines.domain_yaml_reader import DomainYamlReader
+from app.models.schemas import EnrichRequest
 from app.services import perplexity_client
+from app.services.graph_return_channel import EnrichmentTarget
 from app.services.kb_resolver import KBResolver
 from app.services.providers import transport
 from app.services.side_effect_coordinator import SideEffectReport
@@ -140,13 +142,93 @@ async def test_a_pass_that_cannot_finish_is_not_started_and_what_was_found_is_ke
     persisted: list[dict[str, Any]],
     clock: FakeClock,  # noqa: F811
 ) -> None:
-    """After 19 s there are 4 s left for a second pass; it needs 5 s."""
+    """After 19 s there are 4 s left for a second pass; it needs 5 s.
+
+    What the first one found arrived in time and is paid for, so it is the answer.
+    """
     provider = _provider(monkeypatch, 19.0, HALF, clock=clock)
     answer = await _converge()
     assert len(provider.hosts) == 1
-    assert (answer["state"], answer["failure_reason"]) == ("degraded", "deadline_exhausted")
+    assert (answer["state"], answer["failure_reason"]) == ("completed", None)
     assert answer["fields"] == {"zip": "28202"}
-    assert "status" not in answer, "a partial answer counts as answered"
+    assert "status" not in answer
+    assert persisted == [answer]
+    assert answer["convergence_reason"] == "deadline_exhausted"
+    assert (answer["pass_count"], answer["feature_vector"]["passes_cut_by_deadline"]) == (1, [2])
+
+
+@pytest.mark.parametrize("seeded", [False, True])
+async def test_a_reply_without_a_value_is_no_answer_when_time_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+    persisted: list[dict[str, Any]],
+    clock: FakeClock,  # noqa: F811
+    seeded: bool,
+) -> None:
+    """A value the graph had sent does not turn a run that found nothing into an answer."""
+    target = EnrichmentTarget(
+        entity_id="res.partner:55",
+        tenant_id="plasticos",
+        field_name="capacity_tons_month",
+        seed_value=400.0,
+        source_confidence=0.9,
+        origin_packet_id="pkt-1",
+        origin_inference_rule="r1",
+        intake_id="00000000-0000-4000-8000-000000000001",
+    )
+
+    async def claim(*_: Any) -> list[EnrichmentTarget]:
+        return [target] if seeded else []
+
+    monkeypatch.setattr(convergence_controller, "_claim_graph_targets", claim)
+    _provider(monkeypatch, 19.0, {"confidence": 0.95}, clock=clock)
+    answer = await _converge(schema={"zip": "string", "capacity_tons_month": "float"})
+    assert (answer["state"], answer["failure_reason"]) == ("degraded", "deadline_exhausted")
+    assert answer["fields"] == ({"capacity_tons_month": 400.0} if seeded else {})
+    assert persisted == []
+
+
+@pytest.mark.parametrize(
+    ("pass_result", "state"),
+    [
+        ({"enriched_fields": {"zip": "28202"}}, "completed"),
+        ({"inferred_fields": {"zip": "28202"}}, "completed"),
+        ({"graph_seeded_fields": {"zip": "28202"}}, "failed"),
+        ({"enriched_fields": {"city": "Charlotte"}}, "failed"),
+        ({"enriched_fields": {"zip": None}}, "failed"),
+        ({"inferred_fields": {"zip": "28202"}, "state": "failed"}, "failed"),
+    ],
+)
+def test_what_counts_as_found_when_time_stops_the_run(
+    pass_result: dict[str, Any], state: str
+) -> None:
+    """A requested value from a pass that got an answer, and nothing else."""
+    run = convergence_controller.ConvergenceState(convergence_reason="deadline_exhausted")
+    run.pass_results.append(convergence_controller.PassResult(pass_number=1, **pass_result))
+    for name in ("enriched_fields", "inferred_fields", "graph_seeded_fields"):
+        run.known_fields.update(pass_result.get(name, {}))
+    request = EnrichRequest.model_validate({**V1, "schema": {"zip": "string"}})
+    answer = convergence_controller._assemble_convergence_response(run, request, elapsed=1)
+    assert answer.state == state
+    assert answer.failure_reason == (None if state == "completed" else "deadline_exhausted")
+
+
+async def test_a_call_inside_a_later_pass_needs_five_seconds_too(
+    monkeypatch: pytest.MonkeyPatch,
+    persisted: list[dict[str, Any]],
+    clock: FakeClock,  # noqa: F811
+) -> None:
+    """The second pass starts with 5.5 s left. Reading the graph takes 1 s: too late to call."""
+
+    async def slow_claim(*_: Any) -> list[EnrichmentTarget]:
+        clock.sleep(1.0 if provider.hosts else 0.0)
+        return []
+
+    provider = _provider(monkeypatch, 17.5, HALF, clock=clock)
+    monkeypatch.setattr(convergence_controller, "_claim_graph_targets", slow_claim)
+    answer = await _converge()
+    assert len(provider.hosts) == 1
+    assert (answer["state"], answer["fields"]) == ("completed", {"zip": "28202"})
+    assert (answer["pass_count"], answer["feature_vector"]["passes_cut_by_deadline"]) == (2, [2])
 
 
 @pytest.mark.parametrize("v2", [False, True])

@@ -259,6 +259,9 @@ class ConvergenceState:
     # The latest admitted value a provider returned per field: all a later pass
     # may show a provider beside the request's identity facts.
     provider_returned: dict[str, Any] = field(default_factory=dict)
+    # The pass the request deadline kept from starting; it has no result, so no
+    # entry in `pass_results` either.
+    pass_not_started: int | None = None
 
 
 async def run_convergence_loop(
@@ -483,6 +486,7 @@ async def run_convergence_loop(
                 pass_number=pass_num,
                 remaining_s=round(deadline.remaining(), 3),
             )
+            state.pass_not_started = pass_num
             state.convergence_reason = DEADLINE_EXHAUSTED_REASON
             break
 
@@ -921,6 +925,24 @@ def _stopped_by_deadline(response: EnrichResponse) -> bool:
     """Whether time cut a provider call of this pass, or kept one from starting."""
     return (response.failure_reason or "").startswith(REQUEST_DEADLINE_EXHAUSTED) or bool(
         (response.feature_vector or {}).get(DEADLINE_CUT_CALLS)
+    )
+
+
+def _answered_before_the_stop(
+    state: ConvergenceState, request: EnrichRequest, final_fields: Mapping[str, Any]
+) -> bool:
+    """Whether a pass that got an answer found a value the caller asked for.
+
+    A value only the graph seeded is none: the provider's answer did not find it.
+    """
+    found: set[str] = set()
+    for pr in state.pass_results:
+        if pr.state != "failed":
+            found |= pr.enriched_fields.keys() | pr.inferred_fields.keys()
+    return any(
+        final_fields.get(name) is not None
+        for name in found
+        if request.schema_ is None or name in request.schema_
     )
 
 
@@ -1563,18 +1585,22 @@ def _assemble_convergence_response(
     # attribution is not available from the provider calls, so a pass that carried
     # both sets is split in proportion to its targets and the run says so.
     feature_vector["cost_attribution"] = _cost_attribution(state, graph_only_targets)
-    # A run can complete on what it had when time cut a call: it says which passes.
+    # A run can complete on what it had when time cut a call or kept the next pass
+    # from starting: it says which passes.
     cut = [pr.pass_number for pr in state.pass_results if pr.stopped_by_deadline]
+    if state.pass_not_started is not None:
+        cut.append(state.pass_not_started)
     if cut:
         feature_vector["passes_cut_by_deadline"] = cut
 
-    # A loop that stopped because the shared request deadline ran out has not
-    # converged, however many fields it managed to accumulate first. Reporting
-    # "completed" here would be read by Odoo's mapper as status="ok" (it derives
-    # its status from `state` alone) and a timed-out, possibly empty result would
-    # be injected as a good one. The deadline exists to produce a *bounded
-    # failure*, so say so.
-    if state.convergence_reason == DEADLINE_EXHAUSTED_REASON:
+    # A loop the shared request deadline stopped before any pass found a requested
+    # value has no answer. "completed" would be read by Odoo's mapper as status="ok"
+    # (it derives its status from `state` alone), so it is a *bounded failure*. What
+    # a pass did find arrived in time and is paid for: it stays an answer, as it does
+    # when the deadline cuts the next pass instead of keeping it from starting.
+    if state.convergence_reason == DEADLINE_EXHAUSTED_REASON and not _answered_before_the_stop(
+        state, request, final_fields
+    ):
         response_state = "failed"
         failure_reason: str | None = DEADLINE_EXHAUSTED_REASON
     elif state.convergence_reason == NO_TARGETS_PLANNED and not final_fields:

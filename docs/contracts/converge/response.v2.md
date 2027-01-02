@@ -478,10 +478,18 @@ rule is that of converge v1 (`v1.md`, rule 2): `state` is `failed`, or it is `de
 carries no admitted value. On every other response the member is absent, never `null`. Its
 only value is `failed`; `state` is never copied into it.
 
-## 16. Revision 7 (2027-01-01, additive)
+## 16. Revision 7 (2027-01-02, additive)
 
-The constant stays `eie.converge.response/v2`, and no top-level member is added. When a
-later pass was started and then cut by the deadline, a run that had found usable values is
-`completed`, as v1 clarifies (`v1.md`, rule 2). `feature_vector.passes_cut_by_deadline`
-lists the numbers of the passes that were cut. The key is absent when there was none.
-`feature_vector` is open: a consumer ignores keys it does not know.
+The constant stays `eie.converge.response/v2`, and no top-level member is added. When the
+deadline cut a later pass or kept it from starting, a run that had found a requested value
+is `completed` and carries it in `fields`, as in v1 (`v1.md`, rule 2).
+`feature_vector.passes_cut_by_deadline` lists the numbers of those passes; one above
+`pass_count` did not start. The key is absent when there was none. `convergence_reason` is
+`deadline_exhausted` when the next pass was kept from starting. `feature_vector` is open: a
+consumer ignores keys it does not know.
+
+So `completed` does not say that every pass was made. A requested field that is `unknown`
+with `no_evidence` beside `passes_cut_by_deadline` may only be one that was not asked for
+again. A consumer that needs to know reads the key; with `max_passes: 1` there is no later
+pass and the key never stands for one. A run that found nothing stays `degraded` with
+empty `fields`.
