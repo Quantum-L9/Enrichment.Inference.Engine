@@ -35,14 +35,20 @@ RESPONSE_RESERVE_SECONDS = 2.0
 # leaves before the caller's own timer, which started a moment earlier, fires.
 ANSWER_MARGIN_SECONDS = 0.5
 
-# Hard ceiling on a single provider attempt, independent of remaining budget.
-PROVIDER_ATTEMPT_CAP_SECONDS = 20.0
+# Starts the failure_reason of every enrichment the request deadline stopped.
+REQUEST_DEADLINE_EXHAUSTED = "request_deadline_exhausted"
+# feature_vector key: how many provider calls the deadline cut or never let start.
+DEADLINE_CUT_CALLS = "deadline_cut_calls"
+
+# A provider that did not answer in this time has failed, whatever EIE had left: its
+# circuit breaker counts the call. A call that got less says nothing about it.
+FULL_PROVIDER_ATTEMPT_SECONDS = 20.0
 
 # An attempt shorter than this cannot plausibly complete; do not start one.
 MIN_PROVIDER_ATTEMPT_SECONDS = 1.0
 
-# What a retry, a fallback or a further variation needs in a `whole_time` run. Such a
-# call searches the web and writes an answer, which takes seconds, and it is billed
+# What a retry, a fallback, a further variation or a further pass needs. Such a call
+# searches the web and writes an answer, which takes seconds, and it is billed
 # whether or not its answer arrives. The first call may try with less, because without
 # it there is no answer at all. 5 s is a judgement: no run times were measured for it.
 MIN_FURTHER_CALL_SECONDS = 5.0
@@ -52,34 +58,23 @@ MIN_FURTHER_CALL_SECONDS = 5.0
 class Deadline:
     """A monotonic end-to-end deadline with a reserved tail for the response.
 
-    `whole_time` is the rule of `enrich` and `discover`, which make one pass: a call
-    may use all the time that is left, and a further call starts only with a real
-    chance to finish. `converge` makes several passes and keeps the fixed cap.
+    A provider call may use all the time that is left for work, and a further call
+    starts only with a real chance to finish.
     """
 
     expires_at: float
     reserve: float
-    whole_time: bool = False
     minimum: float = MIN_PROVIDER_ATTEMPT_SECONDS
-    further_minimum: float = MIN_PROVIDER_ATTEMPT_SECONDS
+    further_minimum: float = MIN_FURTHER_CALL_SECONDS
 
     @classmethod
     def start(
         cls,
         budget_seconds: float = CANONICAL_CONVERGE_BUDGET_SECONDS,
         reserve_seconds: float = RESPONSE_RESERVE_SECONDS,
-        *,
-        whole_time: bool = False,
     ) -> Deadline:
         """Open a deadline `budget_seconds` from now, measured monotonically."""
-        return cls(
-            expires_at=time.monotonic() + budget_seconds,
-            reserve=reserve_seconds,
-            whole_time=whole_time,
-            further_minimum=(
-                MIN_FURTHER_CALL_SECONDS if whole_time else MIN_PROVIDER_ATTEMPT_SECONDS
-            ),
-        )
+        return cls(expires_at=time.monotonic() + budget_seconds, reserve=reserve_seconds)
 
     def for_further_call(self, took_seconds: float = 0.0) -> Deadline:
         """This deadline for a call after the first one.
@@ -87,8 +82,6 @@ class Deadline:
         `took_seconds` is how long the same question took to answer before: with
         less than that left, the next answer would most likely come too late.
         """
-        if not self.whole_time:
-            return self
         needed = max(self.further_minimum, took_seconds)
         return replace(self, minimum=needed, further_minimum=needed)
 
@@ -116,8 +109,6 @@ class Deadline:
         `further` marks an attempt that repeats an earlier one.
         """
         budget = self.remaining_for_work()
-        if not self.whole_time:
-            budget = min(PROVIDER_ATTEMPT_CAP_SECONDS, budget)
         if budget < (self.further_minimum if further else self.minimum):
             return None
         return budget

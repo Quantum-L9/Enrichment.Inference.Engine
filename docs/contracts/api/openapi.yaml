@@ -1,15 +1,15 @@
 # ═══════════════════════════════════════════════════════════════
 # Contract: Unified OpenAPI Specification
 # Source:   app/main.py, app/api/v1/*, app/score/score_api.py, app/models/schemas.py
-# Version:  2.6.1
-# Updated:  2027-01-01
+# Version:  2.6.2
+# Updated:  2027-01-02
 # ═══════════════════════════════════════════════════════════════
 
 openapi: "3.1.0"
 
 info:
   title: L9 ENRICH — Domain Enrichment API
-  version: "2.6.1"
+  version: "2.6.2"
   description: |
     Universal domain-aware entity enrichment. Layer 2 of the L9 three-layer
     intelligence stack. Serves Salesforce Apex callouts, Odoo async_executor,
@@ -227,7 +227,9 @@ components:
           description: >-
             Extracted feature vector for downstream scoring. On an `enrich` answer,
             `deadline_cut_calls` is the number of provider calls the request's time
-            limit cut or never let start; it is absent when there was none.
+            limit cut or never let start. On a `converge` answer, `passes_cut_by_deadline`
+            lists the passes where that happened, a pass that was never started included:
+            its number is above `pass_count`. Each is absent when there was none.
         kb_files_consulted:
           type: array
           items:
@@ -271,7 +273,9 @@ components:
           default: completed
           description: >-
             Enrichment outcome state. `degraded` is the converge action's
-            deadline stop (docs/contracts/converge/v1.md).
+            deadline stop before a requested value was found
+            (docs/contracts/converge/v1.md). A run that had found one is `completed`, and
+            `feature_vector.passes_cut_by_deadline` says that time cut it short.
         status:
           type: string
           enum: [failed]
@@ -283,7 +287,7 @@ components:
         convergence_reason:
           type: string
           nullable: true
-          description: Why the convergence loop stopped (e.g. budget_exhausted, insufficient_improvement_delta_0.05, max_passes_reached). Null for single-pass enrich.
+          description: Why the convergence loop stopped (e.g. budget_exhausted, insufficient_improvement_delta_0.05, max_passes_reached, deadline_exhausted). Null for single-pass enrich.
         contract_version:
           type: string
           enum: [eie.converge.response/v2]

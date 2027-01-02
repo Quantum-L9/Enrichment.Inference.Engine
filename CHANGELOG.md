@@ -36,8 +36,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Saving a completed result and its graph write no longer hold the answer past the limit. They go on
     after it, and a failure is logged. A stopping service waits 5 s for them.
   - `enrichbatch` and the HTTP routes, `POST /api/v1/discover` included, are unchanged: their calls can
-    still outlast the caller. `converge` is unchanged too.
+    still outlast the caller.
   - Contract: `docs/contracts/api/openapi.yaml` 2.6.1, descriptions only.
+- **`converge` no longer drops a reply that arrives in time.** One provider call was cut at 20 s, although the
+  limit is 25 s. This has been so since 3.0.0. The rest went to a second call of 2 or 3 s that could not
+  finish and may be billed. `converge` now follows the same rule as `enrich`.
+  - One call may use all the time that is left, except 2 s that are kept for the answer.
+  - A retry, a fallback, a further variation or a further pass starts only when 5 s are left for it.
+  - When no pass got an answer and time ended the last one, the answer is `degraded` with
+    `deadline_exhausted`. With one variation it used to be `failed` with `all_passes_failed`.
+  - A run completes on the requested values it found, also when time cut the next pass or kept it from
+    starting. `feature_vector.passes_cut_by_deadline` then names those passes, and `convergence_reason` is
+    `deadline_exhausted` when the next pass did not start. Before, a run whose next pass could not start was
+    `degraded`: it was not saved, and a response v2 held no value. A run that found nothing still is.
+    `docs/contracts/converge/v1.md` rule 2 and `response.v2.md` Revision 7 say so.
+  - The answer leaves 0.5 s before the limit, so the caller gets it and not its own timeout. The store that
+    keeps a finished answer for a repeated request no longer holds it past that point. An answer it could not
+    keep in time is saved and returned all the same, but a repeat of the request is then researched, and paid
+    for, again.
+  - Contract: `docs/contracts/api/openapi.yaml` 2.6.2, descriptions only.
+- **What the 5 s rule costs.** It applies to `enrich`, `discover` and `converge`. 5 s is a judgement, no run times
+  were measured for it.
+  - A first call that fails after about 17 s gets no second attempt.
+  - With a limit below about 8 s, one early failure ends the run.
+  - When the first reply of a pass takes about 11.5 s or more, no second one is asked. Two replies that would
+    have contradicted each other are then not compared, and the confidence does not show it. Only
+    `deadline_cut_calls`, or `passes_cut_by_deadline`, does.
+  - In `converge`, no second pass is made when the first one took about 18 s or more. Fields it did not find
+    stay missing.
 
 ### Before cartridge 0.6.6 is served
 Revision 0.6.6 of the PlasticOS cartridge is in this repository and is not served. Serving it means pointing

@@ -47,7 +47,7 @@ from ..core.config import get_settings
 from ..core.sonar_clamp import clamp_from, clamp_payload
 from .providers.spend import count_request
 from .request_deadline import (
-    PROVIDER_ATTEMPT_CAP_SECONDS,
+    FULL_PROVIDER_ATTEMPT_SECONDS,
     current_deadline,
     provider_attempt_timeout,
 )
@@ -197,28 +197,30 @@ class RequestDeadlineError(TimeoutError):
     """
 
 
-def _raise_if_out_of_time(error: Exception, attempt_timeout: float, *, first: bool) -> None:
+def _raise_if_out_of_time(
+    error: Exception, attempt_timeout: float, *, first: bool, provider: str = "perplexity"
+) -> None:
     """Raise when a timed-out attempt ended because the request's time was over.
 
     An attempt that got less than a full one says nothing about the provider
-    (`RequestDeadlineError`). Where a call may use the whole time, a longer one that
-    timed out also ended the run, and the breaker still counts it (`TimeoutError`).
+    (`RequestDeadlineError`). One that got more, or followed a failure, is counted
+    by the breaker too (`TimeoutError`). With time for another attempt left it is
+    the provider's own failure, and the caller's retry rule decides.
     """
     deadline = current_deadline()
     if deadline is None:
         return
-    if first and attempt_timeout < PROVIDER_ATTEMPT_CAP_SECONDS:
-        raise RequestDeadlineError("provider attempt cut short by the request deadline") from error
-    if deadline.whole_time:
-        raise TimeoutError("no provider answer in the time the request had left") from error
+    if first and attempt_timeout < FULL_PROVIDER_ATTEMPT_SECONDS:
+        raise RequestDeadlineError(
+            f"{provider}: attempt cut short by the request deadline"
+        ) from error
+    if deadline.attempt_timeout(further=True) is None:
+        raise TimeoutError(f"{provider}: no answer in the time the request had left") from error
 
 
-def _raise_without_retry(error: Exception) -> NoReturn:
+def _raise_without_retry(error: Exception, *, provider: str = "perplexity") -> NoReturn:
     """A retry was due and there is no time for it: say so where the run reports it."""
-    deadline = current_deadline()
-    if deadline is not None and deadline.whole_time:
-        raise TimeoutError(f"no time left for a retry after: {error}") from error
-    raise error
+    raise TimeoutError(f"{provider}: no time left for a retry after: {error}") from error
 
 
 def _next_attempt_timeout(fallback: float, *, further: bool = False) -> float | None:
@@ -227,21 +229,19 @@ def _next_attempt_timeout(fallback: float, *, further: bool = False) -> float | 
 
 
 def _sleep_within_deadline(backoff: float) -> bool:
-    """Sleep before a retry only if the shared deadline can still absorb it.
+    """Sleep before a retry only if the deadline still leaves it a real chance after.
 
-    Returns False when the wait would consume the response reserve, in which
-    case the caller must stop retrying rather than sleep into the caller's
-    timeout.
+    Returns False, without sleeping, when it does not: the caller must stop
+    retrying rather than send a call that cannot finish.
     """
     deadline = current_deadline()
     if deadline is None:
         time.sleep(backoff)
         return True
-    usable = deadline.remaining_for_work() - deadline.further_minimum
-    if usable <= 0 or (deadline.whole_time and usable < backoff):
+    if deadline.remaining_for_work() - backoff < deadline.further_minimum:
         return False
-    time.sleep(min(backoff, usable))
-    return not deadline.expired()
+    time.sleep(backoff)
+    return True
 
 
 def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarResponse:
@@ -268,9 +268,7 @@ def _sync_call(payload: dict[str, Any], api_key: str, timeout: float) -> SonarRe
             )
             # After a real provider failure the breaker still counts this call.
             error = RequestDeadlineError if last_err is None else TimeoutError
-            raise error(
-                "provider attempt skipped: remaining request budget below reserve"
-            ) from last_err
+            raise error("perplexity: attempt skipped, too little time left") from last_err
 
         # C-K1: one count per request sent, retries included.
         count_request("perplexity")

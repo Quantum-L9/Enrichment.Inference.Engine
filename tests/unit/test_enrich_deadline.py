@@ -368,17 +368,12 @@ async def test_a_lookup_without_time_is_counted_as_cut(saved: list[dict[str, Any
         apollo_api_key="k",
     )
     request, counter = EnrichRequest(**PAYLOAD), orch.RequestCounter()
-    with deadline_scope(Deadline.start(1.0, whole_time=True)):
+    with deadline_scope(Deadline.start(1.0)):
         replies = await orch._collect_lookups(
             request, {}, PAYLOAD["schema"], settings, None, counter
         )
         assert [type(reply) for reply in replies] == [RequestDeadlineError]
         assert orch._deadline_cut_calls(replies) == 1
-    with deadline_scope(Deadline.start(1.0)):  # converge: as before
-        assert orch._deadline_cut_calls(replies) == 0
-        assert not await orch._collect_lookups(
-            request, {}, PAYLOAD["schema"], settings, None, counter
-        )
 
 
 def test_the_caller_gets_this_answer_and_not_its_own_timeout(

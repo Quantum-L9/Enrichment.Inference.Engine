@@ -162,7 +162,7 @@ def test_real_sdk_packet_budget_is_read():
 
 
 def test_provider_attempt_draws_from_the_reduced_budget():
-    """A provider attempt under a 12 s packet may not claim the 20 s cap."""
+    """A provider attempt under a 12 s packet may not claim more than the packet has."""
     with deadline_scope(Deadline.start(effective_budget_seconds(12_000))):
         timeout = provider_attempt_timeout(fallback_seconds=30.0)
     assert timeout is not None
@@ -175,7 +175,8 @@ def test_provider_attempt_refused_under_an_almost_expired_packet():
         assert provider_attempt_timeout(fallback_seconds=30.0) is None
 
 
-def test_provider_attempt_uses_full_cap_when_the_ceiling_binds():
+def test_provider_attempt_may_use_all_but_the_reserve_when_the_ceiling_binds():
     with deadline_scope(Deadline.start(effective_budget_seconds(30_000))):
         timeout = provider_attempt_timeout(fallback_seconds=30.0)
-    assert timeout == pytest.approx(20.0, abs=0.05)  # PROVIDER_ATTEMPT_CAP_SECONDS
+    expected = CANONICAL_CONVERGE_BUDGET_SECONDS - RESPONSE_RESERVE_SECONDS
+    assert timeout == pytest.approx(expected, abs=0.05)
