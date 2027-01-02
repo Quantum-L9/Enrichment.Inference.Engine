@@ -186,7 +186,7 @@ def test_prod_node_with_the_published_spec_is_ready() -> None:
     assert result["require_published"] is True
     assert result["registry_type"] == "EffectiveDomainRegistry"
     assert result["registry_state"] == "loaded"
-    assert result["tenants"] == [TENANT]
+    assert result["tenants"] == ["l9-ops", TENANT]
     assert result["source_sha256"] == _pointer_sha()
     assert result["ready_without_database"] == 503
     assert result["eie_ready"]["status"] == 200
