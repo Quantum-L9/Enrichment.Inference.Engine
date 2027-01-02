@@ -114,6 +114,19 @@ For first publication only, omit `--expected-previous-sha256`: `None` means the 
 
 After isolated publication, a fresh `DomainYamlReader(root, require_published=True).load(tenant)` must expose the expected `version`, `source_sha256`, `approval_ref` and preserved `raw_spec`. The effective registry, enrichment handlers and packet router should agree on that published revision; database rows are not added again. This is local filesystem proof, not production-mount authorization.
 
+### The store a release serves
+
+A released EIE reads the folder `domains/` of this repository: `Dockerfile.prod` copies it into the image, and `.l9/deployment.yaml` mounts no other store. So a publication that is meant to be served has three steps:
+
+1. Run `publish` with `--root domains` in a clone of this repository, on a branch from current `main`.
+2. Bring the files it wrote under `domains/<tenant>/` to `main` through a pull request. The receipt with the reviewer's name becomes part of the public history.
+3. Release EIE. Until then nothing is served. The release is authorized separately.
+
+For a tenant that was never published before:
+
+- Look for tests that state which tenants are published. They have to change before or together with the publication. Run the unit and contract tests with the new folder in place first.
+- `rollback` cannot undo the publication, because there is no earlier revision. Before a release, close or revert the pull request. After it, go back to the EIE release before it, or revert and release again.
+
 ## 4. Failure recovery and provenance-preserving rollback
 
 On stale CAS, do not replace the expected hash blindly. Inspect the changed effective spec, reconcile the competing change, materialize a new candidate and obtain review of its final bytes. The previous pointer remains unchanged when validation or revision installation fails. A failure after a complete revision is installed but before pointer replacement can leave a detached approved revision; retrying the identical reviewed bytes with original evidence safely reuses it. Partial staging directories are never effective and normal failures clean them up. An abrupt process/power failure may leave hidden staging files; do not activate them or delete approved history.
