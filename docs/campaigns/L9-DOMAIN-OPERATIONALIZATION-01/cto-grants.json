@@ -1,0 +1,19 @@
+{
+  "schema": "l9.cto-grants/v1",
+  "campaign": "L9-DOMAIN-OPERATIONALIZATION-01",
+  "grants": [],
+  "auditors": [
+    {
+      "session": "session_013kCcgLicpN93n12J2pjpyv",
+      "cto_session": "session_013kCcgPmHec9pBgZM9SFWv1",
+      "author": "Claude <noreply@anthropic.com>",
+      "brief_sha256": "079a043ca78eb462be0658a992be68034e18c371265f67f9517b0664ec122df5"
+    },
+    {
+      "session": "session_013kCcgMGSkP2qbLCXgANg4i",
+      "cto_session": "session_013kCcgPmHec9pBgZM9SFWv1",
+      "author": "Claude <noreply@anthropic.com>",
+      "brief_sha256": "4dcb52c54cd75da77861b3974e583765ad0146b8721f81746441e3630514f050"
+    }
+  ]
+}
