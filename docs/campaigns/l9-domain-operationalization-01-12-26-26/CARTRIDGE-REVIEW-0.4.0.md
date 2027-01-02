@@ -8,7 +8,7 @@ production?
 
 **Words used here.** *EIE* is the service that completes and checks records. A *cartridge* is the
 file that tells EIE which facts a domain has and which conclusions it may draw. *Publishing* puts
-that file, with the name of the person who reviewed it, where the next EIE release takes it from.
+that file, with the reference of its approval, where the next EIE release takes it from.
 *CEG* is the service that keeps the graph of these records; its counterpart to the cartridge is
 called a *pack*. A *digest* (sha256) is a fingerprint: it changes with every changed character.
 
@@ -68,8 +68,9 @@ CEG's own packet says that only the version and one comment differ.
 
 ### The open answer about CEG
 
-Whether pack 0.12.0 goes live with CEG 2.10.0 is not decided. **This decision does not have to wait
-for it,** because EIE sends nothing to CEG. Only these points depend on it:
+On 2027-01-02 the pack was approved for CEG 2.10.0 (Cognitive.Engine.Graphs #995), so the
+column "If yes" holds once that release is live. **This decision does not have to wait for it,** because
+EIE sends nothing to CEG. Only these points depend on it:
 
 | | If yes | If no |
 |---|---|---|
@@ -82,18 +83,40 @@ If EIE is ever to write to CEG, the pair has to be checked again with the pack t
 
 ## What you have to give
 
-1. **A person who has read the file,** with full name. An agent cannot be that person. The name is
-   stored with the cartridge in this public repository and stays in its history.
-2. **The approval reference:** the link to that person's comment on issue #677 with this text:
+**No name belongs in this public repository.** You give your approval in the organization's private
+record of approvals. Here stand only "the operator", the reference of that record and its digest.
+
+1. **Your approval, in your own words,** after you have read the file. An agent cannot give it. It has to
+   name the cartridge, this digest and where it may run, for example:
 
 ```text
 I have personally reviewed the EIE cartridge l9-ops 0.4.0, sha256
 3988f3148c9644bdffc30fb5c22bd2a4eb95811c61d7a68a4dd3c63d3e9cc2bc.
 I approve these exact bytes for staging, then production.
-Reviewer: <full name>
 ```
 
-3. **The command,** with these two values filled in. Everything else is filled in.
+2. Nothing else. Whoever keeps the records writes your words down there, unchanged, with your name, the
+   time and the message they come from. From that record comes the reference for the command:
+
+```text
+release-approval:<name of the record>@<commit that holds it> sha256:<digest of the record at that commit>
+```
+
+The commit stands there because a record is continued later. The digest then still proves what it said
+when it was used.
+
+**What is checked, and by whom:**
+
+| Question | Who can check it |
+|---|---|
+| Is a reviewer and a reference given, and has the reference this form? | the command; it refuses anything else |
+| Are the published bytes the ones with the approved digest? | the command, and EIE each time it reads the file |
+| Was the record changed afterwards? | anyone with access to the record: read it at that commit and compare the digest |
+| Does the record hold the operator's words, and do they name this digest? | only a person with access to the record |
+| Did the operator really say it? | only a person with access, through the message that the record names |
+
+The command cannot know who types it. So before the pull request with the publication is merged, a second
+person or session with access compares record, commit and both digests.
 
 What to look at when reading the file: do the eight conclusions follow from the statements, and is
 anything in it that should not be public?
@@ -111,8 +134,8 @@ anything in it that should not be public?
   --tenant l9-ops \
   --spec tests/fixtures/cartridges/l9-ops/spec.yaml \
   --reviewed-input-sha256 3988f3148c9644bdffc30fb5c22bd2a4eb95811c61d7a68a4dd3c63d3e9cc2bc \
-  --reviewed-by "<full name of the reviewer>" \
-  --approval-ref "<link to the approval comment>"
+  --reviewed-by "the operator" \
+  --approval-ref "release-approval:<record>@<commit> sha256:<digest of the record>"
 ```
 
 It writes the folder `domains/l9-ops/`. That folder goes into a pull request. Before it is merged and
@@ -131,9 +154,10 @@ the merge waits for it.
 
 ## The rehearsal
 
-Run on 2027-01-02 in throwaway copies of this repository. Both values were invented and marked:
-reviewer `REHEARSAL ONLY - NOT A PERSON`, reference `REHEARSAL-ONLY-NOT-AN-APPROVAL`. Nothing of it is
-in this repository.
+Run on 2027-01-02 in throwaway copies of this repository, and again after the command learned to take a
+private record. The values were invented and marked: reviewer `the operator`, record
+`REHEARSAL-ONLY-NOT-AN-APPROVAL`, a commit of zeros and a digest of zeros. Nothing of it is in this
+repository.
 
 | Step | Result |
 |---|---|
@@ -141,6 +165,7 @@ in this repository.
 | Reading it back with `show-effective` | `"status": "effective_published_revision"`, the same digest |
 | The files of PlasticOS, before and after | Unchanged, all 21 |
 | The command with a wrong digest | Refused, exit 2 |
+| The command with a reference that is no private record | Refused, exit 2, nothing written |
 | `rollback` with no earlier `l9-ops` version | Refused, exit 2 |
 | Unit and contract tests with `domains/l9-ops/` in place | The four tests above fail. Two more failed only because the copy is no Git repository. All others pass |
 

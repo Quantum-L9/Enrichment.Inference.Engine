@@ -38,6 +38,12 @@ from app.engines.native_yaml import parse_native_yaml
 from app.services import crm_field_scanner, pg_store
 
 _HASH = re.compile(r"^[0-9a-f]{64}$")
+# A reviewer who is not named here is accepted only with the private record of the approval: its name,
+# the commit it was read at (records are continued later) and its digest at that commit.
+_UNNAMED_REVIEWERS = frozenset({"the operator", "operator"})
+_APPROVAL_RECORD = re.compile(
+    r"release-approval:[A-Za-z0-9][A-Za-z0-9._-]*@[0-9a-f]{40} sha256:[0-9a-f]{64}"
+)
 _SEMVER = re.compile(
     r"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"
     r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
@@ -89,6 +95,20 @@ def _identity(value: object, name: str) -> str:
     ):
         raise DomainPublicationError(f"Explicit nonblank {name} is required")
     return value
+
+
+def _review(reviewed_by: object, approval_ref: object) -> tuple[str, str]:
+    """Reviewer and evidence reference; "the operator" needs the private record and its digest."""
+    reviewer = _identity(reviewed_by, "reviewed_by")
+    reference = _identity(approval_ref, "approval_ref")
+    if " ".join(reviewer.casefold().split()) in _UNNAMED_REVIEWERS and not (
+        _APPROVAL_RECORD.fullmatch(reference)
+    ):
+        raise DomainPublicationError(
+            "A reviewer who is not named needs approval_ref "
+            "'release-approval:<record>@<commit> sha256:<digest of the record>'"
+        )
+    return reviewer, reference
 
 
 def _tenant(tenant_id: object) -> str:
@@ -396,8 +416,7 @@ def publish_effective_spec(
     raw, sha256 = _native_bytes(spec_bytes, tenant_id)
     if _digest(reviewed_input_sha256, "reviewed_input_sha256") != sha256:
         raise DomainPublicationError("Reviewed input digest does not match exact publication bytes")
-    reviewer = _identity(reviewed_by, "reviewed_by")
-    reference = _identity(approval_ref, "approval_ref")
+    reviewer, reference = _review(reviewed_by, approval_ref)
     batches = _batches(approval_batches)
     if expected_previous_sha256 is not None:
         _digest(expected_previous_sha256, "expected_previous_sha256")
@@ -536,8 +555,7 @@ async def approve_and_publish(
     the prior pointer unchanged; retry exact reviewed bytes with the same batch.
     Rejections are audited but never applied, and undecided fields are absent.
     """
-    reviewer = _identity(reviewed_by, "reviewed_by")
-    _identity(approval_ref, "approval_ref")
+    reviewer, _ = _review(reviewed_by, approval_ref)
     batch = _identity(batch_run_id, "batch_run_id")
     candidate = materialize_approved_spec(
         base_spec,

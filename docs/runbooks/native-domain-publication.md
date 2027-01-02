@@ -79,13 +79,13 @@ candidate_bytes = materialize_approved_spec(
     complete_base, proposals, explicit_decisions,
     tenant_id=tenant, node_label=target_node,
 )
-# A real named reviewer reviews these final bytes and supplies review evidence.
+# A real reviewer, never an agent, reviews these final bytes and supplies review evidence.
 receipt = await approve_and_publish(
     operator_root, tenant, complete_base, proposals, explicit_decisions,
     node_label=target_node,
     batch_run_id=explicit_batch_id,
     reviewed_input_sha256=reviewed_final_candidate_digest,
-    reviewed_by=explicit_named_reviewer,
+    reviewed_by=explicit_reviewer,
     approval_ref=explicit_evidence_reference,
     expected_previous_sha256=observed_previous_digest,
 )
@@ -95,7 +95,16 @@ receipt = await approve_and_publish(
 
 ## 3. Publish a separately reviewed full artifact
 
-The operator reviews `/absolute/operator/review/materialized.yaml` and obtains an actual named reviewer and evidence reference. Compute the digest of that final unchanged file:
+The operator reviews `/absolute/operator/review/materialized.yaml` and obtains an actual review and its evidence reference. Two forms are accepted:
+
+| `--reviewed-by` | `--approval-ref` |
+|---|---|
+| `the operator`, when the name must not stand in this public repository | `release-approval:<record>@<commit> sha256:<digest>`: the private record of the approval, the full commit it was read at, and the digest of the record at that commit. Anything else is refused |
+| a named person who agrees to stand in the public history | where the approval can be read |
+
+The command checks the form, not the record. Whether the record exists, holds the reviewer's words and names these exact bytes, only a person with access to it can check. That is done before the pull request with the publication is merged. An agent never approves in its own name, and the command cannot tell who runs it.
+
+Compute the digest of the final unchanged file:
 
 ```bash
 sha256sum /absolute/operator/review/materialized.yaml
@@ -104,7 +113,7 @@ sha256sum /absolute/operator/review/materialized.yaml
   --tenant "$L9_TENANT_ID" \
   --spec /absolute/operator/review/materialized.yaml \
   --reviewed-input-sha256 "$L9_REVIEWED_FINAL_SHA256" \
-  --reviewed-by "$L9_NAMED_REVIEWER" \
+  --reviewed-by "$L9_REVIEWER" \
   --approval-ref "$L9_APPROVAL_REFERENCE" \
   --approval-batch "$L9_APPROVAL_BATCH_ID" \
   --expected-previous-sha256 "$L9_OBSERVED_PREVIOUS_SHA256"
@@ -119,7 +128,7 @@ After isolated publication, a fresh `DomainYamlReader(root, require_published=Tr
 A released EIE reads the folder `domains/` of this repository: `Dockerfile.prod` copies it into the image, and `.l9/deployment.yaml` mounts no other store. So a publication that is meant to be served has three steps:
 
 1. Run `publish` with `--root domains` in a clone of this repository, on a branch from current `main`.
-2. Bring the files it wrote under `domains/<tenant>/` to `main` through a pull request. The receipt with the reviewer's name becomes part of the public history.
+2. Bring the files it wrote under `domains/<tenant>/` to `main` through a pull request. The receipt becomes part of the public history, so a name that must stay private does not belong in it.
 3. Release EIE. Until then nothing is served. The release is authorized separately.
 
 For a tenant that was never published before:
@@ -167,7 +176,7 @@ The whole lifecycle uses existing surfaces only. Each step below names the one t
 | Explicit decision | `POST /v1/converge/{run_id}/approve` with a named `reviewed_by` | none; `awaiting_operator_publication`, rows in `schema_proposals` |
 | Visibility and handoff | `domain_spec_operator proposals` | none; read-only |
 | Materialization | `domain_spec_operator materialize-approved` | none; a candidate file only |
-| Exact-byte review | the named reviewer over the candidate's SHA-256 | none |
+| Exact-byte review | the reviewer over the candidate's SHA-256 | none |
 | Publication | `domain_spec_operator publish` | the `current.json` CAS moves |
 | Reader reload | `domain_spec_operator show-effective` | none; read-only |
 | Rollback | `domain_spec_operator rollback` | the `current.json` CAS restores |

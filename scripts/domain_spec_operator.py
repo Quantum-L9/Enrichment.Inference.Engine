@@ -384,9 +384,16 @@ def _review_options(parser: argparse.ArgumentParser) -> None:
         "--reviewed-input-sha256", required=True, help="Digest of exact final reviewed YAML bytes"
     )
     parser.add_argument(
-        "--reviewed-by", required=True, help="Explicit real named reviewer (not inferred)"
+        "--reviewed-by",
+        required=True,
+        help="Who reviewed these bytes (not inferred): a named person, or 'the operator'",
     )
-    parser.add_argument("--approval-ref", required=True, help="Explicit review evidence reference")
+    parser.add_argument(
+        "--approval-ref",
+        required=True,
+        help="Where the approval is recorded. For 'the operator': "
+        "release-approval:<record>@<commit> sha256:<digest of the record at that commit>",
+    )
     parser.add_argument(
         "--expected-previous-sha256", help="CAS prior hash; omit only for first publication"
     )
